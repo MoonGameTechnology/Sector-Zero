@@ -1,0 +1,865 @@
+{
+  "mine_t1": {
+    "name": "Metal Extractor I",
+    "cost": {
+      "metal": 100
+    },
+    "buildTimeHours": 6,
+    "produces": {
+      "metal": 20
+    },
+    "hp": 15,
+    "scoreValue": 8,
+    "traits": []
+  },
+  "mine_t2": {
+    "name": "Metal Extractor II",
+    "cost": {
+      "metal": 300,
+      "credits": 120
+    },
+    "buildTimeHours": 18,
+    "produces": {
+      "metal": 55
+    },
+    "hp": 25,
+    "scoreValue": 8,
+    "traits": []
+  },
+  "shipyard": {
+    "name": "Orbital Shipyard",
+    "cost": {
+      "metal": 250,
+      "credits": 120
+    },
+    "buildTimeHours": 12,
+    "produces": {},
+    "hp": 25,
+    "shipRepair": 0.05,
+    "enablesShipConstruction": true,
+    "scoreValue": 6,
+    "traits": [],
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 150,
+          "credits": 80
+        },
+        "buildTimeHours": 12,
+        "hp": 30,
+        "shipRepair": 0.1,
+        "enablesShipConstruction": true
+      },
+      {
+        "cost": {
+          "metal": 320,
+          "credits": 180
+        },
+        "buildTimeHours": 18,
+        "hp": 42,
+        "shipRepair": 0.16,
+        "enablesShipConstruction": true
+      }
+    ]
+  },
+  "biomass_pit": {
+    "name": "Biomass Pit",
+    "cost": {
+      "metal": 150
+    },
+    "buildTimeHours": 8,
+    "produces": {
+      "biomass": 30
+    },
+    "hp": 15,
+    "scoreValue": 8,
+    "traits": [
+      "infected"
+    ]
+  },
+  "barracks": {
+    "name": "Barracks",
+    "cost": {
+      "metal": 70
+    },
+    "buildTimeHours": 3,
+    "hp": 25,
+    "enablesInfantryConstruction": true,
+    "scoreValue": 2,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 100,
+          "credits": 30
+        },
+        "buildTimeHours": 6,
+        "upkeep": {
+          "energy": 15
+        },
+        "hp": 35,
+        "enablesInfantryConstruction": true
+      },
+      {
+        "cost": {
+          "metal": 150,
+          "credits": 60
+        },
+        "buildTimeHours": 9,
+        "upkeep": {
+          "energy": 25
+        },
+        "hp": 45,
+        "enablesInfantryConstruction": true
+      },
+      {
+        "cost": {
+          "metal": 200,
+          "credits": 90
+        },
+        "buildTimeHours": 12,
+        "upkeep": {
+          "energy": 35
+        },
+        "hp": 60,
+        "buildSpeedBonus": 0.05,
+        "enablesInfantryConstruction": true
+      }
+    ]
+  },
+  "spaceport": {
+    "name": "Spaceport",
+    "cost": {
+      "metal": 200,
+      "credits": 80
+    },
+    "buildTimeHours": 5,
+    "hp": 25,
+    "produces": {
+      "credits": 5
+    },
+    "shipRepair": 0.05,
+    "scoreValue": 4,
+    "shuttleBay": 6
+  },
+  "radar": {
+    "name": "Radar Array",
+    "cost": {
+      "metal": 90,
+      "credits": 40
+    },
+    "buildTimeHours": 3,
+    "hp": 18,
+    "radarRange": 240,
+    "radarLevel": 1,
+    "scoreValue": 2,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 180,
+          "credits": 80
+        },
+        "buildTimeHours": 5,
+        "upkeep": {
+          "energy": 50
+        },
+        "hp": 28,
+        "radarRange": 330,
+        "radarLevel": 2
+      },
+      {
+        "cost": {
+          "metal": 300,
+          "credits": 140
+        },
+        "buildTimeHours": 7,
+        "upkeep": {
+          "energy": 80
+        },
+        "hp": 38,
+        "radarRange": 420,
+        "radarLevel": 3
+      }
+    ],
+    "upkeep": {
+      "energy": 30
+    }
+  },
+  "fort": {
+    "name": "Fort",
+    "cost": {
+      "metal": 100
+    },
+    "buildTimeHours": 4,
+    "hp": 40,
+    "defenseBonus": 0.15,
+    "scoreValue": 5,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 200,
+          "credits": 80
+        },
+        "buildTimeHours": 6,
+        "hp": 60,
+        "defenseBonus": 0.3,
+        "pointDefense": 12,
+        "issuesGarrison": 2
+      },
+      {
+        "cost": {
+          "metal": 340,
+          "credits": 160
+        },
+        "buildTimeHours": 8,
+        "hp": 85,
+        "defenseBonus": 0.45,
+        "pointDefense": 16,
+        "issuesGarrison": 3
+      }
+    ],
+    "pointDefense": 8,
+    "issuesGarrison": 1
+  },
+  "orbital_aa": {
+    "name": "Orbital Defense Battery",
+    "cost": {
+      "metal": 140,
+      "credits": 50
+    },
+    "buildTimeHours": 5,
+    "hp": 30,
+    "aaDamage": 12,
+    "scoreValue": 3,
+    "upkeep": {
+      "energy": 30
+    },
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 240,
+          "credits": 110
+        },
+        "buildTimeHours": 8,
+        "hp": 44,
+        "aaDamage": 20,
+        "upkeep": {
+          "energy": 50
+        }
+      },
+      {
+        "cost": {
+          "metal": 380,
+          "credits": 190
+        },
+        "buildTimeHours": 12,
+        "hp": 62,
+        "aaDamage": 30,
+        "upkeep": {
+          "energy": 80
+        }
+      }
+    ]
+  },
+  "zonal_aa": {
+    "name": "Area Defense Battery",
+    "cost": {
+      "metal": 130,
+      "credits": 40
+    },
+    "buildTimeHours": 4,
+    "hp": 22,
+    "pointDefense": 40,
+    "scoreValue": 3,
+    "upkeep": {
+      "energy": 25
+    },
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 220,
+          "credits": 90
+        },
+        "buildTimeHours": 7,
+        "hp": 32,
+        "pointDefense": 62,
+        "upkeep": {
+          "energy": 42
+        }
+      },
+      {
+        "cost": {
+          "metal": 350,
+          "credits": 160
+        },
+        "buildTimeHours": 11,
+        "hp": 46,
+        "pointDefense": 88,
+        "upkeep": {
+          "energy": 66
+        }
+      }
+    ]
+  },
+  "metal_station": {
+    "name": "Salvage Metal Rig",
+    "cost": {
+      "metal": 80,
+      "credits": 30
+    },
+    "buildTimeHours": 4,
+    "produces": {
+      "metal": 30
+    },
+    "upkeep": {
+      "energy": 40
+    },
+    "hp": 20,
+    "scoreValue": 5,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 220,
+          "credits": 90
+        },
+        "buildTimeHours": 6,
+        "produces": {
+          "metal": 60
+        },
+        "upkeep": {
+          "energy": 70
+        },
+        "hp": 30
+      },
+      {
+        "cost": {
+          "metal": 380,
+          "credits": 170
+        },
+        "buildTimeHours": 8,
+        "produces": {
+          "metal": 100
+        },
+        "upkeep": {
+          "energy": 110
+        },
+        "hp": 40
+      }
+    ],
+    "onlyOn": [
+      "dead_world",
+      "asteroid",
+      "asteroid_cluster",
+      "void_station"
+    ]
+  },
+  "power_plant": {
+    "name": "Fusion Plant",
+    "cost": {
+      "metal": 110,
+      "credits": 30
+    },
+    "buildTimeHours": 4,
+    "produces": {
+      "energy": 14
+    },
+    "hp": 20,
+    "scoreValue": 4,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 240,
+          "credits": 100
+        },
+        "buildTimeHours": 6,
+        "produces": {
+          "energy": 26
+        },
+        "upkeep": {
+          "credits": 96
+        },
+        "hp": 28
+      },
+      {
+        "cost": {
+          "metal": 400,
+          "credits": 190
+        },
+        "buildTimeHours": 8,
+        "produces": {
+          "energy": 42
+        },
+        "upkeep": {
+          "credits": 160
+        },
+        "hp": 36
+      }
+    ],
+    "upkeep": {
+      "credits": 48
+    }
+  },
+  "fabricator": {
+    "name": "Microelectronics Fab",
+    "cost": {
+      "metal": 180,
+      "credits": 100
+    },
+    "buildTimeHours": 6,
+    "produces": {
+      "microelectronics": 5
+    },
+    "hp": 22,
+    "scoreValue": 6,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 320,
+          "credits": 200,
+          "microelectronics": 30
+        },
+        "buildTimeHours": 8,
+        "produces": {
+          "microelectronics": 11
+        },
+        "upkeep": {
+          "energy": 275,
+          "food": 70
+        },
+        "hp": 32
+      },
+      {
+        "cost": {
+          "metal": 520,
+          "credits": 340,
+          "microelectronics": 80
+        },
+        "buildTimeHours": 10,
+        "produces": {
+          "microelectronics": 19
+        },
+        "upkeep": {
+          "energy": 450,
+          "food": 110
+        },
+        "hp": 42
+      }
+    ],
+    "upkeep": {
+      "energy": 150,
+      "food": 40
+    }
+  },
+  "hospital": {
+    "name": "Field Hospital",
+    "cost": {
+      "metal": 120,
+      "credits": 40
+    },
+    "buildTimeHours": 4,
+    "hp": 22,
+    "healRate": 0.15,
+    "scoreValue": 4,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 160,
+          "credits": 60
+        },
+        "buildTimeHours": 6,
+        "upkeep": {
+          "energy": 20
+        },
+        "hp": 32,
+        "healRate": 0.25
+      },
+      {
+        "cost": {
+          "metal": 220,
+          "credits": 90
+        },
+        "buildTimeHours": 9,
+        "upkeep": {
+          "energy": 35
+        },
+        "hp": 42,
+        "healRate": 0.4
+      }
+    ]
+  },
+  "factory": {
+    "name": "Vehicle Factory",
+    "cost": {
+      "metal": 150,
+      "credits": 60
+    },
+    "buildTimeHours": 6,
+    "hp": 25,
+    "enablesVehicleConstruction": true,
+    "scoreValue": 5,
+    "upkeep": {
+      "energy": 30
+    },
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 180,
+          "credits": 80
+        },
+        "buildTimeHours": 8,
+        "upkeep": {
+          "energy": 50
+        },
+        "hp": 35,
+        "enablesVehicleConstruction": true
+      },
+      {
+        "cost": {
+          "metal": 250,
+          "credits": 120
+        },
+        "buildTimeHours": 12,
+        "upkeep": {
+          "energy": 70
+        },
+        "hp": 45,
+        "buildSpeedBonus": 0.5,
+        "enablesVehicleConstruction": true
+      }
+    ]
+  },
+  "farm": {
+    "name": "Hydroponics Farm",
+    "cost": {
+      "metal": 90
+    },
+    "buildTimeHours": 3,
+    "produces": {
+      "food": 10
+    },
+    "upkeep": {
+      "energy": 30
+    },
+    "hp": 18,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 160,
+          "credits": 40
+        },
+        "buildTimeHours": 4,
+        "produces": {
+          "food": 16
+        },
+        "upkeep": {
+          "energy": 50
+        },
+        "hp": 24
+      },
+      {
+        "cost": {
+          "metal": 260,
+          "credits": 90
+        },
+        "buildTimeHours": 6,
+        "produces": {
+          "food": 24
+        },
+        "upkeep": {
+          "energy": 80
+        },
+        "hp": 30
+      }
+    ],
+    "scoreValue": 3
+  },
+  "mine": {
+    "name": "Metal Mine",
+    "cost": {
+      "metal": 80
+    },
+    "buildTimeHours": 3,
+    "produces": {
+      "metal": 12
+    },
+    "hp": 20,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 140
+        },
+        "buildTimeHours": 4,
+        "produces": {
+          "metal": 18
+        },
+        "hp": 26
+      },
+      {
+        "cost": {
+          "metal": 230,
+          "credits": 50
+        },
+        "buildTimeHours": 5,
+        "produces": {
+          "metal": 27
+        },
+        "hp": 32
+      }
+    ],
+    "scoreValue": 4
+  },
+  "refinery": {
+    "name": "Credit Refinery",
+    "cost": {
+      "metal": 110
+    },
+    "buildTimeHours": 4,
+    "produces": {
+      "credits": 8
+    },
+    "upkeep": {
+      "energy": 40
+    },
+    "hp": 20,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 120
+        },
+        "buildTimeHours": 5,
+        "produces": {
+          "credits": 12
+        },
+        "upkeep": {
+          "energy": 65
+        },
+        "hp": 26
+      },
+      {
+        "cost": {
+          "metal": 160,
+          "credits": 25
+        },
+        "buildTimeHours": 6,
+        "produces": {
+          "credits": 18
+        },
+        "upkeep": {
+          "energy": 105
+        },
+        "hp": 32
+      }
+    ],
+    "scoreValue": 3
+  },
+  "starfort": {
+    "name": "Void Fortress",
+    "cost": {
+      "metal": 180,
+      "credits": 60
+    },
+    "buildTimeHours": 6,
+    "hp": 70,
+    "defenseBonus": 0.4,
+    "aaDamage": 6,
+    "pointDefense": 6,
+    "scoreValue": 6,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 260,
+          "credits": 110
+        },
+        "buildTimeHours": 8,
+        "hp": 110,
+        "defenseBonus": 0.4,
+        "aaDamage": 9,
+        "pointDefense": 9,
+        "buildSlots": 2
+      },
+      {
+        "cost": {
+          "metal": 380,
+          "credits": 180
+        },
+        "buildTimeHours": 10,
+        "hp": 160,
+        "defenseBonus": 0.4,
+        "aaDamage": 13,
+        "pointDefense": 12,
+        "buildSlots": 3
+      },
+      {
+        "cost": {
+          "metal": 540,
+          "credits": 270
+        },
+        "buildTimeHours": 13,
+        "hp": 220,
+        "defenseBonus": 0.4,
+        "aaDamage": 18,
+        "pointDefense": 16,
+        "buildSlots": 4
+      },
+      {
+        "cost": {
+          "metal": 760,
+          "credits": 400
+        },
+        "buildTimeHours": 16,
+        "hp": 300,
+        "defenseBonus": 0.4,
+        "aaDamage": 24,
+        "pointDefense": 20,
+        "buildSlots": 5
+      }
+    ],
+    "onlyOn": [],
+    "buildSlots": 1
+  },
+  "tax_office": {
+    "name": "Tax Office",
+    "cost": {
+      "metal": 120,
+      "credits": 60
+    },
+    "buildTimeHours": 4,
+    "hp": 16,
+    "scoreValue": 3,
+    "creditsBonus": 0.25,
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 210,
+          "credits": 100
+        },
+        "buildTimeHours": 5,
+        "hp": 22,
+        "creditsBonus": 0.35
+      },
+      {
+        "cost": {
+          "metal": 350,
+          "credits": 170
+        },
+        "buildTimeHours": 6,
+        "hp": 28,
+        "creditsBonus": 0.5
+      }
+    ]
+  },
+  "void_hangar": {
+    "name": "Fortress Hangar",
+    "cost": {
+      "metal": 180,
+      "credits": 70
+    },
+    "buildTimeHours": 5,
+    "hp": 25,
+    "produces": {
+      "credits": 5
+    },
+    "shipRepair": 0.05,
+    "shuttleBay": 6,
+    "scoreValue": 4,
+    "onlyOn": [
+      "void_station"
+    ]
+  },
+  "void_shield": {
+    "name": "Void Shield Array",
+    "cost": {
+      "metal": 170,
+      "microelectronics": 30
+    },
+    "buildTimeHours": 6,
+    "hp": 22,
+    "upkeep": {
+      "energy": 25
+    },
+    "scoreValue": 4,
+    "onlyOn": [
+      "void_station",
+      "fork_station"
+    ],
+    "upgrades": [
+      {
+        "cost": {
+          "metal": 290,
+          "microelectronics": 60
+        },
+        "buildTimeHours": 9,
+        "hp": 34,
+        "upkeep": {
+          "energy": 45
+        }
+      },
+      {
+        "cost": {
+          "metal": 450,
+          "microelectronics": 110
+        },
+        "buildTimeHours": 13,
+        "hp": 48,
+        "upkeep": {
+          "energy": 70
+        }
+      }
+    ]
+  },
+  "swarm_synapse": {
+    "name": "Synaptic Digester",
+    "cost": {
+      "biomass": 60,
+      "metal": 80
+    },
+    "buildTimeHours": 6,
+    "produces": {
+      "microelectronics": 4,
+      "energy": 5
+    },
+    "upkeep": {
+      "metal": 8,
+      "biomass": 2
+    },
+    "hp": 20,
+    "scoreValue": 8,
+    "traits": [
+      "infected"
+    ]
+  },
+  "swarm_hive": {
+    "name": "Hive",
+    "cost": {
+      "biomass": 90,
+      "metal": 120
+    },
+    "buildTimeHours": 10,
+    "upkeep": {
+      "biomass": 6
+    },
+    "enablesInfantryConstruction": true,
+    "hp": 25,
+    "scoreValue": 10,
+    "traits": [
+      "infected"
+    ]
+  },
+  "swarm_datacenter": {
+    "name": "Swarm Data Center",
+    "cost": {
+      "biomass": 80,
+      "metal": 60,
+      "microelectronics": 30
+    },
+    "buildTimeHours": 8,
+    "upkeep": {
+      "energy": 24
+    },
+    "hp": 30,
+    "relayRange": 200,
+    "scoreValue": 8,
+    "traits": [
+      "infected"
+    ]
+  }
+}

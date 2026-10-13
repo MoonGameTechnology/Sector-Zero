@@ -1,0 +1,128 @@
+{
+  "vanguard_impulse": {
+    "name": "Vanguard Impulse",
+    "description": "hero.passive.vanguard-impulse.desc",
+    "hook": "fleet.speed",
+    "scope": "heroFleet",
+    "params": {
+      "bonus": 0.1
+    }
+  },
+  "rally_beacon": {
+    "name": "Rally Beacon",
+    "description": "hero.passive.rally-beacon.desc",
+    "hook": "combat.damage",
+    "scope": "ownFleetsNear",
+    "params": {
+      "bonus": 0.08,
+      "radius": 42
+    }
+  },
+  "convoy_impulse": {
+    "name": "Convoy Impulse",
+    "description": "hero.passive.convoy-impulse.desc",
+    "hook": "fleet.speed",
+    "scope": "ownFleetsNear",
+    "params": {
+      "bonus": 0.08,
+      "radius": 42
+    }
+  },
+  "wreck_optics": {
+    "name": "Wreck Optics",
+    "description": "hero.passive.wreck-optics.desc",
+    "hook": "salvage",
+    "scope": "ownFleetsNear",
+    "params": {
+      "bonus": 0.03,
+      "radius": 0
+    }
+  },
+  "wreck_guns": {
+    "name": "Scavenged Guns",
+    "description": "hero.passive.scavenged-guns.desc",
+    "hook": "combat.damage",
+    "scope": "heroFleet",
+    "params": {
+      "bonus": 0.05
+    }
+  },
+  "wreck_cutters": {
+    "name": "Hull Cutters",
+    "description": "hero.passive.hull-cutters.desc",
+    "hook": "salvage",
+    "scope": "ownFleetsNear",
+    "params": {
+      "bonus": 0.02,
+      "radius": 0
+    }
+  },
+  "wreck_barrels": {
+    "name": "Reclaimed Barrels",
+    "description": "hero.passive.reclaimed-barrels.desc",
+    "hook": "combat.damage",
+    "scope": "heroFleet",
+    "params": {
+      "bonus": 0.02
+    }
+  },
+  "wreck_mastery_salvage": {
+    "name": "Master Scavenger",
+    "description": "hero.passive.master-scavenger.desc",
+    "hook": "salvage",
+    "scope": "ownFleetsNear",
+    "params": {
+      "bonus": 0.05,
+      "radius": 0
+    }
+  },
+  "wreck_mastery_guns": {
+    "name": "Master Batteries",
+    "description": "hero.passive.master-batteries.desc",
+    "hook": "combat.damage",
+    "scope": "heroFleet",
+    "params": {
+      "bonus": 0.03
+    }
+  },
+  "asteroid_pilot": {
+    "name": "Asteroid Pilot",
+    "description": "hero.passive.asteroid-pilot.desc",
+    "hook": "fleet.speed",
+    "scope": "heroFleet",
+    "terrainFamily": "asteroid",
+    "params": {
+      "bonus": 0.2
+    }
+  },
+  "field_lab": {
+    "name": "Field Lab",
+    "description": "hero.passive.field-lab.desc",
+    "hook": "salvage",
+    "scope": "ownFleetsNear",
+    "params": {
+      "bonus": 0.1,
+      "radius": 0
+    }
+  },
+  "ballistic_model": {
+    "name": "Ballistic Model",
+    "description": "hero.passive.ballistic-model.desc",
+    "hook": "combat.damage",
+    "scope": "heroFleet",
+    "slotted": true,
+    "params": {
+      "bonus": 0.1
+    }
+  },
+  "swarm_instinct": {
+    "name": "Swarm Instinct",
+    "description": "hero.passive.swarm-instinct.desc",
+    "hook": "fleet.speed",
+    "scope": "ownFleetsNear",
+    "params": {
+      "bonus": 0.1,
+      "radius": 42
+    }
+  }
+}

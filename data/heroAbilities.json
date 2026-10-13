@@ -1,0 +1,156 @@
+{
+  "corridor": {
+    "name": "Corridor",
+    "description": "hero.ability.corridor.desc",
+    "type": "temp_lane",
+    "cooldownHours": 12,
+    "range": 300,
+    "params": {
+      "tier": 1
+    },
+    "tiers": [
+      {
+        "skill": "corridor_sustained",
+        "params": {
+          "tier": 2
+        }
+      },
+      {
+        "skill": "corridor_open",
+        "params": {
+          "tier": 3
+        }
+      }
+    ]
+  },
+  "annihilate": {
+    "name": "Annihilate",
+    "description": "hero.ability.annihilate.desc",
+    "type": "annihilate",
+    "cooldownHours": 48,
+    "range": 500,
+    "params": {}
+  },
+  "rally": {
+    "name": "Rally",
+    "description": "hero.ability.rally.desc",
+    "type": "aura",
+    "cooldownHours": 18,
+    "range": 0,
+    "params": {
+      "combatBonus": 0.1,
+      "durationHours": 2,
+      "radius": 42
+    },
+    "tiers": [
+      { "skill": "command_relay", "params": { "radius": 220 } },
+      { "skill": "command_grid", "params": { "radius": 334 } }
+    ]
+  },
+  "scan": {
+    "name": "Scan",
+    "description": "hero.ability.scan.desc",
+    "type": "reveal",
+    "cooldownHours": 10,
+    "range": 400,
+    "params": {
+      "radius": 250,
+      "durationHours": 3
+    },
+    "tiers": [
+      {
+        "skill": "psi_weak_points",
+        "params": {
+          "weakPointBonus": 0.05
+        }
+      },
+      {
+        "skill": "psi_evasion",
+        "params": {
+          "evasionBonus": 0.05
+        }
+      }
+    ]
+  },
+  "recall": {
+    "name": "Recall",
+    "description": "hero.ability.recall.desc",
+    "type": "recall",
+    "cooldownHours": 24,
+    "range": 0,
+    "params": {}
+  },
+  "bulwark": {
+    "name": "Bulwark",
+    "description": "hero.ability.bulwark.desc",
+    "type": "aura",
+    "cooldownHours": 20,
+    "range": 0,
+    "params": {
+      "defenseBonus": 0.15,
+      "durationHours": 2,
+      "radius": 42
+    },
+    "tiers": [
+      { "skill": "command_relay", "params": { "radius": 220 } },
+      { "skill": "command_grid", "params": { "radius": 334 } }
+    ]
+  },
+  "boarding_translocation": {
+    "name": "Boarding Translocation",
+    "description": "hero.ability.boarding-translocation.desc",
+    "type": "spawn_fleet",
+    "cooldownHours": 0,
+    "range": 0,
+    "params": {}
+  },
+  "diplomatic_landing": {
+    "name": "Diplomatic Landing",
+    "description": "hero.ability.diplomatic-landing.desc",
+    "type": "spawn_allied",
+    "cooldownHours": 0,
+    "range": 0,
+    "params": {}
+  },
+  "warp_jump": {
+    "name": "Warp Jump",
+    "description": "hero.ability.warp-jump.desc",
+    "type": "jump",
+    "cooldownHours": 36,
+    "range": 350,
+    "params": {}
+  },
+  "decoy_signal": {
+    "name": "Decoy Signal",
+    "description": "hero.ability.decoy-signal.desc",
+    "type": "decoy",
+    "cooldownHours": 8,
+    "range": 400,
+    "params": {
+      "signature": 8,
+      "durationHours": 4
+    }
+  },
+  "hive_call": {
+    "name": "Hive Call",
+    "description": "hero.ability.hive-call.desc",
+    "type": "aura",
+    "cooldownHours": 6,
+    "range": 0,
+    "params": {
+      "combatBonus": 0.15,
+      "durationHours": 2,
+      "radius": 220
+    }
+  },
+  "devour": {
+    "name": "Devour World",
+    "description": "hero.ability.devour.desc",
+    "type": "devour",
+    "cooldownHours": 1,
+    "range": 0,
+    "params": {
+      "siegeHours": 4
+    }
+  }
+}

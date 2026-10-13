@@ -1,0 +1,296 @@
+/* The desktop bridge shell styles existing screens only. Authentication and game
+   actions remain attached to their original controls. No mobile rules are changed. */
+body.holo-ui {
+  --bridge-edge: rgba(132, 205, 221, .31);
+  --bridge-face: linear-gradient(135deg, rgba(28, 58, 77, .34), transparent 58%), rgba(5, 17, 29, .9);
+  --bridge-shadow: 0 20px 65px rgba(0, 0, 0, .4), inset 0 1px rgba(200, 240, 255, .14), inset 0 0 0 4px rgba(84, 160, 188, .025);
+}
+
+/* One atmospheric field surrounds the individual console windows. The planet and
+   stars are decoration, with no hit targets and no generated player-facing copy. */
+body.holo-ui :is(#connect, #hub) {
+  isolation: isolate;
+  background: radial-gradient(ellipse at 78% 35%, #122739 0, #080f1e 38%, #030911 82%);
+}
+body.holo-ui :is(#connect, #hub)::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1px 1px at 14% 16%, #cadde8 70%, transparent),
+    radial-gradient(1px 1px at 62% 41%, #98bcca 70%, transparent),
+    radial-gradient(1px 1px at 83% 67%, #d2e0ed 70%, transparent),
+    radial-gradient(2px 2px at 74% 12%, rgba(196, 234, 246, .6), transparent),
+    radial-gradient(1px 1px at 41% 80%, #91a9c2 70%, transparent);
+  background-size: 211px 251px, 337px 359px, 419px 307px, 733px 577px, 293px 461px;
+  opacity: .54;
+}
+body.holo-ui :is(#connect, #hub)::after {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  pointer-events: none;
+  width: calc(var(--vpw) * .86);
+  height: calc(var(--vpw) * .86);
+  right: calc(var(--vpw) * -.38);
+  top: calc(var(--vph) * .2);
+  border: 1px solid rgba(153, 219, 240, .4);
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 17% 11%, rgba(113, 150, 166, .22), transparent 29%),
+    repeating-radial-gradient(ellipse at 36% 15%, transparent 0 3%, rgba(71, 98, 121, .09) 3.2% 3.8%, transparent 4.1% 7%),
+    radial-gradient(circle at 20% 12%, #2b485d, #102335 25%, #050c18 59%, #02050d 76%);
+  box-shadow: -15px -12px 70px rgba(107, 196, 224, .1), -2px -3px 12px rgba(146, 222, 241, .22), inset 4px 6px 15px rgba(144, 215, 244, .16);
+  transform: rotate(-23deg);
+}
+body.holo-ui #connect {
+  padding: 32px max(32px, calc((var(--vpw) - 1120px) / 2));
+}
+body.holo-ui #connect .cwrap {
+  width: min(520px, 100%);
+  margin: auto auto auto 0;
+  padding: 52px 0 48px;
+}
+body.holo-ui #connect .cbox {
+  width: 100%;
+  padding: 34px 36px 28px;
+  border: 1px solid var(--bridge-edge);
+  border-radius: 5px 22px 5px 22px;
+  background: var(--bridge-face);
+  box-shadow: var(--bridge-shadow);
+  backdrop-filter: blur(18px);
+}
+body.holo-ui #connect .ccrest {
+  align-items: flex-start;
+  gap: 11px;
+  margin: 0 0 24px;
+}
+body.holo-ui #connect .ccrest .ring {
+  width: 50px;
+  height: 50px;
+  margin: 4px 0 20px;
+}
+body.holo-ui #connect .ccrest .ring::before {
+  inset: -5px;
+  border-color: rgba(151, 218, 235, .28);
+  box-shadow: none;
+}
+body.holo-ui #connect .ccrest .ring .dia {
+  width: 26px;
+  height: 26px;
+  border-color: #a2dce7;
+  background: rgba(133, 210, 226, .08);
+  box-shadow: 0 0 25px rgba(107, 202, 228, .2), inset 0 0 14px rgba(168, 233, 249, .1);
+}
+body.holo-ui #connect .ccrest .wm {
+  font-family: inherit;
+  font-size: clamp(22px, calc(var(--vpw) * .022), 31px);
+  font-weight: 450;
+  letter-spacing: 4px;
+  color: #e2f0f6;
+  text-shadow: none;
+}
+body.holo-ui #connect .ccrest .wtag {
+  display: block;
+  color: #8eb9c9;
+  font-size: var(--fs-caption);
+  letter-spacing: 2.7px;
+}
+body.holo-ui #connect .csub {
+  margin: 8px 0 24px;
+  font-size: var(--fs-body);
+  line-height: 1.7;
+  color: #9fb3c4;
+}
+/* Вид кнопок входа — классами трёх стилей (UIX-11.2); мостик даёт им только свои углы. */
+body.holo-ui #connect :is(.cnew, .cbtn, .mbtn) { border-radius: 4px 10px 4px 10px; }
+body.holo-ui #connect .cnew { min-height: 54px; font-size: 14px; }
+body.holo-ui #connect .cdiv { margin: 21px 0 17px; font-size: var(--fs-caption); }
+body.holo-ui #connect .cdiv::before,
+body.holo-ui #connect .cdiv::after { background: var(--bridge-edge); }
+body.holo-ui #connect .csocial { gap: 12px; }
+body.holo-ui #connect .csoc { width: 48px; height: 44px; border-radius: 6px; box-shadow: none; color: #b4c9d8; }
+body.holo-ui #connect .cstack { margin-top: 21px; }
+body.holo-ui #connect .cfield { margin-bottom: 17px; font-size: var(--fs-caption); }
+body.holo-ui #connect :is(.cfield input, .cfield select, .cwlogin input) {
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 46px;
+  padding: 11px 13px;
+  margin-top: 7px;
+  background: rgba(2, 10, 20, .62);
+  border-color: var(--bridge-edge);
+  border-radius: 5px;
+  color: #deedf4;
+}
+body.holo-ui #connect .cwlogin input { margin-top: 0; }
+body.holo-ui #connect input::placeholder { color: #859aaf; opacity: 1; }
+body.holo-ui #connect :is(.clang, .cfoot a) { font-family: inherit; color: #a0b9ca; }
+body.holo-ui #connect .clang { border-radius: 5px; padding: 8px 11px; font-size: var(--fs-caption); }
+body.holo-ui #connect .cback { margin-bottom: 24px; font-size: var(--fs-body); }
+body.holo-ui #connect .cfoot { gap: 18px; justify-content: flex-start; }
+body.holo-ui #connect .cfoot a { font-size: var(--fs-caption); }
+body.holo-ui #connect .ctitle { font-size: 19px; color: #dcecf5; line-height: 1.4; }
+body.holo-ui #connect .ctitle .dia { width: 8px; height: 8px; flex-shrink: 0; box-shadow: 0 0 12px rgba(116, 232, 237, .25); }
+body.holo-ui #connect .cstat { font-size: var(--fs-body); line-height: 1.6; text-align: left; }
+body.holo-ui #connect .cstat:not(:empty) { padding: 12px; background: rgba(140, 109, 53, .08); border-left: 2px solid var(--amber); }
+body.holo-ui #connect :is(.mtab, .mfbtn, .mflabel, .mfval, .mname, .mmeta) { font-family: inherit; }
+body.holo-ui #connect .mrow { border-color: var(--bridge-edge); background: rgba(10, 26, 42, .5); border-radius: 5px; }
+body.holo-ui #connect .mlist { max-height: calc(var(--vph) * .42); }
+
+/* The hub keeps the original live panels and routes, framed as separate screens. */
+body.holo-ui #hub { padding: 24px 28px; gap: 13px; }
+body.holo-ui #hub :is(.hub-banner, .hub-id, .hub-body, .hub-note, .hub-nav) {
+  width: min(1080px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+  border: 0;
+}
+body.holo-ui #hub .hub-banner {
+  height: 94px;
+  min-height: 72px;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 20px;
+  padding: 12px 3px;
+}
+body.holo-ui #hub .hub-banner::before { display: none; }
+body.holo-ui #hub .hub-crest { width: 50px; height: 50px; }
+body.holo-ui #hub .hub-crest .dia { border-color: #a8dce8; box-shadow: 0 0 24px rgba(128, 204, 230, .15); }
+body.holo-ui #hub .hub-bt { color: #e1edf5; font-size: 29px; font-weight: 450; letter-spacing: 5px; text-shadow: none; }
+body.holo-ui #hub :is(.hub-id, .hub-body, .hub-nav) {
+  border: 1px solid var(--bridge-edge);
+  border-radius: 18px; /* UIX-10.1: то же скругление, что у окон и карточек меню */
+  background: var(--bridge-face);
+  box-shadow: var(--bridge-shadow);
+  backdrop-filter: blur(14px);
+}
+body.holo-ui #hub .hub-id { padding: 15px 21px; gap: 15px; }
+body.holo-ui #hub .hub-av { width: 42px; height: 42px; border-radius: 8px; font-size: 19px; }
+body.holo-ui #hub .hub-av::after { box-shadow: none; background: #95cedb; }
+body.holo-ui #hub .hub-name { font-size: 16px; font-weight: 550; }
+body.holo-ui #hub .hub-st { color: #9ab6c4; font-size: var(--fs-caption); margin-top: 5px; }
+body.holo-ui #hub .hub-st::before { box-shadow: none; }
+body.holo-ui #hub .hub-msg { border-radius: 5px; border-color: var(--bridge-edge); }
+body.holo-ui #hub .hub-body { padding: 24px; min-height: 0; }
+body.holo-ui #hub .hub-panel { gap: 15px; }
+body.holo-ui #hub #hp-home { flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
+body.holo-ui #hub #hp-home > * { flex: 1 0 100%; min-width: 0; }
+/* Дверь — во всю ширину, режимы — два на два (UIX-10.1). */
+body.holo-ui #hub #hp-home > .hub-mode { flex: 1 1 calc(50% - 8px); width: auto; }
+body.holo-ui #hub #hp-home > .hub-card { flex: 1 1 calc(50% - 8px); }
+body.holo-ui #hub .hub-solo {
+  min-height: 58px;
+  border-radius: 4px 10px 4px 10px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  color: #b9cdda;
+  border-color: var(--bridge-edge);
+  background: rgba(4, 16, 29, .32);
+}
+body.holo-ui #hub .hub-solo:hover:not(:disabled) { border-color: #b3e6f2; background-color: rgba(107, 187, 208, .11); }
+body.holo-ui #hub .hub-sec { margin-top: 11px; padding-bottom: 10px; }
+body.holo-ui #hub .hub-card { border-color: rgba(130, 197, 218, .18); border-radius: 5px; padding: 18px; background: rgba(16, 36, 51, .28); }
+body.holo-ui #hub .hub-card .hc-ic { width: 35px; height: 35px; border-radius: 5px; font-size: 18px; background: rgba(91, 151, 176, .08); color: #a1d1df; }
+body.holo-ui #hub .hub-card .hc-t { font-size: 14px; line-height: 1.4; }
+body.holo-ui #hub .hub-card .hc-s { font-size: var(--fs-body); line-height: 1.6; margin-top: 5px; }
+body.holo-ui #hub .hm-more { font-size: var(--fs-body); line-height: 1.6; }
+body.holo-ui #hub .hub-grid { grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 12px; }
+body.holo-ui #hub .hub-tile { min-height: 91px; border-radius: 5px; font-family: inherit; font-size: var(--fs-body); font-weight: 500; gap: 10px; }
+body.holo-ui #hub .hub-tile .ht-ic { color: #a4cddf; text-shadow: none; }
+body.holo-ui #hub .hub-tile.wide { min-height: 44px; }
+body.holo-ui #hub .hub-nav { padding: 8px; gap: 5px; min-height: 66px; }
+body.holo-ui #hub .hub-tab { border: 1px solid transparent; border-radius: 5px; font-family: inherit; font-size: var(--fs-body); gap: 6px; color: #9db6c6; padding: 8px 6px; }
+body.holo-ui #hub .hub-tab .hn-ic { color: inherit; font-size: 18px; }
+body.holo-ui #hub .hub-tab.active { border-color: rgba(123, 191, 211, .3); background: rgba(83, 140, 165, .12); color: #d1eef5; }
+body.holo-ui #hub .hub-tab.active .hn-ic { text-shadow: none; }
+body.holo-ui #hub .hub-tab:hover { color: #ecfaff; background: rgba(102, 161, 185, .08); }
+body.holo-ui #hub .hub-note { padding: 0; line-height: 1.5; }
+body.holo-ui #hub .hub-note:empty { display: none; }
+
+/* Preparation and results use the same material while leaving setup choices,
+   disabled states, simulation speed and outcome statistics intact. */
+body.holo-ui :is(#setup, #seatpick, #endscreen, #settings) {
+  padding: 24px;
+  background: rgba(2, 8, 17, .78);
+  backdrop-filter: blur(12px);
+}
+body.holo-ui #endscreen .es-box,
+body.holo-ui #settings .setbox {
+  padding: 26px;
+  border: 1px solid var(--bridge-edge);
+  border-radius: 5px 18px 5px 18px;
+  background: var(--bridge-face);
+  box-shadow: var(--bridge-shadow);
+}
+/* Настройка схватки и выбор места — в палитре хаба (UIX-15.1): цвета, шрифты и карточки
+   приходят из общих правил листа (токены --sf-*), одни и те же на телефоне и на ПК. Здесь
+   только раскладка широкого окна; панель названа явно, потому что общее стекло окон
+   (holographic.css) перебивает базовое правило. */
+body.holo-ui :is(#setup, #seatpick) .sbox { padding: 26px; border: 1px solid var(--sf-panel-edge); border-radius: 18px; background: var(--sf-panel); box-shadow: var(--sf-shadow); }
+/* Совет учёных (UIX-15.2) — то же окно палитры хаба; его отступы живут в шапке и теле. */
+body.holo-ui #scipick .twbox { border: 1px solid var(--sf-panel-edge); border-radius: 18px; background: var(--sf-panel); box-shadow: var(--sf-shadow); }
+body.holo-ui #setup .sbox { width: min(1080px, calc(var(--vpw) * .94)); max-height: calc(var(--vph) - 48px); display: flex; flex-direction: column; overflow: hidden; }
+body.holo-ui #setup .spane { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 18px 0; min-height: 0; overflow: auto; }
+body.holo-ui #setup .scol { min-height: 0; overflow-y: auto; padding: 16px 18px; border: 1px solid var(--sf-edge); border-radius: 14px; background: var(--sf-card-off); }
+body.holo-ui #setup .smap { height: 220px; }
+body.holo-ui :is(#setup, #seatpick) :is(.stitle, .sgo, .scancel) { flex-shrink: 0; }
+body.holo-ui #endscreen .es-box { width: min(560px, calc(var(--vpw) * .88)); padding: 34px; }
+body.holo-ui #endscreen .es-head { font-size: 30px; font-weight: 550; line-height: 1.3; text-shadow: none; }
+body.holo-ui #endscreen .es-why { font-size: var(--fs-body); line-height: 1.6; }
+body.holo-ui #endscreen .es-grid { margin: 25px 0 12px; gap: 12px; }
+body.holo-ui #endscreen .es-cell { padding: 15px; border-radius: 5px; border-color: var(--bridge-edge); background: rgba(8, 25, 41, .48); }
+body.holo-ui #endscreen .es-k { font-size: var(--fs-caption); color: #9db8c8; }
+body.holo-ui #endscreen .es-v { margin-top: 8px; font-size: 24px; font-weight: 500; }
+body.holo-ui #endscreen .es-btn { min-height: 44px; border-radius: 5px; font-size: var(--fs-body); }
+body.holo-ui #settings .setbox { width: min(510px, calc(var(--vpw) * .88)); max-height: calc(var(--vph) - 48px); }
+body.holo-ui #settings .set-row { gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(120, 180, 199, .12); }
+body.holo-ui #settings .set-lbl { font-family: inherit; font-size: var(--fs-body); line-height: 1.5; gap: 4px; }
+body.holo-ui #settings .set-sub { font-size: var(--fs-caption); line-height: 1.6; color: #9bb2c3; }
+body.holo-ui #settings .set-val { font-size: var(--fs-body); }
+body.holo-ui #settings .set-ctl { gap: 14px; }
+body.holo-ui #settings .set-switch input:focus-visible ~ .sw-track { outline: 2px solid #d4f4ff; outline-offset: 4px; }
+body.holo-ui :is(#hub, #connect, #setup, #seatpick, #endscreen, #settings) :is(button, a, input, select):focus-visible {
+  outline: 2px solid #d8f4ff;
+  outline-offset: 3px;
+}
+body.holo-ui :is(#hub, #connect, #setup, #seatpick) button:disabled { opacity: .42; cursor: not-allowed; }
+
+/* Узкая и низкая раскладки — классы `body` от размера раскладки под зумом (`narrowLayouts`,
+   `decisions/pcScale.ts`), а не медиа-запросы по окну. */
+body.holo-ui:where(.holo-w1050) #connect { padding: 26px 40px; }
+body.holo-ui:where(.holo-w1050) #connect .cwrap { margin-left: auto; }
+body.holo-ui:where(.holo-w1050) #connect::after { right: calc(var(--vpw) * -.42); opacity: .65; }
+body.holo-ui:where(.holo-w1050) #hub { padding: 18px 22px; gap: 10px; }
+body.holo-ui:where(.holo-w1050) #hub .hub-banner { height: 76px; min-height: 64px; }
+body.holo-ui:where(.holo-w1050) #hub .hub-bt { font-size: 25px; letter-spacing: 4px; }
+body.holo-ui:where(.holo-w1050) #hub .hub-body { padding: 20px; }
+body.holo-ui:where(.holo-w1050) #setup .sbox { padding: 20px; }
+body.holo-ui:where(.holo-w1050) #setup .spane { gap: 12px; }
+body.holo-ui:where(.holo-w1050) #setup .scol { padding: 12px; }
+body.holo-ui:where(.holo-h760) #connect { padding-top: 18px; padding-bottom: 18px; }
+body.holo-ui:where(.holo-h760) #connect .cwrap { padding-top: 42px; padding-bottom: 36px; }
+body.holo-ui:where(.holo-h760) #connect .cbox { padding: 24px 30px; }
+body.holo-ui:where(.holo-h760) #connect .ccrest { margin-bottom: 16px; gap: 9px; }
+body.holo-ui:where(.holo-h760) #connect .ccrest .ring { width: 40px; height: 40px; margin: 0 0 10px; }
+body.holo-ui:where(.holo-h760) #connect .ccrest .wm { font-size: 25px; }
+body.holo-ui:where(.holo-h760) #connect .csub { margin-bottom: 18px; }
+body.holo-ui:where(.holo-h760) #connect .cdiv { margin: 15px 0 12px; }
+body.holo-ui:where(.holo-h760) #connect .cstack { margin-top: 16px; }
+body.holo-ui:where(.holo-h760) #hub { padding-top: 12px; padding-bottom: 12px; }
+body.holo-ui:where(.holo-h760) #hub .hub-banner { height: 56px; min-height: 48px; padding: 4px; }
+body.holo-ui:where(.holo-h760) #hub .hub-bt { font-size: 25px; }
+body.holo-ui:where(.holo-h760) #hub .hub-crest { transform: scale(.8); }
+body.holo-ui:where(.holo-h760) #hub .hub-id { padding: 11px 18px; }
+body.holo-ui:where(.holo-h760) #hub .hub-nav { min-height: 58px; padding: 5px; }
+body.holo-ui:where(.holo-h760) #hub .hub-body { padding: 18px; }
+body.holo-ui:where(.holo-h760) #setup .smap { height: 180px; }
+@media (prefers-reduced-motion: reduce) {
+  body.holo-ui :is(#connect, #hub, #setup, #seatpick, #endscreen, #settings) *,
+  body.holo-ui :is(#connect, #hub, #setup, #seatpick, #endscreen, #settings) *::before,
+  body.holo-ui :is(#connect, #hub, #setup, #seatpick, #endscreen, #settings) *::after { animation: none; transition: none; scroll-behavior: auto; }
+}

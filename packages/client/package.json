@@ -1,0 +1,15 @@
+{
+  "name": "@void/client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared rendering and client primitives used by Sector Zero",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@void/action-layer": "workspace:*",
+    "@void/protocol": "workspace:*",
+    "@void/shared-core": "workspace:*"
+  }
+}

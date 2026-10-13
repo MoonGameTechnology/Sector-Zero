@@ -1,0 +1,222 @@
+{
+  "planet": {
+    "name": "Planet",
+    "scoreValue": 50,
+    "capturable": true,
+    "buildable": true,
+    "orbit": true,
+    "appearance": {
+      "color": "#5fd0ff",
+      "label": "planet",
+      "shape": "city"
+    },
+    "stationable": false
+  },
+  "asteroid": {
+    "name": "Asteroid Field",
+    "capturable": true,
+    "buildable": true,
+    "orbit": false,
+    "allowedBuildings": ["metal_station"],
+    "appearance": {
+      "color": "#d6a645",
+      "label": "asteroid field",
+      "shape": "junction"
+    }
+  },
+  "nebula": {
+    "name": "Nebula",
+    "capturable": true,
+    "buildable": false,
+    "orbit": false,
+    "appearance": {
+      "color": "#8f6dff",
+      "label": "nebula",
+      "shape": "city"
+    }
+  },
+  "empty": {
+    "name": "Empty Space",
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#46606e",
+      "label": "survey marker",
+      "shape": "marker"
+    }
+  },
+  "debris_field": {
+    "name": "Debris Field",
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#2f4a59",
+      "label": "debris field",
+      "shape": "junction"
+    }
+  },
+  "dead_world": {
+    "name": "Dead World",
+    "scoreValue": 10,
+    "capturable": true,
+    "buildable": true,
+    "orbit": false,
+    "allowedBuildings": ["metal_station"],
+    "appearance": {
+      "color": "#5a4a4a",
+      "label": "dead world",
+      "shape": "city"
+    }
+  },
+  "graveyard": {
+    "name": "Derelict Graveyard",
+    "buildable": false,
+    "orbit": false
+  },
+  "ion_storm": {
+    "name": "Ion Storm",
+    "buildable": false,
+    "orbit": false
+  },
+  "dense_nebula": {
+    "name": "Dense Nebula",
+    "buildable": false,
+    "orbit": false
+  },
+  "solar_flare": {
+    "name": "Solar Flare Zone",
+    "buildable": false,
+    "orbit": false
+  },
+  "void_station": {
+    "name": "Void Station",
+    "capturable": true,
+    "buildable": true,
+    "orbit": true,
+    "allowedBuildings": [
+      "shipyard",
+      "radar",
+      "fort",
+      "power_plant",
+      "fabricator",
+      "orbital_aa",
+      "metal_station",
+      "void_hangar",
+      "hospital",
+      "void_shield"
+    ],
+    "appearance": {
+      "color": "#5f8f8c",
+      "label": "void fortress",
+      "shape": "station"
+    },
+    "stationable": false,
+    "bombardable": false
+  },
+  "fork_station": {
+    "name": "Fork Fortress",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": true,
+    "orbit": false,
+    "traversable": false,
+    "allowedBuildings": [
+      "radar",
+      "void_shield"
+    ],
+    "appearance": {
+      "color": "#5f8f8c",
+      "label": "fork fortress",
+      "shape": "station"
+    },
+    "stationable": false,
+    "bombardable": false
+  },
+  "pirate_base": {
+    "name": "Pirate Base",
+    "capturable": true,
+    "buildable": true,
+    "orbit": true,
+    "allowedBuildings": [
+      "shipyard",
+      "spaceport",
+      "radar",
+      "fort",
+      "power_plant",
+      "fabricator",
+      "orbital_aa"
+    ],
+    "appearance": {
+      "color": "#f17457",
+      "label": "Pirate Base",
+      "shape": "station"
+    },
+    "stationable": false
+  },
+  "neutral_base": {
+    "name": "Neutral AI Base",
+    "capturable": true,
+    "buildable": true,
+    "orbit": true,
+    "allowedBuildings": [
+      "shipyard",
+      "spaceport",
+      "radar",
+      "fort",
+      "power_plant",
+      "fabricator",
+      "orbital_aa"
+    ],
+    "appearance": {
+      "color": "#b79bea",
+      "label": "Neutral AI Base",
+      "shape": "station"
+    },
+    "stationable": false
+  },
+  "black_hole": {
+    "name": "Black Hole",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#8764ce",
+      "label": "Black Hole",
+      "shape": "marker"
+    },
+    "traversable": false
+  },
+  "asteroid_cluster": {
+    "name": "Dense Asteroid Cluster",
+    "scoreValue": 12,
+    "capturable": true,
+    "buildable": true,
+    "orbit": false,
+    "allowedBuildings": ["metal_station"],
+    "appearance": {
+      "color": "#c98a3a",
+      "label": "dense cluster",
+      "shape": "junction"
+    }
+  },
+  "rift": {
+    "name": "Spatial Rift",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#7a4a8f",
+      "label": "spatial rift",
+      "shape": "marker"
+    },
+    "traversable": false
+  }
+}

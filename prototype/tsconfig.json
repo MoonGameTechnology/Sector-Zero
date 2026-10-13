@@ -1,0 +1,26 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ],
+    "paths": {
+      "@void/shared-core": [
+        "../packages/shared-core/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "../localization/**/*.ts",
+    "../decisions/**/*.ts",
+    "../data/**/*.ts",
+    "../packages/client/src/art/*.d.ts"
+  ]
+}

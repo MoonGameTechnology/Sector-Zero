@@ -1,0 +1,912 @@
+/* Phone tactical console. The game hosts and their event delegates remain intact. */
+#mobile-sheet[hidden],
+#mobile-sheet [hidden] {
+  display: none !important;
+}
+#mobile-sheet {
+  display: none;
+}
+body.mobile-ui {
+  --tbh: 96px;
+  /* UIX-3.1: высота нижней панели. Лист выбора, окна и полоса скорости встают над ней. */
+  --phone-navh: calc(64px + env(safe-area-inset-bottom));
+}
+/* В прицельных режимах низ экрана уходит целиком (заказ владельца в CHAIN-UX: «на мобиле
+   убирается нижний хаб»), панель тоже: карта ждёт тап там, где она стояла. */
+body.mobile-ui:is(.aim-mode, .chain-mode) {
+  --phone-navh: 0px;
+}
+body.mobile-ui #mobile-sheet {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  left: max(8px, env(safe-area-inset-left));
+  right: max(8px, env(safe-area-inset-right));
+  bottom: max(calc(var(--phone-navh) + 8px), env(safe-area-inset-bottom));
+  z-index: 29;
+  max-height: calc(100dvh - var(--tbh) - 52px - var(--phone-navh) - env(safe-area-inset-top));
+  border: 1px solid rgba(118, 206, 229, 0.5);
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(10, 30, 43, 0.98), rgba(3, 12, 23, 0.98));
+  box-shadow:
+    0 12px 36px #0009,
+    0 0 18px #58cee01a,
+    inset 0 1px #c4efff24;
+  overflow: hidden;
+  color: #c2e0eb;
+}
+.mobile-sheet-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0 8px 0 14px;
+  min-height: 60px;
+  gap: 8px;
+}
+/* Полоски-ручки над заголовком нет (заказ владельца 2026-09-29: убрать и освободить место):
+   вся шапка и так тянется пальцем и раскрывает лист тапом. */
+.mobile-grab {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0 8px;
+  background: none;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  touch-action: none;
+  cursor: pointer;
+}
+.mobile-grab i {
+  display: none;
+}
+.mobile-grab b {
+  display: block;
+  font: 600 14px var(--sf-font);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  color: #e1f5fc;
+}
+.mobile-grab span {
+  display: block;
+  font: var(--fs-caption)/1.5 var(--sf-font);
+  font-variant-numeric: tabular-nums;
+  color: #8dafbd;
+  margin-top: 4px;
+}
+.mobile-badge {
+  flex: none;
+  padding: 6px 9px;
+  border: 1px solid #7da8bc30;
+  border-radius: 10px;
+  background: #0c1b2b;
+  color: #e1f5fc;
+  font: var(--fs-body) var(--sf-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mobile-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background-color: #0c1b2b;
+  font: 24px/1 sans-serif;
+}
+.mobile-quick {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px 12px;
+  flex: none;
+}
+/* Вид — классом .btn-second (UIX-11.1); здесь только размер. */
+.mobile-quick button {
+  flex: 1;
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: var(--fs-body);
+}
+body.mobile-ui #mobile-sheet #side {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  max-height: none;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  clip-path: none;
+}
+body.mobile-ui #mobile-sheet:not(.expanded) #side {
+  display: none !important;
+}
+body.mobile-ui #mobile-sheet #side::before {
+  display: none;
+}
+body.mobile-ui #mobile-sheet #side .phead {
+  display: none;
+}
+body.mobile-ui #mobile-sheet #side .pscroll {
+  padding: 8px 12px;
+  border-top: 1px solid #6292a32e;
+  max-height: 46dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+body.mobile-ui #mobile-sheet #side .ptile {
+  min-height: 48px;
+}
+/* Окно мира на телефоне (переработка 2026-09-29): «Пинг» стоит в нижней полосе листа, и
+   его второй экземпляр в шапке прячется; вкладки — одним рядом, а не двумя; отступы
+   плотнее — лист высотой в полэкрана, и каждая строка на счету. */
+body.mobile-ui #mobile-sheet #side .pfacts {
+  gap: 5px;
+  margin-bottom: 2px;
+}
+body.mobile-ui #mobile-sheet #side .pfact {
+  padding: 2px 6px;
+}
+body.mobile-ui #mobile-sheet #side .sec {
+  margin: 10px 0 5px;
+}
+body.mobile-ui #mobile-sheet #side .pacts [data-act='ping'] {
+  display: none;
+}
+body.mobile-ui #mobile-sheet #side .ptabs {
+  flex-wrap: nowrap;
+}
+body.mobile-ui #mobile-sheet #side .ptab {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  padding-left: 4px;
+  padding-right: 4px;
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.mobile-ui #mobile-sheet #cmdbar {
+  position: relative;
+  inset: auto;
+  transform: none;
+  z-index: auto;
+  flex: none;
+  max-width: none;
+  margin: 0;
+  padding: 0 12px 4px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  gap: 8px;
+}
+body.mobile-ui #mobile-sheet #cmdbar.show {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+}
+/* Вид приказов — три стиля кнопок (UIX-11.1): «Курс» и «Отправить» — главные, остальное —
+   вторичное. Здесь только размер плиток. */
+body.mobile-ui #mobile-sheet #cmdbar > button {
+  min-width: 0;
+  width: 100%;
+  min-height: 54px;
+  height: auto;
+  padding: 8px 3px;
+  border-radius: 11px;
+}
+body.mobile-ui #mobile-sheet #cmdbar > button .cl {
+  font-size: var(--fs-caption);
+  line-height: 1.25;
+  letter-spacing: 0;
+  text-transform: none;
+  opacity: 1;
+}
+body.mobile-ui #mobile-sheet #cmdbar > button .ci {
+  font-size: 19px;
+}
+body.mobile-ui
+  #mobile-sheet:not(.more-open):not(.order-mode)
+  #cmdbar
+  > button:not([data-cmd='move']):not([data-cmd='engage']):not([data-cmd='stop']):not(
+    [data-cmd='more']
+  ) {
+  display: none;
+}
+body.mobile-ui #mobile-sheet #cmdbar > button[data-cmd='more'] {
+  order: 1;
+}
+body.mobile-ui #mobile-sheet #cmdbar .cmdpop {
+  position: relative;
+  inset: auto;
+  grid-column: 1/-1;
+  max-width: none;
+  width: 100%;
+  min-width: 0;
+  max-height: 36dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+}
+body.mobile-ui #mobile-sheet.more-open #cmdbar {
+  max-height: 43dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+body.mobile-ui #mobile-sheet.order-mode #cmdbar {
+  grid-template-columns: 1fr 1.8fr;
+  padding: 14px;
+}
+.mobile-order-copy {
+  grid-column: 1/-1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 5px;
+  font: var(--fs-body)/1.45 var(--sf-font);
+  font-variant-numeric: tabular-nums;
+}
+.mobile-order-copy > b {
+  color: #dbf6ff;
+  font-size: var(--fs-body);
+}
+.mobile-order-copy > span {
+  color: #86abba;
+  font-size: var(--fs-caption);
+}
+.mobile-order-copy > strong {
+  color: #afe0e7;
+  font-weight: 500;
+}
+body.mobile-ui #mobile-sheet.order-mode #cmdbar > button {
+  font-size: var(--fs-body);
+  min-height: 46px;
+}
+body.mobile-ui #mobile-sheet.order-mode #side,
+body.mobile-ui #mobile-sheet.choosing #side,
+body.mobile-ui #mobile-sheet.choosing #cmdbar {
+  display: none !important;
+}
+.mobile-choices {
+  overflow-y: auto;
+  max-height: 45dvh;
+  overscroll-behavior: contain;
+  padding: 0 12px 12px;
+}
+.mobile-choices > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 8px;
+  min-height: 58px;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid #5a87982e;
+  background: transparent;
+  color: #bcdeea;
+}
+.mobile-choices > button > span {
+  flex: 1;
+  min-width: 0;
+}
+.mobile-choices b,
+.mobile-choices small {
+  display: block;
+  font: var(--fs-body)/1.45 var(--sf-font);
+  font-variant-numeric: tabular-nums;
+}
+.mobile-choices small {
+  color: #829fab;
+  font-size: var(--fs-caption);
+  margin-top: 3px;
+}
+.mobile-choices i {
+  font-style: normal;
+  font-size: 19px;
+  color: #87c6d9;
+}
+/* Full-bleed, not a floating card: the phone bar is edge-to-edge and square. A rounded
+   card cost 8px of margin and 1px of border on EACH side, and the corner radius ate the
+   ends of the row on top of that — 18px that row 1 does not have (see the crest/chip/day
+   budget in build.mjs). The base #top already steps its CONTENT inside the notch with
+   padding, so the background reaching the edge is safe; the bottom line and the shadow
+   keep the bar separated from the map. */
+body.mobile-ui #top {
+  margin: 0;
+  width: auto;
+  border: 0;
+  border-bottom: 1px solid #72a7bc42;
+  border-radius: 0;
+  background: linear-gradient(130deg, #0b2130ed, #06131ff2);
+  box-shadow: 0 5px 24px #0005;
+}
+/* Same reasoning one level in: the ✦ chip and the day card were boxes inside a box —
+   each paying a border, a radius and its own padding for a separation a single hairline
+   already gives (the resource row below has always been divided that way, and the desktop
+   console de-boxes its day card too). Flat, they read as one continuous bar and hand the
+   crest the pixels the boxes were holding. Both stay tappable: the chip still opens the
+   victory breakdown through the .dstat handler on #top. */
+body.mobile-ui #tbscore {
+  border: 0;
+  border-radius: 0;
+  padding: 0 8px;
+  background: none;
+}
+/* the de-boxed chip carries its own 8px of gap now, so the crest no longer pays a second
+   one on the same seam — that padding goes back to the nick, and the emblem sits straight
+   after the ‹ instead of behind 2px of its own */
+body.mobile-ui .crest {
+  padding: 0;
+}
+body.mobile-ui #daycard {
+  margin-left: 0;
+  padding: 0 0 0 10px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+/* UIX-1.3: цель пальца на телефоне — не меньше 44 × 44 px. */
+body.mobile-ui #crestmark {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* The ‹ is an 8px glyph. It once sat in a 40px box, was narrowed to 32px to give the row
+   back its air, and is 44px wide again under the 44 × 44 rule (UIX-1.3): the glyph stays the
+   same, only the box around it — the part the thumb hits — grows. The height fills the 48px
+   row, and the hit area runs to the very screen edge, where a miss has nowhere to land. */
+body.mobile-ui #topback {
+  width: 44px;
+  min-height: 44px;
+}
+body.mobile-ui #purse {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 0 6px 5px;
+  overflow: visible;
+}
+/* UIX-4.1: под запасом — доход в час, как на ПК («+22/ч»). Значок и запас — первой строкой,
+   скорость — второй, во всю ширину плашки: рядом со значком на 320 px не влезает и «+150/ч». */
+body.mobile-ui #purse .res {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-content: center;
+  min-width: 0;
+  padding: 2px;
+  justify-content: center;
+  column-gap: 3px;
+  min-height: 44px;
+  height: auto;
+}
+body.mobile-ui #purse .rv {
+  display: contents;
+}
+body.mobile-ui #purse .res b {
+  font-size: 14px;
+  line-height: 1.15;
+}
+body.mobile-ui #purse .res em {
+  grid-column: 1 / -1;
+  justify-self: start;
+  font-size: var(--fs-body);
+  line-height: 1.15;
+  letter-spacing: 0;
+}
+/* Уже 360 px пять знаков запаса («12.3k») при 14 px упираются в края плашки. */
+@media (max-width: 359px) {
+  body.mobile-ui #purse .res b {
+    font-size: var(--fs-body);
+  }
+  /* «‹» и герб стали шире на 16 px (UIX-1.3): на 320 px их отдают поля счёта и дня, иначе
+     имя командира и место («1-е из 2») обрезались многоточием. */
+  body.mobile-ui #tbscore {
+    padding: 0 4px;
+  }
+  body.mobile-ui #daycard {
+    padding-left: 6px;
+  }
+  body.mobile-ui .crest {
+    gap: 6px;
+  }
+}
+body.mobile-ui #devline {
+  padding-left: 18px;
+  padding-right: 18px;
+  /* the bar lost its 6px top margin, so the status line follows it up by the same 6px
+     and keeps the gap it had under the card */
+  top: calc(var(--tbh) + 4px + env(safe-area-inset-top));
+  /* UIX-1.3: строка ростом с цель пальца — «▶ Продолжить», «500 +», ⚑ задач и союзник были
+     по 24 px в высоту. Строка прозрачна и пропускает нажатия на карту везде, кроме кнопок. */
+  height: 44px;
+}
+body.mobile-ui #devline button {
+  min-height: 44px;
+}
+body.mobile-ui #devline .dl-donate {
+  height: 44px;
+}
+body.mobile-ui.aim-mode #toasts .toast:not(.jump) {
+  pointer-events: none;
+}
+/* UIX-3.2: на телефоне полоса скорости — ряд, который раскрывает кнопка скорости
+   (`phoneSpeed.ts`), а без неё он спрятан. Ряд облегает свои кнопки у правого края:
+   растянутая полоса оставляла пустоту левее паузы (владелец, 2026-09-24). Темп и множители —
+   две группы. Где ряд не помещается в строку, множители целиком встают второй строкой, а
+   обе строки растягиваются на всю его ширину — иначе та же пустота вернулась бы слева.
+   ⌂ в ряду нет: выход на телефоне — «Выход в меню» в «Ещё» и «‹» в углу. */
+body.mobile-ui #speedbar {
+  display: none;
+  right: max(8px, env(safe-area-inset-right));
+  bottom: calc(var(--phone-navh) + 64px);
+  max-width: calc(
+    100vw - max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right))
+  );
+  border-radius: 14px;
+  gap: 5px;
+}
+/* Раскрытый ряд — открытое меню, как лист «Ещё»: над всплывающими сообщениями (z 40), иначе
+   в альбомной ориентации их стопка ложится на «‖» и ловит выбор скорости; под окнами (44+). */
+body.mobile-ui.phone-speed-open:not(.sheet-open, .aim-mode, .chain-mode) #speedbar {
+  display: flex;
+  z-index: 41;
+}
+body.mobile-ui #spd-ctl {
+  display: contents;
+}
+body.mobile-ui #speedbar:not(.spd-run) .spd-mult-legacy {
+  display: flex;
+  gap: 5px;
+}
+body.mobile-ui
+  #speedbar
+  :is(#spd-pause, #spd-play, #spd-fast, #spd-dev, .spd-mult-legacy, .spd-mult-legacy button) {
+  flex: 1 1 0;
+}
+body.mobile-ui #speedbar :is(.sep, .spddiv, #tomenu) {
+  display: none;
+}
+body.mobile-ui #speedbar button {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 9px;
+}
+body.mobile-ui #mobile-sheet button:focus-visible {
+  outline: 2px solid #c6f6ff;
+  outline-offset: -3px;
+}
+body.mobile-ui.holo-no-glow #mobile-sheet {
+  box-shadow: none;
+}
+
+/* UIX-3.1: нижняя панель — Карта, Производство, Наука, События, Ещё (`phoneNav.ts`); три
+   средних места игрок меняет в настройках (UIX-3.3). Она
+   заменила «☰» с колонкой инструментов, а кнопка сохранения из строки статуса уехала в
+   «Ещё»: пункты нажимают их, спрятанных, поэтому окна и обработчики прежние. */
+body.mobile-ui #rail,
+body.mobile-ui #devline [data-solo-save] {
+  display: none;
+}
+#phone-nav,
+#phone-more {
+  display: none;
+}
+body.mobile-ui #phone-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: grid;
+  /* Столбец не уже своей подписи, остальное — поровну. Длинная подпись («Производство»,
+     «Корпорация») может стоять на любом месте, а на 320 px пятая часть ширины ей мала. В
+     забеге без «Производства» столбцов четыре, и они те же равные доли. */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  height: var(--phone-navh);
+  box-sizing: border-box;
+  padding: 0 max(2px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
+    max(2px, env(safe-area-inset-left));
+  border-top: 1px solid rgba(118, 206, 229, 0.32);
+  background: linear-gradient(180deg, rgba(7, 22, 33, 0.97), rgba(2, 9, 15, 0.99));
+  box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.45);
+}
+/* Уже 340 px три самые длинные подписи («Производство», «Корпорация», «Дипломатия») с краями не
+   входят. Тогда кнопка не уже 44 px, а подпись, которой не хватило места, режется многоточием:
+   палец важнее последней буквы. */
+@media (max-width: 339px) {
+  body.mobile-ui #phone-nav {
+    grid-auto-columns: minmax(44px, auto);
+  }
+}
+body.mobile-ui:is(.aim-mode, .chain-mode) #phone-nav {
+  display: none;
+}
+#phone-nav button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 6px 2px 4px;
+  border: 0;
+  background: none;
+  color: #93b4c0;
+  font: inherit;
+  /* Подпись вкладки — пятая часть ширины телефона: «Производство» входит только размером подписи. */
+  font-size: var(--fs-caption);
+  line-height: 1.1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#phone-nav button[hidden] {
+  display: none;
+}
+#phone-nav button span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#phone-nav svg,
+.phone-more-grid svg {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#phone-nav button.on {
+  color: #9df2fa;
+}
+#phone-nav button.on svg {
+  filter: drop-shadow(0 0 6px rgba(53, 214, 230, 0.6));
+}
+#phone-nav button.on::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 24%;
+  right: 24%;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: #35d6e6;
+  box-shadow: 0 0 10px #35d6e6;
+}
+#phone-nav button:active {
+  background: rgba(53, 214, 230, 0.08);
+}
+.phone-badge {
+  position: absolute;
+  top: 5px;
+  left: calc(50% + 7px);
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #ff5a4d;
+  color: #fff;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 2px #04111a;
+}
+.phone-badge[hidden] {
+  display: none;
+}
+/* «Ещё»: остальные окна плиткой и полными словами. Тап по затемнению закрывает лист.
+   z 41 — как у открытого меню рельсы, которое лист заменил: над всплывающими сообщениями
+   (#toasts, z 40), иначе они ложатся на плитки и ловят нажатие; окна пунктов — выше (44+). */
+body.mobile-ui #phone-more:not([hidden]) {
+  position: fixed;
+  inset: 0 0 var(--phone-navh) 0;
+  z-index: 41;
+  display: flex;
+  align-items: flex-end;
+  padding: 8px max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left));
+  background: rgba(1, 6, 10, 0.45);
+}
+.phone-more-panel {
+  flex: 1;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border: 1px solid rgba(118, 206, 229, 0.45);
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(10, 30, 43, 0.985), rgba(3, 12, 23, 0.985));
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+}
+.phone-more-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 10px;
+}
+.phone-more-head b {
+  color: #d9f6fb;
+  font-size: 16px;
+}
+.phone-more-head .btn-x {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 22px;
+}
+.phone-more-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.phone-more-grid button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 76px;
+  padding: 8px 4px;
+  border: 1px solid rgba(118, 206, 229, 0.22);
+  border-radius: 12px;
+  background: rgba(12, 34, 48, 0.55);
+  color: #d9f6fb;
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.phone-more-grid button:active {
+  background: rgba(53, 214, 230, 0.14);
+}
+.phone-more-grid svg {
+  color: #8ce9f2;
+}
+.phone-more-grid .phone-badge {
+  top: 6px;
+  left: auto;
+  right: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body.mobile-ui:not(.holo-still) #phone-more:not([hidden]) .phone-more-panel {
+    animation: phone-more-rise 0.16s ease-out;
+  }
+}
+@keyframes phone-more-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Над панелью: кнопка скорости (UIX-3.2), цели первой сессии и вводная пиратов. Кнопка — над
+   целями и вводной (z 32); раскрытый ряд (z 41) ложится на них, пока игрок выбирает скорость. */
+#phone-speed {
+  display: none;
+}
+body.mobile-ui #phone-speed:not([hidden]) {
+  position: fixed;
+  right: max(8px, env(safe-area-inset-right));
+  bottom: calc(var(--phone-navh) + 12px);
+  z-index: 33;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 84px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 16px;
+  border: 1px solid rgba(118, 206, 229, 0.55);
+  border-radius: 22px;
+  background: rgba(6, 22, 32, 0.94);
+  color: #d9f6fb;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+body.mobile-ui.phone-speed-open #phone-speed {
+  border-color: #35d6e6;
+  background: rgba(18, 52, 66, 0.96);
+}
+body.mobile-ui:is(.sheet-open, .aim-mode, .chain-mode) #phone-speed {
+  display: none;
+}
+@media (max-width: 640px) {
+  body.mobile-ui #goals {
+    bottom: calc(120px + var(--phone-navh));
+  }
+  body.mobile-ui #pirate-intro {
+    bottom: calc(112px + var(--phone-navh));
+  }
+}
+/* Вводная «впервые» (UIX-8.1) — над нижней панелью: панель остаётся видна и нажимается. */
+body.mobile-ui #intro {
+  padding-bottom: max(calc(var(--phone-navh) + 8px), env(safe-area-inset-bottom));
+}
+/* Окна партии кончаются над панелью: она видна и переключает разделы. Окна стратегии
+   (наука, производство, рынок, дипломатия, постройки) — в `mobile-strategy.css`. */
+body.mobile-ui
+  :is(
+    #logwin,
+    #steward,
+    #battlewin,
+    #codex,
+    #codexhub,
+    #playercard,
+    #settings,
+    #corp,
+    #trader,
+    #ally,
+    #rescard,
+    #recap,
+    #pingpanel,
+    #swarm-dossier
+  ) {
+  bottom: var(--phone-navh);
+}
+@media (max-height: 520px) {
+  body.mobile-ui {
+    --tbh: 54px;
+    --phone-navh: calc(48px + env(safe-area-inset-bottom));
+  }
+  #phone-nav button {
+    flex-direction: row;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 4px;
+  }
+  #phone-nav .phone-badge {
+    top: 3px;
+    left: calc(50% - 2px);
+  }
+  body.mobile-ui #top {
+    flex-direction: row;
+    align-items: center;
+  }
+  body.mobile-ui .tbar {
+    flex: 0 1 48%;
+    padding-right: 0;
+  }
+  body.mobile-ui .who {
+    display: none;
+  }
+  body.mobile-ui #purse {
+    padding-bottom: 0;
+  }
+  body.mobile-ui #daycard {
+    padding: 4px 6px;
+    margin-left: 6px;
+  }
+  body.mobile-ui .mobile-sheet-head {
+    min-height: 60px;
+  }
+  body.mobile-ui .mobile-grab {
+    padding-top: 18px;
+  }
+  body.mobile-ui #mobile-sheet {
+    left: auto;
+    width: min(350px, 47vw);
+  }
+  body.mobile-ui #mobile-sheet #side .pscroll {
+    max-height: 38dvh;
+  }
+  body.mobile-ui #mobile-sheet.order-mode {
+    left: max(8px, env(safe-area-inset-left));
+    width: auto;
+  }
+  body.mobile-ui #mobile-sheet.order-mode .mobile-order-copy {
+    grid-column: auto;
+    grid-row: 1;
+  }
+  body.mobile-ui #mobile-sheet.order-mode #cmdbar {
+    grid-template-columns: 1fr 90px 140px;
+    align-items: center;
+  }
+}
+
+/* UIX-1.3: цель пальца на телефоне — не меньше 44 × 44 px. Кнопка с подписью растёт сама;
+   мелкому значку достаётся невидимое поле нажатия, а рисунок остаётся прежним. Шапка и строка
+   статуса — выше, у своих правил. */
+body.mobile-ui #toasts {
+  top: calc(var(--tbh) + 56px + env(safe-area-inset-top));
+}
+body.mobile-ui #missionpanel {
+  top: calc(var(--tbh) + 52px + env(safe-area-inset-top));
+}
+body.mobile-ui #missionpanel .mp-close {
+  min-width: 44px;
+  min-height: 44px;
+}
+body.mobile-ui #battlewinbody :is(.bw-expand, .bw-effect-toggle, .bw-more),
+body.mobile-ui #battlewinbody :is(.bw-actions, .bw-orders) button {
+  min-height: 44px;
+}
+/* 8 px между соседними кнопками, чтобы палец не задевал соседнюю. Ячейки нижней панели и
+   строки списков стоят встык: промежутка, куда можно промахнуться, у них нет. */
+body.mobile-ui #tech .tt-tabs,
+body.mobile-ui .cn-hulls,
+body.mobile-ui #battlewinbody .bw-tiles {
+  gap: 8px;
+}
+body.mobile-ui #battlewinbody .bw-tiles {
+  margin-top: 8px;
+}
+body.mobile-ui #battlewinbody .bw-orders {
+  padding-bottom: 16px;
+}
+/* Настройки, совет учёных и подсказки обучения открываются и до партии, где класса телефона
+   ещё нет: их правило — по сенсорному экрану. */
+@media (pointer: coarse) {
+  .set-tabs button,
+  .pc-close,
+  #spotlight :is(.sl-skip, .sl-next, .sl-skip-stage, .sl-fold),
+  #scipick .sp-cancel {
+    min-height: 44px;
+  }
+  .set-tabs button {
+    min-width: 44px;
+  }
+  /* Ползунок громкости: дорожка та же, выше только поле, за которое берётся палец. */
+  .set-ctl input[type='range'] {
+    height: 44px;
+  }
+  /* «✕» убирает учёного из совета: значок 32 × 32, поле нажатия 44 × 44. */
+  #scipick .sp-rm::after {
+    content: '';
+    position: absolute;
+    /* от внутреннего края рамки в 1 px: 32 − 2 + 2 × 7 = 44 */
+    inset: -7px;
+  }
+  /* Вход и обозреватель партий, вкладки рейтинга хаба, справочник (его открывают и с хаба). */
+  #connect :is(.clang, .cback, .clink, .mtab, .mfbtn, .mbtn),
+  #connect :is(.cfield input, .cfield select, .cwlogin input),
+  .rk-tab,
+  .cx-lv,
+  .cx-close {
+    min-height: 44px;
+  }
+  #connect .mfbtn {
+    min-width: 44px;
+  }
+  #connect .mfrange {
+    height: 44px;
+  }
+  #connect :is(.mtabs, .mfseg, .mbtns),
+  .rk-tabs,
+  .cx-lvls {
+    gap: 8px;
+  }
+}
+/* Итог партии бывает только в партии. */
+body.mobile-ui #endscreen .es-btn {
+  min-height: 44px;
+}
+/* Уже 361 px четыре вкладки настроек с промежутком 8 px в окно не входят: там 4 px. */
+@media (pointer: coarse) and (min-width: 361px) {
+  .set-tabs {
+    gap: 8px;
+  }
+}
