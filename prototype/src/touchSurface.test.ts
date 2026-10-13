@@ -16,8 +16,9 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const BUILD = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
-/** CSS игры: у админки в том же файле своя страница со своими `body` и `input`. */
-const GAME_CSS = BUILD.slice(0, BUILD.indexOf('const adminCss'));
+/** Только CSS-шаблон игры, без HTML и кода сборщика. */
+const GAME_CSS = /const css = `([\s\S]*?)\n`;/.exec(BUILD)?.[1] ?? '';
+if (!GAME_CSS) throw new Error('Game CSS template not found');
 const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 
 /** Тело CSS-правила ровно с этим селектором — с начала строки, а не хвостом чужого

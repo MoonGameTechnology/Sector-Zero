@@ -82,7 +82,7 @@ describe('граница видимости — край объединения'
   const замкнута = (loop: FrontierArc[]): boolean =>
     loop.every((a, k) => разрыв(конец(a), начало(loop[(k + 1) % loop.length]!)) < 1e-6);
   // Лежит ли точка внутри петли: петля — многоугольник по частым точкам дуг.
-  const внутри = (loop: FrontierArc[], x: number, y: number): boolean => {
+  const многоугольник = (loop: FrontierArc[]): Array<[number, number]> => {
     const pts: Array<[number, number]> = [];
     for (const a of loop) {
       const n = Math.max(2, Math.ceil(((a.to - a.from) / TAU) * 2048));
@@ -91,6 +91,9 @@ describe('граница видимости — край объединения'
         pts.push([a.x + a.r * Math.cos(t), a.y + a.r * Math.sin(t)]);
       }
     }
+    return pts;
+  };
+  const внутри = (pts: Array<[number, number]>, x: number, y: number): boolean => {
     let inside = false;
     for (let k = 0, j = pts.length - 1; k < pts.length; j = k++) {
       const [xi, yi] = pts[k]!;
@@ -175,6 +178,8 @@ describe('граница видимости — край объединения'
       const inner = unionArcs(circles, inset);
       const loops = [...unionLoops(outer), ...unionLoops(inner)];
       for (const loop of loops) expect(замкнута(loop)).toBe(true);
+      // Геометрия петли неизменна для всех 150 точек: дискретизируем её один раз.
+      const polygons = loops.map(многоугольник);
       for (let k = 0; k < 150; k++) {
         const x = rnd() * 260 - 30;
         const y = rnd() * 260 - 30;
@@ -185,7 +190,7 @@ describe('граница видимости — край объединения'
         if (уКрая) continue;
         const в = (cs: ScreenCircle[]): boolean =>
           cs.some((c) => Math.hypot(x - c.x, y - c.y) < c.r);
-        const нечётно = loops.filter((loop) => внутри(loop, x, y)).length % 2 === 1;
+        const нечётно = polygons.filter((polygon) => внутри(polygon, x, y)).length % 2 === 1;
         expect(нечётно).toBe(в(outer) && !в(inner));
       }
     }

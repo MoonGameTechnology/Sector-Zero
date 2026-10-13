@@ -25,7 +25,8 @@ beforeAll(() => setLocale('ru'));
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const BUILD = read('../build.mjs');
-const GAME = BUILD.slice(BUILD.indexOf('const css = `'), BUILD.indexOf('const adminCss = `'));
+const GAME = /const css = `([\s\S]*?)\n`;/.exec(BUILD)?.[1] ?? '';
+if (!GAME) throw new Error('Game CSS template not found');
 const SHEETS: Record<string, string> = {
   'build.mjs': GAME,
   'bridge-shell.css': read('../bridge-shell.css'),
@@ -43,6 +44,8 @@ function rules(sheet: string): { sel: string; body: string }[] {
     body: m[2]!,
   }));
 }
+
+const GAME_RULES = rules(GAME);
 
 /** Запятые верхнего уровня: `:is(a,b)` — одна часть, а не две. */
 function parts(sel: string): string[] {
@@ -109,7 +112,7 @@ const LOOK =
 
 describe('три стиля кнопок (UIX-11.1)', () => {
   it('классы стилей заданы токенами, без своих цветов', () => {
-    const own = rules(GAME).filter((r) => STYLES.some((c) => r.sel.includes(`.${c}`)));
+    const own = GAME_RULES.filter((r) => STYLES.some((c) => r.sel.includes(`.${c}`)));
     expect(own.length).toBeGreaterThan(5);
     for (const c of STYLES) expect(own.some((r) => r.sel === `.${c}`)).toBe(true);
     const raw = own.filter((r) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(r.body)).map((r) => r.sel);
@@ -388,7 +391,7 @@ describe('три стиля кнопок (UIX-11.1)', () => {
       '#connect .mfbtn.active',
     ];
     for (const sel of sels) {
-      const body = rules(GAME).find((r) => r.sel === sel)?.body ?? '';
+      const body = GAME_RULES.find((r) => r.sel === sel)?.body ?? '';
       expect(body, sel).toContain('var(--sf-sel)');
       expect(body, sel).not.toMatch(/#4fe0b0|--grn/);
     }
@@ -436,7 +439,7 @@ describe('крестик ✕ — красная рамка классом .btn-x
   });
 
   it('вид крестика задан токенами: красная рамка', () => {
-    const own = rules(GAME).filter((r) => /^\.btn-x(:[\w-]+)?$/.test(r.sel));
+    const own = GAME_RULES.filter((r) => /^\.btn-x(:[\w-]+)?$/.test(r.sel));
     expect(own.map((r) => r.sel)).toContain('.btn-x');
     expect(own.find((r) => r.sel === '.btn-x')!.body).toMatch(/border:1px solid var\(--red\)/);
     expect(own.filter((r) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(r.body)).map((r) => r.sel)).toEqual(

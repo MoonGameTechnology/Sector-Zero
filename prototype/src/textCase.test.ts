@@ -11,9 +11,9 @@ import { ru } from '../../localization/ru';
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const BUILD = read('../build.mjs');
-/** Лист игры; пульт администратора (`adminCss`) — инструмент, не игра. Sector Zero — эталон
- *  со своим листом, его подписи и так пишутся обычным регистром. */
-const GAME = BUILD.slice(BUILD.indexOf('const css = `'), BUILD.indexOf('const adminCss = `'));
+/** CSS-шаблон общего интерфейса; Sector Zero также имеет собственный лист. */
+const GAME = /const css = `([\s\S]*?)\n`;/.exec(BUILD)?.[1] ?? '';
+if (!GAME) throw new Error('Game CSS template not found');
 
 const SHEETS: Record<string, string> = {
   'build.mjs': GAME,

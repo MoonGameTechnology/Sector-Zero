@@ -9,8 +9,9 @@ import { typeScale, type TypeScale } from '../../packages/client/src/theme';
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const BUILD = read('../build.mjs');
-/** Лист игры и разметка страницы; пульт администратора (`adminCss`) — инструмент, не игра. */
-const GAME = BUILD.slice(BUILD.indexOf('const css = `'), BUILD.indexOf('const stripDevMarkup'));
+/** Только CSS-шаблон игры, без HTML и кода сборщика. */
+const GAME = /const css = `([\s\S]*?)\n`;/.exec(BUILD)?.[1] ?? '';
+if (!GAME) throw new Error('Game CSS template not found');
 const ROOT = /:root\{([\s\S]*?)\n\}/.exec(BUILD)?.[1] ?? '';
 
 const VAR: Record<keyof TypeScale, string> = {
