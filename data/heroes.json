@@ -1,0 +1,95 @@
+{
+  "commander": {
+    "name": "Commander",
+    "description": "hero.unit.commander.desc",
+    "parkedBranch": "transhuman",
+    "ship": {
+      "unit": "hero"
+    },
+    "slots": 4,
+    "startAbilities": [
+      "rally",
+      "scan",
+      "bulwark",
+      "diplomatic_landing"
+    ],
+    "startPassives": [
+      "rally_beacon"
+    ]
+  },
+  "ravager": {
+    "name": "Ravager",
+    "description": "hero.unit.ravager.desc",
+    "parkedBranch": "psionic",
+    "ship": {
+      "unit": "hero"
+    },
+    "slots": 3,
+    "startAbilities": [
+      "annihilate",
+      "scan",
+      "recall",
+      "boarding_translocation"
+    ],
+    "startPassives": []
+  },
+  "vanguard": {
+    "name": "Vanguard",
+    "description": "hero.unit.vanguard.desc",
+    "parkedBranch": "transhuman",
+    "ship": {
+      "unit": "hero"
+    },
+    "slots": 2,
+    "startAbilities": [
+      "rally"
+    ],
+    "startPassives": [
+      "vanguard_impulse"
+    ]
+  },
+  "warden": {
+    "name": "Warden",
+    "description": "hero.unit.warden.desc",
+    "parkedBranch": "psionic",
+    "ship": {
+      "unit": "hero"
+    },
+    "slots": 1,
+    "startAbilities": [
+      "bulwark"
+    ],
+    "startPassives": []
+  },
+  "scientist": {
+    "name": "Scientist",
+    "description": "hero.unit.scientist.desc",
+    "ship": {
+      "unit": "hero"
+    },
+    "slots": 2,
+    "startAbilities": [
+      "scan"
+    ],
+    "startPassives": [
+      "field_lab",
+      "ballistic_model"
+    ]
+  },
+  "leviathan": {
+    "name": "Leviathan",
+    "description": "hero.unit.leviathan.desc",
+    "ship": {
+      "unit": "swarm_leviathan"
+    },
+    "slots": 0,
+    "startAbilities": [
+      "hive_call",
+      "devour"
+    ],
+    "startPassives": [
+      "swarm_instinct"
+    ],
+    "boss": true
+  }
+}

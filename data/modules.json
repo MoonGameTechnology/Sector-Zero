@@ -1,0 +1,596 @@
+{
+  "cargo_bay": {
+    "name": "Cargo Bay",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "hp": 6
+      },
+      "mythic": {
+        "speed": 1
+      },
+      "legendary": {
+        "cargoCapacity": 3
+      }
+    },
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "cargoCapacity": 6
+      }
+    },
+    "cost": {
+      "metal": 45
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "repair_bay": {
+    "name": "Repair Bay",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "hp": 6
+      },
+      "mythic": {
+        "speed": 1
+      },
+      "legendary": {
+        "hullRepair": 0.02
+      }
+    },
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "hullRepair": 0.05
+      }
+    },
+    "cost": {
+      "metal": 60
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "radar_module": {
+    "name": "Radar Module",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "speed": 2
+      },
+      "mythic": {
+        "defense": 2
+      },
+      "legendary": {
+        "radarRange": 60
+      }
+    },
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "radarRange": 180
+      }
+    },
+    "cost": {
+      "metal": 55
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "picket_frigate"
+      ]
+    }
+  },
+  "compact_radar": {
+    "name": "Compact Radar",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "speed": 2
+      },
+      "mythic": {
+        "defense": 1
+      },
+      "legendary": {
+        "radarRange": 30
+      }
+    },
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "radarRange": 70
+      }
+    },
+    "cost": {
+      "metal": 20
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "scout"
+      ]
+    }
+  },
+  "ion_engine": {
+    "name": "Ion Engine",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "defense": 1
+      },
+      "mythic": {
+        "hp": 8
+      },
+      "legendary": {
+        "speed": 1
+      }
+    },
+    "slot": "utility",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "speed": 2
+      }
+    },
+    "cost": {
+      "metal": 40
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "targeting_array": {
+    "name": "Targeting Array",
+    "rarity": "unique",
+    "rarityBonus": {
+      "mythic": {
+        "hp": 10
+      },
+      "legendary": {
+        "defense": 3
+      }
+    },
+    "slot": "weapon",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "attack": 4
+      }
+    },
+    "cost": {
+      "metal": 60
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "ablative_plating": {
+    "name": "Ablative Plating",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "defense": 2
+      },
+      "mythic": {
+        "shield": 5
+      },
+      "legendary": {
+        "hp": 8
+      }
+    },
+    "slot": "defense",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "hp": 12
+      }
+    },
+    "cost": {
+      "metal": 50
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "shield_booster": {
+    "name": "Shield Booster",
+    "rarity": "unique",
+    "rarityBonus": {
+      "mythic": {
+        "shieldRegen": 0.01
+      },
+      "legendary": {
+        "defense": 3
+      }
+    },
+    "slot": "defense",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "shield": 15
+      }
+    },
+    "cost": {
+      "metal": 80
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "point_defense_array": {
+    "name": "Area Defense Array",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "defense": 1
+      },
+      "mythic": {
+        "hp": 8
+      },
+      "legendary": {
+        "pointDefense": 4
+      }
+    },
+    "slot": "defense",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "pointDefense": 8
+      }
+    },
+    "cost": {
+      "metal": 50
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "void_shield_i": {
+    "name": "Void Shield I",
+    "rarity": "unique",
+    "rarityBonus": {
+      "mythic": {
+        "hp": 10
+      },
+      "legendary": {
+        "defense": 3
+      }
+    },
+    "slot": "defense",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "shield": 20,
+        "shieldRegen": 0.02
+      }
+    },
+    "allowed": {
+      "units": [
+        "fortress_guns"
+      ]
+    }
+  },
+  "void_shield_ii": {
+    "name": "Void Shield II",
+    "rarity": "mythic",
+    "rarityBonus": {
+      "legendary": {
+        "hp": 15
+      }
+    },
+    "slot": "defense",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "shield": 35,
+        "shieldRegen": 0.05
+      }
+    },
+    "allowed": {
+      "units": [
+        "fortress_guns"
+      ]
+    }
+  },
+  "void_shield_iii": {
+    "name": "Void Shield III",
+    "rarity": "legendary",
+    "slot": "defense",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "shield": 55,
+        "shieldRegen": 0.09
+      }
+    },
+    "allowed": {
+      "units": [
+        "fortress_guns"
+      ]
+    }
+  },
+  "swarm_brood_chamber": {
+    "name": "Brood Chamber",
+    "description": "swarm.brood.desc",
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {}
+    },
+    "cost": {
+      "biomass": 40,
+      "metal": 30,
+      "microelectronics": 10
+    },
+    "allowed": {
+      "domain": "space",
+      "traits": [
+        "brood_host"
+      ]
+    },
+    "brood": {
+      "unit": "swarm_lander",
+      "intervalHours": 3
+    }
+  },
+  "leviathan_brood": {
+    "name": "Leviathan Brood",
+    "description": "swarm.leviathan-brood.desc",
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {}
+    },
+    "cost": {},
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "swarm_leviathan"
+      ]
+    },
+    "brood": {
+      "unit": "swarm_lander",
+      "intervalHours": 3,
+      "count": 6
+    }
+  },
+  "swarm_intercept_veil": {
+    "name": "Intercept Veil",
+    "description": "swarm.veil.desc",
+    "slot": "defense",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "pointDefense": 6
+      }
+    },
+    "cost": {
+      "biomass": 25,
+      "metal": 15,
+      "microelectronics": 6
+    },
+    "allowed": {
+      "domain": "space",
+      "traits": [
+        "brood_host"
+      ]
+    },
+    "adaptation": {
+      "signal": "strike",
+      "levels": [
+        {
+          "cost": {
+            "biomass": 30,
+            "metal": 20,
+            "microelectronics": 8
+          },
+          "hours": 6
+        },
+        {
+          "cost": {
+            "biomass": 55,
+            "metal": 35,
+            "microelectronics": 14
+          },
+          "hours": 9
+        }
+      ]
+    }
+  },
+  "siege_platform": {
+    "name": "Siege Platform",
+    "rarity": "unique",
+    "rarityBonus": {
+      "mythic": {
+        "hp": 10
+      },
+      "legendary": {
+        "attack": 3
+      }
+    },
+    "slot": "weapon",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "siegeDamage": 60
+      }
+    },
+    "cost": {
+      "metal": 60,
+      "credits": 30,
+      "microelectronics": 2
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "cruiser",
+        "heavy_cruiser",
+        "pirate_cruiser"
+      ]
+    }
+  },
+  "tractor_beam": {
+    "name": "Tractor Beam",
+    "description": "module.tractor-beam.desc",
+    "rarity": "unique",
+    "rarityBonus": {
+      "mythic": {
+        "retreatPull": 0.05
+      },
+      "legendary": {
+        "attack": 3
+      }
+    },
+    "slot": "weapon",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "retreatPull": 0.15
+      }
+    },
+    "cost": {
+      "metal": 70,
+      "microelectronics": 4
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "salvage_rig": {
+    "name": "Debris Collector",
+    "description": "module.salvage-rig.desc",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "cargoCapacity": 2
+      },
+      "mythic": {
+        "hp": 8
+      },
+      "legendary": {
+        "salvageBonus": 0.03
+      }
+    },
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "salvageBonus": 0.05
+      }
+    },
+    "cost": {
+      "metal": 50
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "repair_tender": {
+    "name": "Repair Tender",
+    "description": "module.repair-tender.desc",
+    "rarity": "unique",
+    "rarityBonus": {
+      "mythic": {
+        "hp": 10
+      },
+      "legendary": {
+        "fleetHullRepair": 0.01
+      }
+    },
+    "slot": "defense",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "fleetHullRepair": 0.03
+      }
+    },
+    "cost": {
+      "metal": 80,
+      "credits": 20
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "mine_layer": {
+    "name": "Mine Layer",
+    "description": "module.mine-layer.desc",
+    "rarity": "unique",
+    "rarityBonus": {
+      "mythic": {
+        "mineCharge": 1
+      },
+      "legendary": {
+        "mineHit": 0.05
+      }
+    },
+    "slot": "utility",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "mineCharge": 3,
+        "mineHit": 0.15
+      }
+    },
+    "cost": {
+      "metal": 70,
+      "microelectronics": 4
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "frigate",
+        "picket_frigate",
+        "pirate_frigate"
+      ]
+    }
+  },
+  "rocket_mine_layer": {
+    "name": "Rocket Mine",
+    "description": "module.rocket-mine.desc",
+    "rarity": "legendary",
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {},
+      "enables": [
+        "rocket_mine"
+      ]
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "hero"
+      ]
+    },
+    "cost": {
+      "metal": 120,
+      "microelectronics": 40
+    },
+    "rocketMine": {
+      "armHours": 0.25,
+      "cooldownHours": 1,
+      "scanHours": 0.016666666666666666,
+      "maxActive": 6,
+      "radarRange": 120,
+      "radarLevel": 3,
+      "sightRange": 24,
+      "detectionRange": 24,
+      "speed": 240,
+      "minFlightHours": 0.016666666666666666,
+      "damage": 80,
+      "blastRadius": 10,
+      "mineSignature": 0.1,
+      "cost": {
+        "metal": 40,
+        "microelectronics": 20
+      }
+    }
+  }
+}

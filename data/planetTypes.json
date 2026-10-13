@@ -1,0 +1,88 @@
+{
+  "terran": {
+    "name": "Terran",
+    "baseOutput": { "food": 5, "credits": 6, "energy": 3, "metal": 3 },
+    "productionBonus": 0,
+    "defenseBonus": 0.1,
+    "scoreValue": 40
+  },
+  "barren": {
+    "name": "Barren",
+    "baseOutput": { "metal": 6, "credits": 3, "energy": 2, "food": 1 },
+    "productionBonus": -0.25,
+    "defenseBonus": 0,
+    "scoreValue": 5
+  },
+  "oceanic": {
+    "name": "Oceanic",
+    "baseOutput": { "food": 8, "credits": 5, "energy": 3, "metal": 2 },
+    "productionBonus": 0.15,
+    "defenseBonus": 0.05,
+    "scoreValue": 35
+  },
+  "volcanic": {
+    "name": "Volcanic",
+    "baseOutput": { "metal": 9, "energy": 5, "credits": 4, "food": 1 },
+    "productionBonus": 0.25,
+    "defenseBonus": -0.05,
+    "scoreValue": 20
+  },
+  "gas_giant": {
+    "name": "Gas Giant",
+    "baseOutput": { "energy": 8, "credits": 6, "metal": 3, "food": 1 },
+    "productionBonus": 0.35,
+    "defenseBonus": -0.15,
+    "scoreValue": 10
+  },
+  "crystalline": {
+    "name": "Crystalline",
+    "baseOutput": { "metal": 10, "energy": 5, "credits": 6, "food": 1 },
+    "productionBonus": 0.45,
+    "defenseBonus": -0.25,
+    "scoreValue": 8
+  },
+  "fortress_world": {
+    "name": "Fortress World",
+    "baseOutput": { "metal": 3, "credits": 5, "energy": 3, "food": 2 },
+    "productionBonus": -0.15,
+    "defenseBonus": 0.4,
+    "scoreValue": 30
+  },
+  "relic_world": {
+    "name": "Relic World",
+    "baseOutput": { "credits": 12, "energy": 4, "metal": 3, "food": 3 },
+    "productionBonus": -0.15,
+    "defenseBonus": 0.4,
+    "scoreValue": 75
+  },
+  "irradiated": {
+    "name": "Irradiated",
+    "baseOutput": { "energy": 6, "metal": 10, "credits": 4, "food": 1 },
+    "productionBonus": 0.45,
+    "defenseBonus": -0.25,
+    "scoreValue": 12
+  },
+  "ringworld": {
+    "name": "Ringworld",
+    "baseOutput": { "food": 5, "credits": 8, "energy": 5, "metal": 5 },
+    "productionBonus": 0.3,
+    "defenseBonus": 0.1,
+    "scoreValue": 60
+  },
+  "dead_world": {
+    "name": "Dead World",
+    "baseOutput": { "metal": 8, "credits": 1, "energy": 1 },
+    "productionBonus": 0,
+    "productionByResource": { "metal": 0.3 },
+    "defenseBonus": 0,
+    "scoreValue": 0
+  },
+  "energy_nexus": {
+    "name": "Energy Nexus",
+    "baseOutput": { "energy": 6, "credits": 5, "metal": 2, "food": 1 },
+    "productionBonus": 0,
+    "productionByResource": { "energy": 1.0 },
+    "defenseBonus": 0.3,
+    "scoreValue": 45
+  }
+}

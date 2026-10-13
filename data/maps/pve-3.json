@@ -1,0 +1,568 @@
+{
+  "id": "pve-3",
+  "seed": "pve-3",
+  "time": 0,
+  "mode": "pve_waves",
+  "sectors": {
+    "bastion": {
+      "position": {
+        "x": 40,
+        "y": -470
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "owner": "p1",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "radar"
+        },
+        {
+          "type": "fort",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        },
+        {
+          "unit": "heavy_infantry",
+          "count": 4
+        },
+        {
+          "unit": "garrison",
+          "count": 2
+        }
+      ],
+      "traits": [
+        "haven"
+      ]
+    },
+    "north_reach": {
+      "position": {
+        "x": -230,
+        "y": -600
+      },
+      "kind": "dead_world",
+      "terrain": "deep_void"
+    },
+    "gate_yard": {
+      "position": {
+        "x": -70,
+        "y": -280
+      },
+      "kind": "dead_world",
+      "terrain": "depleted_system"
+    },
+    "north_gate": {
+      "position": {
+        "x": 60,
+        "y": -150
+      },
+      "kind": "planet",
+      "terrain": "empty_space"
+    },
+    "west_colony": {
+      "position": {
+        "x": -600,
+        "y": -300
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "owner": "p1",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "ore_shelf": {
+      "position": {
+        "x": -470,
+        "y": -500
+      },
+      "kind": "asteroid_cluster",
+      "terrain": "asteroid_cluster"
+    },
+    "watch_post": {
+      "position": {
+        "x": -560,
+        "y": -130
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "front_w": {
+      "position": {
+        "x": -300,
+        "y": -190
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "east_colony": {
+      "position": {
+        "x": 420,
+        "y": -390
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "owner": "p1",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "hinter_veil": {
+      "position": {
+        "x": 600,
+        "y": -580
+      },
+      "kind": "dense_nebula",
+      "terrain": "dense_nebula"
+    },
+    "east_haze": {
+      "position": {
+        "x": 560,
+        "y": -150
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "front_e": {
+      "position": {
+        "x": 390,
+        "y": -120
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "rift_far_w": {
+      "position": {
+        "x": -820,
+        "y": 40
+      },
+      "kind": "rift",
+      "terrain": "empty_space"
+    },
+    "west_pass": {
+      "position": {
+        "x": -500,
+        "y": 20
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "rift_w": {
+      "position": {
+        "x": -230,
+        "y": -10
+      },
+      "kind": "rift",
+      "terrain": "empty_space"
+    },
+    "quarantine": {
+      "position": {
+        "x": 50,
+        "y": 15
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "owner": "swarm",
+      "garrison": [
+        {
+          "unit": "swarm_lander",
+          "count": 3
+        }
+      ]
+    },
+    "rift_e": {
+      "position": {
+        "x": 340,
+        "y": 10
+      },
+      "kind": "rift",
+      "terrain": "empty_space"
+    },
+    "east_pass": {
+      "position": {
+        "x": 620,
+        "y": 30
+      },
+      "kind": "dense_nebula",
+      "terrain": "dense_nebula"
+    },
+    "rift_far_e": {
+      "position": {
+        "x": 860,
+        "y": -20
+      },
+      "kind": "rift",
+      "terrain": "empty_space"
+    },
+    "south_west": {
+      "position": {
+        "x": -520,
+        "y": 190
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field",
+      "owner": "swarm"
+    },
+    "biofarm_w": {
+      "position": {
+        "x": -330,
+        "y": 420
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "owner": "swarm",
+      "buildings": [
+        {
+          "type": "biomass_pit"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "swarm_lander",
+          "count": 3
+        }
+      ]
+    },
+    "beacon_rock": {
+      "position": {
+        "x": -700,
+        "y": 480
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field",
+      "traits": [
+        "beacon"
+      ]
+    },
+    "wreck_w": {
+      "position": {
+        "x": -190,
+        "y": 210
+      },
+      "kind": "graveyard",
+      "terrain": "derelict_graveyard",
+      "owner": "swarm"
+    },
+    "beachhead": {
+      "position": {
+        "x": 90,
+        "y": 190
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "owner": "swarm",
+      "buildings": [
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "swarm_lander",
+          "count": 3
+        }
+      ]
+    },
+    "storm_e": {
+      "position": {
+        "x": 360,
+        "y": 240
+      },
+      "kind": "ion_storm",
+      "terrain": "ion_storm"
+    },
+    "spore_reach": {
+      "position": {
+        "x": 630,
+        "y": 210
+      },
+      "kind": "nebula",
+      "terrain": "nebula",
+      "owner": "swarm"
+    },
+    "biofarm_e": {
+      "position": {
+        "x": 440,
+        "y": 460
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "owner": "swarm",
+      "buildings": [
+        {
+          "type": "biomass_pit"
+        },
+        {
+          "type": "swarm_synapse"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "swarm_lander",
+          "count": 3
+        }
+      ]
+    },
+    "hive": {
+      "position": {
+        "x": 120,
+        "y": 740
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "owner": "swarm",
+      "buildings": [
+        {
+          "type": "swarm_hive"
+        },
+        {
+          "type": "swarm_datacenter"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "barracks"
+        },
+        {
+          "type": "fort"
+        },
+        {
+          "type": "orbital_aa"
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "swarm_lander",
+          "count": 6
+        }
+      ]
+    }
+  },
+  "objectives": [
+    {
+      "id": "mission.retake-station",
+      "kind": "control",
+      "targets": [
+        "quarantine"
+      ],
+      "reward": 3
+    },
+    {
+      "id": "mission.watch-post",
+      "kind": "control",
+      "targets": [
+        "watch_post"
+      ],
+      "reward": 2
+    },
+    {
+      "id": "mission.starfort-west",
+      "kind": "build",
+      "targets": [
+        "starfort"
+      ],
+      "at": [
+        "west_colony"
+      ],
+      "count": 1,
+      "reward": 3
+    },
+    {
+      "id": "mission.fort-east",
+      "kind": "build",
+      "targets": [
+        "fort"
+      ],
+      "at": [
+        "east_colony"
+      ],
+      "count": 1,
+      "reward": 2
+    },
+    {
+      "id": "mission.beacon",
+      "kind": "beacon",
+      "targets": [
+        "beacon_rock"
+      ],
+      "count": 8,
+      "reward": 3
+    },
+    {
+      "id": "mission.raze-biomass",
+      "kind": "raze",
+      "targets": [
+        "biomass_pit"
+      ],
+      "reward": 3
+    },
+    {
+      "id": "mission.recon",
+      "kind": "scout",
+      "count": 16,
+      "reward": 2
+    },
+    {
+      "id": "mission.beachhead",
+      "kind": "control",
+      "targets": [
+        "beachhead"
+      ],
+      "reward": 4
+    }
+  ],
+  "players": {
+    "p1": {
+      "name": "Azure Compact",
+      "faction": "vanguard",
+      "resources": {
+        "credits": 500,
+        "metal": 500
+      }
+    },
+    "swarm": {
+      "name": "Swarm Collective",
+      "faction": "swarm",
+      "ai": true,
+      "resources": {
+        "credits": 900,
+        "metal": 900,
+        "biomass": 350,
+        "microelectronics": 90,
+        "energy": 150
+      }
+    }
+  },
+  "fleets": {
+    "p1_1": {
+      "owner": "p1",
+      "location": "bastion",
+      "landing": [
+        {
+          "unit": "militia",
+          "count": 1
+        }
+      ],
+      "units": [
+        {
+          "unit": "cruiser",
+          "count": 2
+        },
+        {
+          "unit": "scout_drone",
+          "count": 1
+        }
+      ]
+    },
+    "p1_2": {
+      "owner": "p1",
+      "location": "bastion",
+      "units": [
+        {
+          "unit": "cruiser",
+          "count": 2
+        }
+      ]
+    },
+    "p1_w": {
+      "owner": "p1",
+      "location": "west_colony",
+      "units": [
+        {
+          "unit": "cruiser",
+          "count": 1
+        }
+      ]
+    },
+    "p1_e": {
+      "owner": "p1",
+      "location": "east_colony",
+      "units": [
+        {
+          "unit": "cruiser",
+          "count": 1
+        }
+      ]
+    },
+    "swarm_1": {
+      "owner": "swarm",
+      "location": "hive",
+      "units": [
+        {
+          "unit": "swarm_brood_mother",
+          "count": 2
+        }
+      ]
+    },
+    "swarm_2": {
+      "owner": "swarm",
+      "location": "beachhead",
+      "units": [
+        {
+          "unit": "swarm_brood_mother",
+          "count": 1
+        }
+      ]
+    },
+    "swarm_relay_1": {
+      "owner": "swarm",
+      "location": "beachhead",
+      "units": [
+        {
+          "unit": "swarm_relay",
+          "count": 1
+        },
+        {
+          "unit": "frigate",
+          "count": 2
+        }
+      ]
+    }
+  }
+}

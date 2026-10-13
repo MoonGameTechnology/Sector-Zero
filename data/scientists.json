@@ -1,0 +1,32 @@
+{
+  "void_admiral": {
+    "name": "Void Admiral",
+    "description": "sci.void-admiral.desc",
+    "branch": "space"
+  },
+  "polymath": {
+    "name": "Polymath",
+    "description": "sci.polymath.desc",
+    "slotBonus": 1
+  },
+  "overseer": {
+    "name": "Overseer",
+    "description": "sci.overseer.desc",
+    "branch": "command"
+  },
+  "bastion_marshal": {
+    "name": "Bastion Marshal",
+    "description": "sci.bastion-marshal.desc",
+    "branch": "ground"
+  },
+  "wing_commodore": {
+    "name": "Wing Commodore",
+    "description": "sci.wing-commodore.desc",
+    "branch": "shuttle"
+  },
+  "ordnance_savant": {
+    "name": "Ordnance Savant",
+    "description": "sci.ordnance-savant.desc",
+    "branch": "missile"
+  }
+}

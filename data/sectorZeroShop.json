@@ -1,0 +1,172 @@
+{
+  "slots": 5,
+  "adSovereigns": { "amount": 2, "perDay": 3 },
+  "runSupply": { "price": 5 },
+  "offers": {
+    "rocket_mine_layer": {
+      "kind": "module",
+      "grants": "rocket_mine_layer",
+      "prices": { "warrants": 900 },
+      "weight": 1
+    },
+    "shield_booster": {
+      "kind": "module",
+      "grants": "shield_booster",
+      "prices": {
+        "warrants": 220,
+        "sovereigns": 30
+      },
+      "weight": 2
+    },
+    "point_defense_array": {
+      "kind": "module",
+      "grants": "point_defense_array",
+      "prices": {
+        "warrants": 260,
+        "sovereigns": 35
+      },
+      "weight": 2
+    },
+    "targeting_array": {
+      "kind": "module",
+      "grants": "targeting_array",
+      "prices": {
+        "warrants": 180,
+        "sovereigns": 25
+      },
+      "weight": 3
+    },
+    "ablative_plating": {
+      "kind": "module",
+      "grants": "ablative_plating",
+      "prices": {
+        "warrants": 180,
+        "sovereigns": 25
+      },
+      "weight": 3
+    },
+    "radar_module": {
+      "kind": "module",
+      "grants": "radar_module",
+      "prices": {
+        "warrants": 120,
+        "sovereigns": 18,
+        "ad": 3
+      },
+      "weight": 4
+    },
+    "void_attunement": {
+      "kind": "skill",
+      "grants": "void_attunement",
+      "prices": {
+        "warrants": 200,
+        "sovereigns": 28
+      },
+      "weight": 2
+    },
+    "neural_lace": {
+      "kind": "skill",
+      "grants": "neural_lace",
+      "prices": {
+        "warrants": 200,
+        "sovereigns": 28
+      },
+      "weight": 2
+    },
+    "data_small": {
+      "kind": "resource",
+      "grants": "research",
+      "amount": 4,
+      "prices": {
+        "warrants": 80,
+        "ad": 1
+      },
+      "weight": 5
+    },
+    "data_large": {
+      "kind": "resource",
+      "grants": "research",
+      "amount": 12,
+      "prices": {
+        "warrants": 200,
+        "sovereigns": 15
+      },
+      "weight": 3
+    },
+    "warrants_pack": {
+      "kind": "resource",
+      "grants": "warrants",
+      "amount": 250,
+      "prices": {
+        "sovereigns": 20
+      },
+      "weight": 2
+    },
+    "blueprint_unique": {
+      "kind": "blueprint",
+      "grants": "unique",
+      "prices": {
+        "sovereigns": 30
+      },
+      "weight": 2
+    },
+    "blueprint_mythic": {
+      "kind": "blueprint",
+      "grants": "mythic",
+      "prices": {
+        "sovereigns": 80
+      },
+      "weight": 1
+    },
+    "tokens_commander": {
+      "kind": "hero-tokens",
+      "grants": "commander",
+      "amount": 5,
+      "prices": {
+        "warrants": 300,
+        "sovereigns": 25
+      },
+      "weight": 1
+    },
+    "tokens_ravager": {
+      "kind": "hero-tokens",
+      "grants": "ravager",
+      "amount": 5,
+      "prices": {
+        "warrants": 300,
+        "sovereigns": 25
+      },
+      "weight": 1
+    },
+    "tokens_vanguard": {
+      "kind": "hero-tokens",
+      "grants": "vanguard",
+      "amount": 5,
+      "prices": {
+        "warrants": 300,
+        "sovereigns": 25
+      },
+      "weight": 1
+    },
+    "tokens_warden": {
+      "kind": "hero-tokens",
+      "grants": "warden",
+      "amount": 5,
+      "prices": {
+        "warrants": 300,
+        "sovereigns": 25
+      },
+      "weight": 1
+    },
+    "tokens_scientist": {
+      "kind": "hero-tokens",
+      "grants": "scientist",
+      "amount": 5,
+      "prices": {
+        "warrants": 300,
+        "sovereigns": 25
+      },
+      "weight": 1
+    }
+  }
+}

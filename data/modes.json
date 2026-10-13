@@ -1,0 +1,76 @@
+{
+  "standard": {
+    "name": "Standard",
+    "teamFormat": "ffa",
+    "victory": {
+      "dominationPercent": 0.6,
+      "scoreLimit": 600,
+      "coalitionFactor": 0.7
+    }
+  },
+  "pve_waves": {
+    "name": "PvE Waves",
+    "teamFormat": "ffa",
+    "modules": [
+      "pve"
+    ],
+    "pve": {
+      "waves": 10,
+      "npcFaction": "swarm",
+      "waveIntervalHours": 6,
+      "waveFleet": [
+        { "unit": "frigate", "count": 2 },
+        { "unit": "swarm_brood_mother", "count": 1, "modules": ["swarm_brood_chamber"] }
+      ],
+      "waveLanding": [
+        { "unit": "swarm_lander", "count": 2 }
+      ],
+      "waveFixed": [
+        { "unit": "swarm_relay_small", "count": 1 }
+      ],
+      "holdHours": 12,
+      "npcSpeedFactor": 0.75,
+      "supply": {
+        "perRun": 3,
+        "pack": { "credits": 150, "metal": 150, "food": 100, "energy": 50 }
+      },
+      "boss": { "hero": "leviathan", "modules": ["leviathan_brood"], "reward": 5 }
+    },
+    "sight": { "world": 0, "byKind": { "planet": 100, "void_station": 100, "fork_station": 100 }, "fleet": 90, "radarScale": 1.5 },
+    "technology": { "dayGates": false, "exclude": ["ai_stewardship"] },
+    "trader": {
+      "goods": { "metal": 0.5, "food": 0.7, "energy": 1, "microelectronics": 6 },
+      "spread": 0.2,
+      "impact": 0.001,
+      "maxShift": 0.5,
+      "recoveryPerHour": 0.05
+    }
+  },
+  "training": {
+    "name": "Training Range",
+    "teamFormat": "ffa",
+    "victory": { "dominationPercent": 1, "scoreLimit": 1000000 },
+    "sight": { "world": 0, "byKind": { "planet": 100, "void_station": 100, "fork_station": 100 }, "fleet": 90, "radarScale": 1.5 },
+    "technology": { "dayGates": false, "exclude": ["ai_stewardship"] }
+  },
+  "duel": {
+    "name": "Duel",
+    "teamFormat": "1v1"
+  },
+  "team_2v2": {
+    "name": "Team 2v2",
+    "teamFormat": "2v2"
+  },
+  "team_3v3": {
+    "name": "Team 3v3",
+    "teamFormat": "3v3"
+  },
+  "team_4v4": {
+    "name": "Team 4v4",
+    "teamFormat": "4v4"
+  },
+  "team_5v5": {
+    "name": "Team 5v5",
+    "teamFormat": "5v5"
+  }
+}

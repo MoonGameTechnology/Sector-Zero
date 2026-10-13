@@ -1,0 +1,284 @@
+{
+  "azure": {
+    "name": "Azure Compact",
+    "description": "faction.azure.desc",
+    "traits": [
+      "disciplined"
+    ],
+    "abilities": [],
+    "uniqueUnits": [],
+    "startingLoadout": {
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      },
+      "fleet": [
+        {
+          "unit": "cruiser",
+          "count": 2
+        },
+        {
+          "unit": "scout_drone",
+          "count": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ],
+      "homeBuildings": [
+        "mine_t1"
+      ]
+    },
+    "passives": {
+      "productionBonus": 0.12
+    }
+  },
+  "crimson": {
+    "name": "Crimson Hegemony",
+    "description": "faction.crimson.desc",
+    "traits": [
+      "aggressive"
+    ],
+    "abilities": [],
+    "uniqueUnits": [],
+    "startingLoadout": {
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      },
+      "fleet": [
+        {
+          "unit": "cruiser",
+          "count": 2
+        },
+        {
+          "unit": "scout_drone",
+          "count": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ],
+      "homeBuildings": [
+        "mine_t1"
+      ]
+    },
+    "passives": {
+      "combatDamageBonus": 0.1
+    }
+  },
+  "amber": {
+    "name": "Amber Concord",
+    "description": "faction.amber.desc",
+    "traits": [
+      "swift"
+    ],
+    "abilities": [],
+    "uniqueUnits": [],
+    "startingLoadout": {
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      },
+      "fleet": [
+        {
+          "unit": "cruiser",
+          "count": 2
+        },
+        {
+          "unit": "scout_drone",
+          "count": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ],
+      "homeBuildings": [
+        "mine_t1"
+      ]
+    },
+    "passives": {
+      "fleetSpeedBonus": 0.05
+    }
+  },
+  "violet": {
+    "name": "Violet Ascendancy",
+    "description": "faction.violet.desc",
+    "traits": [
+      "balanced"
+    ],
+    "abilities": [],
+    "uniqueUnits": [],
+    "startingLoadout": {
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      },
+      "fleet": [
+        {
+          "unit": "cruiser",
+          "count": 2
+        },
+        {
+          "unit": "scout_drone",
+          "count": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ],
+      "homeBuildings": [
+        "mine_t1"
+      ]
+    },
+    "passives": {
+      "productionBonus": 0.05,
+      "combatDamageBonus": 0.05
+    }
+  },
+  "vanguard": {
+    "name": "Vanguard Coalition",
+    "description": "The last organized remnant of humanity, holding the line with disciplined fleets and hardened doctrine.",
+    "traits": [
+      "disciplined"
+    ],
+    "abilities": [],
+    "uniqueUnits": [],
+    "startingLoadout": {
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      },
+      "fleet": [
+        {
+          "unit": "cruiser",
+          "count": 2
+        },
+        {
+          "unit": "scout_drone",
+          "count": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ],
+      "homeBuildings": [
+        "mine_t1"
+      ]
+    },
+    "passives": {
+      "combatDamageBonus": 0.1,
+      "fortGarrisonBonus": 2
+    }
+  },
+  "swarm": {
+    "name": "The Swarm",
+    "description": "An artificial biotech collective that grows living forms from biomass, metal and microelectronics. Industrial worlds supply its structural tissues and neural organs.",
+    "traits": [
+      "consume_biomass"
+    ],
+    "abilities": [],
+    "uniqueUnits": [
+      "swarm_brood_mother",
+      "swarm_lander",
+      "swarm_relay",
+      "swarm_relay_small"
+    ],
+    "startingLoadout": {
+      "resources": {
+        "biomass": 200,
+        "metal": 200,
+        "microelectronics": 60,
+        "energy": 100
+      },
+      "fleet": [
+        {
+          "unit": "swarm_brood_mother",
+          "count": 1,
+          "modules": [
+            "swarm_brood_chamber"
+          ]
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "swarm_lander",
+          "count": 2
+        }
+      ],
+      "homeBuildings": [
+        "biomass_pit",
+        "mine_t1",
+        "swarm_synapse",
+        "swarm_hive"
+      ]
+    },
+    "passives": {
+      "productionBonus": 0.15,
+      "fortGarrisonBonus": -1
+    },
+    "veterans": false
+  },
+  "pirates": {
+    "name": "Pirate Clans",
+    "traits": [],
+    "abilities": [],
+    "uniqueUnits": [
+      "pirate_skiff",
+      "pirate_frigate",
+      "pirate_cruiser",
+      "pirate_boarder",
+      "pirate_marauder",
+      "pirate_tank"
+    ],
+    "startingLoadout": {
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100
+      },
+      "fleet": [
+        {
+          "unit": "pirate_cruiser",
+          "count": 3
+        },
+        {
+          "unit": "pirate_skiff",
+          "count": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "pirate_marauder",
+          "count": 3
+        }
+      ],
+      "homeBuildings": [
+        "spaceport",
+        "radar",
+        "power_plant",
+        "fabricator"
+      ]
+    },
+    "passives": {
+      "combatDamageBonus": 0.1
+    }
+  }
+}

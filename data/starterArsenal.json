@@ -1,0 +1,16 @@
+[
+  { "kind": "hull", "defId": "scout_drone" },
+  { "kind": "hull", "defId": "scout" },
+  { "kind": "hull", "defId": "cruiser" },
+  { "kind": "hull", "defId": "heavy_cruiser" },
+  { "kind": "hull", "defId": "frigate" },
+  { "kind": "hull", "defId": "picket_frigate" },
+  { "kind": "hull", "defId": "shuttle_carrier" },
+  { "kind": "hull", "defId": "interceptor" },
+  { "kind": "hull", "defId": "landing_shuttle" },
+  { "kind": "module", "defId": "cargo_bay" },
+  { "kind": "module", "defId": "repair_bay" },
+  { "kind": "module", "defId": "radar_module" },
+  { "kind": "module", "defId": "compact_radar" },
+  { "kind": "module", "defId": "ion_engine" }
+]
