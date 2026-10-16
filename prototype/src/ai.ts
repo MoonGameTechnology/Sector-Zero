@@ -20,6 +20,7 @@ import {
   previewBattle,
   slotUsage,
   technologyLock,
+  technologiesUnlocking,
   techInMatch,
   scientistsOf,
   hangarMachines,
@@ -58,7 +59,7 @@ import { bossFallen, heroByFleet, heroNode } from '../../packages/shared-core/sr
 import { fleetHangarRepairRate } from '../../packages/shared-core/src/util/repair';
 // Опознанные узлы считаются ОДИН раз на тик и передаются в `knownGarrison`: покрытие
 // сенсоров — проход по всему флоту, а спрашивают про него десятки миров подряд.
-import { identifiedNodes } from '../../packages/shared-core/src/state/visibility';
+import { identifiedNodes, isVisibleTo } from '../../packages/shared-core/src/state/visibility';
 import { canOrder, canOrderAll } from './protoKernel';
 import { doctrineRanks, seatDoctrine } from './botDoctrine';
 import { provinceScore } from '../../packages/shared-core/src/state/sectorKind';
@@ -468,6 +469,15 @@ function hasFacilityFor(p: Planet, unit: string): boolean {
   return p.buildings.some((b) => b.hp > 0 && data.buildings[b.type]?.[flag] === true);
 }
 
+/** Может ли место ставить модуль: снимок арсенала (ARS-3) его перечисляет или снимка нет
+ *  вовсе. Свободное место бот ведёт с полным каталогом, но Хранитель и заместитель на
+ *  месте игрока играют его арсеналом — без этой пробы они заказывали бы чужой модуль
+ *  каждый тик и получали `E_NOT_OWNED`. */
+function ownsModule(state: GameState, ai: string, id: string): boolean {
+  const arsenal = state.players[ai]?.arsenal;
+  return !arsenal || arsenal.modules.includes(id);
+}
+
 /** Сколько НАЗЕМНЫХ юнитов стоит в гарнизоне мира (корабли в гарнизоне не в счёт). */
 function groundCount(p: Planet): number {
   return p.garrison.reduce((n, s) => n + (data.units[s.unit]?.domain === 'ground' ? s.count : 0), 0);
@@ -665,6 +675,7 @@ function baseAiOrders(
   if (state.players[ai]!.npc === 'pirate') posture = 'expand';
   // NPC pirates replenish their own roster; ordinary and legacy seats retain theirs.
   const pirate = state.players[ai]!.faction === 'pirates';
+  const swarmInhabitant = state.players[ai]!.npc === 'swarm';
   // ОДИН РЕПЕРТУАР, РАЗНАЯ РУКА (заказ владельца 2026-09-28: «слабый бот тоже умный, но
   // менее шустрый и чаще ошибается»). Эвристики блока AI-BAL достаются ОБОИМ профилям
   // обычного места; слабость — это `WEAK_HANDICAP`, а не отсутствие умений. NPC (пираты,
@@ -678,9 +689,12 @@ function baseAiOrders(
   const turn = hand === WEAK_HANDICAP ? weakTurn(state, ai) : 'full';
   if (turn === 'skip') return out;
   const skilled = capable && turn === 'full';
-  const lineUnit = pirate ? 'pirate_cruiser' : 'cruiser';
-  const scoutUnit = pirate ? 'pirate_skiff' : 'scout';
-  const militiaUnit = pirate ? 'pirate_boarder' : 'militia';
+  const cruiserLocked = technologiesUnlocking(data, 'unit', 'cruiser', state).some(
+    (id) => !state.players[ai]!.technologies?.completed.includes(id),
+  );
+  const lineUnit = pirate ? 'pirate_cruiser' : swarmInhabitant ? 'swarm_brood_mother' : cruiserLocked ? 'frigate' : 'cruiser';
+  const scoutUnit = pirate ? 'pirate_skiff' : swarmInhabitant ? 'swarm_relay_small' : 'scout';
+  const militiaUnit = pirate ? 'pirate_boarder' : swarmInhabitant ? 'swarm_lander' : 'militia';
   // Доктрина — ветка учёного совета места (`botDoctrine.ts`); у NPC совета нет.
   const doctrine = skilled
     ? seatDoctrine(scientistsOf(state.players[ai]), data.scientists, data.technologies)
@@ -1447,7 +1461,7 @@ function baseAiOrders(
     const techState = pl.technologies;
     const activeTech = techState?.active ?? [];
     const doneTech = techState?.completed ?? [];
-    if (skilled && activeTech.length < BASE_RESEARCH_SLOTS) {
+    if (!swarmInhabitant && (skilled || state.techRules?.ruleset === 'main') && activeTech.length < BASE_RESEARCH_SLOTS) {
       const costOf = (id: string): Record<string, number> => data.technologies[id]?.cost ?? {};
       /** Чего не хватает на узел — с запасом `ORDER_RESERVE`, как у заказов войск. Прежний
        *  запас 60 на всё держал и микроэлектронику, а её у бота 40–150, и узлы второго
@@ -1460,9 +1474,13 @@ function baseAiOrders(
       // ранг у всех один, и порядок прежний — по цене.
       const ranks =
         doctrine !== undefined
-          ? doctrineRanks(data.technologies, doctrine, (id) => techInMatch(state, id))
+          ? doctrineRanks(data.technologies, doctrine, (id) => techInMatch(state, id, data))
           : undefined;
-      const rank = (id: string): number => ranks?.get(id) ?? 2;
+      const rank = (id: string): number => {
+        const def = data.technologies[id]!;
+        if (def.ruleset === 'main' && def.tier === 1 && def.unlocks.units?.length) return -1;
+        return ranks?.get(id) ?? 2;
+      };
       const open = Object.keys(data.technologies)
         .filter((id) => {
           const def = data.technologies[id];
@@ -1789,6 +1807,7 @@ function baseAiOrders(
       if (
         warFooting &&
         data.modules[SIEGE_MODULE] &&
+        ownsModule(state, ai, SIEGE_MODULE) &&
         shipsOwned(lineUnit, SIEGE_MODULE) < (army.siegeCap ?? SIEGE_CAP) &&
         !pendingSiege(base.id) &&
         Object.keys({ ...(data.units[lineUnit]?.cost ?? {}), ...siegeCost }).every(
@@ -2022,8 +2041,9 @@ function baseAiOrders(
           getStance(state, ai, fl.owner) === 'war' &&
           fl.location !== null &&
           fl.units.some((st) => st.count > 0) &&
-          // Мину бот бьёт челноками, только когда видит её — вблизи (SM-3.6).
-          (!isMineFleet(fl, data) || mineFleetVisible(state, fl, ai, data)),
+          // Цель — только видимый боту флот: ядро отказывает в ударе по скрытому (A06), и бот
+          // повторял бы отвергнутый приказ. Мину видно только вблизи (SM-3.6).
+          isVisibleTo(state, ai, { fleetId: fl.id }, data, identified),
       );
       const foeFleetPos = (fl: Fleet): { x: number; y: number } =>
         state.planets[fl.location!]?.position ?? { x: 1e9, y: 1e9 };
@@ -2333,7 +2353,7 @@ function baseAiOrders(
       const fits = Object.keys(data.modules)
         .filter((id) => {
           const md = data.modules[id];
-          if (!md || installed.includes(id)) return false;
+          if (!md || installed.includes(id) || !ownsModule(state, ai, id)) return false;
           if (!moduleAllowed(hull, hullDef, md)) return false;
           return used[md.slot] < hullDef.slots[md.slot] + (bonus?.[md.slot] ?? 0);
         })
@@ -2559,11 +2579,18 @@ function baseAiOrders(
     }
     if (best !== null) out.push(marketTake(ai, best.id, best.qty));
   }
+  // Новая партия начинает только с разведчика: закрытые заказы ждут исследования.
+  // Решение о доступности остаётся у ядра, включая войска десантного челнока и героев.
+  const available = swarmInhabitant
+    ? out.filter((a) => canOrder(state, a) === null)
+    : state.techRules?.ruleset === 'main'
+    ? out.filter((a) => canOrder(state, a) !== 'E_TECH_LOCKED')
+    : out;
   // Копилка доктрины: войска, которые тратят то, на что место копит узел ветки, ждут.
   const held =
     saving.size === 0
-      ? out
-      : out.filter((a) => {
+      ? available
+      : available.filter((a) => {
           if (a.type !== 'unit.build') return true;
           const p = a.payload as { unit: string; modules?: string[]; troop?: string };
           const costs = [

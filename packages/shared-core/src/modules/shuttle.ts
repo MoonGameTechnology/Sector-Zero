@@ -45,10 +45,10 @@ import type {
 import type { GameData } from '../data/schemas';
 import { distance } from '../state/route';
 import { chaseRadius, chaseStep } from '../state/chase';
-import { fleetPositionAt } from '../state/fleetPosition';
+import { fleetNodeAt, fleetPositionAt } from '../state/fleetPosition';
 import { isMineFleet, mineFleetVisible } from '../state/minefields';
 import { isMissileFleet } from '../state/ordnance';
-import { missileVisible } from '../state/visibility';
+import { isVisibleTo } from '../state/visibility';
 import { hasMapShare } from '../state/diplomacy';
 import { isCapturable } from '../state/sectorKind';
 import { isForkSite } from '../state/forkSite';
@@ -605,6 +605,12 @@ function strikePower(
   );
 }
 
+/** Огонь вылета по ВОЗДУШНОЙ цели — чужому вылету и ракете (SM-3.7d): `shuttleDamage`, в
+ *  доле живого корпуса. */
+function strikeAirPower(strike: ShuttleStrike, data: GameData): number {
+  return sumUnitStat(strike.units, data, 'shuttleDamage') * hullShare(strike.units, strike.damage, data);
+}
+
 /** Огонь вылета по ВОЙСКАМ мира за удар (ROS-1.6): той же линией огня и в той же доле
  *  живого корпуса, что и удар по постройкам. */
 function strikeGroundPower(strike: ShuttleStrike, data: GameData): number {
@@ -1155,6 +1161,55 @@ function downMissile(h: HandlerContext, strike: ShuttleStrike, missileId: string
 }
 
 /**
+ * Залп эскадры по ракете (SM-3.7d, решение владельца 2026-10-14): ракета — воздушная цель,
+ * и бьют её `shuttleDamage`, тем же каналом, что чужой вылет (`intercept`). Ответки нет:
+ * ракета без оружия. Один путь на тик патруля, выстрел при влёте в круг и удар приказом.
+ */
+function hitMissile(h: HandlerContext, strike: ShuttleStrike, missile: Fleet, power: number): void {
+  if (power <= 0) return;
+  const dealt = hookedDamage(h, power, {
+    phase: 'intercept',
+    location: '',
+    attacker: strike.owner,
+    defender: missile.owner,
+    ...strikeAttackerFleet(strike),
+    defenderFleet: missile.id,
+  });
+  h.emit('shuttle.hit', {
+    strikeId: strike.id,
+    owner: strike.owner,
+    targetId: missile.id,
+    targetOwner: missile.owner,
+    playerId: missile.owner,
+    location: '',
+    damage: dealt,
+  });
+  applyDamageToSide(h, { kind: 'fleet', fleetId: missile.id }, dealt, h.ctx.data, '', undefined, undefined, strike.owner);
+  downMissile(h, strike, missile.id);
+}
+
+/**
+ * Мина, снятая челноками или зональным ПВО (SM-3.6, SM-3.7a), уходит с карты отработавшей —
+ * `spent`, как ракета выше: «☠️ флот уничтожен» читался бы хозяину мины потерей флота,
+ * которой не было. Конец мины объявляет своя строка обеим сторонам, теми же ключами, что у
+ * сбитой ракеты: `owner` — кто снял, `playerId` — хозяин мины. Места в событии нет: мину
+ * видно только вблизи, и узел выдал бы её третьим. Убийством она засчитывается (`unit.died`
+ * с `killedBy`, решение владельца 2026-10-13).
+ */
+function clearMine(
+  h: HandlerContext,
+  by: string,
+  mineId: string,
+  event: 'shuttle.mineCleared' | 'pd.mineCleared',
+): void {
+  const mine = h.state.fleets[mineId];
+  if (!mine || mine.units.length > 0) return;
+  delete h.state.fleets[mineId];
+  h.emit('fleet.destroyed', { fleetId: mineId, owner: mine.owner, spent: true });
+  h.emit(event, { owner: by, playerId: mine.owner, mineId });
+}
+
+/**
  * УДАР ВЫЛЕТА ПО ФЛОТУ — урон, гибель цели и её ответка. Один на удар по прибытии и на
  * тик патруля (SHU-6.2): `share` — доля обычного удара (у удара 1, у тика ¼), и ответка
  * берётся той же долей. Две копии этих строк разъехались бы на первой правке урона.
@@ -1165,8 +1220,10 @@ function strikeFleet(h: HandlerContext, strike: ShuttleStrike, target: Fleet, sh
   // считаются из состояния до отрезка.
   const answer = returnFireAgainstFleet(target, h.ctx.data) * share;
   const power = strikePower(strike, h.ctx.data, 'fleet') * share;
-  // Ракету узнаём ДО удара: у добитого отряда не остаётся юнитов, по которым её узнать.
-  const missile = isMissileFleet(target, h.ctx.data);
+  // Ракета — воздушная цель (SM-3.7d): её бьёт `shuttleDamage`, ответки нет.
+  if (isMissileFleet(target, h.ctx.data)) return hitMissile(h, strike, target, strikeAirPower(strike, h.ctx.data) * share);
+  // Мину узнаём ДО удара: у добитого отряда не остаётся юнитов, по которым её узнать.
+  const mine = isMineFleet(target, h.ctx.data);
   if (power > 0) {
     const dealt = hookedDamage(h, power, {
       phase: 'shuttle',
@@ -1198,7 +1255,7 @@ function strikeFleet(h: HandlerContext, strike: ShuttleStrike, target: Fleet, sh
       undefined,
       strike.owner,
     );
-    if (missile) downMissile(h, strike, target.id);
+    if (mine) clearMine(h, strike.owner, target.id, 'shuttle.mineCleared');
     else removeIfWiped(h, target.id);
   }
   repelStrike(h, strike, answer, {
@@ -1380,8 +1437,9 @@ function holdWait(h: HandlerContext, base: BaseView, why: string): number | null
  *    патруле. Миры патруль не бомбит (развилка 2а владельца). Враждебность — `isHostile`:
  *    союзник и партнёр по миру — не цели. Невидимая мина — не цель, как и для удара.
  * 3. **Бьётся только то, чему патруль может навредить.** По флотам — `attack`, по вылетам
- *    — `shuttleDamage`; безоружная половина не выбирает цель, иначе чистый охотник за
- *    машинами нырял бы под пушки флота ради нуля урона.
+ *    и ракетам — `shuttleDamage` (ракета — воздушная цель, SM-3.7d); безоружная половина не
+ *    выбирает цель, иначе чистый охотник за машинами нырял бы под пушки флота ради нуля
+ *    урона.
  * 4. **По флоту — тот же удар, что по прибытии, долей тика**, с ответкой той же долей
  *    (`strikeFleet`). **По вылету — тот же канал, что перехват** (фаза `intercept`,
  *    событие `shuttle.intercepted` с `patrolId`): чужой вылет не отвечает, как не
@@ -1392,15 +1450,13 @@ function patrolStrike(h: HandlerContext, strike: ShuttleStrike): void {
   const data = h.ctx.data;
   const now = h.ctx.now;
   const vsFleet = strikePower(strike, data, 'fleet') * PATROL_TICK_SHARE;
-  const vsAir =
-    sumUnitStat(strike.units, data, 'shuttleDamage') *
-    hullShare(strike.units, strike.damage, data) *
-    PATROL_TICK_SHARE;
+  const vsAir = strikeAirPower(strike, data) * PATROL_TICK_SHARE;
   const contacts: PatrolContact[] = [];
   if (vsFleet > 0) {
     for (const f of Object.values(h.state.fleets)) {
       if (f.owner === strike.owner || !isHostile(h, strike.owner, f.owner)) continue;
       if (!f.units.some((st) => st.count > 0)) continue;
+      if (isMissileFleet(f, data)) continue; // ракета — воздушная цель, ниже
       if (isMineFleet(f, data) && !mineFleetVisible(h.state, f, strike.owner, data)) continue;
       const pos = fleetPositionAt(h.state, f, now);
       if (pos) contacts.push({ id: f.id, pos });
@@ -1413,6 +1469,11 @@ function patrolStrike(h: HandlerContext, strike: ShuttleStrike): void {
       const pos = strikePosition(st, h.state, now);
       if (pos) contacts.push({ id: st.id, pos });
     }
+    for (const f of Object.values(h.state.fleets)) {
+      if (!isMissileFleet(f, data) || !isHostile(h, strike.owner, f.owner)) continue;
+      const pos = fleetPositionAt(h.state, f, now);
+      if (pos) contacts.push({ id: f.id, pos });
+    }
   }
   const pick = patrolTarget(strike.to, radius, contacts);
   if (pick === null) return;
@@ -1420,6 +1481,7 @@ function patrolStrike(h: HandlerContext, strike: ShuttleStrike): void {
   const fleet = Object.prototype.hasOwnProperty.call(h.state.fleets, pick)
     ? h.state.fleets[pick]
     : undefined;
+  if (fleet && isMissileFleet(fleet, data)) return hitMissile(h, strike, fleet, vsAir);
   if (fleet) return strikeFleet(h, strike, fleet, PATROL_TICK_SHARE);
   const target = (h.state.strikes ?? []).find((st) => st.id === pick);
   if (!target) return;
@@ -1447,6 +1509,28 @@ function patrolStrike(h: HandlerContext, strike: ShuttleStrike): void {
   if (target.units.length === 0) {
     h.state.strikes = (h.state.strikes ?? []).filter((st) => st.id !== target.id);
   }
+}
+
+/** Ракета прошла отрезок [from, to] своего полёта (SM-3.7d): шаг или последний отрезок до
+ *  цели. Даёт `shuttle`, зовёт `rocketMines`; нет модуля челноков — некому и стрелять. */
+export type MissileFlew = (
+  h: HandlerContext,
+  missileId: string,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+) => void;
+
+/** Расстояние от точки до отрезка [a, b] — пересёк ли путь ракеты круг патруля. */
+function distanceToSegment(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  p: { x: number; y: number },
+): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 > 0 ? Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+  return distance(p, { x: a.x + dx * t, y: a.y + dy * t });
 }
 
 /** Цель удара, проверенная по всем правилам приказа: флот или мир, и груз, который
@@ -1478,19 +1562,12 @@ function strikeAimOf(
   const targetFleet = wantFleet ? h.state.fleets[p.targetFleetId as string] : undefined;
   const targetPlanet = wantPlanet ? h.state.planets[p.targetPlanetId as string] : undefined;
   if (wantFleet && !targetFleet) return h.reject('E_NO_TARGET');
-  // Чужую мину видно только своим флотом вблизи (SM-3.6); невидимая мина — тот же
-  // `E_NO_TARGET`, что и отсутствующий флот, иначе перебором id её нашёл бы любой
-  // клиент (A06). Ревью #1411: правило видимости мин — во всех путях к цели челнока.
-  // Ракету (SM-3.7b) — тоже только видимую: её id предсказуем, и перебор нашёл бы ракету,
-  // которой зритель не видит. Бить её челноками — правило владельца 2026-10-06.
-  if (
-    targetFleet &&
-    targetFleet.owner !== playerId &&
-    ((isMineFleet(targetFleet, h.ctx.data) &&
-      !mineFleetVisible(h.state, targetFleet, playerId, h.ctx.data)) ||
-      (isMissileFleet(targetFleet, h.ctx.data) &&
-        !missileVisible(h.state, targetFleet, playerId, h.ctx.data)))
-  ) {
+  // Флот, которого игрок не видит, — тот же `E_NO_TARGET`, что и отсутствующий: иначе
+  // `E_INVALID_TARGET`, `E_NOT_HOSTILE` или отказ по дальности подтверждали бы перебором
+  // id флот за туманом (A06). Правило видимости одно с проекцией (`isVisibleTo`): чужую
+  // мину видно только своим флотом вблизи (SM-3.6, ревью #1411), ракету (SM-3.7b) — только
+  // глазами; бить её челноками — правило владельца 2026-10-06.
+  if (targetFleet && !isVisibleTo(h.state, playerId, { fleetId: targetFleet.id }, h.ctx.data)) {
     return h.reject('E_NO_TARGET');
   }
   if (wantPlanet && !targetPlanet) return h.reject('E_NO_PLANET');
@@ -1499,7 +1576,9 @@ function strikeAimOf(
   // данных (`attack`), а не из имени юнита и не из отдельного флага: «нечем бить»
   // и есть всё правило. Отказ — на приказе, потому что пустой полёт стоил бы
   // игроку топлива и часа ради заведомого ничего.
-  if (targetFleet && cappedUnitStat(squad.units, h.ctx.data, 'attack') <= 0) {
+  // Ракета — воздушная цель (SM-3.7d): по ней бьёт `shuttleDamage`, а не `attack`.
+  const airTarget = !!targetFleet && isMissileFleet(targetFleet, h.ctx.data);
+  if (targetFleet && cappedUnitStat(squad.units, h.ctx.data, airTarget ? 'shuttleDamage' : 'attack') <= 0) {
     return h.reject('E_INVALID_TARGET');
   }
   // Свой мир бомбить нельзя — но ВЕЗТИ на него подкрепление можно и нужно (ROS-1.5):
@@ -1829,7 +1908,17 @@ export const shuttleModule: GameModule = {
   // 1.10.0: эскадра в воздухе (SHU-6.13) — `shuttle.redirect`, «Домой» у любого вылета,
   //         перелёт и делёж по `strikeId`; номер приказа `orderSeq` гасит события прежнего.
   // 1.11.0: удар по миру задевает и его войска, без последнего бойца (ROS-1.6).
-  version: '1.11.0',
+  // 1.12.0: мина, снятая челноками, уходит отработавшей (`spent`) со своей строкой
+  //         `shuttle.mineCleared` — журнал не объявляет её гибелью флота.
+  // 1.13.0: зональное ПВО тем же залпом бьёт видимые чужие мины в радиусе; снятая мина —
+  //         `pd.mineCleared` (решение владельца 2026-10-13).
+  // 1.14.0: невидимый игроку флот — не цель вылета (`E_NO_TARGET`, как несуществующий).
+  // 1.15.0: ПВО не тратит залп на мину при ракете в радиусе, бьёт мину с узла стрелка,
+  //         недобитая мина ставит `pd.reload` на конец перезарядки (замечания Codex на #1626).
+  // 1.16.0: ракета — воздушная цель (SM-3.7d): патруль и удар бьют её `shuttleDamage`, а
+  //         патруль стреляет и в момент, когда ракета влетает в его круг (возможность
+  //         `missile.flew`, и по последнему отрезку до цели — замечание Codex на #1644).
+  version: '1.16.0',
   setup(api) {
     /**
      * `shuttle.strike { planetId | fleetId, unit, count, targetFleetId | targetPlanetId }`
@@ -2394,6 +2483,33 @@ export const shuttleModule: GameModule = {
     });
 
     /**
+     * ВЫСТРЕЛ ПРИ ВЛЁТЕ (SM-3.7d, решение владельца 2026-10-14). Ракета пролетает круг
+     * патруля за минуты, а тик патруля — раз в 15 минут: без этого выстрела она проскакивала
+     * бы между тиками. Висящий патруль бьёт её долей тика, когда пройденный ею отрезок входит
+     * в его круг, — по отрезку, а не по точке, поэтому круг не перепрыгнуть и за один шаг.
+     * Ракета, пущенная уже внутри круга, не «влетает»: её бьёт обычный тик.
+     *
+     * Возможность, а не событие: `rocketMines` зовёт её синхронно на каждом шаге полёта и
+     * ПЕРЕД попаданием, с последним отрезком до цели. Событие разбиралось бы после того, как
+     * попадание уже сняло ракету с карты, и влёт в последнюю минуту (или весь полёт короче
+     * минуты) остался бы без выстрела (замечание Codex на #1644).
+     */
+    api.provideCapability<MissileFlew>('missile.flew', (h, missileId, from, to) => {
+      for (const strike of h.state.strikes ?? []) {
+        const missile = Object.prototype.hasOwnProperty.call(h.state.fleets, missileId)
+          ? h.state.fleets[missileId]
+          : undefined;
+        if (!missile) return;
+        if (strike.leg !== 'patrol' || strike.units.length === 0) continue;
+        if (strike.owner === missile.owner || !isHostile(h, strike.owner, missile.owner)) continue;
+        const radius = strike.patrol?.radius ?? 0;
+        if (radius <= 0 || distance(from, strike.to) <= radius) continue;
+        if (distanceToSegment(from, to, strike.to) > radius) continue;
+        hitMissile(h, strike, missile, strikeAirPower(strike, h.ctx.data) * PATROL_TICK_SHARE);
+      }
+    });
+
+    /**
      * АНГАР НЕ ПЕРЕЖИВАЕТ СВОЮ БАЗУ (SHU-1.1, распространено на носители в SHU-2.1).
      * Челнок стоит ВНУТРИ космопорта или носителя, поэтому снесённый порт и сбитые
      * корпуса носителя забирают его с собой, а упавшая вместимость оставляет ровно
@@ -2502,11 +2618,34 @@ export const shuttleModule: GameModule = {
      *
      * Раньше здесь целями были «флоты-крылья» — сущность, которой в новой модели нет.
      * Цель сменилась вместе с моделью, механика (радиус, кулдаун, деление залпа) — та же.
+     *
+     * Тот же залп бьёт и ЧУЖИЕ МИНЫ в радиусе (решение владельца 2026-10-13): мина — отряд,
+     * и снимают её те же, кто сбивает челноки. Только видимую хозяину ПВО (`mineFleetVisible`),
+     * как и челноки: иначе корабль с ПВО тралил бы невидимые мины, и ловушка перестала бы
+     * работать. Только враждебную (`isHostile`): мину союзника не трогают. Залп один на все
+     * цели, перезарядка общая — мина не уводит залп в сторону от идущего налёта.
+     *
+     * Мина ждёт, а ракета нет: пока враждебная ракета в радиусе, корабль мину не бьёт, иначе
+     * общая перезарядка ушла бы на мину, и ракета прошла бы ПВО (`rocketMines`) нетронутой
+     * (замечание Codex на #1626). Видимость мин считается один раз на хозяина ПВО, а не на
+     * каждый корабль. Уцелевшая мина ставит в расписание `pd.reload` на конец перезарядки:
+     * без игроков время идёт от события к событию, и следующего залпа иначе не было бы.
      */
     api.on('time.advanced', (_event, h: HandlerContext) => {
       const strikes = h.state.strikes ?? [];
-      if (strikes.length === 0) return;
       const data = h.ctx.data;
+      const mines = Object.values(h.state.fleets).filter((f) => isMineFleet(f, data));
+      if (strikes.length === 0 && mines.length === 0) return;
+      const missiles = mines.length > 0 ? Object.values(h.state.fleets).filter((f) => isMissileFleet(f, data)) : [];
+      const seenMines = new Map<string, Set<string>>();
+      const minesSeenBy = (owner: string): Set<string> => {
+        let seen = seenMines.get(owner);
+        if (!seen) {
+          seen = new Set(mines.filter((m) => mineFleetVisible(h.state, m, owner, data)).map((m) => m.id));
+          seenMines.set(owner, seen);
+        }
+        return seen;
+      };
       const cooldownMs = (PD_COOLDOWN_MINUTES / 60) * hourMs(h);
 
       for (const fleet of Object.values(h.state.fleets)) {
@@ -2523,9 +2662,25 @@ export const shuttleModule: GameModule = {
           const p = strikePosition(st, h.state, h.ctx.now);
           return !!p && distance(myPos, p) <= range;
         });
-        if (targets.length === 0) continue;
+        const inRange = (f: Fleet): boolean => {
+          const p = fleetPositionAt(h.state, f, h.ctx.now);
+          return !!p && distance(myPos, p) <= range;
+        };
+        const missileNear = missiles.some(
+          (m) => !!h.state.fleets[m.id] && isHostile(h, fleet.owner, m.owner) && inRange(m),
+        );
+        const mineTargets = missileNear
+          ? []
+          : mines.filter(
+              (m) =>
+                !!h.state.fleets[m.id] &&
+                isHostile(h, fleet.owner, m.owner) &&
+                inRange(m) &&
+                minesSeenBy(fleet.owner).has(m.id),
+            );
+        if (targets.length + mineTargets.length === 0) continue;
 
-        const perTarget = pd / targets.length;
+        const perTarget = pd / (targets.length + mineTargets.length);
         for (const target of targets) {
           const dealt = hookedDamage(h, perTarget, {
             phase: 'pointDefense',
@@ -2546,11 +2701,34 @@ export const shuttleModule: GameModule = {
             downed,
           });
         }
+        // Узел стрелка — и на дороге: позиционные хуки (сектор, ауры героя) пустую строку
+        // пропускают (замечание Codex на #1626).
+        const node = fleetNodeAt(h.state, fleet, h.ctx.now) ?? '';
+        for (const mine of mineTargets) {
+          const dealt = hookedDamage(h, perTarget, {
+            phase: 'pointDefense',
+            location: node,
+            attacker: fleet.owner,
+            defender: mine.owner,
+            attackerFleet: fleet.id,
+            defenderFleet: mine.id,
+          });
+          const at = fleetNodeAt(h.state, mine, h.ctx.now) ?? '';
+          applyDamageToSide(h, { kind: 'fleet', fleetId: mine.id }, dealt, data, at, undefined, undefined, fleet.owner);
+          clearMine(h, fleet.owner, mine.id, 'pd.mineCleared');
+        }
         fleet.pdCooldownUntil = h.ctx.now + cooldownMs;
+        if (mineTargets.some((m) => h.state.fleets[m.id])) {
+          h.schedule(fleet.pdCooldownUntil, 'pd.reload', { fleetId: fleet.id });
+        }
       }
-      // Вылет, у которого не осталось машин, до цели не долетит.
-      h.state.strikes = strikes.filter((st) => st.units.length > 0);
+      // Вылет, у которого не осталось машин, до цели не долетит. Без вылетов список не
+      // заводится: залп по одним минам не должен дописывать в состояние пустой `strikes`.
+      if (strikes.length > 0) h.state.strikes = strikes.filter((st) => st.units.length > 0);
     });
+    // Конец перезарядки ПВО у недобитой мины. Своей работы у события нет: оно лишь делит
+    // время, и залп выше срабатывает на своём `time.advanced` в эту минуту.
+    api.on('pd.reload', () => {});
 
     /**
      * ПЕРЕХВАТ (SHU-1.3) — вторая контрмера челнокам и единственная АКТИВНАЯ: своя

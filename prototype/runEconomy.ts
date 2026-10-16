@@ -1,0 +1,151 @@
+/** Reproducible economy scenarios on shipped chapters, using the real host and AI.
+ * No premium supply, ads, fabricated resource grants or profile upgrades. */
+import { data } from './src/gameData';
+import {
+  advance,
+  order,
+  setMatchMode,
+  setMatchTravelSpeed,
+  setMatchVeteranPower,
+  setMatchPveBoss,
+} from './src/protoKernel';
+import { netIncome } from './src/economy';
+import { pveState, pveModeId } from '../packages/client/src/gameData';
+import { freshSectorZeroProgress, prepareSectorZeroRun } from '../decisions/sectorZeroProgress';
+import { RUN_TRAVEL_SPEED, RUN_SPINE_HOURS, RUN_TAIL_HOURS } from '../decisions/runTempo';
+import { buildBuilding, buildUnit, mergeFleet } from '../decisions/actions';
+import { initSoloDrivers } from './src/soloDrivers';
+import { runAiSeats } from '../decisions/runAiSeats';
+import type { RunDifficulty } from '../decisions/runDifficulty';
+import type { Action } from '../packages/shared-core/src/index';
+
+export type EconomyPolicy = 'idle' | 'industry' | 'defense' | 'fleet';
+export const ECONOMY_HOUR = 3_600_000;
+const copyBag = (bag: Record<string, number>) => ({ ...bag });
+
+export function measureRunEconomy(
+  mission: number,
+  difficulty: RunDifficulty,
+  policy: EconomyPolicy,
+  liveAI = true,
+) {
+  setMatchMode(pveModeId(mission));
+  setMatchTravelSpeed(RUN_TRAVEL_SPEED);
+  setMatchVeteranPower(true);
+  setMatchPveBoss(difficulty === 'strong');
+  try {
+    let state = prepareSectorZeroRun(
+      pveState(data, mission, difficulty),
+      freshSectorZeroProgress(data, 'economy-probe'),
+      data,
+    );
+    const home = Object.values(state.planets).find(
+      (p) => p.owner === 'p1' && p.buildings.some((b) => b.type === 'shipyard'),
+    )!;
+    const built: Record<string, number> = {};
+    const spent: Record<string, number> = {};
+    const debtHours: Record<string, number> = {};
+    const samples: Array<{
+      hour: number;
+      resources: Record<string, number>;
+      net: Record<string, number>;
+      arrears: string[];
+    }> = [];
+    const apply = (action: Action): boolean => {
+      const before = state.players.p1!.resources;
+      const out = order(state, action, state.time);
+      if (out.error) return false;
+      if (action.playerId === 'p1')
+        for (const [res, amount] of Object.entries(before)) {
+          const cost = amount - (out.state.players.p1!.resources[res] ?? 0);
+          if (cost > 0) spent[res] = (spent[res] ?? 0) + cost;
+        }
+      state = out.state;
+      return true;
+    };
+    const drivers = initSoloDrivers({
+      state: () => state,
+      me: () => 'p1',
+      aiSeats: () => runAiSeats(state, 'p1', difficulty),
+      applyLocal: apply,
+      playerOrder: apply,
+      autoAssault: () => false,
+    });
+    const sample = (hour: number) =>
+      samples.push({
+        hour,
+        resources: copyBag(state.players.p1!.resources),
+        net: netIncome(state, 'p1'),
+        arrears: [...(state.players.p1!.arrears ?? [])],
+      });
+    sample(0);
+    if (policy === 'defense') {
+      for (const f of Object.values(state.fleets))
+        if (f.owner === 'p1' && f.id !== 'sector-zero:flagship')
+          apply(mergeFleet('p1', f.id, 'sector-zero:flagship'));
+      apply(buildBuilding('p1', home.id, 'barracks'));
+    }
+    // Each successful order is placed once; failed affordability/queue checks retry next hour.
+    const infrastructure = ['power_plant', 'farm', 'refinery', 'fabricator'];
+    let nextBuilding = 0;
+    const horizon = RUN_SPINE_HOURS + RUN_TAIL_HOURS;
+    for (let hour = 0; hour <= horizon; hour++) {
+      if (hour > 0) {
+        const step = advance(state, hour * ECONOMY_HOUR);
+        state = step.state;
+        for (const event of step.events)
+          if (event.type === 'unit.built') {
+            const p = event.payload as { owner?: string; unit?: string; count?: number };
+            if (p.owner === 'p1' && p.unit) built[p.unit] = (built[p.unit] ?? 0) + (p.count ?? 1);
+          }
+        for (const res of state.players.p1!.arrears ?? [])
+          debtHours[res] = (debtHours[res] ?? 0) + 1;
+        if ([6, 12, 24, 36, 60, 72].includes(hour) || state.match.status === 'ended') sample(hour);
+        if (state.match.status === 'ended') break;
+      }
+      if ((policy === 'industry' || policy === 'fleet') && nextBuilding < infrastructure.length) {
+        if (apply(buildBuilding('p1', home.id, infrastructure[nextBuilding]!))) nextBuilding++;
+      }
+      if (policy === 'defense') {
+        const bag = state.players.p1!.resources;
+        const flow = netIncome(state, 'p1');
+        // Preserve six hours of credit/food maintenance; over-recruiting should have a cost.
+        if (
+          (bag.credits ?? 0) > Math.max(30, -(flow.credits ?? 0) * 6) &&
+          (bag.food ?? 0) > Math.max(10, -(flow.food ?? 0) * 6)
+        ) {
+          apply(buildUnit('p1', home.id, 'heavy_infantry'));
+        }
+      }
+      if (policy === 'fleet' && hour % 4 === 0) {
+        const bag = state.players.p1!.resources;
+        const flow = netIncome(state, 'p1');
+        if ((bag.credits ?? 0) > Math.max(50, -(flow.credits ?? 0) * 6))
+          apply(buildUnit('p1', home.id, 'cruiser'));
+      }
+      if (liveAI) {
+        drivers.runAI();
+        drivers.autoEngage();
+        drivers.checkFleetClashes();
+      }
+    }
+    return {
+      chapter: mission + 1,
+      difficulty,
+      policy,
+      liveAI,
+      built,
+      spent,
+      debtHours,
+      samples,
+      result: state.match.reason ?? state.match.status,
+      winner: state.match.winner ?? null,
+      supplyUsed: state.pve?.supplies?.p1 ?? 0,
+    };
+  } finally {
+    setMatchMode(undefined);
+    setMatchTravelSpeed(1);
+    setMatchVeteranPower(false);
+    setMatchPveBoss(false);
+  }
+}

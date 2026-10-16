@@ -144,7 +144,10 @@ export interface Player {
    *  invitable (`diplomacyModule` rejects `E_BOT_ALLIANCE`). */
   ai?: boolean;
   /** Map inhabitants, never claimable player seats or PvP contenders. */
-  npc?: 'pirate' | 'neutral';
+  npc?: 'pirate' | 'neutral' | 'swarm';
+  /** Fixed match side, assigned by the host at creation and persisted across restarts.
+   *  Rules use it only with the resolved team mode; ordinary alliances remain diplomacy. */
+  team?: string;
   /** The player's treasury — production accrues here, upkeep/costs drain it. */
   resources: ResourceBag;
   /** Resources whose upkeep went UNPAID at the last settlement (treasury pinned at
@@ -1003,7 +1006,9 @@ export interface GameState {
   planets: Record<PlanetId, Planet>;
   fleets: Record<FleetId, Fleet>;
   battles: Record<BattleId, Battle>;
-  /** Monotonic counter handing each battle its id. */
+  /** Monotonic counter handing each battle its id. Server-side, как и все счётчики id
+   *  ниже: `visibleState` их снимает, иначе прирост без нового в обзоре выдал бы бой,
+   *  налёт, эскадру или героя за туманом. */
   battleSeq: number;
   /** EVT-2, owned by `salvageModule`: per-node value of what died in the battle running
    *  there, waiting to be claimed by its winners, plus (for the rest of one drain) who
@@ -1031,9 +1036,9 @@ export interface GameState {
    *  `Math.random` в ядре запрещён. */
   squadronSeq?: number;
   /** Monotonic counter handing each FLEET its id (`nextFleetSeq`, BF-25): его поднимают
-   *  вылет, раскол, авто-сбор, мины и пуск ракеты. В отличие от `battleSeq`/`strikeSeq`,
-   *  `visibleState` его снимает: прирост без нового флота в обзоре выдал бы скрытый пуск
-   *  ракеты (замечание Codex на #1503). Нет на старых сохранениях — `nextFleetSeq` сеет
+   *  вылет, раскол, авто-сбор, мины и пуск ракеты. `visibleState` его снимает, как и
+   *  `battleSeq`: прирост без нового флота в обзоре выдал бы скрытый пуск ракеты
+   *  (замечание Codex на #1503). Нет на старых сохранениях — `nextFleetSeq` сеет
    *  его числом живых флотов. */
   fleetSeq?: number;
   /** Pending timeline, processed in (at, seq) order by `advanceTo`. */
@@ -1125,6 +1130,12 @@ export interface GameState {
    *  was seeded at match start (usually the homeworld); designating updates both this
    *  map AND every owned hero's `home` in one action. */
   capital?: Record<PlayerId, PlanetId>;
+  /** RALLY-1 точка сбора (заказ владельца 2026-10-14, «как во всяких RTS»): игрок → его
+   *  мир-верфь → его же мир, куда сами вылетают построенные там корабли. Ставит и снимает
+   *  `autoRallyModule` действием `rally.point`; читать — через `rallyPointOf`, который
+   *  отбрасывает запись, ставшую чужой. Будущее намерение: туман оставляет зрителю только
+   *  его записи, как у столицы. */
+  rallyPoints?: Record<PlayerId, Record<PlanetId, PlanetId>>;
   /** CC-2 auto-storm: fleet ids with "auto-assault when idle at a hostile world"
    *  armed (`standingOrdersModule`, `order.auto`). A driver reads this; the module
    *  itself only stores the flag and garbage-collects it for dead fleets. */
@@ -1752,6 +1763,10 @@ export interface SightRules {
 
 /** Правила дерева технологий матча (PVR-6.17). */
 export interface TechRules {
+  /** Optional catalogue extension pinned when the match is created. */
+  ruleset?: string;
+  /** Technologies granted to each playable seat at creation. */
+  starting?: string[];
   /** Действуют ли ворота дней (`dayGate`) — в забеге нет. */
   dayGates: boolean;
   /** Узлы, которых в этом матче нет вовсе. */

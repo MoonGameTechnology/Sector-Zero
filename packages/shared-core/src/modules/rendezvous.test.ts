@@ -290,6 +290,16 @@ describe('приказ союзнику (PVR-7.4)', () => {
       ok: false,
       code: 'E_BAD_TARGET',
     });
+    // Необнаруженный флот — как несуществующий (A06): флот того, с кем союзник не воюет,
+    // не выдаёт себя «не врагом».
+    s.players.p3 = player('p3');
+    setStance(s, 'ally', 'p3', 'peace');
+    s.fleets.p3f = { ...s.fleets.s1!, id: 'p3f', owner: 'p3' };
+    for (const id of ['p3f', 'nope'])
+      expect(order(s, { kind: 'attack', fleet: id })).toMatchObject({
+        ok: false,
+        code: 'E_BAD_TARGET',
+      });
     expect(order(s, { kind: 'scout', planet: 'mine' })).toMatchObject({
       ok: false,
       code: 'E_BAD_TARGET',
@@ -384,6 +394,18 @@ describe('приказ союзнику (PVR-7.4)', () => {
         code: 'E_NO_ORDER',
       },
     );
+  });
+
+  it('чужую операцию не отменить: даже со связью — тот же отказ, что «нечего снимать»', () => {
+    const s = run(met(), 'ally.order', { ally: 'ally', kind: 'attack', planet: 'nest' }).state;
+    // Второй игрок тоже вышел на связь с этим союзником.
+    s.players.p2 = player('p2');
+    s.missionFacts!.contacted!.p2 = ['dock'];
+    setStance(s, 'p2', 'ally', 'alliance');
+    expect(kernel.applyAction(s, act('ally.cancel', { ally: 'ally' }, 'p2'), ctx(0))).toMatchObject(
+      { ok: false, code: 'E_NO_ORDER' },
+    );
+    expect(s.allyOps?.ally?.by).toBe('p1');
   });
 
   it('ядро закрывает операцию по миру: взяли цель, разведчик дошёл, цель охраны потеряна', () => {
