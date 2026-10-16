@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { advance, newGame, data, order, buildBuilding } from './game';
 import { mapPreset } from './mapCatalog';
+import { networkSeats } from './matchSetup';
 import { kernel } from './protoKernel';
 import { hashJson } from '../../packages/shared-core/src/index';
 import { parseSoloSave, serializeSoloSave, type SoloSave } from '../../decisions/soloSave';
@@ -59,6 +60,16 @@ describe('normal single-player checkpoint', () => {
     expect(restored?.state).toEqual(JSON.parse(JSON.stringify(save.state)));
     expect(restored?.state.mapId).toBe('frontier-50');
   });
+  it('restores the authored 2v2 mode, fixed sides and all inhabitants in a normal solo slot', () => {
+    const save = checkpoint();
+    save.state = newGame({ mapId: 'team-2v2', seats: networkSeats('2v2', 'team-2v2') });
+    save.memory = [];
+    const restored = parseSoloSave(serializeSoloSave(save, rules), rules);
+    expect(restored?.state).toEqual(JSON.parse(JSON.stringify(save.state)));
+    expect(restored?.state.modeId).toBe('team_2v2');
+    expect(Object.values(restored!.state.players).filter(p => p.npc)).toHaveLength(8);
+    expect(Object.values(restored!.state.players).filter(p => !p.npc).map(p => p.team)).toEqual(['A', 'A', 'B', 'B']);
+  });
   it('refuses corruption, older formats, changed rules, and damaged host metadata', () => {
     const raw = serializeSoloSave(checkpoint(), rules);
     expect(parseSoloSave(null, rules)).toBeNull();
@@ -80,23 +91,50 @@ describe('normal single-player checkpoint', () => {
       ).toBeNull();
     }
   });
-  it('refuses completed games and Sector Zero worlds', () => {
+  it('accepts older intel without environment and optional environment fields', () => {
+    for (const environment of [undefined, {}, { kind: 'planet' }, { terrain: 'nebula' }]) {
+      const save = checkpoint();
+      delete save.memory[0]![1].environment;
+      if (environment !== undefined) save.memory[0]![1].environment = environment;
+      const restored = parseSoloSave(serializeSoloSave(save, rules), rules)!;
+      expect(restored).not.toBeNull();
+      const memory = createScanMemory();
+      memory.restore(restored.memory);
+      expect(memory.get(save.memory[0]![0])!.environment).toEqual(environment);
+    }
+  });
+  it('refuses malformed remembered environments even with a valid checksum', () => {
+    for (const environment of [null, [], 'nebula', 1, { kind: 7 }, { terrain: null }, { terrain: {} }]) {
+      const save = checkpoint();
+      const [id, intel] = save.memory[0]!;
+      const malformed = { ...save, memory: [[id, { ...intel, environment }]] } as unknown as SoloSave;
+      expect(parseSoloSave(serializeSoloSave(malformed, rules), rules)).toBeNull();
+    }
+  });
+  it('refuses completed games and modes outside normal solo or the authored team maps', () => {
     const save = checkpoint();
     save.state.match.status = 'ended';
     expect(parseSoloSave(serializeSoloSave(save, rules), rules)).toBeNull();
     save.state.match.status = 'ongoing';
-    save.state.modeId = 'sector-zero';
-    expect(parseSoloSave(serializeSoloSave(save, rules), rules)).toBeNull();
+    for (const mode of ['sector-zero', 'training', 'team_4v4', 'standard', 'unknown']) {
+      save.state.modeId = mode;
+      expect(parseSoloSave(serializeSoloSave(save, rules), rules)).toBeNull();
+    }
   });
   it('retains last identified intel as detached snapshots, not the hidden live world', () => {
     const save = checkpoint();
     const [id, old] = save.memory[0]!;
     save.state.planets[id]!.owner = 'hidden-new-owner';
+    save.state.planets[id]!.kind = 'hidden-new-kind';
+    save.state.planets[id]!.terrain = 'hidden-new-terrain';
     const restored = parseSoloSave(serializeSoloSave(save, rules), rules)!;
     const memory = createScanMemory();
     memory.restore(restored.memory);
     expect(memory.get(id)).toEqual(old);
+    expect(memory.get(id)!.environment).toEqual(old.environment);
     restored.memory[0]![1].buildings.length = 0;
+    restored.memory[0]![1].environment!.kind = 'mutated-kind';
+    memory.dump()[0]![1].environment!.terrain = 'mutated-terrain';
     memory.dump()[0]![1].owner = 'mutated';
     expect(memory.get(id)).toEqual(old);
     expect(memory.ownerOf(id)).not.toBe('hidden-new-owner');

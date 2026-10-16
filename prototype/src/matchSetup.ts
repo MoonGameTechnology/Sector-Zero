@@ -11,6 +11,7 @@
  */
 import {
   createInitialState,
+  buildStateFromMap,
   deriveRoads,
   factionStart,
   shareRoadNetwork,
@@ -25,7 +26,7 @@ import {
 import { data } from './gameData';
 import { botCouncil } from './botCouncil';
 import { SECTOR_TYPES, START_CANDIDATES } from './map';
-import { mapPreset, type MapId } from './mapCatalog';
+import { fixedSideMode, isFrontier, isCurrentMap, mapPreset, teamForStart, type MapId } from './mapCatalog';
 import { FAVOUR_BASE } from './botFavour';
 import { DEFAULT_HEROES, heroSlots, type HeroGrade, type HeroLoadout } from './heroes';
 import { DEFAULT_SHIP_LOADOUTS, type ShipLoadout } from './ships';
@@ -166,6 +167,14 @@ const NETWORK_HOUSES = [
  *  игру, в которую никто не играет. */
 export const PLAYABLE_FACTIONS: readonly string[] = NETWORK_HOUSES.map((h) => h.faction);
 
+/** House of seat `i`: the four houses cycle, later rounds get a numeral (`II`, `III`). */
+function networkHouse(i: number): { name: string; faction: string } {
+  const house = NETWORK_HOUSES[i % NETWORK_HOUSES.length]!;
+  const cycle = Math.floor(i / NETWORK_HOUSES.length) + 1;
+  const suffix = cycle === 1 ? '' : cycle === 2 ? ' II' : cycle === 3 ? ' III' : ` ${cycle}`;
+  return { name: `${house.name}${suffix}`, faction: house.faction };
+}
+
 const NETWORK_MODES: readonly NetworkMatchMode[] = ['ffa', ...TEAM_MODES, 'pve'];
 
 export function parseNetworkMatchMode(value: string | undefined): NetworkMatchMode {
@@ -183,6 +192,17 @@ export function parseNetworkMatchMode(value: string | undefined): NetworkMatchMo
 /** Claimable human chairs for the prototype host. Empty chairs are driven by server AI. */
 export function networkSeats(mode: NetworkMatchMode = 'ffa', mapId: MapId = 'nexus'): SeatConfig[] {
   const START_CANDIDATES = mapPreset(mapId).starts;
+  // Published maps own their capacity and sides; TEAMS applies only to legacy maps.
+  if (isCurrentMap(mapId)) {
+    return START_CANDIDATES.map((start, i) => ({
+      id: `p${i + 1}`,
+      ...networkHouse(i),
+      start,
+      ai: false,
+      ...(mapId === 'duel-1' ? { team: i === 0 ? 'A' : 'B' }
+        : fixedSideMode(mapId) ? { team: teamForStart(mapId, start) } : {}),
+    }));
+  }
   if (mode === 'pve') {
     // PvE: 2 human players (team A) vs 1 strong AI (team B).
     // Players start near each other in the centre; the AI starts at the edge.
@@ -197,18 +217,56 @@ export function networkSeats(mode: NetworkMatchMode = 'ffa', mapId: MapId = 'nex
   // Половина мест — сторона A, половина — B; у `ffa` сторон нет вовсе.
   const half = startIndexes.length / 2;
   return startIndexes.map((startIndex, i) => {
-    const house = NETWORK_HOUSES[i % NETWORK_HOUSES.length]!;
-    const cycle = Math.floor(i / NETWORK_HOUSES.length) + 1;
-    const suffix = cycle === 1 ? '' : cycle === 2 ? ' II' : cycle === 3 ? ' III' : ` ${cycle}`;
     return {
       id: `p${i + 1}`,
-      name: `${house.name}${suffix}`,
-      faction: house.faction,
+      ...networkHouse(i),
       start: START_CANDIDATES[startIndex]!,
       ai: false,
       ...(teamStarts ? { team: i < half ? 'A' : 'B' } : {}),
     };
   });
+}
+
+/** Кресла сетевой партии на карте `mapId`. Фронтир всегда FFA, `TEAMS` хоста на него не
+ *  действует. Одна запись на создание партии и на расклад мест (`networkStartsOf`) — иначе
+ *  они могли бы разойтись. */
+export function networkSeatPlan(mode: NetworkMatchMode, mapId: MapId): SeatConfig[] {
+  return networkSeats(isFrontier(mapId) ? 'ffa' : mode, mapId);
+}
+
+/**
+ * Родной мир каждого места — по раскладу, с которым партия СОЗДАНА (карта + режим хоста),
+ * а не по живому владению. «Первый мир в порядке карты, которым игрок владеет сейчас»
+ * сдвигается с каждым захватом и потерей, и расклад мест (`GET /matches/:id/seats`)
+ * пересказывал бы их тому, кто туман в игре не пробивает. `null` — у места нет мира в
+ * раскладе или карта больше не известна каталогу.
+ */
+export function networkStartsOf(
+  state: GameState,
+  mode: NetworkMatchMode,
+): Record<string, string | null> {
+  // Режим, с которым партия создана, в состоянии не записан, а `TEAMS` хоста мог смениться
+  // после её создания. Поэтому `mode` — только первая догадка, а берётся самый полный
+  // расклад, все места которого есть среди игроков партии. Сверяются только id мест: дом
+  // игрок выбирает при входе (`seat.claim`), а NPC фронтира (`npc-*`) мест не занимают.
+  // Не подошёл ни один — мест без мира.
+  let plan: SeatConfig[] = [];
+  for (const candidate of [mode, ...NETWORK_MODES.filter((m) => m !== mode)]) {
+    let seats: SeatConfig[];
+    try {
+      seats = networkSeatPlan(candidate, (state.mapId ?? 'nexus') as MapId);
+    } catch {
+      break; // неизвестная карта: мест без мира честнее, чем выдуманный мир
+    }
+    if (seats.length > plan.length && seats.every((seat) => seat.id in state.players)) {
+      plan = seats;
+    }
+  }
+  const starts: Record<string, string | null> = {};
+  for (const id of Object.keys(state.players)) {
+    starts[id] = plan.find((seat) => seat.id === id)?.start ?? null;
+  }
+  return starts;
 }
 
 /** Militia holding each neutral planet at match start (BAL-10: two break the snowball's
@@ -218,13 +276,32 @@ export const NEUTRAL_PLANET_MILITIA = 2;
 export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
   const preset = mapPreset(setup.mapId);
   const seed = setup.seed ?? 'prototype-1';
-  const base = createInitialState({
-    seed,
-    version: { data: '0.1.0', manifest: '1' },
-  });
+  const inhabitants = new Set(Object.keys(preset.map?.players ?? {}));
+  // Load authored geography through the same core path as other JSON maps. The
+  // skirmish start kit below belongs to the selected seats, not to fixed slot ids.
+  const base = preset.map
+    ? buildStateFromMap({
+        ...preset.map,
+        seed,
+        avaEligible: false,
+        slots: {},
+        fleets: Object.fromEntries(Object.entries(preset.map.fleets)
+          .filter(([, fleet]) => inhabitants.has(fleet.owner))),
+        sectors: Object.fromEntries(Object.entries(preset.map.sectors).map(([id, sector]) => [id, sector.owner && inhabitants.has(sector.owner) ? sector : {
+          ...sector,
+          owner: null,
+          buildings: [],
+          garrison: sector.kind === 'planet' ? [{ unit: 'militia', count: NEUTRAL_PLANET_MILITIA }] : [],
+        }])),
+      }, data)
+    : createInitialState({
+        seed,
+        version: { data: '0.1.0', manifest: '1' },
+      });
+  const researchStart = base.techRules?.starting;
   // Every province starts NEUTRAL; the chosen seats below claim + fortify their homeworld.
-  const planets: Record<string, Planet> = {};
-  for (const n of preset.nodes) {
+  const planets: Record<string, Planet> = base.planets;
+  for (const n of preset.map ? [] : preset.nodes) {
     planets[n.id] = {
       id: n.id,
       owner: null,
@@ -248,7 +325,7 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
   // дорога пересекает границу в середине между центрами, а сколько троп выходит от
   // планеты, решает её местность (`data.sectors[*].corridors`). Без этого ядро водило бы
   // флоты по дорогам на картах глав и по прямым здесь — два правила движения в одной игре.
-  const roads = deriveRoads({
+  const roads = preset.map ? {} : deriveRoads({
     sectors: Object.fromEntries(
       preset.nodes.map((n) => [n.id, { x: n.x, y: n.y, terrain: planets[n.id]!.terrain }]),
     ),
@@ -260,8 +337,8 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
   // Сеть за партию не меняется — клон ядра делит её, а не копирует (`shareRoadNetwork`):
   // на карте в 831 провинцию копия сети стоила каждому шагу мира около полутора миллисекунд.
   shareRoadNetwork(planets);
-  const players: Record<string, Player> = {};
-  const fleets: Record<string, Fleet> = {};
+  const players: Record<string, Player> = { ...base.players };
+  const fleets: Record<string, Fleet> = { ...base.fleets };
   const heroes: Record<string, Hero> = {};
   for (const seat of setup.seats) {
     const home = planets[seat.start];
@@ -335,7 +412,7 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
       }
       // …and lands the unlocked hidden techs as completed (bonuses ride the normal
       // technology hooks from the first second — the C3 pre-match seam, reused).
-      const grant = (setup.meta?.tech ?? []).filter((id) => data.technologies[id]);
+      const grant = (setup.meta?.tech ?? []).filter((id) => data.technologies[id]?.grantOnly);
       if (grant.length) players[seat.id]!.technologies = { completed: [...new Set(grant)] };
     } else {
       // BAL-12: бот тоже посвящает совет. Без этого `state.players.*.scientists` у
@@ -347,11 +424,14 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
         (id) => ({ id, level: 1 }),
       );
     }
+    if (researchStart) players[seat.id]!.technologies = {
+      completed: [...new Set([...researchStart, ...(players[seat.id]!.technologies?.completed ?? [])])],
+    };
     fleets[`${seat.id}-1`] = fleet(
       `${seat.id}-1`,
       seat.id,
       seat.start,
-      [
+      researchStart ? [['scout', 1]] : [
         ['hero', 1], // the commander's projection — flagship of the home fleet
         ['cruiser', 2],
         ['scout', 1],
@@ -402,7 +482,7 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
         equipped: picks.slice(0, heroSlots(loadout.grade)),
         passives: [...(def?.startPassives ?? [])],
         home: seat.start,
-        ...(main ? { alive: true, fleetId: `${seat.id}-1` } : {}),
+        ...(main && !researchStart ? { alive: true, fleetId: `${seat.id}-1` } : {}),
       };
     });
   }
@@ -411,11 +491,12 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
   // battle instead seeds by side — same team ALLIED (win together, no friendly fire),
   // across teams at WAR (fight from the first hour). A team alliance is seeded state,
   // so it bypasses the `E_BOT_ALLIANCE` declare-gate — an AI teammate is a real ally
-  // (the SES-1 victory clique reads the stance, so the coalition forms).
+  // (legacy team setups use coalitions; the authored 2v2 below also pins the roster).
   // Inhabitants own bases, not player starts. Their fleets and resources follow
   // the same economic/combat rules as every other faction.
   for (const n of preset.nodes) {
     if (n.sector !== 'pirate_base' && n.sector !== 'neutral_base') continue;
+    if (planets[n.id]!.owner && inhabitants.has(planets[n.id]!.owner!)) continue;
     const npc = n.sector === 'pirate_base' ? 'pirate' : 'neutral';
     const id = `npc-${n.id}`;
     players[id] = { ...player(id, npc === 'pirate' ? 'Pirate Base' : 'Neutral AI Base',
@@ -434,17 +515,26 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
       : [['cruiser', 3], ['scout', 1]];
     fleets[`${id}-1`] = fleet(`${id}-1`, id, n.id, ships, []);
   }
-  const teamed = setup.seats.some((seat) => seat.team !== undefined);
-  const teamOf = new Map(setup.seats.map((seat) => [seat.id, seat.team]));
+  const fixedMode = fixedSideMode(preset.id);
+  const teamOf = new Map(setup.seats.map((seat) => [seat.id,
+    fixedMode ? teamForStart(preset.id, seat.start) : seat.team]));
+  // Only the authored team maps have fixed sides; legacy setup teams seed diplomacy only.
+  if (fixedMode) {
+    for (const [id, team] of teamOf) if (players[id] && team !== undefined) players[id]!.team = team;
+  }
+  const teamed = [...teamOf.values()].some((team) => team !== undefined);
   const diplomacy: Record<string, DiplomaticStance> = {};
   const ids = Object.keys(players);
   for (let i = 0; i < ids.length; i++)
     for (let j = i + 1; j < ids.length; j++) {
       const ta = teamOf.get(ids[i]!);
       const tb = teamOf.get(ids[j]!);
-      const pirates = players[ids[i]!]!.npc === 'pirate' || players[ids[j]!]!.npc === 'pirate';
+      const hostile = [players[ids[i]!]!.npc, players[ids[j]!]!.npc]
+        .some((npc) => npc === 'pirate' || npc === 'swarm');
       const neutral = players[ids[i]!]!.npc === 'neutral' || players[ids[j]!]!.npc === 'neutral';
-      const stance: DiplomaticStance = pirates ? 'war' : neutral ? 'peace' : !teamed
+      const stance: DiplomaticStance = hostile ? 'war' : neutral ? 'peace'
+        : preset.id === 'duel-1' ? 'war'
+        : preset.id === 'ffa-4' || !teamed
         ? 'peace'
         : ta !== undefined && ta === tb
           ? 'alliance'
@@ -457,7 +547,7 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
   for (const seat of Object.values(players)) {
     if (!seat.ai) continue;
     approval[seat.id] = {};
-    for (const other of ids) if (other !== seat.id) approval[seat.id]![other] = seat.npc === 'pirate' ? 0 : FAVOUR_BASE;
+    for (const other of ids) if (other !== seat.id) approval[seat.id]![other] = seat.npc === 'pirate' || seat.npc === 'swarm' ? 0 : FAVOUR_BASE;
   }
   const heroRoster: Record<string, HeroLoadout[]> = {};
   const shipLoadouts: Record<string, ShipLoadout[]> = {};
@@ -476,7 +566,8 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
     mapId: preset.id,
     // Режим пишется ТОЛЬКО когда он задан: пустое поле в состоянии и отсутствие поля —
     // разные вещи для ленты браузера, которая молчание читает как «режим неизвестен».
-    ...(setup.modeId !== undefined ? { modeId: setup.modeId } : {}),
+    ...(fixedMode ? { modeId: fixedMode }
+      : setup.modeId !== undefined ? { modeId: setup.modeId } : {}),
     players,
     planets,
     fleets,

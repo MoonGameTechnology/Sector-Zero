@@ -331,7 +331,7 @@ export {
   type AdvanceFailure,
   type ActionIdParts,
 } from './action/types';
-export { resolveMatchConfig, type ModeResolution } from './action/matchMode';
+export { resolveMatchConfig, hasFixedSides, FIXED_SIDE_MODES, type ModeResolution } from './action/matchMode';
 // AUD-6: the schema map and the catalog of legal client action types are public now —
 // the boolean alone forced anyone writing a client to deep-import a test-only file.
 export {
@@ -631,7 +631,7 @@ export {
   MAX_RESEARCH_SLOTS,
   clampResearchSlots,
 } from './modules/technology';
-export { constructionModule, unitBuildSiteBlocker } from './modules/construction';
+export { constructionModule, hasShipyard, unitBuildSiteBlocker } from './modules/construction';
 export { coverPoints, worldDamageReduction } from './util/worldCover';
 export { arsenalSyncModule } from './modules/arsenalSync';
 export { stationModule, STATION_COST, STATION_CORE } from './modules/station';
@@ -659,6 +659,7 @@ export { promotionModule } from './modules/promotion';
 export { armyModule } from './modules/army';
 export { fleetOpsModule } from './modules/fleetOps';
 export { autoRallyModule } from './modules/autoRally';
+export { rallyPointOf } from './state/rallyPoint';
 export { autoMergeModule } from './modules/autoMerge';
 export { shuttleModule } from './modules/shuttle';
 export { capitalModule, capitalsOf, capitalOf } from './modules/capital';

@@ -1,0 +1,1509 @@
+{
+  "id": "team-2v2",
+  "seed": "broken-reach-20261014",
+  "sectors": {
+    "home_1": {
+      "position": {
+        "x": -1740,
+        "y": -730
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "slot_1",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 3
+        }
+      ]
+    },
+    "opening_1_1": {
+      "position": {
+        "x": -1476,
+        "y": -674
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "opening_1_2": {
+      "position": {
+        "x": -1841,
+        "y": -480
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "oceanic",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "home_2": {
+      "position": {
+        "x": -1800,
+        "y": 670
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "slot_2",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 3
+        }
+      ]
+    },
+    "opening_2_1": {
+      "position": {
+        "x": -1553,
+        "y": 560
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "opening_2_2": {
+      "position": {
+        "x": -1943,
+        "y": 441
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "oceanic",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "home_3": {
+      "position": {
+        "x": 1760,
+        "y": -680
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "slot_3",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 3
+        }
+      ]
+    },
+    "opening_3_1": {
+      "position": {
+        "x": 1499,
+        "y": -610
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "opening_3_2": {
+      "position": {
+        "x": 1713,
+        "y": -946
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "oceanic",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "home_4": {
+      "position": {
+        "x": 1830,
+        "y": 780
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "slot_4",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 3
+        }
+      ]
+    },
+    "opening_4_1": {
+      "position": {
+        "x": 1564,
+        "y": 733
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "opening_4_2": {
+      "position": {
+        "x": 1922,
+        "y": 526
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "oceanic",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "pirate_north": {
+      "position": {
+        "x": 480,
+        "y": -1240
+      },
+      "kind": "pirate_base",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "npc-pirate_north",
+      "buildings": [
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "radar",
+          "level": 1
+        },
+        {
+          "type": "power_plant",
+          "level": 1
+        },
+        {
+          "type": "fabricator",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "pirate_marauder",
+          "count": 3
+        }
+      ]
+    },
+    "pirate_south": {
+      "position": {
+        "x": -560,
+        "y": 1320
+      },
+      "kind": "pirate_base",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "npc-pirate_south",
+      "buildings": [
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "radar",
+          "level": 1
+        },
+        {
+          "type": "power_plant",
+          "level": 1
+        },
+        {
+          "type": "fabricator",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "pirate_marauder",
+          "count": 3
+        }
+      ]
+    },
+    "hive_north": {
+      "position": {
+        "x": -580,
+        "y": -1150
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "barren",
+      "owner": "npc-hive_north",
+      "buildings": [
+        {
+          "type": "biomass_pit",
+          "level": 1
+        },
+        {
+          "type": "mine_t1",
+          "level": 1
+        },
+        {
+          "type": "swarm_synapse",
+          "level": 1
+        },
+        {
+          "type": "swarm_hive",
+          "level": 1
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "power_plant",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "swarm_lander",
+          "count": 2
+        }
+      ]
+    },
+    "hive_south": {
+      "position": {
+        "x": 650,
+        "y": 1180
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "barren",
+      "owner": "npc-hive_south",
+      "buildings": [
+        {
+          "type": "biomass_pit",
+          "level": 1
+        },
+        {
+          "type": "mine_t1",
+          "level": 1
+        },
+        {
+          "type": "swarm_synapse",
+          "level": 1
+        },
+        {
+          "type": "swarm_hive",
+          "level": 1
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "power_plant",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "swarm_lander",
+          "count": 2
+        }
+      ]
+    },
+    "neutral_west": {
+      "position": {
+        "x": -820,
+        "y": 40
+      },
+      "kind": "neutral_base",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "npc-neutral_west",
+      "buildings": [
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "radar",
+          "level": 1
+        },
+        {
+          "type": "power_plant",
+          "level": 1
+        },
+        {
+          "type": "fabricator",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "heavy_infantry",
+          "count": 3
+        }
+      ]
+    },
+    "neutral_east": {
+      "position": {
+        "x": 830,
+        "y": -60
+      },
+      "kind": "neutral_base",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "npc-neutral_east",
+      "buildings": [
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "radar",
+          "level": 1
+        },
+        {
+          "type": "power_plant",
+          "level": 1
+        },
+        {
+          "type": "fabricator",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "heavy_infantry",
+          "count": 3
+        }
+      ]
+    },
+    "neutral_north": {
+      "position": {
+        "x": -40,
+        "y": -1840
+      },
+      "kind": "neutral_base",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "npc-neutral_north",
+      "buildings": [
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "radar",
+          "level": 1
+        },
+        {
+          "type": "power_plant",
+          "level": 1
+        },
+        {
+          "type": "fabricator",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "heavy_infantry",
+          "count": 3
+        }
+      ]
+    },
+    "neutral_south": {
+      "position": {
+        "x": 120,
+        "y": 1860
+      },
+      "kind": "neutral_base",
+      "terrain": "empty_space",
+      "planetType": "terran",
+      "owner": "npc-neutral_south",
+      "buildings": [
+        {
+          "type": "shipyard",
+          "level": 2
+        },
+        {
+          "type": "radar",
+          "level": 1
+        },
+        {
+          "type": "power_plant",
+          "level": 1
+        },
+        {
+          "type": "fabricator",
+          "level": 1
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "heavy_infantry",
+          "count": 3
+        }
+      ]
+    },
+    "remnant": {
+      "position": {
+        "x": 70,
+        "y": 130
+      },
+      "kind": "black_hole",
+      "terrain": "deep_void"
+    },
+    "relic": {
+      "position": {
+        "x": -210,
+        "y": -270
+      },
+      "kind": "planet",
+      "terrain": "deep_void",
+      "planetType": "relic_world",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "crossing": {
+      "position": {
+        "x": 160,
+        "y": -540
+      },
+      "kind": "void_station",
+      "terrain": "deep_void"
+    },
+    "reach_24": {
+      "position": {
+        "x": -1911,
+        "y": 27
+      },
+      "kind": "dead_world",
+      "terrain": "deep_void"
+    },
+    "reach_25": {
+      "position": {
+        "x": -2514,
+        "y": 35
+      },
+      "kind": "dead_world",
+      "terrain": "deep_void"
+    },
+    "reach_26": {
+      "position": {
+        "x": -1289,
+        "y": 246
+      },
+      "kind": "planet",
+      "terrain": "deep_void",
+      "planetType": "fortress_world"
+    },
+    "reach_27": {
+      "position": {
+        "x": -2520,
+        "y": 594
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_28": {
+      "position": {
+        "x": -2333,
+        "y": -741
+      },
+      "kind": "rift",
+      "terrain": "empty_space"
+    },
+    "reach_29": {
+      "position": {
+        "x": -1227,
+        "y": -281
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_30": {
+      "position": {
+        "x": 1935,
+        "y": 15
+      },
+      "kind": "dead_world",
+      "terrain": "deep_void"
+    },
+    "reach_31": {
+      "position": {
+        "x": 2570,
+        "y": 12
+      },
+      "kind": "dead_world",
+      "terrain": "deep_void"
+    },
+    "reach_32": {
+      "position": {
+        "x": 2468,
+        "y": -592
+      },
+      "kind": "dead_world",
+      "terrain": "deep_void"
+    },
+    "reach_33": {
+      "position": {
+        "x": 2316,
+        "y": 728
+      },
+      "kind": "rift",
+      "terrain": "empty_space"
+    },
+    "reach_34": {
+      "position": {
+        "x": 1241,
+        "y": -259
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "fortress_world"
+    },
+    "reach_35": {
+      "position": {
+        "x": 1257,
+        "y": 325
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_36": {
+      "position": {
+        "x": -1560,
+        "y": -1476
+      },
+      "kind": "dead_world",
+      "terrain": "dust_lane",
+      "planetType": "crystalline"
+    },
+    "reach_37": {
+      "position": {
+        "x": -1014,
+        "y": -1457
+      },
+      "kind": "asteroid",
+      "terrain": "dust_lane"
+    },
+    "reach_38": {
+      "position": {
+        "x": -1215,
+        "y": -2021
+      },
+      "kind": "asteroid",
+      "terrain": "dust_lane"
+    },
+    "reach_39": {
+      "position": {
+        "x": -1974,
+        "y": -1492
+      },
+      "kind": "asteroid_cluster",
+      "terrain": "asteroid_cluster"
+    },
+    "reach_40": {
+      "position": {
+        "x": -1084,
+        "y": -937
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "reach_41": {
+      "position": {
+        "x": -855,
+        "y": -2190
+      },
+      "kind": "planet",
+      "terrain": "asteroid_field",
+      "planetType": "gas_giant"
+    },
+    "reach_42": {
+      "position": {
+        "x": -2313,
+        "y": -1102
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "reach_43": {
+      "position": {
+        "x": 1520,
+        "y": 1495
+      },
+      "kind": "dead_world",
+      "terrain": "dust_lane",
+      "planetType": "crystalline"
+    },
+    "reach_44": {
+      "position": {
+        "x": 1054,
+        "y": 1503
+      },
+      "kind": "asteroid",
+      "terrain": "dust_lane"
+    },
+    "reach_45": {
+      "position": {
+        "x": 1237,
+        "y": 2003
+      },
+      "kind": "asteroid",
+      "terrain": "dust_lane"
+    },
+    "reach_46": {
+      "position": {
+        "x": 1929,
+        "y": 1518
+      },
+      "kind": "asteroid_cluster",
+      "terrain": "asteroid_cluster"
+    },
+    "reach_47": {
+      "position": {
+        "x": 1045,
+        "y": 965
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "reach_48": {
+      "position": {
+        "x": 857,
+        "y": 2139
+      },
+      "kind": "planet",
+      "terrain": "asteroid_field",
+      "planetType": "gas_giant"
+    },
+    "reach_49": {
+      "position": {
+        "x": 2265,
+        "y": 1098
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "reach_50": {
+      "position": {
+        "x": -1341,
+        "y": 1597
+      },
+      "kind": "dense_nebula",
+      "terrain": "dense_nebula",
+      "planetType": "energy_nexus"
+    },
+    "reach_51": {
+      "position": {
+        "x": -1505,
+        "y": 1914
+      },
+      "kind": "dense_nebula",
+      "terrain": "dense_nebula"
+    },
+    "reach_52": {
+      "position": {
+        "x": -1799,
+        "y": 1327
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "reach_53": {
+      "position": {
+        "x": -1033,
+        "y": 1206
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "reach_54": {
+      "position": {
+        "x": -1014,
+        "y": 2056
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "reach_55": {
+      "position": {
+        "x": -955,
+        "y": 792
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "volcanic"
+    },
+    "reach_56": {
+      "position": {
+        "x": -2275,
+        "y": 1185
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_57": {
+      "position": {
+        "x": -543,
+        "y": 953
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_58": {
+      "position": {
+        "x": 1332,
+        "y": -1582
+      },
+      "kind": "dense_nebula",
+      "terrain": "dense_nebula",
+      "planetType": "energy_nexus"
+    },
+    "reach_59": {
+      "position": {
+        "x": 1526,
+        "y": -1928
+      },
+      "kind": "dense_nebula",
+      "terrain": "dense_nebula"
+    },
+    "reach_60": {
+      "position": {
+        "x": 1825,
+        "y": -1340
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "reach_61": {
+      "position": {
+        "x": 987,
+        "y": -1177
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "reach_62": {
+      "position": {
+        "x": 1027,
+        "y": -2034
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "reach_63": {
+      "position": {
+        "x": 2226,
+        "y": -1181
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_64": {
+      "position": {
+        "x": 957,
+        "y": -733
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "volcanic"
+    },
+    "reach_65": {
+      "position": {
+        "x": 581,
+        "y": -896
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_66": {
+      "position": {
+        "x": 149,
+        "y": -1398
+      },
+      "kind": "graveyard",
+      "terrain": "derelict_graveyard"
+    },
+    "reach_67": {
+      "position": {
+        "x": -394,
+        "y": -1489
+      },
+      "kind": "debris_field",
+      "terrain": "derelict_graveyard"
+    },
+    "reach_68": {
+      "position": {
+        "x": 409,
+        "y": -1879
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_69": {
+      "position": {
+        "x": -57,
+        "y": -965
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "terran"
+    },
+    "reach_70": {
+      "position": {
+        "x": -543,
+        "y": -1845
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_71": {
+      "position": {
+        "x": -356,
+        "y": -2148
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    },
+    "reach_72": {
+      "position": {
+        "x": -163,
+        "y": 1440
+      },
+      "kind": "planet",
+      "terrain": "depleted_system",
+      "planetType": "barren"
+    },
+    "reach_73": {
+      "position": {
+        "x": 363,
+        "y": 1473
+      },
+      "kind": "dead_world",
+      "terrain": "depleted_system",
+      "planetType": "dead_world"
+    },
+    "reach_74": {
+      "position": {
+        "x": -367,
+        "y": 1844
+      },
+      "kind": "asteroid",
+      "terrain": "depleted_system"
+    },
+    "reach_75": {
+      "position": {
+        "x": 511,
+        "y": 1802
+      },
+      "kind": "dead_world",
+      "terrain": "deep_void"
+    },
+    "reach_76": {
+      "position": {
+        "x": 64,
+        "y": 961
+      },
+      "kind": "planet",
+      "terrain": "deep_void",
+      "planetType": "ringworld"
+    },
+    "reach_77": {
+      "position": {
+        "x": 303,
+        "y": 2200
+      },
+      "kind": "dead_world",
+      "terrain": "deep_void"
+    },
+    "reach_78": {
+      "position": {
+        "x": 316,
+        "y": -132
+      },
+      "kind": "ion_storm",
+      "terrain": "ion_storm"
+    },
+    "reach_79": {
+      "position": {
+        "x": -341,
+        "y": 132
+      },
+      "kind": "ion_storm",
+      "terrain": "ion_storm"
+    },
+    "reach_80": {
+      "position": {
+        "x": 565,
+        "y": -503
+      },
+      "kind": "planet",
+      "terrain": "solar_flare_zone",
+      "planetType": "irradiated"
+    },
+    "reach_81": {
+      "position": {
+        "x": -607,
+        "y": 447
+      },
+      "kind": "planet",
+      "terrain": "solar_flare_zone",
+      "planetType": "irradiated"
+    },
+    "reach_82": {
+      "position": {
+        "x": -378,
+        "y": -802
+      },
+      "kind": "solar_flare",
+      "terrain": "solar_flare_zone"
+    },
+    "reach_83": {
+      "position": {
+        "x": 438,
+        "y": 805
+      },
+      "kind": "solar_flare",
+      "terrain": "solar_flare_zone"
+    },
+    "reach_84": {
+      "position": {
+        "x": -696,
+        "y": -448
+      },
+      "kind": "solar_flare",
+      "terrain": "solar_flare_zone"
+    },
+    "reach_85": {
+      "position": {
+        "x": 734,
+        "y": 481
+      },
+      "kind": "dead_world",
+      "terrain": "empty_space"
+    }
+  },
+  "regions": [
+    {
+      "id": "western_expanse",
+      "sectors": [
+        "home_1",
+        "opening_1_1",
+        "opening_1_2",
+        "home_2",
+        "opening_2_1",
+        "opening_2_2",
+        "reach_24",
+        "reach_25",
+        "reach_26",
+        "reach_27",
+        "reach_28",
+        "reach_29"
+      ]
+    },
+    {
+      "id": "eastern_expanse",
+      "sectors": [
+        "home_3",
+        "opening_3_1",
+        "home_4",
+        "opening_4_2",
+        "reach_30",
+        "reach_31",
+        "reach_32",
+        "reach_33",
+        "reach_34",
+        "reach_35"
+      ]
+    },
+    {
+      "id": "ash_massif",
+      "sectors": [
+        "hive_north",
+        "reach_36",
+        "reach_37",
+        "reach_38",
+        "reach_39",
+        "reach_40",
+        "reach_41",
+        "reach_42"
+      ]
+    },
+    {
+      "id": "iron_massif",
+      "sectors": [
+        "opening_4_1",
+        "hive_south",
+        "reach_43",
+        "reach_44",
+        "reach_45",
+        "reach_46",
+        "reach_47",
+        "reach_48",
+        "reach_49"
+      ]
+    },
+    {
+      "id": "drift_nebula",
+      "sectors": [
+        "reach_50",
+        "reach_51",
+        "reach_52",
+        "reach_53",
+        "reach_54",
+        "reach_55",
+        "reach_56",
+        "reach_57"
+      ]
+    },
+    {
+      "id": "veil_nebula",
+      "sectors": [
+        "opening_3_2",
+        "reach_58",
+        "reach_59",
+        "reach_60",
+        "reach_61",
+        "reach_62",
+        "reach_63",
+        "reach_64",
+        "reach_65"
+      ]
+    },
+    {
+      "id": "expedition_graveyard",
+      "sectors": [
+        "pirate_north",
+        "neutral_north",
+        "reach_66",
+        "reach_67",
+        "reach_68",
+        "reach_69",
+        "reach_70",
+        "reach_71"
+      ]
+    },
+    {
+      "id": "depleted_node",
+      "sectors": [
+        "pirate_south",
+        "neutral_south",
+        "reach_72",
+        "reach_73",
+        "reach_74",
+        "reach_75",
+        "reach_76",
+        "reach_77"
+      ]
+    },
+    {
+      "id": "storm_front",
+      "sectors": [
+        "neutral_west",
+        "neutral_east",
+        "remnant",
+        "relic",
+        "crossing",
+        "reach_78",
+        "reach_79",
+        "reach_80",
+        "reach_81",
+        "reach_82",
+        "reach_83",
+        "reach_84",
+        "reach_85"
+      ]
+    }
+  ],
+  "players": {
+    "npc-pirate_north": {
+      "name": "Veil Corsairs",
+      "faction": "pirates",
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100
+      },
+      "ai": true,
+      "npc": "pirate"
+    },
+    "npc-pirate_south": {
+      "name": "Wreck Corsairs",
+      "faction": "pirates",
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100
+      },
+      "ai": true,
+      "npc": "pirate"
+    },
+    "npc-hive_north": {
+      "name": "Ash Brood",
+      "faction": "swarm",
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100,
+        "biomass": 240
+      },
+      "ai": true,
+      "npc": "swarm"
+    },
+    "npc-hive_south": {
+      "name": "Iron Brood",
+      "faction": "swarm",
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100,
+        "biomass": 240
+      },
+      "ai": true,
+      "npc": "swarm"
+    },
+    "npc-neutral_west": {
+      "name": "Western Observatory",
+      "faction": "violet",
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100
+      },
+      "ai": true,
+      "npc": "neutral"
+    },
+    "npc-neutral_east": {
+      "name": "Eastern Anchorage",
+      "faction": "violet",
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100
+      },
+      "ai": true,
+      "npc": "neutral"
+    },
+    "npc-neutral_north": {
+      "name": "Northern Commune",
+      "faction": "violet",
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100
+      },
+      "ai": true,
+      "npc": "neutral"
+    },
+    "npc-neutral_south": {
+      "name": "Southern Freehold",
+      "faction": "violet",
+      "resources": {
+        "credits": 500,
+        "metal": 500,
+        "food": 200,
+        "energy": 200,
+        "microelectronics": 100
+      },
+      "ai": true,
+      "npc": "neutral"
+    }
+  },
+  "slots": {
+    "slot_1": {
+      "team": "A",
+      "spawn": "fixed",
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      }
+    },
+    "slot_2": {
+      "team": "A",
+      "spawn": "fixed",
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      }
+    },
+    "slot_3": {
+      "team": "B",
+      "spawn": "fixed",
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      }
+    },
+    "slot_4": {
+      "team": "B",
+      "spawn": "fixed",
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      }
+    }
+  },
+  "fleets": {
+    "fleet_1": {
+      "owner": "slot_1",
+      "location": "home_1",
+      "units": [
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ]
+    },
+    "fleet_2": {
+      "owner": "slot_2",
+      "location": "home_2",
+      "units": [
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ]
+    },
+    "fleet_3": {
+      "owner": "slot_3",
+      "location": "home_3",
+      "units": [
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ]
+    },
+    "fleet_4": {
+      "owner": "slot_4",
+      "location": "home_4",
+      "units": [
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ]
+    },
+    "npc-pirate_north-fleet": {
+      "owner": "npc-pirate_north",
+      "location": "pirate_north",
+      "units": [
+        {
+          "unit": "pirate_cruiser",
+          "count": 3
+        },
+        {
+          "unit": "pirate_skiff",
+          "count": 1
+        }
+      ],
+      "landing": []
+    },
+    "npc-pirate_south-fleet": {
+      "owner": "npc-pirate_south",
+      "location": "pirate_south",
+      "units": [
+        {
+          "unit": "pirate_cruiser",
+          "count": 3
+        },
+        {
+          "unit": "pirate_skiff",
+          "count": 1
+        }
+      ],
+      "landing": []
+    },
+    "npc-hive_north-fleet": {
+      "owner": "npc-hive_north",
+      "location": "hive_north",
+      "units": [
+        {
+          "unit": "swarm_brood_mother",
+          "count": 1,
+          "modules": [
+            "swarm_brood_chamber"
+          ]
+        }
+      ],
+      "landing": [
+        {
+          "unit": "swarm_lander",
+          "count": 3
+        }
+      ]
+    },
+    "npc-hive_south-fleet": {
+      "owner": "npc-hive_south",
+      "location": "hive_south",
+      "units": [
+        {
+          "unit": "swarm_brood_mother",
+          "count": 1,
+          "modules": [
+            "swarm_brood_chamber"
+          ]
+        }
+      ],
+      "landing": [
+        {
+          "unit": "swarm_lander",
+          "count": 3
+        }
+      ]
+    },
+    "npc-neutral_west-fleet": {
+      "owner": "npc-neutral_west",
+      "location": "neutral_west",
+      "units": [
+        {
+          "unit": "cruiser",
+          "count": 3
+        },
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ],
+      "landing": []
+    },
+    "npc-neutral_east-fleet": {
+      "owner": "npc-neutral_east",
+      "location": "neutral_east",
+      "units": [
+        {
+          "unit": "cruiser",
+          "count": 3
+        },
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ],
+      "landing": []
+    },
+    "npc-neutral_north-fleet": {
+      "owner": "npc-neutral_north",
+      "location": "neutral_north",
+      "units": [
+        {
+          "unit": "cruiser",
+          "count": 3
+        },
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ],
+      "landing": []
+    },
+    "npc-neutral_south-fleet": {
+      "owner": "npc-neutral_south",
+      "location": "neutral_south",
+      "units": [
+        {
+          "unit": "cruiser",
+          "count": 3
+        },
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ],
+      "landing": []
+    }
+  },
+  "techRules": {
+    "ruleset": "main",
+    "starting": [
+      "scout_design"
+    ],
+    "dayGates": true,
+    "exclude": []
+  }
+}

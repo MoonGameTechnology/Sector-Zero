@@ -27,6 +27,7 @@ import {
 import { data } from './gameData';
 import { feedsOnBiomass, isInfected } from '../../packages/shared-core/src/util/infestation';
 import { HOUR } from './time';
+import { battleLocations } from '../../packages/shared-core/src/state/battle';
 
 /** ECON-6: почасовой экономический срез для пайплайна наблюдений хоста — казна /
  *  чистый приток / arrears per player на мировом времени `state.time`. Чистая
@@ -73,8 +74,18 @@ export function netIncome(state: GameState, playerId: string): Record<string, nu
   // BAL-10: налог на рост державы (sprawlModule) — тоже чистый множитель всего выхода мира.
   const bonusMult =
     (1 + factionBonus) * (1 + techBonus) * sprawlFactor(ownedProvinceCount(state, playerId));
+  const fighting = battleLocations(state);
+  const eatsBiomass = feedsOnBiomass(state, playerId, data);
   for (const p of Object.values(state.planets)) {
-    if (p.owner !== playerId || isBombarded(state, p.id, data)) continue;
+    if (p.owner !== playerId) continue;
+    // Maintenance continues during bombardment and battles, even while output stops.
+    for (const b of p.buildings) {
+      const def = data.buildings[b.type];
+      if (!def || (!eatsBiomass && isInfected(def))) continue;
+      for (const [res, amount] of Object.entries(buildingLevel(def, b.level).upkeep))
+        out[res] = (out[res] ?? 0) - amount / 24;
+    }
+    if (isBombarded(state, p.id, data) || fighting.has(p.id)) continue;
     const mult =
       (1 + (p.planetType ? (data.planetTypes[p.planetType]?.productionBonus ?? 0) : 0)) * bonusMult;
     // Credits are settled per-planet so the civic tax + Tax Office boost mirror the
@@ -92,7 +103,7 @@ export function netIncome(state: GameState, playerId: string): Record<string, nu
     }
     for (const b of p.buildings) {
       const def = data.buildings[b.type];
-      if (!def) continue;
+      if (!def || (!eatsBiomass && isInfected(def))) continue;
       const level = buildingLevel(def, b.level);
       // Mirror the core's brownout: a building starved of an arrears resource shows
       // its dimmed output, so the top-bar flow matches what actually accrues.
@@ -101,13 +112,10 @@ export function netIncome(state: GameState, playerId: string): Record<string, nu
         Object.keys(level.upkeep).some((r) => (level.upkeep[r] ?? 0) > 0 && arrears.includes(r));
       const bMult = mult * (starved ? BROWNOUT : 1);
       for (const res of Object.keys(level.produces)) {
-        const v = (level.produces[res] ?? 0) * bMult;
+        const v = (level.produces[res] ?? 0) * bMult * (1 + (ptByRes[res] ?? 0));
         if (res === 'credits') credits += v;
         else out[res] = (out[res] ?? 0) + v;
       }
-      // …and its running cost (daily → hourly), same drain the settlement applies.
-      for (const res of Object.keys(level.upkeep))
-        out[res] = (out[res] ?? 0) - (level.upkeep[res] ?? 0) / 24;
     }
     // Constructions in progress (≥50% built) chip in a partial/delta share too —
     // mirrors economy.ts's `pendingProduction` ramp rule. Point-evaluated (not
@@ -131,7 +139,7 @@ export function netIncome(state: GameState, playerId: string): Record<string, nu
         );
         if (ramp <= 0) continue;
         for (const res of Object.keys(level1.produces)) {
-          const v = (level1.produces[res] ?? 0) * ramp * mult;
+          const v = (level1.produces[res] ?? 0) * ramp * mult * (1 + (ptByRes[res] ?? 0));
           if (res === 'credits') credits += v;
           else out[res] = (out[res] ?? 0) + v;
         }
@@ -154,7 +162,11 @@ export function netIncome(state: GameState, playerId: string): Record<string, nu
           ...Object.keys(target.produces),
         ]);
         for (const res of resources) {
-          const delta = ((target.produces[res] ?? 0) - (current.produces[res] ?? 0)) * ramp * mult;
+          const delta =
+            ((target.produces[res] ?? 0) - (current.produces[res] ?? 0)) *
+            ramp *
+            mult *
+            (1 + (ptByRes[res] ?? 0));
           if (delta === 0) continue;
           if (res === 'credits') credits += delta;
           else out[res] = (out[res] ?? 0) + delta;
@@ -172,7 +184,7 @@ export function netIncome(state: GameState, playerId: string): Record<string, nu
         if (!def) continue;
         const level1 = buildingLevel(def, 1);
         for (const res of Object.keys(level1.produces)) {
-          const v = (level1.produces[res] ?? 0) * ramp * mult;
+          const v = (level1.produces[res] ?? 0) * ramp * mult * (1 + (ptByRes[res] ?? 0));
           if (res === 'credits') credits += v;
           else out[res] = (out[res] ?? 0) + v;
         }
@@ -191,7 +203,11 @@ export function netIncome(state: GameState, playerId: string): Record<string, nu
           ...Object.keys(target.produces),
         ]);
         for (const res of resources) {
-          const delta = ((target.produces[res] ?? 0) - (current.produces[res] ?? 0)) * ramp * mult;
+          const delta =
+            ((target.produces[res] ?? 0) - (current.produces[res] ?? 0)) *
+            ramp *
+            mult *
+            (1 + (ptByRes[res] ?? 0));
           if (delta === 0) continue;
           if (res === 'credits') credits += delta;
           else out[res] = (out[res] ?? 0) + delta;
@@ -233,61 +249,22 @@ export function incomeBreakdown(
   state: GameState,
   playerId: string,
 ): Record<string, { production: number; buildingUpkeep: number; unitUpkeep: number; net: number }> {
-  const result: Record<string, { production: number; buildingUpkeep: number; unitUpkeep: number; net: number }> = {};
+  const result: Record<
+    string,
+    { production: number; buildingUpkeep: number; unitUpkeep: number; net: number }
+  > = {};
   const cell = (res: string) => {
     if (!result[res]) result[res] = { production: 0, buildingUpkeep: 0, unitUpkeep: 0, net: 0 };
     return result[res]!;
   };
-  const arrears = state.players[playerId]?.arrears ?? [];
-  const inhabited = inhabitedWorldCount(data, state, playerId);
-  const me = state.players[playerId];
-  const factionBonus = me?.faction ? (data.factions[me.faction]?.passives?.productionBonus ?? 0) : 0;
-  let techBonus = 0;
-  for (const id of me?.technologies?.completed ?? [])
-    techBonus += data.technologies[id]?.effects?.productionBonus ?? 0;
-  // BAL-10: налог на рост державы (sprawlModule) — тоже чистый множитель всего выхода мира.
-  const bonusMult =
-    (1 + factionBonus) * (1 + techBonus) * sprawlFactor(ownedProvinceCount(state, playerId));
-
   for (const p of Object.values(state.planets)) {
-    if (p.owner !== playerId || isBombarded(state, p.id, data)) continue;
-    const mult =
-      (1 + (p.planetType ? (data.planetTypes[p.planetType]?.productionBonus ?? 0) : 0)) * bonusMult;
-    let credits = 0;
-    const ptDef = p.planetType ? data.planetTypes[p.planetType] : undefined;
-    const ptByRes = ptDef?.productionByResource ?? {};
-    for (const res of Object.keys(ptDef?.baseOutput ?? {})) {
-      const v = (ptDef!.baseOutput[res] ?? 0) * mult * (1 + (ptByRes[res] ?? 0));
-      if (res === 'credits') credits += v;
-      else { cell(res).production += v; }
-    }
-    // Органы Роя у не-Роя не работают — то же правило, что у ядра (`util/infestation.ts`).
-    const eatsBiomass = feedsOnBiomass(state, playerId, data);
+    if (p.owner !== playerId) continue;
     for (const b of p.buildings) {
       const def = data.buildings[b.type];
-      if (!def || (!eatsBiomass && isInfected(def))) continue;
-      const level = buildingLevel(def, b.level);
-      const starved =
-        arrears.length > 0 &&
-        Object.keys(level.upkeep).some((r) => (level.upkeep[r] ?? 0) > 0 && arrears.includes(r));
-      const bMult = mult * (starved ? BROWNOUT : 1);
-      for (const res of Object.keys(level.produces)) {
-        const v = (level.produces[res] ?? 0) * bMult;
-        if (res === 'credits') credits += v;
-        else { cell(res).production += v; }
-      }
-      for (const res of Object.keys(level.upkeep)) {
-        const v = (level.upkeep[res] ?? 0) / 24;
-        if (res === 'credits') credits -= v;
-        else { cell(res).buildingUpkeep += v; }
-      }
+      if (!def || (!feedsOnBiomass(state, playerId, data) && isInfected(def))) continue;
+      for (const [res, amount] of Object.entries(buildingLevel(def, b.level).upkeep))
+        cell(res).buildingUpkeep += amount / 24;
     }
-    if (isInhabited(data, p)) {
-      credits += civicTax(inhabited) * bonusMult;
-      const taxBonus = creditsBonusOf(data, p); // RULES-2: правило из данных здания
-      if (taxBonus !== 0) credits *= 1 + taxBonus;
-    }
-    if (credits !== 0) cell('credits').production += credits;
   }
   const addUnitUpkeep = (stacks: Array<{ unit: string; count: number }>) => {
     for (const st of stacks) {
@@ -308,9 +285,13 @@ export function incomeBreakdown(
     if (p.owner === playerId) addUnitUpkeep(p.garrison);
     for (const b of p.beachheads ?? []) if (b.owner === playerId) addUnitUpkeep(b.units);
   }
-  for (const res of Object.keys(result)) {
-    const c = result[res]!;
-    c.net = c.production - c.buildingUpkeep - c.unitUpkeep;
+  // Recover gross output from the common net rate and independently tallied bills.
+  // Tax offices boost revenue, never maintenance; unfinished sites produce too.
+  const rates = netIncome(state, playerId);
+  for (const res of new Set([...Object.keys(result), ...Object.keys(rates)])) {
+    const c = cell(res);
+    c.net = rates[res] ?? 0;
+    c.production = c.net + c.buildingUpkeep + c.unitUpkeep;
   }
   return result;
 }

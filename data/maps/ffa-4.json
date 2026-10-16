@@ -1,0 +1,516 @@
+{
+  "id": "ffa-4",
+  "seed": "ffa-4",
+  "sectors": {
+    "home_1": {
+      "position": {
+        "x": -980,
+        "y": -620
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "owner": "slot_1",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 3
+        }
+      ]
+    },
+    "home_2": {
+      "position": {
+        "x": 810,
+        "y": -730
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "owner": "slot_2",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 3
+        }
+      ]
+    },
+    "home_3": {
+      "position": {
+        "x": 1060,
+        "y": 640
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "owner": "slot_3",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 3
+        }
+      ]
+    },
+    "home_4": {
+      "position": {
+        "x": -820,
+        "y": 900
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "owner": "slot_4",
+      "buildings": [
+        {
+          "type": "mine_t1"
+        },
+        {
+          "type": "shipyard",
+          "level": 2
+        }
+      ],
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 3
+        }
+      ]
+    },
+    "world_1": {
+      "position": {
+        "x": -670,
+        "y": -630
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "world_2": {
+      "position": {
+        "x": -1080,
+        "y": -330
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "world_3": {
+      "position": {
+        "x": 540,
+        "y": -560
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "world_4": {
+      "position": {
+        "x": 1030,
+        "y": -520
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "world_5": {
+      "position": {
+        "x": 770,
+        "y": 520
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "world_6": {
+      "position": {
+        "x": 1100,
+        "y": 330
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "world_7": {
+      "position": {
+        "x": -560,
+        "y": 720
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "world_8": {
+      "position": {
+        "x": -1030,
+        "y": 670
+      },
+      "kind": "planet",
+      "planetType": "terran",
+      "garrison": [
+        {
+          "unit": "militia",
+          "count": 2
+        }
+      ]
+    },
+    "shale": {
+      "position": {
+        "x": -730,
+        "y": -220
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "mist": {
+      "position": {
+        "x": -390,
+        "y": -540
+      },
+      "kind": "planet",
+      "terrain": "asteroid_field",
+      "planetType": "crystalline"
+    },
+    "watch": {
+      "position": {
+        "x": -380,
+        "y": -70
+      },
+      "kind": "void_station",
+      "terrain": "empty_space"
+    },
+    "riftward": {
+      "position": {
+        "x": -80,
+        "y": -800
+      },
+      "kind": "dense_nebula",
+      "terrain": "dense_nebula",
+      "planetType": "energy_nexus"
+    },
+    "cinder": {
+      "position": {
+        "x": 70,
+        "y": -410
+      },
+      "kind": "solar_flare",
+      "terrain": "solar_flare_zone"
+    },
+    "drift": {
+      "position": {
+        "x": 320,
+        "y": -140
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "storm": {
+      "position": {
+        "x": 550,
+        "y": 140
+      },
+      "kind": "ion_storm",
+      "terrain": "ion_storm"
+    },
+    "shelf": {
+      "position": {
+        "x": 820,
+        "y": -170
+      },
+      "kind": "planet",
+      "terrain": "nebula",
+      "planetType": "gas_giant"
+    },
+    "wreck": {
+      "position": {
+        "x": 1190,
+        "y": -40
+      },
+      "kind": "planet",
+      "terrain": "ion_storm",
+      "planetType": "irradiated"
+    },
+    "cloud": {
+      "position": {
+        "x": 100,
+        "y": 140
+      },
+      "kind": "dead_world",
+      "terrain": "depleted_system",
+      "planetType": "dead_world"
+    },
+    "outpost": {
+      "position": {
+        "x": 250,
+        "y": 540
+      },
+      "kind": "void_station",
+      "terrain": "empty_space"
+    },
+    "shoal": {
+      "position": {
+        "x": 550,
+        "y": 830
+      },
+      "kind": "asteroid",
+      "terrain": "dust_lane"
+    },
+    "reach": {
+      "position": {
+        "x": -120,
+        "y": 840
+      },
+      "kind": "planet",
+      "terrain": "empty_space",
+      "planetType": "volcanic"
+    },
+    "veil": {
+      "position": {
+        "x": -230,
+        "y": 440
+      },
+      "kind": "debris_field",
+      "terrain": "derelict_graveyard"
+    },
+    "belt": {
+      "position": {
+        "x": -610,
+        "y": 250
+      },
+      "kind": "planet",
+      "terrain": "depleted_system",
+      "planetType": "barren"
+    },
+    "haze": {
+      "position": {
+        "x": -1090,
+        "y": 150
+      },
+      "kind": "asteroid",
+      "terrain": "dust_lane"
+    },
+    "flotsam": {
+      "position": {
+        "x": -920,
+        "y": 410
+      },
+      "kind": "graveyard",
+      "terrain": "derelict_graveyard"
+    },
+    "ember": {
+      "position": {
+        "x": -10,
+        "y": -130
+      },
+      "kind": "planet",
+      "terrain": "deep_void",
+      "planetType": "ringworld"
+    },
+    "spur": {
+      "position": {
+        "x": 340,
+        "y": -820
+      },
+      "kind": "asteroid",
+      "terrain": "dust_lane"
+    }
+  },
+  "regions": [
+    {
+      "id": "ash_massif",
+      "sectors": [
+        "home_1",
+        "world_1",
+        "world_2",
+        "shale",
+        "mist",
+        "haze",
+        "watch"
+      ]
+    },
+    {
+      "id": "veil_nebula",
+      "sectors": [
+        "home_2",
+        "world_3",
+        "world_4",
+        "riftward",
+        "drift",
+        "shelf",
+        "spur"
+      ]
+    },
+    {
+      "id": "storm_front",
+      "sectors": [
+        "home_3",
+        "world_5",
+        "world_6",
+        "storm",
+        "wreck",
+        "outpost",
+        "shoal"
+      ]
+    },
+    {
+      "id": "expedition_graveyard",
+      "sectors": [
+        "home_4",
+        "world_7",
+        "world_8",
+        "flotsam",
+        "reach",
+        "veil"
+      ]
+    },
+    {
+      "id": "depleted_node",
+      "sectors": [
+        "ember",
+        "cinder",
+        "cloud",
+        "belt"
+      ]
+    }
+  ],
+  "slots": {
+    "slot_1": {
+      "team": "slot_1",
+      "spawn": "fixed",
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      }
+    },
+    "slot_2": {
+      "team": "slot_2",
+      "spawn": "fixed",
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      }
+    },
+    "slot_3": {
+      "team": "slot_3",
+      "spawn": "fixed",
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      }
+    },
+    "slot_4": {
+      "team": "slot_4",
+      "spawn": "fixed",
+      "resources": {
+        "credits": 300,
+        "metal": 300
+      }
+    }
+  },
+  "fleets": {
+    "fleet_1": {
+      "owner": "slot_1",
+      "location": "home_1",
+      "units": [
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ]
+    },
+    "fleet_2": {
+      "owner": "slot_2",
+      "location": "home_2",
+      "units": [
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ]
+    },
+    "fleet_3": {
+      "owner": "slot_3",
+      "location": "home_3",
+      "units": [
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ]
+    },
+    "fleet_4": {
+      "owner": "slot_4",
+      "location": "home_4",
+      "units": [
+        {
+          "unit": "scout",
+          "count": 1
+        }
+      ]
+    }
+  },
+  "techRules": {
+    "ruleset": "main",
+    "starting": [
+      "scout_design"
+    ],
+    "dayGates": true,
+    "exclude": []
+  }
+}

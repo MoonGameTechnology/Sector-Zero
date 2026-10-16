@@ -44,6 +44,14 @@ const data: GameData = parseGameData({
       traits: ['shuttle'],
       stats: { attack: 20, defense: 4, speed: 100, hp: 16, strikeRange: 180, fuel: 4, rearmRounds: 2 },
     },
+    missile: {
+      faction: 'neutral',
+      domain: 'space',
+      stats: { hp: 12, attack: 0, defense: 0, speed: 0 },
+      traits: ['immobile', 'issued', 'missile'],
+    },
+    // Корабль с зональным ПВО: радиус по умолчанию (120), залп 60.
+    flak: { faction: 'x', domain: 'space', stats: { attack: 1, defense: 1, speed: 5, hp: 10, pointDefense: 60 } },
     // SM-3.7a: ракетная мина — тоже мина-отряд, у неё свой юнит.
     rocket_mine: {
       faction: 'neutral',
@@ -220,6 +228,16 @@ describe('челноки уничтожают мину безопасно', () =
     const back = (done.state.planets.N!.hangar ?? []).reduce((n, sq) => n + sq.units.reduce((m, u) => m + u.count, 0), 0);
     expect(back).toBe(3);
     expect(done.events.some((e) => e.type === 'shuttle.repelled')).toBe(false);
+    // Мина уходит отработавшей, со своей строкой обеим сторонам: «☠️ флот уничтожен»
+    // читался бы её хозяину потерей флота, которой не было.
+    expect(done.events).toContainEqual({
+      type: 'fleet.destroyed',
+      payload: { fleetId: 'MINE', owner: 'p2', spent: true },
+    });
+    expect(done.events).toContainEqual({
+      type: 'shuttle.mineCleared',
+      payload: { owner: 'p1', playerId: 'p2', mineId: 'MINE' },
+    });
   });
 
   it('ракетную мину на дороге — тем же ударом и тоже без потерь (SM-3.7a)', () => {
@@ -247,5 +265,84 @@ describe('челноки уничтожают мину безопасно', () =
     expect(done.state.fleets.ROCKET).toBeUndefined();
     const back = (done.state.planets.N!.hangar ?? []).reduce((n, sq) => n + sq.units.reduce((m, u) => m + u.count, 0), 0);
     expect(back).toBe(3);
+  });
+});
+
+describe('зональное ПВО бьёт чужую мину в радиусе (решение владельца 2026-10-13)', () => {
+  const pd = createKernel([shuttleModule]);
+  const flak = (id: string, owner: string, location: string): Fleet => ({
+    ...ships(id, owner, location, 1),
+    units: [{ unit: 'flak', count: 1 }],
+  });
+  const step = (s0: GameState) => {
+    const r = pd.advanceTo(s0, ctx(HOUR));
+    if (!r.ok) throw new Error(r.code);
+    return r;
+  };
+
+  it('видимую вражескую мину залп снимает: отработавшей, своей строкой и убийством', () => {
+    const s0 = world([mine({ location: 'M' }, 3), flak('FLAK', 'p2', 'M')]);
+    const r = step(s0);
+    expect(r.state.fleets.MINE).toBeUndefined(); // 60 = 3 заряда × 20 корпуса
+    expect(r.events).toContainEqual({
+      type: 'fleet.destroyed',
+      payload: { fleetId: 'MINE', owner: 'p1', spent: true },
+    });
+    expect(r.events).toContainEqual({
+      type: 'pd.mineCleared',
+      payload: { owner: 'p2', playerId: 'p1', mineId: 'MINE' },
+    });
+    // Убийство засчитывается: `unit.died` с тем, чей огонь её снял.
+    expect(r.events).toContainEqual(
+      expect.objectContaining({ type: 'unit.died', payload: expect.objectContaining({ unit: 'mine', killedBy: 'p2' }) }),
+    );
+    expect(r.state.fleets.FLAK!.pdCooldownUntil).toBeGreaterThan(0);
+    // Залп по одним минам не заводит в состоянии список вылетов.
+    expect(r.state.strikes).toBeUndefined();
+  });
+
+  it('залпа мало — мина теряет заряды, но стоит', () => {
+    const s0 = world([mine({ location: 'M' }, 6), flak('FLAK', 'p2', 'M')]);
+    const r = step(s0);
+    expect(r.state.fleets.MINE?.units[0]?.count).toBe(3);
+    expect(r.events.map((e) => e.type)).not.toContain('pd.mineCleared');
+  });
+
+  it('невидимую мину ПВО не находит: в радиусе 120, но дальше обзора 24', () => {
+    const s0 = world([mine({ location: 'M' }, 3), flak('FLAK', 'p2', 'N')]); // 100 до мины
+    const r = step(s0);
+    expect(r.state.fleets.MINE?.units[0]?.count).toBe(3);
+    expect(r.state.fleets.FLAK!.pdCooldownUntil).toBeUndefined();
+  });
+
+  it('недобитую мину добивают по расписанию: следующий залп — в конце перезарядки', () => {
+    // 9 зарядов × 20 = 180 корпуса — три залпа по 60. Без игроков время идёт от события к
+    // событию: без `pd.reload` второй залп случился бы один раз за весь следующий час.
+    const s0 = world([mine({ location: 'M' }, 9), flak('FLAK', 'p2', 'M')]);
+    const first = step(s0);
+    expect(first.state.fleets.MINE?.units[0]?.count).toBe(6);
+    expect(first.state.scheduled.map((e) => e.type)).toContain('pd.reload');
+    const r = pd.advanceTo(first.state, ctx(2 * HOUR));
+    if (!r.ok) throw new Error(r.code);
+    expect(r.state.fleets.MINE).toBeUndefined(); // залпы на 1:20 и 1:40
+    expect(r.state.scheduled.map((e) => e.type)).not.toContain('pd.reload');
+  });
+
+  it('пока рядом враждебная ракета, мина ждёт: перезарядка остаётся для ракеты', () => {
+    const missile: Fleet = {
+      ...ships('MSL', 'p1', null, 1),
+      units: [{ unit: 'missile', count: 1 }],
+      flight: { from: { x: 0, y: 0 }, to: { x: 200, y: 0 }, departedAt: 0, arrivesAt: 10 * HOUR },
+    };
+    const s0 = world([mine({ location: 'M' }, 3), flak('FLAK', 'p2', 'M'), missile]);
+    const r = step(s0);
+    expect(r.state.fleets.MINE?.units[0]?.count).toBe(3);
+    expect(r.state.fleets.FLAK!.pdCooldownUntil).toBeUndefined();
+  });
+
+  it('мину не врага не трогает', () => {
+    const s0 = { ...world([mine({ location: 'M' }, 3), flak('FLAK', 'p2', 'M')]), diplomacy: { 'p1|p2': 'peace' as const } };
+    const r = step(s0);
+    expect(r.state.fleets.MINE?.units[0]?.count).toBe(3);
   });
 });

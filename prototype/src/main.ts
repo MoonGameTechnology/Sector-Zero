@@ -43,11 +43,9 @@ import {
 import {
   dispatchChat,
   initMessageLog,
-  markUnread,
   pushMsg,
   replaceMessages,
   sessionMessages,
-  unreadMsgs,
 } from './messageLog';
 import {
   closeDiplo,
@@ -58,14 +56,11 @@ import {
   diploTab,
   fmtStamp,
   initDiploWindow,
-  isAiSeat,
   openPlayerCard,
   openSeatCard,
-  pushSpyLog,
   renderDiplo,
   renderDiploFeed,
   seatBadge,
-  stanceRu,
   worldsOf,
 } from './diploWindow';
 import {
@@ -88,6 +83,7 @@ import {
   netDesyncCount,
   netView,
   rttEma,
+  serverMatchId,
 } from './netSession';
 import {
   closeSeatPicker,
@@ -99,9 +95,6 @@ import {
 import { initMatchBrowser, refreshMatches, refreshMyMatches } from './matchBrowser';
 import { fleetBaseSpeed, forkSiteId, isForkSite, shareRoadNetwork } from '../../packages/shared-core/src/index';
 import { kernel as soloKernel } from './protoKernel';
-import { swarmDossier } from '../../decisions/swarmDossier';
-import { swarmDossierBadge, swarmDossierHtml } from './swarmDossier';
-import { swarmJournal } from '../../decisions/swarmJournal';
 import { isFrontier, mapPreset, mapNodesFromState, scoreLimitFor, type MapId } from './mapCatalog';
 /**
  * Void Dominion — playable prototype, browser UI.
@@ -124,7 +117,6 @@ import {
   SECTOR_TYPES,
   SCORE_LIMIT as LEGACY_SCORE_LIMIT,
   HOUR,
-  DAY,
   spyOn,
   assaultFleet,
   bombardFleet,
@@ -147,6 +139,9 @@ import {
   isInhabited,
   type SetupConfig,
   setHoldPoint,
+  setRallyPoint,
+  hasShipyard,
+  rallyPointOf,
   MAX_STEWARD_HOLD_POINTS,
   FORCED_MARCH_MULT,
   instantRepairFleet,
@@ -236,11 +231,6 @@ import {
   getStance,
   previewBattle,
   previewLossCount,
-  scanNodeThreats,
-  identifiedNodes,
-  engagementOf,
-  flashBattles,
-  inVisionBloc,
   sightCircles,
   type SightCircle,
   type Squadron,
@@ -257,16 +247,15 @@ import {
 import { createBattleModel } from '../../packages/client/src/index';
 import { pveModeId, pveChapter, trainingState, trainingObjectives, trainingModeId, provingGroundState, PROVING_GROUND_PLAYER } from '../../packages/client/src/gameData';
 import { basePatrols, holdsPatrol, patrolMarks } from '../../decisions/patrolMarks';
-import { hitKey, seenPatrolOver, shuttleHitView } from '../../decisions/shuttleHit';
 import { fitTransform as camFitTransform } from '../../packages/client/src/camera';
 import { buildLabel, currentBuild } from './updater';
 import { initApkUpdater } from './apkUpdate';
 import { measureViewport } from './viewport';
 import { hideMapLoading, initMapLoading, leaveLoadingMap, mapPreparation, needMapPreparation, prepareEnteringMap } from './mapLoading';
 import { forgetBorderLayer, initBorderLayer } from './borderLayer';
-import { drawAbilityRings, drawCombatRanges, drawSelectionBox, drawCorridors, drawFleetRoutes, drawPatrolRings, drawSeenPatrols, drawStrikeTrails, drawSwarmNet, initMapOverlays } from './mapOverlays';
+import { drawAbilityRings, drawCombatRanges, drawSelectionBox, drawCorridors, drawFleetRoutes, drawPatrolRings, drawRallyPoint, drawSeenPatrols, drawStrikeTrails, drawSwarmNet, initMapOverlays } from './mapOverlays';
 import { drawAimPreview, drawAssaultTargets, drawCastAim, drawEngageTargets, drawPatrolAim, drawRelocateTargets, engageCandidates, initMapAim, relocateSpotPx, squadronRelocateSpots } from './mapAim';
-import { addFlak, clearFlak, drawFlak, drawGoFlash, drawMineFlashes, drawNoticeFlashes, flashGo, flashMines, flashProvince, initMapEffects, noticeFlash } from './mapEffects';
+import { clearFlak, drawFlak, drawGoFlash, drawMineFlashes, drawNoticeFlashes, flashGo, flashProvince, initMapEffects } from './mapEffects';
 import { chainHits, drawAllyMarks, drawChainOverlay, drawDevourSieges, drawMinefields, drawMissiles, drawMissionTargets, drawPings, initMapMarks, pingHits } from './mapMarks';
 import { drawSweepAfterglow, drawWorlds, initMapWorlds } from './mapWorlds';
 import { drawBattles, drawBattleTracers, drawFleets, drawOrbitRings, initMapFleets } from './mapFleets';
@@ -311,14 +300,11 @@ import { medalBadges } from '../../decisions/unitMedals';
 import { forkFortressRaise, fortressRaise } from '../../decisions/fortressRaise';
 import { battleForecast, battleHostility } from '../../decisions/battleForecast';
 import { buildsAnything, canBuildHere } from '../../decisions/buildGate';
-import { waveReadout } from '../../decisions/waveReadout';
 import { bossMissionRow, missionRows, type MissionRow } from '../../decisions/missionView';
 import { initMissionPanel } from './missionPanel';
 import { bossTask } from '../../decisions/runBoss';
-import { devourSieges } from '../../decisions/devourSiege';
 import { orbitSeats, type OrbitSeats } from '../../decisions/orbitSeats';
 import { runAiSeats } from '../../decisions/runAiSeats';
-import { swarmLoreKnown } from '../../decisions/swarmLore';
 import { pirateEncounter } from '../../decisions/pirateEncounter';
 import { abandonPromise, fleetLostPrompt, shipCount } from '../../decisions/fleetLost';
 import { tileHp } from '../../decisions/unitTile';
@@ -333,6 +319,7 @@ import {
   SECTOR_ZERO_ABSENT_TWINS,
   espionageShown,
   toolShown,
+  victoryPointsShown,
   type SessionTool,
 } from '../../decisions/sectorZeroTools';
 import {
@@ -371,7 +358,6 @@ import {
   openSectorZero,
   playChapterComic,
   playTaskComic,
-  runWallet,
   sectorZeroMenu,
   watchAd,
 } from './sectorZeroShell';
@@ -395,7 +381,7 @@ import {
   sovereignRepairCost,
   abandonRunReward,
 } from '../../decisions/sectorZeroProgress';
-import { RUN_SPEED_DEV, RUN_SPEED_FAST, RUN_SPEED_NORMAL } from '../../decisions/runTempo';
+import { RUN_SPEED_FAST, RUN_SPEED_NORMAL } from '../../decisions/runTempo';
 import { runPauseStep, type RunPauseEvent } from '../../decisions/runPause';
 import { syncCommanderXp } from './commanderSync';
 import { cardCovers } from './panelSlack';
@@ -404,11 +390,8 @@ import { initMobileHud, type MobileChoice } from './mobileHud';
 import { initPhoneNav } from './phoneNav';
 import type { PhoneItemId } from '../../decisions/phoneNav';
 import { initPhoneSpeed } from './phoneSpeed';
-import { tempoOf } from '../../decisions/phoneSpeed';
 import { initPcHotkeys } from './pcHotkeys';
 import { HOTKEY_SILENT_LAYERS, cycledFleets, homeTarget, nextFleet } from '../../decisions/hotkeys';
-import { initPurseFloats } from './purseFloats';
-import type { PurseReading } from '../../decisions/purseDelta';
 import { arrivalHours, restRouteHours } from './travelEta';
 import { toScreen } from './screenAnchor';
 import { pickHome } from './openingView';
@@ -422,8 +405,6 @@ import {
 } from './panelKit';
 import { laneOf } from './buildOrders';
 import { barPct } from './buildProgress';
-import { hourBucket } from './alerts';
-import { threatAlerts, threatScanDue, threatsHeard, type ThreatSighting } from './threatAlerts';
 import { SPY_COST } from './intel';
 // Localization: one locale = one file (src/locale/*). Msgid = the canonical
 // Russian source string; `t()` wraps every user-visible literal, `tData()` maps
@@ -440,21 +421,14 @@ import {
   esc,
   kfmt,
   hl,
-  TECH_CUR,
   resLine,
   cost,
   displayUnit,
   buildingName,
   fmtEta,
-  flowPer,
-  flowRate,
-  gameStamp,
-  clockHM,
   countdownHMS,
-  costText,
   setRunClock,
 } from './format';
-import { runClockText } from '../../decisions/runClock';
 // REFM-3: the icon vocabulary (glyph tables + menu renderers) lives in `icons.ts`
 import {
   BUILD_ICON,
@@ -487,6 +461,7 @@ import {
 // TT-3.1 — экран дерева технологий (REFM-9).
 import { initTechTree } from './techTree';
 import { initBuildScreen, type UnitCatalogTab } from './buildScreen';
+import type { MetaMatchRewardsView } from '../../packages/protocol/src/metaEconomyView';
 import { initEndScreen, type MatchEnd } from './endScreen';
 import {
   pcUi,
@@ -518,11 +493,10 @@ import { initCorp } from './corpScreen';
 // ECON-4 — session market: the model + orders live next door; the WINDOW is REFM-6.
 import { initMarket } from './marketScreen';
 import { initTrader } from './traderScreen';
-import { ALLY_EMBLEM, initAllyScreen } from './allyScreen';
-import { allyPanelView, linkedAlly } from '../../decisions/allyPanel';
+import { initAllyScreen } from './allyScreen';
+import { linkedAlly } from '../../decisions/allyPanel';
 import { chapterChain, extractionCandidates, type ChapterStep } from '../../decisions/chapterChain';
 import { captiveLoad, extractionStart } from '../../decisions/actions';
-import { refugeThreats } from '../../decisions/refugeThreat';
 import { captiveCandidates } from '../../decisions/captive';
 // Плавающее окно чата (REFM-12) — своя геометрия, свои настройки, свой кэш.
 import { initChat } from './chatWindow';
@@ -544,7 +518,7 @@ import {
 // REFM-201: чей сейчас ход в переговорах — одна формула на оба чипа.
 // REFM-17 — палитра и правило «цвет = отношение»: одна таблица на карту и на экран
 // дипломатии (раньше их было две, и настройку палитры знала только карта).
-import { COLOR } from './sideColors';
+import { COLOR, paletteOf } from './sideColors';
 // REFM-237 — цвета сторон, места матча и константы карты: у владельца, `mapPalette.ts`.
 import {
   initMapPalette,
@@ -556,11 +530,11 @@ import {
   stanceCol,
   youColor,
 } from './mapPalette';
-import { cam, centerOn, clampCam, defaultView, focusWorld, frameMap, initMapCamera, insets, jumpTo, jumpToPing, mapBounds, panBy, pirateIntroRect, setView, unworld, world, worldDist } from './mapCamera';
-import { admits, fleetKnown, fleetNode, fleetSeen, forgetVision, initMapFog, known, memory, myIntel, refreshVision, rememberScan, resetFogMemory, restoreFogMemory, seesDetails, vision, type Vision } from './mapFog';
-import { fleetAnchor, fleetOriginPx, fleetPos, initFleetGeometry, selectedFleetIds, spinOrbits, strikeBasePos, strikeWorldPos } from './fleetGeometry';
+import { cam, centerOn, clampCam, defaultView, focusWorld, frameMap, initMapCamera, insets, jumpTo, jumpToPing, mapBounds, panBy, pirateIntroRect, setView, world, worldDist } from './mapCamera';
+import { fleetKnown, fleetNode, fleetSeen, forgetVision, initMapFog, known, memory, myIntel, refreshVision, resetFogMemory, restoreFogMemory, seesDetails, vision, type Vision } from './mapFog';
+import { fleetAnchor, fleetOriginPx, fleetPos, initFleetGeometry, selectedFleetIds, spinOrbits, strikeWorldPos } from './fleetGeometry';
 import { drawRadarContacts, drawRadarCoverage, drawRadarRange, drawScanSweep, forgetRadarContacts, initMapRadar, netSignatures, ownRadarSources, setSweepOpacity, sweepOpacity, takeNetSignatures, updateRadarContacts, type RadarSources } from './mapRadar';
-import { apply, initOrderPipeline, playerOrder, tellBuild, tellHero, tellSteward } from './orderPipeline';
+import { apply, initOrderPipeline, playerOrder } from './orderPipeline';
 import { autoRetreatAt, cancelWarPrompt, confirmWarPrompt, forgetAutoAssault, initGroupOrders, restoreAutoAssault, soloAutoAssault, troopsInputFor, warPrompt } from './groupOrders';
 import {
   cancelMobileOrder,
@@ -574,17 +548,32 @@ import { initCmdBar, invalidateCmdBar, renderCmdBar } from './cmdBar';
 import { flushPinch, forgetAdditive, forgetAimPointer, initMapInput, pointers, selectionBox, tapByTouch } from './mapInput';
 import { chainMode, dropChainMenu, exitChainMode, forgetChainRoutes, initChainComposer, marchFlagged } from './chainComposer';
 import { activeConstruction, afford, buildCost, buildDurationHours, constructionLabel, coreQueue, enqueueBuild, initWorldQueries, myRes, planet, progressPct, timeLeft } from './worldQueries';
-// ST-2/ST-3 — «Хранитель»: the window is REFM-7; the read-only helpers below are shared
-// with the threat alert (`stewFmtDur`), the side panel (`stewardTechDone`) and the
-// morning report (`stewMetrics`).
+import { eventLog, handleEvents, initEventFeed, killStats, logLines, note, resetEventFeed, toast } from './eventFeed';
+import {
+  PLAY_BASE,
+  applyTimeSpeed,
+  closeSwarmDossier,
+  forgetStatusLine,
+  hideSwarmDossier,
+  initTopBar,
+  renderSpeedbar,
+  renderSwarmDossier,
+  renderTopBar,
+  resetThreatAlerts,
+  swarmDossierPinned,
+  updateThreatAlerts,
+} from './matchTopBar';
+// ST-2/ST-3 — «Хранитель»: the window is REFM-7; its read-only helpers are shared with
+// the threat alert (`stewFmtDur`, `matchTopBar.ts`), the side panel (`stewardTechDone`)
+// and the morning report (`stewMetrics`).
 import { battleRetreats, initBattleWindow } from './battleScreen';
 import {
   initSteward,
-  stewFmtDur,
   stewardTechDone,
 } from './stewardScreen';
 import { initArsenal } from './arsenalScreen';
 import { initMetaMarket } from './metaMarketScreen';
+import { initMetaEconomy } from './metaEconomyScreen';
 import { initHubWallet } from './hubWallet';
 // DEV TEST MODE — self-contained dev-only scenarios; remove this import + the
 // initTestMode(...) call below + the #testmode HTML/CSS to cut it cleanly.
@@ -625,7 +614,7 @@ import {
 // ONB-3 — just-in-time mechanic intros (per-nick seen-set, shown once on first contact).
 import { resolveIntro, parseSeenIntros, type IntroCard } from './intros';
 // ONB-5 — return digest ("пока тебя не было"): aggregate the away-window event log.
-import { buildRecap, type RecapEvent } from './recap';
+import { buildRecap } from './recap';
 import { briefSince, marksAway, splitByAttention, worthShowing } from './awayBrief';
 import { HOLD_TIP_MS, cursorTipPos, holdTipPos, movedTooFar } from './tipPlacement';
 import {
@@ -636,7 +625,6 @@ import {
   type SplitSlot,
 } from '../../decisions/splitPlan';
 import { splitDialogHtml, splitDialogLives, splitRows } from './splitDialog';
-import { splitSelectTarget } from '../../decisions/splitFollow';
 import {
   IDLE,
   consumeClick,
@@ -649,18 +637,6 @@ import {
 import { dossierLevel, nextHover, showsBody } from './dossierHover';
 import { opensNow } from './sheetLift';
 import { parseBuildAnchor, quickBuildOrder } from './quickBuild';
-import { isMine, seen, seenTail } from './eventVisibility';
-import { recordLoss, tallyDeath } from './warTally';
-import { destroyHeard, reorgHeard, reorgKey, tradeHeard, tradeSide } from './fleetNews';
-import { heroDiedNews, heroRespawnedNews } from './heroNews';
-import {
-  declineHeard,
-  diploConcernsMe,
-  offerAudience,
-  offerUnread,
-  stanceKey,
-  stanceThread,
-} from './diploAudience';
 import {
   GOALS_BONUS_XP,
   goalsChanged,
@@ -668,18 +644,11 @@ import {
   goalsTrayHtml,
   rewardDue,
 } from './goalsPanel';
-import { captureHeard, gainRepaint, researchHeard } from './gainNews';
 import { FORGOTTEN, afterRebuild, keepScroll, panelChanged } from './panelCache';
-import { attentionTotal, countShown, myBattleCount, railBadge } from './attentionBadges';
-import { atLimit, callsign, liveStanding, standingShown, topSignature } from './standingLine';
 import { CLEARED, needsClearing, overlayAlarm, overlayShown, overlayText } from './netOverlay';
 import {
   BANNER_FORGOTTEN,
   bannerOffersRestart,
-  displayOf,
-  speedbarRestartShown,
-  speedbarShown,
-  timeControlsShown,
 } from './matchExits';
 import { INTEL_MS, PROGRESS_MS, intelVisible, repaintDue } from './liveWindows';
 import {
@@ -697,6 +666,7 @@ import {
   heroAim,
   heroSpawnAim,
   inspectFleet,
+  rallyAim,
   merging,
   mobileChoices,
   offerChoices,
@@ -723,33 +693,18 @@ import {
   fleetEffects,
   pointDefenseTotal,
 } from './fleetEffects';
-import {
-  chipDead,
-  chipShort,
-  flowDigits,
-  flowPrefix,
-  flowRounded,
-  flowShown,
-  flowSign,
-  stockText,
-} from './resourceChip';
 import { advanceTarget, fpsNext, saneGap, simRuns, spinRuns } from '../../decisions/simClock';
 import { netViewAt } from '../../decisions/netViewClock';
 import { showsBlackout, showsStarving } from './arrearsWarnings';
 import { canDockRepair, canRepair } from './repairOffer';
 import { capitalOffer, holdOffer } from '../../decisions/worldOrders';
+import { rallyOffer, type RallyOffer } from '../../decisions/rallyPoint';
 import { worldFacts, type WorldFact } from '../../decisions/worldFacts';
 import { spyOffer, windowLeftH } from './spyOffer';
 import { mountLocaleMenu } from './localeMenu';
 import { mapLod, mapSpacing, type MapLod } from '../../packages/client/src/mapLod';
 import { ambushOf } from '../../decisions/forkAmbush';
-import { bootyKind, bootyText, counterLine, spyRepaint } from './spyLog';
-import { aaImpact } from './fireEffects';
-import { battleOutcome, battlePhaseKey, lossTally } from './battleLog';
-import { stewardMine } from './stewardLog';
 import { fleetCount, goalBaseline, grew, mineLevels } from './goalTally';
-import { EVENT_LOG_MAX, LOG_LINES, isRepeat, pushBounded } from './noteLog';
-import { TOAST_FADE_MS, TOAST_LIFE_MS, toastClass, toastOverflow, toastText } from './toastView';
 import { authorizedBase } from '../../decisions/hubAuth';
 import { joinLanding } from '../../decisions/joinLanding';
 import { refusalText as errText } from '../../decisions/refusalText';
@@ -760,7 +715,6 @@ import { toggleInSelection } from '../../decisions/fleetSelection';
 import { fleetsUnderTap } from '../../decisions/tapTargets';
 import { resolveAddress } from '../../decisions/serverAddress';
 import { radarContacts } from './snapshotIngest';
-import { flakTier } from './flakTiers';
 import { GOTO_MIN_ZOOM } from './mapJump';
 // FRIENDS-1 — вкладка «Друзья»: список и заявки живут на аккаунте (сервер решает).
 import { initFriends } from './friendsScreen';
@@ -783,8 +737,6 @@ import type {
   GameState,
   Fleet,
   Planet,
-  DiplomaticStance,
-  DomainEvent,
   UnitStack,
 } from '../../packages/shared-core/src/index';
 
@@ -857,10 +809,6 @@ const BUILD_UNITS = [
 // A small glyph per province KIND, drawn above each province so its type reads at a
 // glance (planet / asteroid / nebula / wreck-field / storm / …). Text glyphs only.
 let ME = 'p1';
-// Суверены — the donate/premium currency (docs/economy-roadmap.md). It's a meta-layer
-// account balance, NOT match state, so the prototype shows a placeholder here; the real
-// balance comes from the account once monetization is wired.
-const SOVEREIGNS = 500;
 type PlanetTab = 'ground' | 'ships' | 'shuttle' | 'buildings';
 
 /** Total count across a stack of units (ships, garrison or landing troops). */
@@ -871,9 +819,6 @@ const sumUnits = (stacks: ReadonlyArray<{ count: number }>): number =>
 
 let s: GameState = newGame();
 let speed = 1 / 3600; // game-hours per real second (0 = paused); ×1 = wall-clock, overwritten at launch
-/** Множитель «×N», на который настроена пара «играть / ускорить», — его пишет кнопка скорости
- *  телефона (UIX-3.2): у ряда нет чипа на каждый множитель настройки матча (×2, ×5, ×300). */
-let timeMult = 1;
 let banner: string | null = null;
 // Terminal end screen (the match-over overlay): outcome + reason + XP award, filled
 // once by checkEnd from the authoritative `match` state. `dismissed` lets the player
@@ -1060,60 +1005,17 @@ let planetTab: PlanetTab = 'buildings';
 // Bytro-карточка: тап по имени флота открывает сводку армии — какой флот сейчас
 // в режиме сводки (другой флот в панели → обычная карточка сама собой).
 let fleetInfoFor: string | null = null;
-const logLines: string[] = [];
 // Player ids the local sim drives as AI (empty seats become AI), each with the
 // DIFFICULTY chosen on the setup screen (AIDIFF-1: «слабый» = the old simple bot,
 // «сильный» = the full-heuristics one). Default solo = p2 on weak.
 let AI_PLAYERS = new Map<string, AiProfile>([['p2', 'weak']]);
-// Session war record (from `unit.died` events): enemy units you destroyed vs your own
-// units lost. Cumulative since the match started; reset on a new match. Only battles
-// YOU take part in are counted (tracked by location via battle.started/resolved), so
-// the AI's fights elsewhere don't inflate your tally.
-let killStats = { destroyed: 0, lost: 0 };
-const myBattleLocs = new Set<string>();
-// Casualties per contested location (owner → unit → count), accumulated from
-// unit.died while a battle runs and paid out as a result note on battle.resolved.
-const battleLosses = new Map<string, Record<string, Record<string, number>>>();
 // SANDBOX — the home world of the local player (immortal-home target), captured at
 // launch. `sandboxConfig.enabled`/toggles live in ./sandbox; this is the only host var.
 let sandboxHomeId: string | null = null;
 let lastPanelHtml = '';
 let lastSplitHtml = '';
-let lastHudHtml = '';
-/** Плашки ресурсов обновляются НА МЕСТЕ. Числа на быстрой скорости меняются каждый кадр, и
- *  замена `innerHTML` всей шапки пересоздавала узел плашки между нажатием и отпусканием —
- *  клик по ресурсу терялся (нашёл прогон «потыкать все кнопки», 2026-09-25). Узел `.res`
- *  живёт, пока набор ресурсов тот же; меняются его класс, подпись и содержимое, а
- *  содержимое прозрачно для указателя (CSS), так что целью клика всегда остаётся плашка. */
-const purseTpl = document.createElement('template');
-function patchPurse(html: string): void {
-  purseTpl.innerHTML = html;
-  // Без настоящего DOM (упрощённые харнесы) — прежняя замена целиком.
-  if (!purseTpl.content?.children || !purse.children) {
-    purse.innerHTML = html;
-    return;
-  }
-  const fresh = [...purseTpl.content.children] as HTMLElement[];
-  const cur = [...purse.children] as HTMLElement[];
-  const same = fresh.length === cur.length && fresh.every((el, i) => el.dataset.res === cur[i]!.dataset.res);
-  if (!same) {
-    purse.replaceChildren(...fresh);
-    return;
-  }
-  fresh.forEach((el, i) => {
-    const old = cur[i]!;
-    if (old.className !== el.className) old.className = el.className;
-    if (old.title !== el.title) old.title = el.title;
-    if (old.innerHTML !== el.innerHTML) old.innerHTML = el.innerHTML;
-  });
-}
-let lastClockText = '';
-let lastClockHead = '';
-let lastTopText = ''; // row-1 dirty check (nick / standing / score / day / countdown)
 let lastObjDescHtml = '';
 let lastLogHtml = '';
-let lastAlertText = '';
-let lastRailAlert = '';
 // --- fog of war (renderer projection; always on) -----------------------------
 // Client-side projection just for the renderer — NOT the real security boundary
 // (that is `visibleState` in shared-core). Зрение кадра и память разведки — `mapFog.ts`.
@@ -1141,72 +1043,6 @@ if (typeof ResizeObserver !== 'undefined')
     if (h > 0) document.body.style.setProperty('--sheeth', sheetHeightVar(h));
   }).observe(side);
 const logEl = $('log');
-const swarmDossierWin = $('swarm-dossier');
-const swarmDossierDesktop = window.matchMedia?.('(min-width:900px) and (hover:hover) and (pointer:fine)');
-let swarmDossierPinned = false;
-let lastSwarmDossierHtml = '';
-let lastSwarmDossierRefresh = -Infinity;
-let lastSwarmDossierContactKey = '';
-let swarmDossierScanUntil = 0;
-const SWARM_DOSSIER_REFRESH_MS = 500;
-/** Чем досье открыли — язычком или пунктом гамбургера: туда и вернуть фокус при закрытии. */
-let swarmDossierOpener: HTMLElement | null = null;
-function openSwarmDossier(opener: HTMLElement): void {
-  swarmDossierOpener = opener;
-  swarmDossierWin.classList.add('show');
-  renderSwarmDossier();
-  $('swarm-dossier-close').focus({ preventScroll: true });
-}
-function closeSwarmDossier(): void {
-  if (swarmDossierPinned) return;
-  swarmDossierWin.classList.remove('show');
-  swarmDossierOpener?.focus({ preventScroll: true });
-}
-// Входы в досье на телефоне (заказ владельца 2026-09-24): пункт гамбургера и язычок у
-// правого края. Кнопка в строке статуса снята — на телефоне её обрезало на «Досье Р…».
-const railDossier = $('rail-dossier');
-const swarmTab = $('swarm-tab');
-railDossier.addEventListener('click', () => openSwarmDossier(railDossier));
-swarmTab.addEventListener('click', () => openSwarmDossier(swarmTab));
-$('swarm-dossier-close').addEventListener('click', closeSwarmDossier);
-// Досье сворачивается до шапки со сводкой (заказ владельца 2026-09-23). Свёрнутость —
-// удобство ЗРИТЕЛЯ, а не состояние партии: хранится в localStorage и переживает перезагрузку;
-// хранилище может быть недоступно (приватное окно) — тогда досье просто развёрнуто.
-// Сворачивает только приколотое досье: у выдвижной панели на телефоне есть «Закрыть».
-const SWARM_DOSSIER_FOLD_KEY = 'vd.swarmDossier.folded';
-let swarmDossierFolded = (() => {
-  try {
-    return localStorage.getItem(SWARM_DOSSIER_FOLD_KEY) === '1';
-  } catch {
-    return false;
-  }
-})();
-let lastSwarmDossierBadge = '';
-function applySwarmDossierFold(): void {
-  const folded = swarmDossierPinned && swarmDossierFolded;
-  swarmDossierWin.classList.toggle('folded', folded);
-  const fold = $('swarm-dossier-fold');
-  fold.setAttribute('aria-expanded', String(!folded));
-  fold.title = swarmDossierPinned ? t(folded ? 'swarm.intel.unfold' : 'swarm.intel.fold') : '';
-}
-$('swarm-dossier-fold').addEventListener('click', () => {
-  if (!swarmDossierPinned) return;
-  swarmDossierFolded = !swarmDossierFolded;
-  try {
-    localStorage.setItem(SWARM_DOSSIER_FOLD_KEY, swarmDossierFolded ? '1' : '0');
-  } catch {
-    /* хранилище недоступно — свёрнутость проживёт до перезагрузки */
-  }
-  applySwarmDossierFold();
-});
-// Мир в карточке силы — ссылка: камера едет туда. На телефоне панель закрывает карту,
-// поэтому после перехода она уступает место тому, ради чего игрок нажал.
-$('swarm-dossier-body').addEventListener('click', (e) => {
-  const node = (e.target as Element).closest<HTMLElement>('[data-jump]')?.dataset.jump;
-  if (!node) return;
-  jumpToPing(node);
-  if (!swarmDossierPinned) closeSwarmDossier();
-});
 // «Флот потерян» / «Завершить экспедицию» (PVR-6.29, решение владельца 2026-09-25): без флота
 // игрок минутами смотрел, как Рой штурмует его планету. Карточка встаёт в кадре, когда кораблей
 // стало ноль (`decisions/fleetLost.ts`), и та же открывается кнопкой рельса в любой момент
@@ -1278,113 +1114,15 @@ function tickAbandon(): void {
   if (railAbandon.style.display !== shown) railAbandon.style.display = shown;
   if (!live && abandonCard.classList.contains('show')) closeAbandon();
 }
-function renderSwarmDossier(now = performance.now()): void {
-  const pinned = Boolean(inMatch() && s.pve && swarmDossierDesktop?.matches);
-  if (pinned !== swarmDossierPinned) {
-    swarmDossierPinned = pinned;
-    lastSwarmDossierRefresh = -Infinity;
-    swarmDossierWin.classList.toggle('pinned', pinned);
-    swarmDossierWin.classList.toggle('show', pinned);
-    swarmDossierWin.setAttribute('role', pinned ? 'complementary' : 'dialog');
-    if (pinned) swarmDossierWin.removeAttribute('aria-modal');
-    else swarmDossierWin.setAttribute('aria-modal', 'true');
-    applySwarmDossierFold();
-  }
-  if (pinned) swarmDossierWin.classList.add('show');
-  if (!inMatch()) swarmDossierWin.classList.remove('show');
-  if (!swarmDossierWin.classList.contains('show')) {
-    lastSwarmDossierRefresh = -Infinity;
-    lastSwarmDossierContactKey = '';
-    swarmDossierScanUntil = 0;
-    swarmDossierWin.classList.remove('updating');
-    return;
-  }
-  swarmDossierWin.classList.toggle('scan-motion', pinned && motionOn());
-  swarmDossierWin.classList.toggle('updating', pinned && now < swarmDossierScanUntil);
-  // Coalesce incoming state changes before building contacts/HTML, not only DOM writes.
-  // The simulation and fog keep their full cadence; only this desktop panel is sampled.
-  if (pinned && now - lastSwarmDossierRefresh < SWARM_DOSSIER_REFRESH_MS) return;
-  lastSwarmDossierRefresh = now;
-  const contacts = swarmDossier(s, ME, vision?.identify ?? new Set());
-  // A live observation's clock advances continuously. It must not spin the scanner.
-  const contactKey = JSON.stringify(contacts.map(c => ({
-    id: c.id, location: c.location, units: c.units, live: c.live, at: c.live ? undefined : c.at,
-  })));
-  if (pinned && contactKey !== lastSwarmDossierContactKey && (contacts.length || lastSwarmDossierContactKey)) {
-    swarmDossierScanUntil = now + 750;
-    swarmDossierWin.classList.add('updating');
-  }
-  lastSwarmDossierContactKey = contactKey;
-  // PVR-4.5: журнал строится из ПРОЕКЦИИ — в ней лежит только свой журнал, чужой снят
-  // фильтром зрителя, а память и проект Роя не приезжают вовсе.
-  const badge = swarmDossierBadge(contacts);
-  if (badge !== lastSwarmDossierBadge) {
-    $('swarm-dossier-badge').textContent = badge;
-    lastSwarmDossierBadge = badge;
-  }
-  const html = swarmDossierHtml(
-    contacts,
-    swarmJournal(s.swarmJournal?.[ME]),
-    swarmLoreKnown(sectorProgress, sectorRunActive),
-    placeName,
-  );
-  if (html !== lastSwarmDossierHtml) {
-    const body = $('swarm-dossier-body');
-    const scroll = body.scrollTop;
-    const biologyOpen = body.querySelector<HTMLDetailsElement>('.swarm-biology')?.open;
-    body.innerHTML = html;
-    const biology = body.querySelector<HTMLDetailsElement>('.swarm-biology');
-    if (biology && biologyOpen) biology.open = true;
-    body.scrollTop = scroll;
-    lastSwarmDossierHtml = html;
-  }
-}
-const devlineEl = $('devline'); // status strip below the top bar: clock + donate currency
-// Строка статуса рисуется двумя частями — часы и остальное (`build.mjs`, обе части
-// `display: contents`). Между ними стояла пауза забега (`YAG-6.2`); по решению владельца
-// 2026-09-24 она живёт в полосе скорости рядом с ▶ и ▶▶ — «там ей логичнее находиться».
-const devlineHead = $('devline-head');
-const devlineTail = $('devline-status');
-devlineEl.addEventListener('click', (event) => {
-  if ((event.target as Element).closest('[data-solo-play]')) {
-    if (soloSaveActive && !NET) {
-      speed = Number($('spd-play').dataset.speed);
-      lastReal = performance.now();
-      for (const x of Array.from(document.querySelectorAll('[data-speed]')))
-        x.classList.toggle('on', Number((x as HTMLElement).dataset.speed) === speed);
-    }
-    return;
-  }
-  if ((event.target as Element).closest('[data-solo-save]')) { saveSolo(true); return; }
-  if ((event.target as Element).closest('[data-donate]')) { toast(t('donate.soon')); return; }
-  if ((event.target as Element).closest('[data-missions]')) { missionPanel.toggle(); return; }
-  if ((event.target as Element).closest('[data-ally-open]')) { allyScreen.open(); return; }
-});
-
-const purse = $('purse');
-// UIX-4.1: «+N» под плашками — что и когда решает `decisions/purseDelta.ts`.
-const purseFloats = initPurseFloats(purse);
-// top-bar row 1: nick + live standing (left), victory chip (gap), day card (right)
 const topEl = $('top');
-const tbName = $('tbname');
-const tbPlace = $('tbplace');
-const tbScore = $('tbscore');
-const tbDay = $('tbday');
-const tbEta = $('tbeta');
 const bannerEl = $('banner');
 let lastBannerHtml = ''; // dirty-check so the banner's restart button isn't recreated each frame
-const restartBtn = $('restart'); // speedbar restart (shown in the no-bots solo sandbox)
-const restartSep = $('restart-sep');
-const spdCtl = $('spd-ctl'); // speedbar time-control group
-const speedbarEl = $('speedbar');
-const alertBadge = $('alertbadge');
 const cmdbar = $('cmdbar');
 const splitdlg = $('splitdlg');
 // top-bar right cluster + collapsible rail
 const railEl = $('rail');
 const railToggle = $('railtoggle');
 const railGlyph = $('railglyph');
-const railAlert = $('railalert');
 const crestMark = $('crestmark');
 const holoCoarsePointer = window.matchMedia?.('(pointer: coarse)');
 const holographic = initHolographicUi({
@@ -1531,54 +1269,6 @@ initMapRadar({
   ping: () => snd.play('radar'),
 });
 
-// --- threat alert (THREAT-HUD): «враг у ваших рубежей» ------------------------
-// The same fog-honest node-threat tripwire the Steward keys off (ST-3.1,
-// scanNodeThreats), surfaced to the LIVE player: one note per (node, fleet)
-// EPISODE — a camping fleet doesn't re-toast every step, a fresh approach after
-// the episode ended alerts again (the radarMemory pattern). Throttled to once
-// per GAME-HOUR bucket: solo advances s.time every frame, so a raw s.time guard
-// would be a no-op and the coverage flood would run per frame; threats move on
-// multi-hour ETAs, so an hourly sweep loses nothing. NET is naturally
-// fog-clean — the fogged state only ever holds fleets the player may see.
-const threatMemory = new Set<string>();
-let threatScanAt = -1;
-/** Флоты главных сил, о курсе которых к докам союзник уже доложил (глава VI, PVR-8.4). */
-const refugeReported = new Set<string>();
-function updateThreatAlerts(): void {
-  // РЕЖИМ звонка — `threatAlerts.ts` (REFM-169): дроссель на игровой час (соло двигает
-  // время каждый кадр, поэтому сторож «время изменилось» пустой), один звонок на эпизод
-  // «мир + флот», забывание кончившегося и правило «срок обещается, только пока не истёк».
-  if (!threatScanDue(hourBucket(s.time, HOUR), threatScanAt)) return;
-  threatScanAt = hourBucket(s.time, HOUR);
-  if (!threatsHeard(s.players[ME]?.status)) return;
-  const c = ctx(s.time, s);
-  const identified = identifiedNodes(s, ME, data);
-  const sightings: ThreatSighting[] = [];
-  for (const p of Object.values(s.planets)) {
-    if (p.owner !== ME) continue;
-    for (const th of scanNodeThreats(s, p.id, ME, c, identified)) {
-      sightings.push({ node: p.id, fleetId: th.fleetId, kind: th.kind, eta: th.eta });
-    }
-  }
-  for (const a of threatAlerts(sightings, s.time, threatMemory)) {
-    note(
-      a.left === null
-        ? t('threat.here', { node: placeName(a.node) })
-        : t('threat.incoming', { node: placeName(a.node), dur: stewFmtDur(a.left) }),
-      a.node,
-    );
-  }
-  // Глава VI (PVR-8.4, §8.7): союзник докладывает наблюдаемую угрозу месту эвакуации —
-  // видимый курс главных сил к найденным докам, один раз на флот (`refugeThreat.ts`). Чип
-  // «⬡ Союзник» мигает: в окне связи ждёт его предложение охранять доки (PVR-8.5).
-  const toRefuge = refugeThreats(s, ME, fleetSeen, refugeReported);
-  for (const th of toRefuge) refugeReported.add(th.fleetId);
-  if (toRefuge.length > 0) {
-    note(t('refuge.threat'), toRefuge[0]!.at);
-    allyPulseUntil = performance.now() + 12_000;
-  }
-}
-
 // Камера карты и рамка — у владельца, `mapCamera.ts` (REFM-231). Отсюда — только то, что
 // принадлежит игре: экран, раскладка, мир, своё место и побочные действия перехода.
 initMapCamera({
@@ -1611,7 +1301,7 @@ function installMapGeometry(state: GameState): void {
   SECTOR_OF = Object.fromEntries(MAP.map((n) => [n.id, n.sector]));
   frameMap(MAP);
   needMapPreparation();
-  for (const p of Object.values(state.players)) if (p.npc) COLOR[p.id] = p.npc === 'pirate' ? '#f17457' : '#b79bea';
+  for (const p of Object.values(state.players)) if (p.npc) COLOR[p.id] = p.npc === 'pirate' ? '#f17457' : p.npc === 'swarm' ? '#8eb858' : '#b79bea';
 }
 /** Sector-type def of a node. SECTOR_OF is total for the generated MAP, but the type
  *  can't promise that for an arbitrary id — fail-soft to undefined (callers `?.`). */
@@ -1664,7 +1354,6 @@ initWorldQueries({
 // отделено от корабля линии, иначе один и тот же корпус считается дважды.
 const isShuttle = (u: string) => isWingUnit(u, data);
 const isGround = (u: string) => isGroundUnit(u, data);
-const floor = Math.floor;
 /** Compact number like Iron Order's bar: 15.7k, 728, … */
 
 // Returns HTML (resource-tinted tokens) — callers feed innerHTML, don't esc() this.
@@ -1696,46 +1385,25 @@ function fleetTitleOf(id: string): string {
 
 let hologramTime = 0; // visual-only clock; also freezes when decorative motion is disabled
 
-// ONB-5: a structured, bounded mirror of the event log — feeds the return digest.
-const eventLog: RecapEvent[] = [];
-let lastNoteMsg = '';
-let lastNoteAtMs = 0;
-/** Append a line to the session log (bounded). Patches the feed if it's on screen. */
-function note(msg: string, at?: string) {
-  // Защита от повторов и пределы лент — `noteLog.ts` (REFM-101): повтор глушится по
-  // РЕАЛЬНОМУ времени, а метка ставится ИГРОВОЕ — «День 3, 07:45» (`gameStamp`, UIX-5.3).
-  const nowMs = Date.now();
-  if (isRepeat(msg, lastNoteMsg, nowMs, lastNoteAtMs)) return;
-  lastNoteMsg = msg;
-  lastNoteAtMs = nowMs;
-  pushBounded(logLines, `${gameStamp(s.time)} · ${msg}`, LOG_LINES);
-  pushBounded(eventLog, { at: s.time, text: msg, anchor: at }, EVENT_LOG_MAX);
-  toast(msg, at);
-}
-
-/** Transient event toast over the map — feedback must not live only in a hidden
- *  log window. Tap dismisses; with a map anchor the tap also flies the camera
- *  there (the jumpToPing path). At most 3 stacked, ~5s life each. */
-function toast(msg: string, at?: string): void {
-  const host = document.getElementById('toasts');
-  if (!host) return;
-  // Вид, предел стопки и время жизни — `toastView.ts` (REFM-105).
-  const el = document.createElement('div');
-  el.className = toastClass(!!at);
-  el.textContent = toastText(msg, !!at);
-  el.addEventListener('click', () => {
-    if (at) jumpToPing(at);
-    el.remove();
-  });
-  host.appendChild(el);
-  // Считаются и вытесняются только тосты: предупреждение о сохранении стоит над ними.
-  for (let extra = toastOverflow(host.querySelectorAll('.toast').length); extra > 0; extra--)
-    host.querySelector('.toast')?.remove();
-  window.setTimeout(() => {
-    el.classList.add('out');
-    window.setTimeout(() => el.remove(), TOAST_FADE_MS);
-  }, TOAST_LIFE_MS);
-}
+// Реакция на события мира и лента — у владельца, `eventFeed.ts` (REFM-230). Отсюда — то, что
+// принадлежит игре: мир, своё место, имена, выбор флота, окна и пульс союзника.
+initEventFeed({
+  world: () => s,
+  me: () => ME,
+  names: () => NAME,
+  placeName,
+  fleetTitleOf,
+  setFleetSelection,
+  splitAwait: () => splitAwait,
+  endSplitAwait: () => {
+    splitAwait = null;
+  },
+  techTree: () => techTree,
+  battleWindow: () => battleWindow,
+  pulseAlly: () => {
+    allyPulseUntil = performance.now() + 12_000;
+  },
+});
 
 /** Хранилище браузера не принимает записи (приватный режим, нет места): прогресс не
  *  переживёт закрытия вкладки, и игрок узнаёт об этом сразу, а не после перезагрузки
@@ -1805,22 +1473,6 @@ function perWorld<K extends keyof WorldDerived>(
     memo = worldMemo = { state: s, me: ME, vision, got: {} };
   if (!(key in memo.got)) memo.got[key] = compute();
   return memo.got[key] as WorldDerived[K];
-}
-
-/** Бои моего блока зрения, начало которых журнал уже показал: итог приходит, когда боя в
- *  состоянии нет, и спросить «мой ли он» тогда уже не у кого. */
-const engagedBattleIds = new Set<string>();
-
-/** Налёты по моим целям, о которых журнал уже написал (`decisions/shuttleHit.ts`, правило 4):
- *  патруль бьёт каждые 15 минут, а строка нужна одна на налёт. */
-const announcedHits = new Set<string>();
-
-/** Дерётся ли в бое `battleId` мой блок зрения — то же правило, что `battleKnown`, для
- *  событий: узел союзного боя может быть не опознан (замечание Codex на #1408). */
-function battleEngaged(battleId: unknown): boolean {
-  if (typeof battleId !== 'string') return false;
-  if (engagedBattleIds.has(battleId) || vision?.engaged.battles.has(battleId)) return true;
-  return Object.hasOwn(s.battles, battleId) && engagementOf(s, ME).battles.has(battleId);
 }
 
 /** Имя места для игрока — одно на подписи, журнал, окно боя и метки (`planetName.ts`):
@@ -2116,646 +1768,6 @@ function toggleFleetInSelection(id: string) {
   if (next) setFleetSelection(next);
 }
 
-function handleEvents(events: DomainEvent[]) {
-  // Бои, начавшиеся и кончившиеся в этом пакете: в `s` их уже нет, и «мой ли он» отвечают
-  // стороны из самих событий — тем же правилом, что сервер раздаёт их (замечание Codex на
-  // #1417: мгновенный бой союзника на неопознанном узле журнал отбрасывал целиком).
-  const flash = flashBattles(events, s);
-  const flashSeen = (id: unknown): boolean => typeof id === 'string' && inVisionBloc(s, ME, flash.get(id) ?? []);
-  for (const e of events) {
-    const p = e.payload as Record<string, unknown>;
-    if (e.type.startsWith('rocketMine.') && (p.owner === ME || p.playerId === ME)) {
-      const keys: Record<string, string> = {
-        'rocketMine.ready': 'mine.ready', 'rocketMine.cancelled': 'mine.cancelled',
-        'rocketMine.launched': 'mine.launched', 'rocketMine.intercepted': 'mine.intercepted',
-        'rocketMine.hit': 'mine.hit', 'rocketMine.disarmed': 'mine.disarmed',
-      };
-      const key = keys[e.type];
-      if (key) note(t(key, { damage: Math.round(Number(p.damage) || 0) }));
-    }
-    switch (e.type) {
-      case 'battle.started':
-        // Видимость события — `eventVisibility.ts` (REFM-86): своё всегда, чужое только
-        // на опознанном узле. Сеть фогует события на сервере, и местная симуляция обязана
-        // повторять тот же фильтр — иначе соло показывает больше, чем сеть.
-        if (
-          seen(
-            isMine([p.attacker as string, p.defender as string], ME),
-            known(p.location as string) || battleEngaged(p.battleId) || flashSeen(p.battleId),
-          )
-        )
-          // Чем названы строки боя — `battleLog.ts` (REFM-179): фаза называется ВСЕГДА,
-          // потому что орбита и десант — разные бои с разными войсками.
-          note(
-            t('log.battle.start', {
-              at: placeName(p.location as string),
-              phase: t(battlePhaseKey(p.phase as string | undefined)),
-            }),
-            p.location as string,
-          );
-        // Свой бой запоминается: его исход обязан доехать до журнала, даже если узел
-        // уйдёт под туман по ходу схватки (правило 3).
-        if (isMine([p.attacker as string, p.defender as string], ME))
-          myBattleLocs.add(p.location as string);
-        if (typeof p.battleId === 'string' && (battleEngaged(p.battleId) || flashSeen(p.battleId)))
-          engagedBattleIds.add(p.battleId);
-        break;
-      case 'battle.resolved': {
-        const loc = p.location as string;
-        // Потери сводятся ПО ИГРОКУ и приписываются, только если они есть (правила
-        // 3–5 в `battleLog.ts`): пустой хвост «· потери:» — строка ни о чём.
-        const tally = lossTally(battleLosses.get(loc), (who) => NAME[who] ?? who);
-        const out = battleOutcome(p.winner as string | undefined);
-        const endText =
-          t('log.battle.end', {
-            at: placeName(loc),
-            res: out.named
-              ? t(out.key, { who: NAME[p.winner as string] ?? (p.winner as string) })
-              : t(out.key),
-          }) + (tally ? t('log.battle.losses', { tally }) : '');
-        if (seenTail(myBattleLocs.has(loc), known(loc) || battleEngaged(p.battleId))) note(endText, loc);
-        // Окно на этом бою держит итог до закрытия (решение владельца 2026-09-25): бой у
-        // планеты при осаде длится раунд-два, и окно пустело сразу после открытия.
-        if (typeof p.battleId === 'string') battleWindow.ended(p.battleId, endText);
-        battleLosses.delete(loc);
-        myBattleLocs.delete(loc);
-        if (typeof p.battleId === 'string') engagedBattleIds.delete(p.battleId);
-        break;
-      }
-      case 'technology.researched':
-        // Открытие слышит ТОЛЬКО исследователь — `gainNews.ts` (REFM-184): чужие
-        // технологии это разведданные, за них в игре платят шпионажем.
-        if (researchHeard(p.playerId, ME))
-          note(
-            t('log.tech.done', {
-              tech: tData(
-                data.technologies[p.technology as string]?.name ?? (p.technology as string),
-              ),
-            }),
-          );
-        // Перерисовка ВНЕ проверки адресата (правило 5): доступность узлов сдвинулась
-        // оттого, что событие случилось, а не оттого, что игрок о нём услышал.
-        if (gainRepaint('research').techTree && techTree.isOpen()) techTree.repaint();
-        break;
-      // «Хранитель» lifecycle: snapshot at delegation, diff on expiry (the morning report).
-      // Что печатает каждое событие вахты и что делается с опорным снимком —
-      // `stewardLog.ts` (REFM-176): всё только про СЕБЯ, поза меняет текст, снимок
-      // берётся при постановке и гаснет и при снятии, и при возврате, ночная разница
-      // печатается только если есть от чего считать, а ресурс несёт ГЛИФ, а не
-      // HTML-чип (тост идёт через textContent, в ленту попадает и чужой текст).
-      case 'steward.delegated':
-        if (stewardMine(p.playerId, ME)) tellSteward('delegated', p);
-        break;
-      case 'steward.recalled':
-        if (stewardMine(p.playerId, ME)) tellSteward('recalled', p);
-        break;
-      case 'steward.expired':
-        if (stewardMine(p.playerId, ME)) tellSteward('expired', p);
-        break;
-      // Both espionage events are addressed to the ACTOR (`owner`); in NET play the
-      // server's fog filter already withholds them from the victim — mirror it here.
-      // Кому адресовано событие, что оно говорит и когда перерисовывается ростер —
-      // `spyLog.ts` (REFM-177). SPY-2: успех и провал читает ИСПОЛНИТЕЛЬ, замеченную
-      // операцию — ЖЕРТВА; пойманный вор называется по имени, неустановленный нет; у
-      // кражи ростер перерисовывается ПОСЛЕ проверки адресата (появилась своя строка
-      // разведки), у обнаружения — ДО неё (расположение бота двигается в любом случае).
-      case 'intel.stolen': {
-        if (p.owner !== ME) break;
-        const b = bootyText(p.kind as string);
-        const what =
-          b.field === 'who'
-            ? t(b.key, { who: NAME[p.target as string] ?? (p.target as string) })
-            : t(b.key, { at: placeName(String(p.intelPlanet ?? p.target)) });
-        note(t('log.spy.success', { what }));
-        pushSpyLog(t('log.spy.success.short', { what }));
-        if (spyRepaint('stolen') === 'after' && diploOpen && diploTab === 'diplo') renderDiplo();
-        break;
-      }
-      case 'espionage.failed':
-        if (p.owner === ME) {
-          const whoF = NAME[p.target as string] ?? (p.target as string);
-          note(t('log.spy.fail', { who: whoF }));
-          pushSpyLog(t('log.spy.fail.short', { who: whoF }));
-        }
-        break;
-      case 'espionage.detected': {
-        if (spyRepaint('detected') === 'before' && diploOpen && diploTab === 'diplo') renderDiplo();
-        if (p.owner !== ME) break;
-        const what = t(bootyKind(p.kind as string));
-        const c = counterLine(p.spy as string | undefined);
-        const line = c.named
-          ? t(c.key, { who: NAME[p.spy as string] ?? (p.spy as string), what })
-          : t(c.key, { what });
-        note(line);
-        pushSpyLog(line);
-        break;
-      }
-      case 'planet.captured':
-        // Строку слышит только участник — взявший мир или тот, у кого его взяли
-        // (`gainNews.ts`, правило 1, решение владельца 2026-10-06): чужой захват даже на
-        // видимом мире — раскрытие информации, ему нет места ни в журнале, ни во
-        // всплывающем сообщении, ни в сводке возвращения.
-        if (captureHeard(p.owner, p.from, ME))
-          note(
-            t('log.capture', {
-              who: NAME[p.owner as string] ?? (p.owner as string),
-              at: placeName(p.planetId as string),
-            }),
-            p.planetId as string,
-          );
-        // Вспышка и память разведки — по видимости, а не по участию (правило 3):
-        // перекраска видимого мира — наблюдение на карте, за туманом не мигает ничего.
-        if (seen(isMine([p.owner as string], ME), known(p.planetId as string))) {
-          // light the flipped province up in its new owner's colour (fog-gated: only
-          // a capture we may see flashes) — re-capture restarts the wave.
-          flashProvince(p.planetId as string, p.owner as string);
-          // Захват, который игрок ВИДЕЛ, — это знание: записать его в память разведки.
-          // Иначе потерянная провинция тем же кадром уходила в туман, заливка брала
-          // владельца из снимка кадром раньше, и мир Роя оставался цвета игрока
-          // (замечание владельца 2026-09-25: «прошла анимация перекраски — и всё равно зелёная»).
-          rememberScan([p.planetId as string]);
-        }
-        // Тоже ВНЕ проверки видимости (`gainNews.ts`, правило 5): захват за туманом
-        // всё равно сдвигает счёт держав, и ростер обязан сходиться с состоянием.
-        if (gainRepaint('capture').roster && diploOpen && diploTab === 'diplo') renderDiplo();
-        break;
-      case 'diplomacy.changed': {
-        const a = p.a as string;
-        const b = p.b as string;
-        const st = p.stance as DiplomaticStance;
-        const na = NAME[a] ?? a;
-        const nb = NAME[b] ?? b;
-        // Кому адресована дипломатия — `diploAudience.ts` (REFM-182): у треда две
-        // стороны, и чужой паре в нём места нет; у войны свой текст. Адрес треда
-        // сохранён как есть — расхождение 2 в шапке модуля.
-        if (diploConcernsMe(a, b, ME)) {
-          const thread = stanceThread(a, b);
-          pushMsg(
-            thread.key,
-            st === 'war'
-              ? t(stanceKey(st), { a: na, b: nb })
-              : t(stanceKey(st), { a: na, b: nb, stance: stanceRu(st).toLowerCase() }),
-            true,
-            thread.from,
-          );
-          // YAG-7.3 (решение владельца 2026-09-25): в забеге Sector Zero строки ленты нет.
-          // Противник там один — Рой, и его объявление войны на старте штурма повторяло
-          // «Экспедиция начата — Рой уже идёт» служебной строкой с именем фракции игрока.
-          // Реплика в треде дипломатии выше остаётся.
-          if (!sectorRunActive) note(`${na} → ${nb}: ${stanceRu(st)}`);
-        }
-        if (diploOpen && diploTab === 'diplo') renderDiplo();
-        break;
-      }
-      case 'diplomacy.offered': {
-        const from = p.from as string;
-        const to = p.to as string;
-        const st = p.stance as DiplomaticStance;
-        // Кому адресовано предложение — `diploAudience.ts` (REFM-182): своё исходящее
-        // объявляется, только если ответа надо ЖДАТЬ (бот отвечает в той же пачке, и
-        // строка «отправлено» у него живёт долю секунды и читается как сбой).
-        const heard = offerAudience(from, to, ME, isAiSeat(to));
-        if (heard === 'incoming') {
-          note(
-            t('log.diplo.offer', {
-              who: NAME[from] ?? from,
-              stance: stanceRu(st),
-            }),
-          );
-          pushMsg(from, t('log.diplo.offer.short', { stance: stanceRu(st) }), true, from);
-        } else if (heard === 'sent') {
-          note(
-            t('log.diplo.sent', {
-              who: NAME[to] ?? to,
-              stance: stanceRu(st),
-            }),
-          );
-        }
-        if (offerUnread(heard)) markUnread();
-        if (diploOpen && diploTab === 'diplo') renderDiplo();
-        break;
-      }
-      case 'diplomacy.declined': {
-        const from = p.from as string;
-        const to = p.to as string;
-        const st = p.stance as DiplomaticStance;
-        // Отказ читает только предлагавший (`diploAudience.ts`, правило 5): отклонившему
-        // сообщать нечего — он сам только что нажал «отказать».
-        if (declineHeard(from, ME)) {
-          pushMsg(
-            to,
-            t('log.diplo.rejected', {
-              who: NAME[to] ?? to,
-              stance: stanceRu(st),
-            }),
-            true,
-            to,
-          );
-          note(t('log.diplo.rejected.short', { who: NAME[to] ?? to, stance: stanceRu(st) }));
-        }
-        if (diploOpen && diploTab === 'diplo') renderDiplo();
-        break;
-      }
-      // RECAP-FOG. Стройка и производство ДРУГОГО игрока в мой журнал не попадают —
-      // а журнал и есть источник сводки возвращения (`buildRecap`), так что чужая
-      // экономика утекала и в дайджест, и в пуш. Сводка — про МОЮ империю; чужое
-      // строительство я узнаю разведкой, а не уведомлением.
-      // Что говорит каждое из трёх событий стройки — `buildLog.ts` (REFM-175): «улучшено»
-      // называет УРОВЕНЬ, якорь на мир несёт только РАЗРУШЕНИЕ (взрыв — происшествие, к
-      // которому игрок прыгнет камерой), а зенитки включает только готовая крепость.
-      // Гейт `admits('<тип>')` намеренно стоит В КАЖДОМ case отдельной строкой: его
-      // сторожит опись в `recapGate.test.ts`, и общий `admits(e.type, …)` её обходит.
-      case 'building.constructed':
-        if (!admits('building.constructed', p)) break;
-        tellBuild('constructed', p);
-        noticeFlash(s.planets[p.planetId as string]?.position); // UIX-4.1: малая вспышка
-        break;
-      case 'building.upgraded':
-        if (!admits('building.upgraded', p)) break;
-        tellBuild('upgraded', p);
-        noticeFlash(s.planets[p.planetId as string]?.position);
-        break;
-      // Разрушение — исключение по туману: своё узнаю всегда, чужое лишь там, где ВИЖУ
-      // (тот же фог-гейт, что у `aa.fired`). Взрыв на наблюдаемом мире — наблюдение, а
-      // не раскрытие.
-      case 'building.destroyed':
-        if (!admits('building.destroyed', p)) break;
-        tellBuild(p.cleared === true ? 'cleared' : 'destroyed', p);
-        break;
-      case 'unit.built':
-        if (!admits('unit.built', p)) break;
-        note(`🛠️ ${p.count}× ${displayUnit(p.unit as string)} · ${placeName(p.planetId as string)}`);
-        break;
-      case 'army.load.cancelled':
-        // AUDM-4: вылет снял идущую погрузку. Своё — чужая погрузка это разведданные.
-        if (!admits('army.load.cancelled', p)) break;
-        note(
-          t('log.army.load-cancelled', {
-            n: String(p.count),
-            u: displayUnit(p.unit as string),
-            at: placeName(p.planetId as string),
-          }),
-          p.planetId as string,
-        );
-        break;
-      case 'army.unload.cancelled':
-        // AUDM-4 и для выгрузки (MSB-9): вылет снял идущую выгрузку, десант остался на борту.
-        if (!admits('army.unload.cancelled', p)) break;
-        note(
-          t('log.army.unload-cancelled', {
-            n: String(p.count),
-            u: displayUnit(p.unit as string),
-            at: placeName(p.planetId as string),
-          }),
-          p.planetId as string,
-        );
-        break;
-      case 'assault.landing':
-        // MSB-9: высадка идёт полтора часа, и прилёт врага её срывает — защитнику нужно
-        // узнать о ней сразу, иначе ответить нечем. Видна всем, кто видит мир.
-        if (!admits('assault.landing', p)) break;
-        note(
-          t('log.assault.landing', {
-            at: placeName(p.planetId as string),
-            t: timeLeft(p.doneAt as number),
-          }),
-          p.planetId as string,
-        );
-        break;
-      case 'assault.interrupted':
-        if (!admits('assault.interrupted', p)) break;
-        note(t('log.assault.interrupted', { at: placeName(p.planetId as string) }), p.planetId as string);
-        break;
-      // UIX-4.1: свой флот дошёл — малая вспышка на месте (скилл `mobile-game-feel`). Стоянка
-      // в точке дороги (`fleet.parked`) — тот же приход, только не в мир. Чужой приход —
-      // не моя новость: его видно по самому флоту.
-      case 'fleet.arrived':
-      case 'fleet.parked': {
-        const fleet = s.fleets[p.fleetId as string];
-        if (fleet?.owner === ME) noticeFlash(fleetPos(fleet));
-        break;
-      }
-      case 'fleet.launched':
-        // Вылет — событие КАРТЫ: чужой флот, поднявшийся на мире, который я вижу,
-        // это наблюдение. Но за туманом его быть не должно (как у `aa.fired`).
-        if (!admits('fleet.launched', p)) break;
-        note(
-          t('log.fleet.launched', {
-            who: NAME[p.owner as string] ?? (p.owner as string),
-            at: placeName(p.planetId as string),
-          }),
-        );
-        break;
-      case 'aa.fired': {
-        const planet = s.planets[p.planetId as string];
-        if (!planet || !known(p.planetId as string)) break; // fogged flak stays unseen
-        // Концы дуги и предел очереди — `fireEffects.ts` (REFM-178): жертва могла погибнуть
-        // ЭТИМ же залпом (ядро издаёт событие после урона), и тогда вспышка встаёт над
-        // своей орбитой — беззвучно пропавший залп читался бы как «ПКО не сработало».
-        const target = s.fleets[p.fleetId as string];
-        addFlak({
-          from: { ...planet.position },
-          to: aaImpact(target && fleetPos(target), planet.position),
-          at: performance.now(),
-          tier: flakTier(p.tier === 'close'),
-        });
-        break;
-      }
-      // ВСТРЕЧНЫЙ ПЕРЕХВАТ (SHU-1.3) — база подняла дежурное звено навстречу чужому
-      // вылету. На карте это ТРЕТИЙ тир огня (`flakTiers.ts`), а не зенитка: спутав их,
-      // игрок решит, что его прикрывает пушка, тогда как тратится топливо порта.
-      // Концы берутся СЕЙЧАС (правило 1 `fireEffects.ts`): вылет мог быть сбит этим же
-      // подъёмом, и тогда вспышка встаёт над орбитой самой базы — молча пропавший
-      // перехват читался бы как «звено не взлетело».
-      case 'shuttle.intercepted': {
-        const base = { kind: p.baseKind, id: p.baseId } as StrikeBase;
-        // Перехват ИЗ ПАТРУЛЯ (SHU-6.3) бьёт из круга, а не с базы: `patrolId` — вылет,
-        // который стрелял, и залп выходит из его точки. Иначе — с базы, как подъём звена.
-        const patrol = typeof p.patrolId === 'string' ? strikeWorldPos(p.patrolId) : null;
-        const home = patrol ?? strikeBasePos(base); // одна функция на «где база» — и здесь, и у трассы
-        if (!home) break;
-        const carrier = base.kind === 'fleet' ? s.fleets[base.id] : undefined;
-        const node = base.kind === 'planet' ? base.id : carrier ? fleetNode(carrier) : null;
-        if (!seen(isMine([p.owner as string, p.targetOwner as string], ME), known(node))) break;
-        addFlak({
-          from: { ...home },
-          to: aaImpact(strikeWorldPos(p.strikeId as string), home),
-          at: performance.now(),
-          tier: 'intercept',
-        });
-        break;
-      }
-      // КОРАБЕЛЬНОЕ ПВО (AUD-17) — четвёртый тир огня (`flakTiers.ts`, правило 6). Ядро
-      // давно издавало `pd.fired`, но его никто не слушал: зенитка МИРА рисовалась, а
-      // эскорт стрелял невидимо, и сбитые им машины исчезали будто сами. Концы и гейт —
-      // как у перехвата: старт у корабля, удар по вылету СЕЙЧАС (правило 1
-      // `fireEffects.ts` — вылет мог погибнуть этим же залпом, и тогда вспышка встаёт над
-      // самим кораблём), видно своё и чужое на опознанном узле.
-      case 'pd.fired': {
-        const ship = s.fleets[p.fleetId as string];
-        const from = ship ? fleetPos(ship) : null;
-        if (!ship || !from) break;
-        if (!seen(isMine([p.owner as string, p.targetOwner as string], ME), fleetKnown(ship)))
-          break;
-        addFlak({
-          from: { ...from },
-          to: aaImpact(strikeWorldPos(p.strikeId as string), from),
-          at: performance.now(),
-          tier: 'pointDefense',
-        });
-        break;
-      }
-      // УДАР ШАТТЛОВ ПО ЦЕЛИ (SHU-6.11, `decisions/shuttleHit.ts`) — и налёт по прибытии, и
-      // каждый тик патруля. Пятый тир огня (`flakTiers.ts`, правило 7): трасса из видимого
-      // источника и вспышка у цели. Концы — СЕЙЧАС, как у зениток (правило 1
-      // `fireEffects.ts`): добитый этим ударом флот из мира уже ушёл, и вспышка встаёт над
-      // узлом, где он стоял. Жертве — строка в журнале, одна на налёт по цели.
-      case 'shuttle.hit': {
-        const hit = {
-          strikeId: p.strikeId as string,
-          owner: p.owner as string,
-          targetId: p.targetId as string,
-          targetOwner: p.targetOwner as string | null | undefined,
-        };
-        const planet = s.planets[hit.targetId];
-        const fleet = planet ? undefined : s.fleets[hit.targetId];
-        const node = planet
-          ? hit.targetId
-          : fleet
-            ? fleetNode(fleet)
-            : (p.location as string) || null;
-        const targetKnown = planet ? known(hit.targetId) : fleet ? fleetKnown(fleet) : known(node);
-        const view = shuttleHitView(hit, ME, targetKnown, announcedHits);
-        if (!view.show) break;
-        // Флот — в его значок на орбите, а не в центр мира: удар пришёлся по кораблям.
-        const anchor = fleet ? fleetAnchor(fleet) : null;
-        const to = planet
-          ? planet.position
-          : anchor
-            ? unworld(anchor)
-            : node
-              ? s.planets[node]?.position
-              : null;
-        if (to) {
-          // Свой вылет — из его точки, чужой — только из патруля, который я вижу (правило 3).
-          const from =
-            hit.owner === ME
-              ? strikeWorldPos(hit.strikeId)
-              : seenPatrolOver(vision?.seenPatrols ?? [], hit.owner, to);
-          addFlak({
-            from: { ...(from ?? to) },
-            to: { ...to },
-            at: performance.now(),
-            tier: 'strike',
-          });
-        }
-        if (view.journal) {
-          announcedHits.add(hitKey(hit));
-          note(
-            t('log.shuttle.hit', {
-              what: planet ? placeName(hit.targetId) : fleetTitleOf(hit.targetId),
-            }),
-            node ?? undefined,
-          );
-        }
-        break;
-      }
-      // ROS-2.2 — ответка по челнокам в момент удара. Две точки зрения на одно
-      // событие, и обе нужны: свои машины сбили — это счёт за налёт, свои зенитки
-      // отработали — это то, ради чего их и строили. Чужую ответку по чужим челнокам
-      // журнал не показывает: она не про меня.
-      case 'shuttle.repelled': {
-        const mine = p.owner === ME;
-        if (!mine && p.targetOwner !== ME) break;
-        if ((p.downed as number) <= 0) break; // залп был, машин не сбил — строка ни о чём
-        note(
-          t(mine ? 'log.shuttle.repelled.mine' : 'log.shuttle.repelled.theirs', {
-            n: p.downed as number,
-            at: placeName(p.targetId as string),
-          }),
-        );
-        break;
-      }
-      // Ракету сбили челноки (SM-3.7b): одна строка обеим сторонам, как у перехвата ПРО.
-      // `fleet.destroyed` следом помечен `spent` — «флот уничтожен» о ней не пишется.
-      case 'shuttle.missileDowned':
-        if (p.owner === ME || p.playerId === ME) note(t('log.shuttle.missile-downed'));
-        break;
-      // «Держать патруль» снят ядром (SHU-6.6): помеха сама не пройдёт — эскадра больше не
-      // висит, точка за радиусом. Без строки игрок ждал бы патруль над базой, который уже
-      // не встанет, и не знал бы почему.
-      case 'shuttle.hold.ended':
-        if (p.owner !== ME) break;
-        note(
-          t('log.shuttle.hold-ended', {
-            name: squadronCallsignOf(p.squadronId as string),
-            why: errText(p.code as string),
-          }),
-          p.baseKind === 'planet' ? (p.baseId as string) : undefined,
-        );
-        break;
-      case 'market.bought':
-        // Сделка слышна обеим сторонам, и сторона выбирает СЛОВО, а не знак числа —
-        // `fleetNews.ts` (REFM-181): «купил» и «продал» это разные события в голове.
-        if (tradeHeard(p.buyer, p.seller, ME))
-          note(
-            t('log.market.trade', {
-              n: String(p.amount),
-              res: TECH_CUR[p.resource as string] ?? tData(p.resource as string),
-              paid: String(p.paid ?? '?'),
-              side: t(tradeSide(p.buyer, ME)),
-            }),
-          );
-        break;
-      case 'fleet.merged':
-        if (reorgHeard(p.owner, ME)) note(t(reorgKey('merged'), { at: placeName(p.at as string) }));
-        break;
-      case 'fleet.split':
-        // Чужую реорганизацию наблюдать нечем — на карте виден значок, а не то, что
-        // два соединения свели в одно (`fleetNews.ts`, правило 2). В пути места нет.
-        if (reorgHeard(p.owner, ME))
-          note(typeof p.at === 'string' ? t(reorgKey('split'), { at: placeName(p.at) }) : t('log.fleet.split-transit'));
-        {
-          const pick = splitSelectTarget(splitAwait, p, ME);
-          if (pick) {
-            splitAwait = null;
-            setFleetSelection([pick]);
-          }
-        }
-        break;
-      // AUD-16: герой больше не гибнет молча. Только свой — в сети геройские события и
-      // так строго адресны владельцу, соло повторяет тот же фильтр (`heroNews.ts`).
-      case 'hero.died':
-        tellHero(
-          heroDiedNews(p, s.heroes?.[p.heroId as string], ME, s.time, (id) => !!s.planets[id]),
-        );
-        break;
-      case 'hero.respawned':
-        tellHero(heroRespawnedNews(p, ME, (id) => !!s.planets[id]));
-        break;
-      // PVR-4.7: босс — часть штурма, и забег объявляет его, как объявляет волны. Имя —
-      // ключом по архетипу: у каждой фразы свой падеж, подстановкой его не собрать.
-      case 'pve.boss.spawned':
-      case 'pve.boss.slain':
-        note(t(`boss.${p.hero as string}.${e.type === 'pve.boss.spawned' ? 'spawned' : 'slain'}`));
-        break;
-      // Глава IV (PVR-7.5): встреча с союзником — связь, общий обзор и приказы. Чип «⬡
-      // Союзник» мигает несколько секунд: сама встреча и есть приглашение открыть связь.
-      case 'ally.contact':
-        if (p.owner !== ME) break;
-        note(t('ally.contact.note'));
-        allyPulseUntil = performance.now() + 12_000;
-        break;
-      // Глава VI (PVR-8.4, §8.4): доки найдены — своим зрением или зрением союзника. Живой
-      // сигнал общины; адресат — тот, кто получил сведения (`owner`).
-      case 'refuge.found':
-        if (p.owner === ME) note(t('refuge.signal'), p.at as string);
-        break;
-      case 'ally.order.done':
-      case 'ally.order.lost':
-        if (p.by !== ME) break;
-        note(t(e.type === 'ally.order.done' ? 'ally.done' : 'ally.lost'));
-        break;
-      case 'extraction.completed':
-        if (p.owner === ME) note(t('chain.carrier-warning'));
-        break;
-      // Глава V (PVR-9.5): пленный взят или потерян. Доставку объявляет страница комикса.
-      case 'captive.taken':
-        note(t(p.by === ME ? 'captive.taken.note' : 'captive.taken.ally'));
-        break;
-      case 'captive.lost':
-        note(t('captive.lost.note'));
-        break;
-      // PVR-4.7: осада «Поглощения мира» над СВОИМ миром — начало, срыв и гибель мира. Фраза —
-      // по архетипу героя, как у появления босса; отсчёт — тем же часам, что у волн.
-      case 'hero.siege.started':
-      case 'hero.siege.broken':
-      case 'hero.siege.done': {
-        if (p.victim !== ME) break;
-        const arch = s.heroes?.[p.heroId as string]?.archetype;
-        if (!arch) break;
-        const phrase =
-          e.type === 'hero.siege.started' ? 'siege' : e.type === 'hero.siege.done' ? 'devoured' : 'siege-broken';
-        const world = placeName(p.target as string);
-        note(t(`boss.${arch}.${phrase}`, { world, in: countdownHMS((p.until as number) - s.time) }));
-        break;
-      }
-      case 'fleet.destroyed':
-        // Слышит только владелец флота, как в сети (`fleetNews.ts`, правило 4, решение
-        // владельца 2026-10-06): чужая гибель — раскрытие информации.
-        if (destroyHeard(p, ME))
-          note(t('log.fleet.destroyed', { who: NAME[p.owner as string] ?? (p.owner as string) }));
-        break;
-      // Тёмное событие (`data/events.json`). Гейт СВОЙ, а не общий `admits()`: тот читает
-      // `p.owner`, а здесь адресат приезжает как `playerId` — чужая аномалия прошла бы
-      // мимо проверки и утекла бы ко мне в журнал вместе с чужой экономикой.
-      // Подстановки берутся из `params` правила: карта `resources` даёт по ключу на
-      // ресурс (`{metal}`), одиночная пара — `{n}`. Знак несёт сама строка локали, поэтому
-      // в подстановку едет модуль: «сожгла 60 энергии», а не «сожгла −60».
-      case 'effect.applied': {
-        if (p.playerId !== ME) break;
-        const params = data.events[p.ruleId as string]?.params ?? {};
-        const bundle = params['resources'];
-        const amount = params['amount'];
-        const vars =
-          typeof bundle === 'object' && bundle !== null && !Array.isArray(bundle)
-            ? Object.fromEntries(
-                Object.entries(bundle).map(([res, v]) => [res, Math.abs(Number(v) || 0)]),
-              )
-            : { n: Math.abs(Number(amount) || 0) };
-        note(
-          t(`event.${(p.ruleId as string).replace(/_/g, '-')}`, vars),
-          p.planetId as string | undefined,
-        );
-        break;
-      }
-      // EVT-2: трофеи с поля боя. Гейт тот же, что у тёмного события, и по той же
-      // причине: адресат приезжает как `playerId`, а чужая добыча — чужая экономика.
-      // Мешок печатается значками (`costText`), а не прозой: склонять «20 металла /
-      // 4 кредита» пришлось бы в коде, а ресурсы задаются данными и список открыт.
-      case 'salvage.paid': {
-        if (p.playerId !== ME) break;
-        const bag = p.resources as Record<string, number> | undefined;
-        if (!bag || Object.keys(bag).length === 0) break;
-        note(t('log.salvage', { what: costText(bag) }), p.location as string | undefined);
-        break;
-      }
-      // SM-3.5: мины сработали. Жертва и хозяин поля видят сообщение и вспышку на узле;
-      // остальным поле неизвестно, и срабатывание тоже.
-      case 'mines.triggered': {
-        const at = p.at as string;
-        const victim = p.owner === ME;
-        if (!victim && !(p.by as string[] | undefined)?.includes(ME)) break;
-        note(t(victim ? 'log.mines.hit' : 'log.mines.triggered', { n: Number(p.lost) || 0 }), at);
-        flashMines(at, p.position as { x: number; y: number } | undefined);
-        break;
-      }
-      case 'unit.died': {
-        // Счёт и ведомость наполняются по РАЗНЫМ условиям — `warTally.ts` (REFM-180):
-        // счёт это личная статистика (только мои бои), ведомость питает строку ленты,
-        // а чужой бой на опознанном узле игрок видит и о цене исхода читает.
-        const at = p.at as string;
-        if (myBattleLocs.has(at)) killStats = tallyDeath(killStats, p.owner, ME, p.count);
-        // Бой блока зрения на неопознанном узле — и мгновенный — платит ведомость той же
-        // видимостью, что его начало и итог, иначе строка итога выходит без потерь
-        // (замечание Codex на #1418).
-        const lossSeen = battleEngaged(p.battleId) || flashSeen(p.battleId);
-        if (seenTail(myBattleLocs.has(at), known(at) || lossSeen)) {
-          battleLosses.set(
-            at,
-            recordLoss(battleLosses.get(at), p.owner, p.unit as string, p.count),
-          );
-        }
-        break;
-      }
-    }
-  }
-}
-
-// Walk-in capture (undefended, uncontested, capturable sector) is now a kernel
-// rule — `captureOnArrivalModule` — so it applies on the authoritative server and
-// in single-player alike; the resulting `planet.captured` event is noted above.
-
 // --- red AI ------------------------------------------------------------------
 // Ходы ИИ, авто-штурм, столкновения флотов, авто-отступление и цепочки приказов живут в
 // `soloDrivers.ts` (REFM-26): в сетевом матче всё это делает сервер, в одиночном —
@@ -2909,6 +1921,12 @@ initMapSurface({
  *  показываются одним именем — раньше это был тернарник, скопированный в два места, и два
  *  ключа локали с ОДИНАКОВЫМ текстом. Третья карта теперь не потребует правок в двух списках. */
 function mapLabel(mapId: string | undefined): string {
+  if (mapId === 'duel-1') return t('setup.map.duel-1');
+  if (mapId === 'ffa-4') return t('setup.map.ffa-4');
+  if (mapId === 'team-2v2') return t('setup.map.team-2v2');
+  if (mapId === 'team-3v3') return t('setup.map.team-3v3');
+  if (mapId === 'ffa-20') return t('setup.map.ffa-20');
+  if (mapId === 'ffa-50') return t('setup.map.ffa-50');
   return isFrontier(mapId) ? t('map.frontier') : mapId === 'nexus' ? t('map.nexus') : (mapId ?? '');
 }
 
@@ -2958,6 +1976,7 @@ function renderMap(now: number) {
   // 3. Наложения под мирами: сеть Роя, маршруты, патрули, вылеты, мины и ракеты, вспышки.
   drawSwarmNet(); // сеть Роя: круги связи разведанных узлов
   drawFleetRoutes();
+  drawRallyPoint(); // RALLY-1: точка сбора выбранного мира-верфи
   drawPatrolRings(); // SHU-6.3: круг патруля и остаток висения — под значками вылетов
   drawSeenPatrols(); // SHU-6.10: чужой висящий патруль в моём обзоре — круг и состав
   drawStrikeTrails(now); // остаток SHU-3.1: вылет в воздухе виден на карте
@@ -4421,6 +3440,20 @@ function worldActionsHtml(p: Planet, mine: boolean): string {
   return out.length ? `<div class="pacts">${out.join('')}</div>` : '';
 }
 
+/** Точка сбора мира-верфи (RALLY-1): цель и «Сменить»/«Снять», либо «Задать». Что
+ *  предлагать — `decisions/rallyPoint.ts`; цель берётся у ядра (`rallyPointOf`). */
+function rallySectionHtml(planetId: string, offer: Exclude<RallyOffer, 'none'>): string {
+  const to = rallyPointOf(s, ME, planetId);
+  const row =
+    offer === 'change' && to
+      ? `<b>${esc(t('side.world.rally.to', { w: placeName(to) }))}</b>` +
+        btn('rally', 'pick', t('side.world.rally.change'), true) +
+        btn('rally', 'off', t('side.world.rally.clear'), true)
+      : `<b class="dim">${esc(t('side.world.rally.none'))}</b>` +
+        btn('rally', 'pick', t('side.world.rally.set'), true);
+  return `<div class="sec">${t('side.world.rally')}</div><div class="asset-row">${row}</div>`;
+}
+
 /** Side-panel: a known world — ownership header + ground/ships/shuttle/buildings tabs. */
 function planetPanelHtml(p: Planet): string {
   const mine = p.owner === ME;
@@ -4439,8 +3472,9 @@ function planetPanelHtml(p: Planet): string {
   const sm = planetSummary(p, data, here);
   // Очки победы — рядом с именем (заказ владельца 2026-09-29: «эти 50 можно в шапку»). На
   // телефоне их переносит в шапку листа `mobileHud.ts`, досье — тем же тапом, что у фишек.
+  // В забеге Sector Zero очков нет (`victoryPointsShown`).
   const vp =
-    sm.victoryPoints > 0
+    sm.victoryPoints > 0 && victoryPointsShown(sectorZeroToolsHidden())
       ? `<span class="pbadge" data-desc="fact:vp" aria-label="${esc(t('side.world.vp'))}">✦ ${sm.victoryPoints}</span>`
       : '';
   let h = cardHeader(
@@ -4520,6 +3554,10 @@ function planetPanelHtml(p: Planet): string {
     if (ships.length) {
       cols.push(`<div class="sec">${t('side.garrison.ships')}</div>` + garrisonTilesHtml(p.owner, ships));
     }
+    // RALLY-1: куда сами летят корабли, построенные здесь. Стоит у очереди кораблей —
+    // это настройка выпуска мира, а не одного заказа.
+    const rally = rallyOffer(mine, hasShipyard(p, data), rallyPointOf(s, ME, p.id) !== null);
+    if (rally !== 'none') cols.push(rallySectionHtml(p.id, rally));
     if (mine) {
       cols.push(
         `<div class="sec">${t('side.units.conveyor')}</div>` +
@@ -4724,6 +3762,7 @@ const { objDossier, codexHtml } = createDossiers({
     })),
   activeConstruction,
   progressPct,
+  victoryPoints: () => victoryPointsShown(sectorZeroToolsHidden()),
 });
 
 /** Лента сообщений изменилась (`messageLog.ts`, снятие метки в `pingUi`): перерисовать
@@ -4899,7 +3938,11 @@ function codexItemHtml(e: CodexEntry): string {
 function renderCodexResults(query: string): void {
   const host = document.getElementById('ch-results');
   if (!host) return;
-  const hits = searchCodex(CODEX_INDEX, query, (e) =>
+  // В забеге Sector Zero очков нет (`victoryPointsShown`) — и статьи о них тоже.
+  const index = victoryPointsShown(sectorZeroToolsHidden())
+    ? CODEX_INDEX
+    : CODEX_INDEX.filter((e) => e.key !== 'm:score');
+  const hits = searchCodex(index, query, (e) =>
     (codexEntryLabel(e) + ' ' + e.title + ' ' + e.tags.join(' ')).toLowerCase(),
   );
   if (!query.trim()) {
@@ -5150,6 +4193,7 @@ function renderPanel() {
       !!strikeAim?.patrol ||
       !!strikeAim?.relocate ||
       !!retreatAim ||
+      !!rallyAim ||
       (MOBILE && (assaultAim || engageAim || !!heroAim || !!strikeAim || !!heroSpawnAim)),
     merging,
     picking: pickMode,
@@ -5615,6 +4659,13 @@ side.addEventListener('click', (ev) => {
     playerOrder(designateCapital(ME, selPlanet!));
   } else if (act === 'holdpoint') {
     playerOrder(setHoldPoint(ME, selPlanet!, arg === 'on'));
+  } else if (act === 'rally') {
+    // RALLY-1: «Задать»/«Сменить» взводят выбор цели на карте, «Снять» — сразу приказ.
+    if (arg === 'off') playerOrder(setRallyPoint(ME, selPlanet!, null));
+    else {
+      arm('rallyAim', selPlanet!);
+      note(t('hint.rally-pick'));
+    }
   } else if (act === 'ping') {
     pings?.openMenu();
   } else if (act === 'bombard') {
@@ -5921,62 +4972,46 @@ initMapInput({
 });
 
 // --- top bar / speed ---------------------------------------------------------
-
-for (const b of Array.from(document.querySelectorAll('[data-speed]'))) {
-  b.addEventListener('click', () => {
-    // Пауза забега — через его правило (`YAG-6.2`): оно помнит темп для продолжения, а уход
-    // со страницы и пауза площадки говорят с тем же правилом. «‖» на паузе продолжает.
-    if (b.id === 'spd-pause' && runPauseShown()) {
-      runPauseEvent('toggle');
-      return;
-    }
-    speed = Number((b as HTMLElement).dataset.speed);
-    for (const x of Array.from(document.querySelectorAll('[data-speed]')))
-      x.classList.toggle('on', Number((x as HTMLElement).dataset.speed) === speed);
-  });
-}
-// Pace chips (×1/×10/×50): retune the play/fast pair mid-match and start running at
-// the new multiplier — the same mapping the setup screen launches with.
-for (const b of Array.from(document.querySelectorAll('[data-mult]'))) {
-  b.addEventListener('click', () => applyTimeSpeed(Number((b as HTMLElement).dataset.mult)));
-}
-
-// Map a setup time-flow multiplier (×1/×2/×5/×10) onto the speedbar and start running at
-// it. ×1 is true wall-clock — 1 game-hour per real hour — matching the real-time MMO
-// design; each higher multiplier accelerates from there (×5 = 5 game-hours per real hour,
-// …), and fast-forward (▶▶) runs at 3× the chosen play. The play/fast buttons carry the
-// live values so pause→resume returns to the chosen pace, not the default.
-const PLAY_BASE = 1 / 3600; // game-hours per real second; 1/3600 ⇒ 1 game-hour per real hour (×1 = wall-clock)
-/**
- * Настроить пару «играть / ускорить». `fastMult` отдельным параметром, потому что у
- * ЗАБЕГА своё отношение между ними: обычной партии ускорение втрое только помогает, а
- * забег на нём проскакивает нижнюю границу прохождения (PVR-2.2). По умолчанию — прежние
- * втрое, так что для всех остальных вызовов ничего не изменилось.
- */
-function applyTimeSpeed(mult: number, fastMult: number = mult * 3): void {
-  const play = PLAY_BASE * mult;
-  timeMult = mult;
-  const playBtn = $('spd-play');
-  const fastBtn = $('spd-fast');
-  if (playBtn) playBtn.dataset.speed = String(play);
-  if (fastBtn) fastBtn.dataset.speed = String(PLAY_BASE * fastMult);
-  speed = play;
-  for (const x of Array.from(document.querySelectorAll('[data-speed]')))
-    x.classList.toggle('on', Number((x as HTMLElement).dataset.speed) === speed);
-  for (const x of Array.from(document.querySelectorAll('[data-mult]')))
-    x.classList.toggle('on', Number((x as HTMLElement).dataset.mult) === mult);
-}
-// ▶▶▶ дев-забега (заказ владельца 2026-09-24) — свой постоянный темп: пара «играть /
-// ускорить» его не трогает. В игроцкой сборке кнопки нет вовсе (`<!--dev-only-->`).
-const devFastBtn = document.getElementById('spd-dev');
-if (devFastBtn) devFastBtn.dataset.speed = String(PLAY_BASE * RUN_SPEED_DEV);
-
-// Restart → back to the skirmish setup (bot selection). The speedbar button serves the
-// no-bots sandbox; the end-banner button (delegated) serves a finished bot match.
-// Player build: the button is stripped with the rest of the time controls (no skirmish).
-if (!__PLAYER_BUILD__) restartBtn.addEventListener('click', () => {
-  if (leavesToSectorZero()) openSectorZero();
-  else openSetup();
+// Верхняя полоса — строка статуса, шапка, плашки, значки и тревоги, полоса скорости и досье
+// Роя — у владельца, `matchTopBar.ts` (REFM-222). Отсюда — то, что принадлежит игре: мир,
+// своё место, имена, темп и реальные часы мира, пауза забега, окна и такт телефона.
+initTopBar({
+  world: () => s,
+  me: () => ME,
+  names: () => NAME,
+  placeName,
+  inMatch,
+  speed: () => speed,
+  setSpeed: (v) => {
+    speed = v;
+  },
+  restartRealClock: () => {
+    lastReal = performance.now();
+  },
+  runPauseShown,
+  runPauseEvent,
+  toolsHidden: sectorZeroToolsHidden,
+  scoreLimit: () => SCORE_LIMIT,
+  nick: () => nickInput.value,
+  income: () => perWorld('income', () => netIncome(s, ME)),
+  mobile: () => MOBILE,
+  aiSeats: () => AI_PLAYERS.size,
+  speedControl: () => devSpeedControl,
+  holographic: () => holographic.active(),
+  phoneSpeed: () => phoneSpeed,
+  phoneBadges: (battles, unread) => phoneNav.badges(battles, unread),
+  allyPulsing: () => performance.now() < allyPulseUntil,
+  pulseAlly: () => {
+    allyPulseUntil = performance.now() + 12_000;
+  },
+  openAlly: () => allyScreen.open(),
+  toggleMissions: () => missionPanel.toggle(),
+  missionsOpen: () => missionPanel.isOpen(),
+  openResource: (key) => resourceCard.open(key),
+  restart: () => {
+    if (leavesToSectorZero()) openSectorZero();
+    else openSetup();
+  },
 });
 bannerEl.addEventListener('click', (ev) => {
   if (!(ev.target as Element).closest('[data-restart]')) return;
@@ -6003,6 +5038,21 @@ const endScreenPanel = initEndScreen({
   net: () => NET,
   worldsFallback: () => worldsOf(ME),
   fmtStamp,
+  rewards: __SECTOR_ZERO_ONLY__ ? undefined : {
+    matchId: serverMatchId,
+    read: async (matchId) => {
+      const auth = await hubAuthorizedBase();
+      if (!auth) throw new Error('E_AUTH');
+      const response = await fetch(`${auth.base}/meta-economy/matches/${encodeURIComponent(matchId)}/rewards`, {
+        headers: { authorization: `Bearer ${auth.token}` },
+      });
+      if (!response.ok) throw new Error('E_NETWORK');
+      const result = await response.json() as MetaMatchRewardsView;
+      const current = await hubAuthorizedBase();
+      if (current?.base !== auth.base || current?.token !== auth.token) throw new Error('E_AUTH');
+      return result;
+    },
+  },
   // ×2 к награде забега (`run.double`) — та же дверь к ролику и то же удвоение, что на
   // экране подготовки; удвоение одно на забег, так что две кнопки не дают двух выплат.
   double: {
@@ -6569,12 +5619,13 @@ const HUB_PANELS: Record<string, string> = {
   friends: 'hp-friends',
   arsenal: 'hp-arsenal',
   auction: 'hp-auction',
+  supply: 'hp-supply',
   ally: 'hp-ally',
   more: 'hp-more',
 };
 let currentHubTab = 'home'; // the visible hub panel, so an async XP sync can repaint it
 /** Панели, в которые входят из «Ещё»: пока открыта любая, подсвечена вкладка «Ещё» (UIX-10.1). */
-const HUB_UNDER_MORE: ReadonlySet<string> = new Set(['meta', 'auction', 'rank', 'friends']);
+const HUB_UNDER_MORE: ReadonlySet<string> = new Set(['meta', 'auction', 'rank', 'friends', 'supply']);
 function hubTab(tab: string): void {
   hubNote.textContent = '';
   hubWallet?.render();
@@ -6595,6 +5646,7 @@ function hubTab(tab: string): void {
   if (tab === 'rank' && rank) detach('хаб: рейтинг', rank.refresh()); // places are computed server-side (RANK-1)
   if (tab === 'arsenal' && arsenal) detach('хаб: арсенал', arsenal.refresh()); // cache paints now, server refresh trails
   if (tab === 'auction' && metaMarket) detach('хаб: аукцион', metaMarket.refresh());
+  if (tab === 'supply' && metaEconomy) detach('хаб: снабжение', metaEconomy.refresh());
   for (const [k, pid] of Object.entries(HUB_PANELS))
     $(pid).style.display = k === tab ? 'flex' : 'none';
   const navTab = HUB_UNDER_MORE.has(tab) ? 'more' : tab;
@@ -6699,7 +5751,7 @@ const rank = __SECTOR_ZERO_ONLY__
 const arsenal = __SECTOR_ZERO_ONLY__
   ? null
   : initArsenal({
-      root: () => $('hp-arsenal'),
+      root: () => $('arsenal-items'),
       readCache: () => {
         try {
           return JSON.parse(localStorage.getItem(arsenalKey()) ?? 'null');
@@ -6723,6 +5775,19 @@ const metaMarket = __SECTOR_ZERO_ONLY__
         hubNote.textContent = message;
       },
       changed: () => hubWallet?.render(),
+      inventoryChanged: async () => { await arsenal?.refresh(); },
+    });
+// Main-game supply has its own server-owned state; Sector Zero remains independent.
+const metaEconomy = __SECTOR_ZERO_ONLY__
+  ? null
+  : initMetaEconomy({
+      root: () => $('hp-supply'),
+      authorizedBase: hubAuthorizedBase,
+      changed: async () => {
+        await arsenal?.refresh();
+        await metaMarket?.sync();
+      },
+      confirm: (message) => window.confirm(message),
     });
 // Кошелёк главного экрана (UIX-10.2, заказ владельца 2026-10-01): Суверены — та же плашка с
 // «+», что в строке статуса партии; Варранты аукциона — плашкой, которая и есть дверь в аукцион.
@@ -6730,9 +5795,10 @@ const hubWallet = __SECTOR_ZERO_ONLY__
   ? null
   : initHubWallet({
       root: $('hubwallet'),
-      wallet: () => ({ sovereigns: SOVEREIGNS, warrants: metaMarket?.balance() ?? 0 }),
+      wallet: () => ({ sovereigns: null, warrants: metaMarket?.balance() ?? 0 }),
       donate: () => {
-        hubNote.textContent = t('donate.soon');
+        hubTab('supply');
+        metaEconomy?.showStore();
       },
       auction: () => hubTab('auction'),
     });
@@ -6764,7 +5830,7 @@ const profile = __SECTOR_ZERO_ONLY__
             const c = corp?.mine().corp;
             return c ? { name: c.name, influence: c.influence } : null;
           })(),
-          sovereigns: SOVEREIGNS,
+          sovereigns: null,
         };
       },
       readCache: () => {
@@ -6964,6 +6030,8 @@ document.getElementById('hub-meta')?.addEventListener('click', () => hubTab('met
 document.getElementById('hub-rank')?.addEventListener('click', () => hubTab('rank'));
 document.getElementById('hub-friends')?.addEventListener('click', () => hubTab('friends'));
 document.getElementById('hub-auction')?.addEventListener('click', () => hubTab('auction'));
+for (const id of ['hub-supply', 'arsenal-supply'])
+  document.getElementById(id)?.addEventListener('click', () => hubTab('supply'));
 for (const tile of Array.from(document.querySelectorAll('#hp-more .hub-tile[data-more]'))) {
   tile.addEventListener('click', () => {
     // The tile's own label span is already localized (localizeStaticDom ran at boot);
@@ -7209,6 +6277,10 @@ initSetupScreen({
   showConnect,
   openHub: () => openHub(),
   startMatch: (setup) => startMatch(setup),
+  mapLabel,
+  // Чужой мир на мини-карте — цветом войны из выбранной палитры: так соперник выглядит
+  // и на карте партии, и игрок с CVD-палитрой не получит красно-зелёную пару.
+  sideColors: () => ({ you: youColor, rival: paletteOf(rivalPaletteId).war }),
 });
 
 // --- meta-progression (прокачка командующего) --------------------------------
@@ -7227,31 +6299,6 @@ function saveMeta(st: MetaState): void {
 // Install a ready GameState as the live match: reset all interaction state, queues,
 // camera and log, then hide the setup overlay. `aiPlayers` are the seats the local
 // sim drives. Shared by the normal skirmish and (via a hook) the dev test mode.
-// Tap a resource chip → open the resource card (RC-1): stock, net flow, breakdown,
-// and a button to open the market on that resource.
-purse.addEventListener('click', (ev) => {
-  const el = (ev.target as Element).closest('[data-res]') as HTMLElement | null;
-  if (!el) return;
-  resourceCard.open(el.dataset.res!);
-});
-
-// Tap the ✦ score chip → a plain-words breakdown of how the score is built and how
-// the match ends (the victory rule is otherwise invisible mid-match).
-topEl.addEventListener('click', (ev) => {
-  if (!(ev.target as Element).closest('.dstat')) return;
-  const mine = Object.values(s.planets).filter((p) => p.owner === ME);
-  const worlds = mine.filter((p) => (p.kind ?? 'planet') === 'planet').length;
-  const score = Math.round(s.match?.scores?.[ME]?.total ?? 0);
-  note(
-    t('hud.score.tip', {
-      score,
-      limit: SCORE_LIMIT,
-      w: worlds,
-      s: mine.length - worlds,
-    }),
-  );
-});
-
 function installMatch(state: GameState, aiPlayers: Map<string, AiProfile>, modeId?: string): void {
   leaveSolo();
   forgetAutoAssault();
@@ -7271,7 +6318,7 @@ function installMatch(state: GameState, aiPlayers: Map<string, AiProfile>, modeI
   AI_PLAYERS = new Map(aiPlayers);
   for (const p of Object.values(s.players)) if (p.npc && p.ai) AI_PLAYERS.set(p.id, 'weak');
   pirateIntro.reset();
-  swarmDossierWin.classList.remove('show');
+  hideSwarmDossier();
   solo.reset();
   // ONB-2 (found live): a leftover guide from whatever was on screen before (a
   // tutorial the player exited without finishing/skipping, a stale reconnect) must
@@ -7284,19 +6331,12 @@ function installMatch(state: GameState, aiPlayers: Map<string, AiProfile>, modeI
   forgetAdditive();
   if (chainMode) exitChainMode(); // режим «Приказ» не переживает смену матча
   forgetChainRoutes(); // маршруты принадлежат карте СТАРОГО матча
-  killStats = { destroyed: 0, lost: 0 };
-  myBattleLocs.clear();
-  engagedBattleIds.clear(); // id боёв (`battle:0`…) повторяются от матча к матчу (замечание Codex на #1417)
+  resetEventFeed(); // журнал, сводка возвращения и память боёв — у владельца ленты (REFM-230)
   resetFogMemory(); // fog memory belongs to the OLD match — and its vision was written into it
   worldMemo = null;
   forgetRadarContacts();
-  threatMemory.clear(); // node ids repeat across matches — a stale episode must not mute a real alert
-  threatScanAt = -1;
-  refugeReported.clear(); // id флотов карты повторяются от забега к забегу
-  battleLosses.clear();
+  resetThreatAlerts(); // тревоги и доклады союзника старого матча — у владельца полосы (REFM-222)
   clearFlak();
-  logLines.length = 0; // fresh log — drop notes from the menu-background match
-  eventLog.length = 0; // ONB-5: the return digest belongs to THIS match only
   awayFromGameTime = null; // reset the away-window baseline for the new match
   banner = null; // clear any end-banner left by the menu-background match (else it sticks)
   endScreen = null; // a fresh match must not open into the previous result
@@ -7337,7 +6377,7 @@ function startMatch(setup: SetupConfig, persist = true): void {
     const i = SEAT_META.findIndex((m) => m.id === seat.id);
     profiles.set(seat.id, (i >= 0 ? seatAiProfile(setupSlots[i]) : null) ?? 'weak');
   }
-  installMatch(st, profiles);
+  installMatch(st, profiles, st.modeId);
   applyTimeSpeed(setupSpeed); // launch running at the chosen time-flow multiplier
   // SANDBOX — fenced hook. Arm the practice tools for this match from the setup
   // checkbox; remember the home world for the immortal-home toggle and show the opener.
@@ -7470,10 +6510,15 @@ function createOnlineMatch(mapId: MapId): void {
         headers: { 'content-type': 'application/json', ...(pass ? { authorization: `Bearer ${pass}` } : {}) },
         body: JSON.stringify({ mapId }),
       });
-      if (!res.ok) throw new Error('E_CREATE_MATCH');
+      if (!res.ok) {
+        const refusal = await res.json().catch(() => null) as { error?: string } | null;
+        throw new Error(refusal?.error ?? 'E_CREATE_MATCH');
+      }
       const body = await res.json() as { matchId: string };
       await openSeatPicker(body.matchId);
-    } catch { note(t('setup.network.failed')); }
+    } catch (err) {
+      note(t(err instanceof Error && err.message === 'E_MATCH_QUOTA' ? 'setup.network.quota' : 'setup.network.failed'));
+    }
     finally {
       creatingMatch = false;
       for (const button of buttons) { button.disabled = false; button.textContent = t('setup.network.create'); }
@@ -7970,7 +7015,7 @@ initSoloCheckpoint({
   install: (save) => {
     leaveNetwork(); // схватка из сохранения — не сетевая партия: из сети той же дверью
     cameFromLink = false;
-    installMatch(save.state, new Map(save.ai));
+    installMatch(save.state, new Map(save.ai), save.state.modeId);
     restoreAutoAssault(save.autoAssault);
     restoreFogMemory(save.memory);
     applyTimeSpeed(save.normalSpeed, save.fastSpeed);
@@ -8110,7 +7155,7 @@ const missionPanel = initMissionPanel({
   rows: runMissionRows,
   training: isTraining,
   jump: id => jumpTo(id, 'goto'),
-  onToggle: () => { lastClockText = ''; },
+  onToggle: forgetStatusLine,
   chain: () => runChain(),
   extractors: () => extractionCandidates(s, ME).map((id) => ({ id, label: fleetLabelOf(id) })),
   extract: (fleetId) => {
@@ -8302,13 +7347,6 @@ function frame(nowReal: number) {
       maybeStartPendingTour();
     }
   }
-  // Status strip below the top bar: the in-game clock plus the donate currency
-  // (Суверены ◆) pushed to the right end — one level down from the resource row.
-  // Day + countdown live in the #daycard, victory progress in the #tbscore chip
-  // (row 1 of the bar, below). (World/fleet counts stay on the player card.)
-  // PVR-1.2: строка волн стоит рядом с часами, потому что это то же самое измерение —
-  // сколько осталось до следующего события мира. В обычной партии `waveReadout` отвечает
-  // «нечего», и полоса выглядит ровно как до этого кирпича.
   tickRunSave(nowReal);
   tickSoloSave(nowReal);
   if (gameplayMarked !== (sectorRunActive && speed > 0 && !comicQueue.isBusy())) markGameplay();
@@ -8317,123 +7355,13 @@ function frame(nowReal: number) {
   tickAbandon();
   tickTrader();
   tickAlly();
-  const wave = waveReadout(s.pve, s.time);
-  const waveHtml =
-    wave.kind === 'none'
-      ? ''
-      : `<span class="dl-wave">${t('hud.wave', { n: wave.kind === 'waves' ? wave.wave : wave.total, m: wave.total })}` +
-        ` · ${
-          wave.kind === 'cleared'
-            ? t('hud.wave.done')
-            : wave.kind === 'hold'
-              ? // Глава с архивом (PVR-7.3) или с контрактом операции (главы V и VI): удержание
-                // её не выигрывает — обещать «выстоять ещё» значило бы врать; волны просто
-                // кончились, исход решает накопитель или операция.
-                s.extraction || s.operation
-                ? t('hud.wave.done')
-                : t('hud.wave.hold', { in: countdownHMS(wave.holdInMs) })
-              : // На телефоне строка статуса уже экрана: слова «следующая через» уходят, остаётся
-                // отсчёт (прогон кнопок на телефоне, 2026-09-25 — хвост обрезался маской).
-                `<span class="dl-full">${t('hud.wave.next', { in: countdownHMS(wave.nextInMs) })}</span>` +
-                `<span class="dl-short">${countdownHMS(wave.nextInMs)}</span>`
-        }</span>`;
-  // ЗАДАЧИ ЗАБЕГА (решение владельца 2026-09-22). Прогресс считается ЧИСТЫМ предикатом по
-  // текущему состоянию, поэтому живая строка не стоит ни нового поля в состоянии, ни
-  // события: тот же `missionProgress`, что платит в конце, отвечает и здесь, каждый кадр.
-  // Видимы только задачи ЭТОГО забега — запас главы минус закрытое навсегда (PVR-5.3).
-  // Чип — кнопка панели задач (заказ владельца 2026-09-24): список прятался в подсказке
-  // при наведении, и на телефоне его не было видно вовсе.
-  // PVR-4.7: осада «Поглощения мира» над своим миром — и в строке статуса: на карте отсчёт
-  // может заслонить флот, здесь он читается всегда. На телефоне — только знак и время.
-  const siegeHtml = devourSieges(s, ME)
-    .map((m) => {
-      const place = placeName(m.target);
-      const left = countdownHMS(m.leftMs);
-      const tip = m.archetype ? ` title="${esc(t(`boss.${m.archetype}.siege`, { world: place, in: left }))}"` : '';
-      return `<span class="dl-siege"${tip}>☠ <span>${esc(place)} </span>${left}</span>`;
-    })
-    .join('');
+  // Задачи забега этого кадра: их читают чип строки статуса, панель задач и комиксы главы.
   const missions = sectorRunActive ? runMissionRows() : [];
-  const missionsDone = missions.filter(m => m.complete).length;
   const chain = runChain();
   if (isSectorZeroRun()) playTaskComic(missions, chain);
-  const missionHtml =
-    missions.length === 0
-      ? ''
-      : `<button type="button" class="dl-missions" data-missions="1" aria-expanded="${missionPanel.isOpen()}" title="${t('hud.missions.title')}"><i aria-hidden="true">⚑</i><span>${t('hud.missions.label')}</span><b>${missionsDone}/${missions.length}</b></button>`;
+  // Строка статуса, шапка, плашки ресурсов и значки внимания — у владельца полосы (REFM-222).
+  renderTopBar(nowReal, preparingMap, missions);
   missionPanel.render(missions);
-  // Глава IV (PVR-7.5): чип «⬡ Союзник · шаг операции» — вход в окно связи, только после
-  // встречи. После самой встречи он мигает, пока игрок его не заметит.
-  const allyView = sectorRunActive ? allyPanelView(s, ME, data) : null;
-  const allyHtml = allyView
-    ? `<button type="button" class="dl-ally${performance.now() < allyPulseUntil ? ' pulse' : ''}" data-ally-open="1" title="${esc(t('ally.title'))}">` +
-      `<i aria-hidden="true">${ALLY_EMBLEM}</i><span>${esc(t('ally.label'))}</span><b>${esc(t(`ally.step.${allyView.step}`))}</b></button>`
-    : '';
-  // В забеге время суток ничего не значит (дня в шапке нет) — часы показывают, сколько
-  // забег идёт, в тех же реальных минутах, что и все его таймеры.
-  const clockHtml = `<span id="clock">${isSectorZeroRun() ? runClockText(s.time) : clockHM(s.time)}</span>`;
-  if (clockHtml !== lastClockHead) {
-    devlineHead.innerHTML = clockHtml;
-    lastClockHead = clockHtml;
-  }
-  const statusHtml =
-    missionHtml +
-    allyHtml +
-    siegeHtml +
-    waveHtml +
-    (!__PLAYER_BUILD__ && sectorDevActive ? `<span>${t('sandbox.dev.active')}</span>` : '') +
-    (soloSaveActive && !NET && speed === 0 ? `<button type="button" data-solo-play="1">${t('solo.save.play')}</button>` : '') +
-    (soloSaveActive && !NET ? `<button type="button" data-solo-save="1">${t('solo.save.action')}</button>` : '') +
-    // Суверены — приманка (заказ владельца 2026-09-23): кнопка с «+», золотом и бликом.
-    // Нажатие поведёт в магазин Суверенов; пока магазина нет — честная подсказка. В забеге
-    // Sector Zero Суверены живут в шапке — настоящим балансом профиля (`runWallet.ts`).
-    (sectorZeroToolsHidden()
-      ? ''
-      : `<button type="button" class="dl-donate" data-donate="1" title="${t('hub.sovereigns')}" aria-label="${t('donate.aria', { n: kfmt(SOVEREIGNS) })}"><i>${SOV_SVG}</i><b>${kfmt(SOVEREIGNS)}</b><em aria-hidden="true">+</em></button>`);
-  if (statusHtml !== lastClockText) {
-    devlineTail.innerHTML = statusHtml;
-    lastClockText = statusHtml;
-  }
-  // Входы в досье Роя — пока оно не приколото справа (ПК держит его открытым всегда).
-  // Язычок прячется и под открытой панелью: ручка того, что уже выдвинуто, не нужна.
-  const dossierEntry = Boolean(s.pve) && !swarmDossierPinned;
-  const railDossierShown = dossierEntry ? '' : 'none';
-  if (railDossier.style.display !== railDossierShown) railDossier.style.display = railDossierShown;
-  const tabHidden = !dossierEntry || swarmDossierWin.classList.contains('show');
-  if (swarmTab.hidden !== tabHidden) swarmTab.hidden = tabHidden;
-  // Top-bar row 1: nick + live standing («N-е из M» — the end-screen ranking formula
-  // over the LIVE scores), the ✦ victory chip in the middle gap, and the day card
-  // with a countdown to the next game day. Fixed nodes are patched by textContent
-  // (no innerHTML rebuild — the crest/who/dstat click targets stay put).
-  const d = floor(s.time / DAY) + 1;
-  // Живое положение в таблице — `standingLine.ts` (REFM-191): место берётся ТОЙ ЖЕ
-  // формулой, что и на итоговом экране (`placementOf`), иначе две рукописные копии
-  // сортировки молча разойдутся; пустая таблица даёт место 0, и печатать его нельзя —
-  // вышло бы «1-е из 0» до старта; подпись перерисовки несёт КАЖДОЕ видимое поле через
-  // разделитель, недостижимый в тексте, иначе строка застынет на прошлом значении.
-  const {
-    place: myPlace,
-    of: seats,
-    score,
-    need,
-  } = liveStanding(s.match?.scores ?? {}, ME, SCORE_LIMIT);
-  const nick = callsign(nickInput.value, NAME[ME]);
-  const eta = countdownHMS(DAY - (s.time % DAY));
-  // Шапка забега (решение владельца 2026-09-24): вместо эмблемы, очков и дня — кошелёк
-  // профиля, живой: награда или ролик посреди забега видны сразу.
-  runWallet.render();
-  const topText = topSignature(nick, myPlace, seats, score, d, eta);
-  if (topText !== lastTopText) {
-    tbName.textContent = nick;
-    tbPlace.textContent = standingShown(myPlace) ? t('hud.place', { p: myPlace, n: seats }) : '';
-    tbScore.textContent = `✦ ${score}/${SCORE_LIMIT}`;
-    tbScore.classList.toggle('win', atLimit(need));
-    tbDay.textContent = t('browser.day', { n: d });
-    // digits only: the «до след. дня» caption is a static sibling node (#tbetacap),
-    // so a narrow phone can drop the caption and keep the countdown.
-    tbEta.textContent = eta;
-    lastTopText = topText;
-  }
 
   // Служебное наложение (FPS, задержка, десинк) — `netOverlay.ts` (REFM-192): десинк
   // ПОКАЗЫВАЕТ строку сам, помимо галочки игрока, потому что иначе о нём некому сообщить;
@@ -8451,76 +7379,6 @@ function frame(nowReal: number) {
     fpsEl.textContent = CLEARED;
     lastFpsText = CLEARED;
   }
-  // Top bar = the five session resources (icon + amount). The donate currency (Суверены ◆)
-  // is rendered separately on the status line right under this bar (see statusHtml above).
-  const r = s.players[ME]?.resources ?? {};
-  // Inline-SVG line icons (RES_SVG) — pixel-true to the mock, tinted via
-  // currentColor. Name in `title` for hover/long-press.
-  // Flow under the stock: the tested netIncome() (production − upkeep, per hour)
-  // finally shown to the player. A resource with no stock AND no flow is dimmed —
-  // it plays no part in the current match yet.
-  const inc = perWorld('income', () => netIncome(s, ME));
-  const myArrears = s.players[ME]?.arrears ?? [];
-  // Как число на фишке говорит правду — `resourceChip.ts` (REFM-190): поток меньше
-  // единицы округляется до ДЕСЯТОЙ (содержание даёт доли за час, и целое врало бы «0»),
-  // фишка гаснет только когда пусто И не течёт, долг вытесняет скорость (при долге она
-  // считает производство, которое уже не доходит), а телефон печатает скорость, как ПК.
-  // Показания плашек идут и в «+N» под ними (UIX-4.1, `purseFloats.ts`).
-  const purseReadings: Record<string, PurseReading> = {};
-  const chip = (icon: string, key: string) => {
-    const stock = r[key] ?? 0;
-    purseReadings[key] = { stock, perHour: inc[key] ?? 0 };
-    // Часы забега: в забеге приток — за минуту (решение владельца 2026-09-24).
-    const flow = flowRounded(flowRate(inc[key] ?? 0));
-    const flowTxt = flowShown(flow)
-      ? `<em class="${flowSign(flow)}">${flowPrefix(flow)}${flowDigits(flow, kfmt)}${flowPer()}</em>`
-      : '';
-    const dead = chipDead(stock, flow) ? ' dead' : '';
-    const short = chipShort(myArrears, key) ? ' short' : '';
-    return `<span class="res${dead}${short}" title="${t(`hud.resource.${key}`)}" data-res="${key}"><i>${icon}</i><span class="rv"><b>${stockText(stock, MOBILE, kfmt)}</b>${short ? '<em class="dn">⚠</em>' : flowTxt}</span></span>`;
-  };
-  // Capsule icons = RES_SVG (line art traced from the mock; TECH_CUR keeps the text
-  // glyphs for prose); capsule order follows the mock: coins, cube, sprout, bolt, chip.
-  const hudHtml =
-    chip(RES_SVG['credits']!, 'credits') +
-    chip(RES_SVG['metal']!, 'metal') +
-    chip(RES_SVG['food']!, 'food') +
-    chip(RES_SVG['energy']!, 'energy') +
-    chip(RES_SVG['microelectronics']!, 'microelectronics') +
-    ((r.biomass ?? 0) > 0 || (inc.biomass ?? 0) !== 0 ? chip(RES_SVG['biomass']!, 'biomass') : '');
-  if (hudHtml !== lastHudHtml) {
-    patchPurse(hudHtml);
-    lastHudHtml = hudHtml;
-  }
-  // Пока карта готовится или сеть ещё не впустила, мира на экране нет: не с чего и всплывать.
-  purseFloats.watch(inMatch() && !(NET && !netAdmitted) && !preparingMap, purseReadings, s.time, nowReal);
-  // Кого зовут значки внимания и куда ложится цифра — `attentionBadges.ts` (REFM-189):
-  // ноль ПРЯЧЕТ значок (значок с «0» гонит игрока в пустоту), бой считается моим и когда
-  // я его лишь ВИЖУ, а зеркало на гамбургере молчит при открытой панели — там свои значки.
-  const msgBadge = document.getElementById('msgbadge');
-  if (msgBadge) {
-    msgBadge.style.display = countShown(unreadMsgs) ? '' : 'none';
-    msgBadge.textContent = String(unreadMsgs);
-  }
-  const battles = myBattleCount(Object.values(s.battles), ME, known, (b) => !!vision?.engaged.battles.has(b.id));
-  const alertText = String(battles);
-  if (alertText !== lastAlertText) {
-    alertBadge.style.display = countShown(battles) ? 'grid' : 'none';
-    alertBadge.textContent = alertText;
-    lastAlertText = alertText;
-  }
-  // collapsed rail mirrors unread/battle attention onto the hamburger, so notifications
-  // still surface while the tool panel (with its per-tool badges) is closed.
-  const railAlertText = railBadge(
-    attentionTotal(battles, unreadMsgs),
-    railEl.classList.contains('open'),
-  );
-  if (railAlertText !== lastRailAlert) {
-    railAlert.style.display = railAlertText ? 'grid' : 'none';
-    if (railAlertText) railAlert.textContent = railAlertText;
-    lastRailAlert = railAlertText;
-  }
-  phoneNav.badges(battles, unreadMsgs); // те же значки на «Событиях» и «Ещё» телефона
   const logHtml = logLines.map((l) => `<div>${esc(l)}</div>`).join('');
   if (logHtml !== lastLogHtml) {
     logEl.innerHTML = logHtml;
@@ -8545,28 +7403,7 @@ function frame(nowReal: number) {
     lastBannerHtml = BANNER_FORGOTTEN;
   }
   renderEndScreen();
-  // Player build: the button (and the skirmish it restarts into) doesn't exist.
-  if (!__PLAYER_BUILD__) {
-    const restart = displayOf(speedbarRestartShown(NET, AI_PLAYERS.size));
-    restartBtn.style.display = restart;
-    restartSep.style.display = restart;
-  }
-  // Правило 6 (`matchExits.ts`): в забеге полоса несёт только его темп — ▶ и ▶▶.
-  const run = sectorZeroToolsHidden();
-  speedbarEl.classList.toggle('spd-run', run);
-  if (devFastBtn) devFastBtn.hidden = !(run && sectorDevActive);
-  const showSpdCtl = displayOf(timeControlsShown(pcUi(), devSpeedControl, NET, __PLAYER_BUILD__, run));
-  if (spdCtl && spdCtl.style.display !== showSpdCtl) spdCtl.style.display = showSpdCtl;
-  const showBar = displayOf(holographic.active() || speedbarShown(pcUi(), devSpeedControl, run));
-  if (speedbarEl && speedbarEl.style.display !== showBar) speedbarEl.style.display = showBar;
-  // Телефон прячет полосу за кнопкой скорости (UIX-3.2): кнопка есть, пока есть управление
-  // временем; на ней темп по скорости мира и множитель партии (в забеге множителей нет).
-  const devRate = devFastBtn && !devFastBtn.hidden ? Number(devFastBtn.dataset.speed) : undefined;
-  phoneSpeed.sync(
-    MOBILE && inMatch() && showSpdCtl === '' && showBar === '',
-    tempoOf(speed, { play: Number($('spd-play').dataset.speed), fast: Number($('spd-fast').dataset.speed), dev: devRate }),
-    run ? null : timeMult,
-  );
+  renderSpeedbar();
   // Как часто живёт открытое окно — `liveWindows.ts` (REFM-194): дроссель считает РЕАЛЬНОЕ
   // время (по игровому он на разгоне ×7200 пробивался бы каждым кадром, а на паузе — никогда),
   // отметка у каждого окна СВОЯ (с общей два открытых окна обновлялись бы вдвое реже), и

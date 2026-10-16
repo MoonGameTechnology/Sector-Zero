@@ -44,7 +44,8 @@
       ],
       "traits": [
         "haven"
-      ]
+      ],
+      "planetType": "terran"
     },
     "west_colony": {
       "position": {
@@ -671,7 +672,10 @@
       "faction": "vanguard",
       "resources": {
         "credits": 500,
-        "metal": 500
+        "metal": 500,
+        "food": 30,
+        "energy": 40,
+        "microelectronics": 12
       }
     },
     "ally": {

@@ -44,7 +44,8 @@
       ],
       "traits": [
         "haven"
-      ]
+      ],
+      "planetType": "terran"
     },
     "north_reach": {
       "position": {
@@ -92,7 +93,8 @@
           "unit": "militia",
           "count": 2
         }
-      ]
+      ],
+      "planetType": "terran"
     },
     "ore_shelf": {
       "position": {
@@ -140,7 +142,8 @@
           "unit": "militia",
           "count": 2
         }
-      ]
+      ],
+      "planetType": "terran"
     },
     "hinter_veil": {
       "position": {
@@ -463,7 +466,10 @@
       "faction": "vanguard",
       "resources": {
         "credits": 500,
-        "metal": 500
+        "metal": 500,
+        "food": 30,
+        "energy": 40,
+        "microelectronics": 12
       }
     },
     "swarm": {

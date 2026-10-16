@@ -26,3 +26,5 @@ pnpm dev
 Исходный план: [Sector Zero roadmap](https://github.com/MoonGameTechnology/MoonGame/blob/5743e37b3728ed560b2ca443bb01a48be2741c3d/docs/sector-zero-roadmap.md).
 
 [Результаты проверки выделения](docs/validation.md).
+
+[Экономика забегов: изменения, замеры и повторный прогон](docs/run-economy.md).

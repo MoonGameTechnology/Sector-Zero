@@ -16,6 +16,7 @@
     "preview": "node scripts/serve.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:economy": "node prototype/economytest.mjs",
     "lint": "eslint .",
     "typecheck": "pnpm -r --if-present run typecheck && tsc -p prototype",
     "check": "pnpm run build && pnpm run lint && pnpm run typecheck && pnpm test && pnpm run docs-check",

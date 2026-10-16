@@ -21,9 +21,17 @@ import {
 import { sdkLoaderPresent } from './platform/sdkWait';
 import { loadLocaleAsset } from './platform/localeAsset';
 import { measureViewport } from './viewport';
+import { createBrowserTelemetrySink } from './platform/telemetrySink';
+import { createErrorReporter, installErrorReporter } from './platform/errorReporter';
+import { telemetryTarget } from '../../decisions/telemetryEndpoint';
+import { appLoadedProps } from '../../decisions/sessionAnalytics';
+import { anyToken } from '../../decisions/sessionStore';
+import { DEV_NOTICE_KEY, devNoticeAckValue, needsDevNotice } from '../../decisions/devNotice';
+import { readRaw, writeRaw } from './prefs';
 
 /** Сборка игрока (esbuild define). Дев-сборке нужна симуляция рекламы и покупок. */
 declare const __PLAYER_BUILD__: boolean;
+declare const __SECTOR_ZERO_ONLY__: boolean;
 /** Архив площадки (esbuild define, см. `main.ts`). Здесь он решает одно: тексты едут
  *  файлом одного языка (`YAG-1.1d`), а не лежат в бандле. */
 declare const __EXTERNAL_LOCALES__: boolean;
@@ -62,6 +70,34 @@ function revealBoot(): void {
   document.body.classList.toggle('holo-available', holo);
   document.body.classList.toggle('holo-ui', holo);
   document.body.classList.remove('app-booting');
+  offerDevNotice();
+}
+
+/**
+ * Окно «игра в разработке» (`decisions/devNotice.ts`): поверх входа, пока игра грузится
+ * под ним, и только до согласия с текущей версией текста. Под автоматикой
+ * (`navigator.webdriver` — смоук-харнесы на Playwright) окно не показывается: оно
+ * перекрыло бы кнопки, которые харнесы нажимают, а проверяет его отдельный тест решения.
+ */
+function offerDevNotice(): void {
+  const dialog = document.getElementById('dev-notice');
+  const ack = document.getElementById('dev-notice-ack');
+  // Старый WebView без Dialog API: само имя `HTMLDialogElement` там бросает — окно не
+  // показываем вовсе (плашка остаётся), запуск игры важнее.
+  if (typeof HTMLDialogElement === 'undefined') return;
+  if (!(dialog instanceof HTMLDialogElement) || !ack || navigator.webdriver) return;
+  if (!needsDevNotice(readRaw(DEV_NOTICE_KEY))) return;
+  // Esc закрыл бы модальный диалог без согласия — окно закрывает только кнопка.
+  dialog.addEventListener('cancel', (event) => event.preventDefault());
+  ack.addEventListener(
+    'click',
+    () => {
+      writeRaw(DEV_NOTICE_KEY, devNoticeAckValue());
+      dialog.close();
+    },
+    { once: true },
+  );
+  dialog.showModal();
 }
 // Архиву площадки нечем подписать разметку, пока не скачан язык, — там покров снимается
 // после загрузки текстов (ниже), чтобы не показать кнопки без подписей.
@@ -97,9 +133,73 @@ function loaderReady(): Promise<YaGamesGlobal | undefined> {
   });
 }
 
+/**
+ * PTM-1.1: продуктовые события веб-адаптера уходят на игровой сервер — тот, что стоит в
+ * поле «сервер» (`decisions/telemetryEndpoint.ts`). Архив площадки их туда не шлёт: там
+ * события принимает сама площадка, а запросы к нашему серверу из её сборки — сторонний
+ * сервис. Сток живёт до импорта игры, поэтому событие `session_started` уже доедет.
+ */
+function telemetrySink(): ReturnType<typeof createBrowserTelemetrySink> | undefined {
+  if (__SECTOR_ZERO_ONLY__) return undefined;
+  const sha = currentBuild()?.sha ?? '';
+  const sink = createBrowserTelemetrySink({
+    target: () => {
+      // Поле «сервер» первым: вход идёт туда, куда смотрит поле, а в `void.server` адрес
+      // попадает только после удачного запроса — отказ входа уехал бы на прежний сервер.
+      const typed = (document.getElementById('csrv') as HTMLInputElement | null)?.value.trim();
+      const fromField = typed ? telemetryTarget(typed, location) : null;
+      if (fromField) return fromField;
+      let stored: string | null = null;
+      try {
+        stored = localStorage.getItem('void.server');
+      } catch {
+        /* хранилище закрыто — остаётся адрес страницы */
+      }
+      return telemetryTarget(stored, location);
+    },
+    token: (base) => {
+      try {
+        return anyToken(localStorage, base);
+      } catch {
+        return null;
+      }
+    },
+    build: /^[0-9a-f]{7,40}$/i.test(sha)
+      ? `apk-${sha.slice(0, 12)}`
+      : __PLAYER_BUILD__
+        ? 'web'
+        : 'dev',
+  });
+  return sink;
+}
+const telemetry = telemetrySink();
+
+/**
+ * PTM-1.3: необработанные ошибки — событием `client_error` (тип и место, без текста;
+ * правила — `decisions/clientErrorReport.ts`). Слушатели ставятся до загрузки игры, чтобы
+ * поймать и её старт. Событие идёт через площадку, как любое другое: в архиве площадки
+ * его примет она сама.
+ */
+const errors = createErrorReporter({
+  emit: (props) => getPlatform().analytics.emit('client_error', props),
+  later: (fn, ms) => {
+    setTimeout(fn, ms);
+  },
+  ownPage: () => location.origin + location.pathname,
+});
+installErrorReporter(errors);
+// Уходящая страница: сначала дописать ожидающие отчёты, потом отправить всё маяком.
+window.addEventListener('pagehide', () => {
+  // PTM-1.2: длина визита — от начала загрузки страницы.
+  getPlatform().analytics.emit('session_ended', { ms: Math.round(performance.now()) });
+  errors.flush();
+  telemetry?.pageHide();
+});
+
 loaderReady()
   .then((yaGames) =>
     createPlatform({
+      ...(telemetry ? { sink: (event, props) => telemetry.emit(event, props) } : {}),
       simulate: !__PLAYER_BUILD__,
       yaGames,
       // Сбой чужого SDK — в лог разработчика, а не на экран игроку: сообщение или стек
@@ -132,6 +232,17 @@ loaderReady()
   .then(
     () => {
       document.body.classList.remove('app-starting');
+      // PTM-1.2: игра загрузилась и отвечает — сколько это заняло и у кого.
+      getPlatform().analytics.emit(
+        'app_loaded',
+        appLoadedProps({
+          loadMs: performance.now(),
+          entry: document.body.dataset.entry,
+          mobile: measureViewport().mobile,
+          lang: LOCALE,
+          search: location.search,
+        }),
+      );
       // `LoadingAPI.ready()` — РОВНО здесь, и это не стилистика. Модерация смотрит
       // debug-панель покадрово и в двух сценариях (загрузочный экран площадки скрыт
       // тапом и исчез сам), поэтому привязка ко времени провалила бы один из них.
@@ -142,10 +253,14 @@ loaderReady()
       // Raw errors belong in developer logs, not in the player's UI: a message or
       // stack may contain a URL or stored data. The screen reports only safe codes.
       console.error('E_CLIENT_STARTUP', error);
+      errors.report('error', error);
       // Сбой до снятия покрова (архив площадки: не скачался язык) — экран ошибки обязан
       // быть виден, покров его не прячет.
       document.body.classList.remove('app-booting');
       document.body.classList.add('app-startup-failed');
+      // Модальное окно «в разработке» лежит в верхнем слое и делает фон инертным —
+      // экран ошибки и его «Повторить» под ним были бы недоступны.
+      (document.getElementById('dev-notice') as HTMLDialogElement | null)?.close?.();
       const panel = document.getElementById('startup-error');
       if (panel) panel.hidden = false;
       const kinds = ['TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'SecurityError'];

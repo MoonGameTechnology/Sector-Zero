@@ -44,7 +44,8 @@
       ],
       "traits": [
         "haven"
-      ]
+      ],
+      "planetType": "terran"
     },
     "rim_veil": {
       "position": {
@@ -445,7 +446,10 @@
       "faction": "vanguard",
       "resources": {
         "credits": 400,
-        "metal": 400
+        "metal": 400,
+        "food": 30,
+        "energy": 40,
+        "microelectronics": 12
       }
     },
     "swarm": {
