@@ -117,6 +117,12 @@ export interface SectorZeroAccount {
   canSignIn(): boolean;
   /** Окно входа площадки и сверка с облаком после него. */
   signIn(): Promise<void>;
+  signedIn?(): string | null;
+  signOut?(): Promise<void>;
+  status?(): string | null;
+  needsReload?(): boolean;
+  subscribe?(listener: () => void): void;
+  reload?(): void;
   /** Развилка профилей — числа обоих; `null` — выбирать нечего. */
   fork(): { here: ProfileNumbers; cloud: ProfileNumbers } | null;
   choose(pick: 'here' | 'cloud'): Promise<void>;
@@ -428,6 +434,16 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
     resetButton.disabled = loading || busy;
     signInRow.hidden = loading || !h.account?.canSignIn();
     signInButton.disabled = busy;
+    const name = h.account?.signedIn?.();
+    const nameEl = document.getElementById('sz-account-name');
+    const logout = document.getElementById('sz-signout') as HTMLButtonElement | null;
+    const cloudStatus = document.getElementById('sz-cloud-status');
+    const reload = document.getElementById('sz-cloud-reload');
+    if (nameEl) { nameEl.hidden = !name; nameEl.textContent = name ?? ''; }
+    if (logout) { logout.hidden = !name; logout.disabled = busy; }
+    const status = h.account?.status?.();
+    if (cloudStatus) { cloudStatus.hidden = !status; cloudStatus.textContent = status ?? ''; }
+    if (reload) reload.hidden = !h.account?.needsReload?.();
     // Развилка заменяет кнопки меню: играть до выбора — значит играть профилем, который
     // выбор может заменить.
     const fork = loading ? null : (h.account?.fork() ?? null);
@@ -546,6 +562,11 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
     const account = h.account;
     if (account) accountStep('Sector Zero: вход площадки', () => account.signIn());
   });
+  document.getElementById('sz-signout')?.addEventListener('click', () => {
+    if (h.account?.signOut) accountStep('Sector Zero: выход', () => h.account!.signOut!());
+  });
+  document.getElementById('sz-cloud-reload')?.addEventListener('click', () => h.account?.reload?.());
+  h.account?.subscribe?.(render);
   for (const [button, pick] of [
     [choiceButtons[0]!, 'here'],
     [choiceButtons[1]!, 'cloud'],

@@ -1,0 +1,18 @@
+<resources>
+  <string name="app_name">Sector Zero</string>
+  <string name="menu">Menu</string>
+  <string name="updates">Check for updates</string>
+  <string name="reload">Reload game</string>
+  <string name="browser">Open in browser</string>
+  <string name="offline">Unable to connect. Your progress is kept on this device.</string>
+  <string name="retry">Try again</string>
+  <string name="update_title">New version available</string>
+  <string name="update_message">Download version %1$s? Android will ask you to confirm installation. Your account and saved progress will be kept.</string>
+  <string name="download">Download update</string>
+  <string name="later">Later</string>
+  <string name="current">You have the latest version.</string>
+  <string name="update_failed">Unable to check for updates. Try again later.</string>
+  <string name="exit_title">Exit Sector Zero?</string>
+  <string name="exit">Exit</string>
+  <string name="stay">Keep playing</string>
+</resources>

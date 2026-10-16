@@ -1,5 +1,9 @@
 # Dependencies
 node_modules/
+.wrangler/
+.dev.vars
+*.jks
+*.keystore
 
 # Build output
 dist/

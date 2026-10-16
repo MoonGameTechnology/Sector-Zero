@@ -28,10 +28,12 @@ import { appLoadedProps } from '../../decisions/sessionAnalytics';
 import { anyToken } from '../../decisions/sessionStore';
 import { DEV_NOTICE_KEY, devNoticeAckValue, needsDevNotice } from '../../decisions/devNotice';
 import { readRaw, writeRaw } from './prefs';
+import { createCloudflarePlatform } from './platform/cloudflare';
 
 /** Сборка игрока (esbuild define). Дев-сборке нужна симуляция рекламы и покупок. */
 declare const __PLAYER_BUILD__: boolean;
 declare const __SECTOR_ZERO_ONLY__: boolean;
+declare const __CLOUDFLARE__: boolean | undefined;
 /** Архив площадки (esbuild define, см. `main.ts`). Здесь он решает одно: тексты едут
  *  файлом одного языка (`YAG-1.1d`), а не лежат в бандле. */
 declare const __EXTERNAL_LOCALES__: boolean;
@@ -206,6 +208,11 @@ loaderReady()
       // могут нести URL и данные. Игра при этом продолжает запускаться.
       onSdkError: (where, error) => console.error('E_PLATFORM_SDK', where, error),
     }),
+  )
+  .then((platform) =>
+    typeof __CLOUDFLARE__ !== 'undefined' && __CLOUDFLARE__
+      ? createCloudflarePlatform(platform)
+      : platform,
   )
   .then((platform) => {
     setPlatform(platform);

@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sector-zero",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-10-06",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "assets": {
+    "directory": "prototype/dist/cloudflare",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*",
+      "/android/*",
+      "/downloads/*"
+    ],
+    "not_found_handling": "404-page"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sector-zero",
+      "migrations_dir": "cloudflare/migrations"
+    }
+  ],
+  "send_metrics": false,
+  "keep_vars": true
+}

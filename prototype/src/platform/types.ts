@@ -71,6 +71,9 @@ export interface PlatformAuth {
   /** Открыть окно входа площадки — только по нажатию игрока (требование 1.2.1). Отказ
    *  игрока — `cancelled`, а не ошибка; «здесь входа нет» — `unavailable`. */
   signIn(): Promise<PlatformSignIn>;
+  /** Optional browser account controls; SDKs without logout keep their existing UI. */
+  current?(): PlatformPlayer | null;
+  signOut?(): Promise<PlatformOutcome>;
 }
 
 /** Загрузка/сохранение метапрогресса. Формат наш; квоты и ретраи — забота адаптера. */
@@ -84,7 +87,11 @@ export interface PlatformSave {
    *  хранилище). Хост спрашивает ДО записи (AUD-24): не влезший мир забега уходит из
    *  конверта, а профиль всё равно доезжает. */
   fits?(snapshot: string): boolean;
+  status?(): CloudSaveStatus;
+  subscribe?(listener: () => void): () => void;
 }
+
+export type CloudSaveStatus = 'synced' | 'saving' | 'offline' | 'conflict' | 'expired';
 
 export interface PlatformAds {
   /** Награду выдаёт ИГРА и только после `status: 'ok'` — SDK мету не трогает. */
