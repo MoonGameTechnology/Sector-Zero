@@ -1,3 +1,4 @@
+.cf-account-dialog [hidden]{display:none!important}
 /* Sector Zero's own home. The projection is decorative: no running match behind
    the menu and no new raster asset to load. Its motion (PVR-6.8) is CSS-only transforms
    and opacity — compositor work, no script, stopped entirely under reduced motion.
@@ -644,3 +645,18 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 @media (prefers-reduced-motion: reduce) {
   #comic.comic-in #comic-img { animation: none; }
 }
+.cf-account-dialog { width: min(430px, calc(100vw - 32px)); box-sizing: border-box; padding: 24px; background: var(--sf-panel); color: var(--sf-text); border: 1px solid var(--sf-edge-hi); border-radius: 14px; font: inherit; }
+.cf-account-dialog::backdrop { background: #000b; }
+.cf-account-dialog form { display: grid; gap: 14px; }
+.cf-account-dialog h2, .cf-account-dialog p { margin: 0; }
+.cf-account-dialog label { display: grid; gap: 6px; }
+.cf-account-dialog input { min-width: 0; width: 100%; box-sizing: border-box; min-height: 44px; padding: 10px; font: inherit; background: var(--sf-inset); color: var(--sf-text); border: 1px solid var(--sf-edge); border-radius: 6px; }
+.cf-account-dialog form > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.cf-account-dialog button { min-height: 44px; cursor: pointer; }
+.cf-account-dialog input:focus-visible, .cf-account-dialog button:focus-visible { outline: 2px solid var(--sf-accent); outline-offset: 3px; }
+.cf-account-hint { font-size: 12px; color: var(--sf-dim); }
+.cf-account-error { color: var(--red); }
+.sz-cloud-account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.sz-cloud-account:has(> :not([hidden])) { padding: 10px 0; }
+.sz-cloud-account p { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--sf-dim); }
+.sz-cloud-account button { min-height: 44px; padding: 8px 12px; background: var(--sf-card); color: var(--sf-text); border: 1px solid var(--sf-edge); border-radius: 7px; cursor: pointer; }

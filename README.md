@@ -28,3 +28,5 @@ pnpm dev
 [Результаты проверки выделения](docs/validation.md).
 
 [Экономика забегов: изменения, замеры и повторный прогон](docs/run-economy.md).
+
+[Cloudflare: D1, подтверждение почты, облачный прогресс и Android APK](docs/cloudflare.md).

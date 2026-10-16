@@ -61,7 +61,7 @@ const KEY_RE = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
 /** Every retained `/localization` consumer source.
  *  They read the same catalogs; orphan/leak checks must include all consumers. */
 const srcFiles = (): string[] => [
-  ...readdirSync(path.join(repoRoot, 'prototype/src'))
+  ...readdirSync(path.join(repoRoot, 'prototype/src'), { recursive: true, encoding: 'utf8' })
     .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
     .map((f) => `prototype/src/${f}`),
   ...readdirSync(path.join(repoRoot, 'packages/client/src'))

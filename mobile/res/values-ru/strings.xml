@@ -1,0 +1,18 @@
+<resources>
+  <string name="app_name">Sector Zero</string>
+  <string name="menu">Меню</string>
+  <string name="updates">Проверить обновления</string>
+  <string name="reload">Обновить игру</string>
+  <string name="browser">Открыть в браузере</string>
+  <string name="offline">Нет связи с игрой. Прогресс сохранён на этом устройстве.</string>
+  <string name="retry">Повторить</string>
+  <string name="update_title">Доступна новая версия</string>
+  <string name="update_message">Скачать версию %1$s? Android попросит подтвердить установку. Аккаунт и сохранённый прогресс останутся.</string>
+  <string name="download">Скачать обновление</string>
+  <string name="later">Позже</string>
+  <string name="current">У вас последняя версия.</string>
+  <string name="update_failed">Не удалось проверить обновления. Попробуйте позже.</string>
+  <string name="exit_title">Выйти из Sector Zero?</string>
+  <string name="exit">Выйти</string>
+  <string name="stay">Продолжить игру</string>
+</resources>

@@ -1,0 +1,59 @@
+name: Android release
+on:
+  workflow_dispatch:
+    inputs:
+      game_url:
+        description: 'Actual HTTPS Cloudflare origin (https://sector-zero.YOUR-SUBDOMAIN.workers.dev)'
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: sector-zero-android-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: android-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          test -n "$KEYSTORE_PASSWORD"
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/sector-zero.jks"
+          printf '%s' "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/sector-zero-password"
+      - name: Build and verify signed APK
+        env:
+          SECTOR_ZERO_GAME_URL: ${{ inputs.game_url }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_KEYSTORE: ${{ runner.temp }}/sector-zero.jks
+          ANDROID_PASSWORD_FILE: ${{ runner.temp }}/sector-zero-password
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: node mobile/build.mjs
+      - name: Publish Cloudflare update source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view android >/dev/null 2>&1; then
+            gh release upload android mobile/dist/sector-zero.apk --clobber
+            gh release edit android --title 'Sector Zero Android' --notes-file mobile/dist/release.md
+          else
+            gh release create android mobile/dist/sector-zero.apk --target "$GITHUB_SHA" --title 'Sector Zero Android' --notes-file mobile/dist/release.md
+          fi
+      - name: Remove temporary signing credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sector-zero.jks" "$RUNNER_TEMP/sector-zero-password"

@@ -4,7 +4,7 @@
 
 ## Граница продукта
 
-`packages/shared-core` перенесён целиком без изменений: детерминированная симуляция и её тесты. `packages/action-layer`, `packages/protocol` и исходники `packages/client` содержат необходимые общие примитивы. `prototype/src`, `decisions`, `data`, `localization` содержат кампанию, интерфейс и игровые данные. Сервер, PostgreSQL, Android и инфраструктура MoonGame отсутствуют.
+`packages/shared-core` перенесён целиком без изменений: детерминированная симуляция и её тесты. `packages/action-layer`, `packages/protocol` и исходники `packages/client` содержат необходимые общие примитивы. `prototype/src`, `decisions`, `data`, `localization` содержат кампанию, интерфейс и игровые данные. Сервер, PostgreSQL, Android и инфраструктура MoonGame отсутствуют. Собственные Worker/D1 и Android-оболочка Sector Zero описаны в [Cloudflare](cloudflare.md).
 
 В общем клиентском коде пока остаются исторические модули основной игры и их регрессионные тесты. Это самостоятельная сборка продукта, но ещё не полная очистка общего исходного дерева. Все сборки используют `__SECTOR_ZERO_ONLY__=true`; проверки состава bundle запрещают попадание основных экранов другой игры и frontier-карт в артефакты. Небольшие общие вспомогательные модули допустимы.
 
@@ -12,6 +12,7 @@
 
 - `sector-zero.html`: автономный player HTML, встроенные переводы и изображения.
 - `sector-zero-dev.html`: самостоятельная кампания с тестовыми dev-хуками.
+- `cloudflare/index.html`: Workers Static Assets, собственные аккаунты с подтверждением почты и прогресс в D1; исходники API — `cloudflare/`, Android — `mobile/`.
 - `yandex/index.html`: платформа Яндекс Игр, отдельные хешированные изображения и переводы; `__EXTERNAL_LOCALES__=true`.
 
 Обычные inline-сборки используют `__EXTERNAL_LOCALES__=false`, поэтому работают без HTTP-сервера и сети. Нет сборок void, admin или served. Локальный сервер — scripts/serve.mjs.

@@ -29,6 +29,7 @@ export default tseslint.config(
     // globals (see the block at the bottom).
     ignores: [
       '**/dist/**',
+      '.wrangler/**', // generated Worker bundles / local D1 state
       '**/coverage/**',
       '**/node_modules/**',
       'testclient/**',

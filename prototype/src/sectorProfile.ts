@@ -449,6 +449,21 @@ const cloudSyncFailed = (error: unknown): void => {
  *  (требование 1.2.1), и польза названа рядом с кнопкой ДО окна. */
 export const sectorZeroAccount: SectorZeroAccount = {
   canSignIn: () => cloudState === 'guest' && getPlatform().auth.canSignIn,
+  signedIn: () => getPlatform().auth.signOut ? getPlatform().auth.current?.()?.displayName ?? null : null,
+  status: () => {
+    const status = getPlatform().save.status?.();
+    return status && getPlatform().auth.current?.() ? t({ synced: 'cf.cloud.synced', saving: 'cf.cloud.saving', offline: 'cf.cloud.offline', conflict: 'cf.cloud.conflict', expired: 'cf.cloud.expired' }[status]) : null;
+  },
+  needsReload: () => ['conflict', 'expired'].includes(getPlatform().save.status?.() ?? ''),
+  reload: () => location.reload(),
+  subscribe(listener) { getPlatform().save.subscribe?.(listener); },
+  async signOut() {
+    await progressWrite;
+    await game.runWritten();
+    pushCloud(true);
+    await cloudWrite;
+    if ((await getPlatform().auth.signOut?.()) !== 'ok') game.note(t('cf.account.unavailable'));
+  },
   async signIn() {
     // Отказ — не ошибка: кнопка остаётся, игрок продолжает гостем.
     if ((await getPlatform().auth.signIn()).status !== 'ok') return;

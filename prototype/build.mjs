@@ -13,7 +13,7 @@ const mobileStrategyCss = readFileSync(new URL('./mobile-strategy.css', import.m
 const sectorZeroCss = readFileSync(new URL('./sector-zero.css', import.meta.url), 'utf8');
 const profileCss = readFileSync(new URL('./profile.css', import.meta.url), 'utf8');
 
-const bundleOptions = (playerBuild) => ({
+const bundleOptions = (playerBuild, cloudflare = false) => ({
   entryPoints: ['prototype/src/bootstrap.ts'],
   bundle: true,
   format: 'iife',
@@ -23,10 +23,10 @@ const bundleOptions = (playerBuild) => ({
   minify: true,
   legalComments: 'none',
   write: false,
-  define: { __PLAYER_BUILD__: String(playerBuild), __SECTOR_ZERO_ONLY__: 'true', __EXTERNAL_LOCALES__: 'false' },
+  define: { __PLAYER_BUILD__: String(playerBuild), __SECTOR_ZERO_ONLY__: 'true', __EXTERNAL_LOCALES__: 'false', __CLOUDFLARE__: String(cloudflare) },
 });
 
-const bundle = async (playerBuild) => (await build(bundleOptions(playerBuild))).outputFiles[0].text;
+const bundle = async (playerBuild, cloudflare = false) => (await build(bundleOptions(playerBuild, cloudflare))).outputFiles[0].text;
 
 const bundlePlatform = async () => (await build(platformBuildOptions)).outputFiles;
 
@@ -4238,6 +4238,7 @@ const page = (js, entry = 'sector-zero', external = false) => `<!doctype html>
             <button id="sz-album" class="sz-action" type="button" data-i18n="sector-zero.album.open"></button>
           </div>
           <p id="sz-signin-row" class="sz-signin" hidden><button id="sz-signin" type="button" data-i18n="sector-zero.signin"></button><span data-i18n="sector-zero.signin.why"></span></p>
+          <div class="sz-cloud-account"><span id="sz-account-name" hidden></span><button id="sz-signout" type="button" hidden data-i18n="cf.account.logout"></button><p id="sz-cloud-status" role="status" hidden></p><button id="sz-cloud-reload" type="button" hidden data-i18n="cf.cloud.reload"></button></div>
           <fieldset class="sz-difficulty sz-route-box">
             <legend data-i18n="sector-zero.mission"></legend>
             <div id="sz-route" class="sz-route"></div>
@@ -4510,3 +4511,9 @@ const platformIndex = stripDevMarkup(page('', 'sector-zero', true));
 writeFileSync('prototype/dist/yandex/index.html', platformIndex);
 platformBytes += Buffer.byteLength(platformIndex);
 console.log('wrote prototype/dist/yandex/ (' + (platformBytes / 1024).toFixed(0) + ' KB unpacked)');
+
+// Cloudflare Workers serves this hosted player build plus same-origin account APIs.
+mkdirSync('prototype/dist/cloudflare', { recursive: true });
+writeFileSync('prototype/dist/cloudflare/index.html', stripDevMarkup(page(await bundle(true, true))));
+writeFileSync('prototype/dist/cloudflare/_headers', '/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n\n/\n  Cache-Control: no-cache\n\n/index.html\n  Cache-Control: no-cache\n');
+console.log('wrote prototype/dist/cloudflare/ (Workers + D1 client)');
