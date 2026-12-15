@@ -44,6 +44,11 @@ export function seatsUrl(wsBase: string, matchId: string, nick: string): string 
   return `${httpBase(wsBase)}/matches/${encodeURIComponent(matchId)}/seats?nick=${encodeURIComponent(nick)}`;
 }
 
+/** Готовая раскладка доски генератора для того же читателя, что и места (M5.3). */
+export function layoutUrl(wsBase: string, matchId: string, nick: string): string {
+  return `${httpBase(wsBase)}/matches/${encodeURIComponent(matchId)}/layout?nick=${encodeURIComponent(nick)}`;
+}
+
 /** Убрать матч из списка или вернуть обратно (правила 1–2). */
 export function archiveUrl(wsBase: string, matchId: string, nick: string, restore: boolean): string {
   const op = restore ? 'unarchive' : 'archive';

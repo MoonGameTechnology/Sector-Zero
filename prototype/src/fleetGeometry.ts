@@ -20,7 +20,7 @@ import {
   forkSiteId,
   isForkSite,
   laneRoad,
-  laneRoadLength,
+  fleetProvincePace, laneTravel,
   legT,
   pointAlong,
   snapToFork,
@@ -41,6 +41,8 @@ import { fleetOrigin } from './fleetOrigin';
 import { data } from './gameData';
 import { selFleet, selFleets } from './interaction';
 import { world } from './mapCamera';
+import { patrolPose } from './patrolPose';
+import { approachOffset, clashAnchor } from './roadClash';
 import { known } from './mapFog';
 import { chevronAngle, orbitBloom, orbitRadius, slotAngle } from './orbitRing';
 import { ctx } from './protoKernel';
@@ -85,6 +87,13 @@ export function fleetPos(f: Fleet): { x: number; y: number } | null {
     },
   );
 }
+/** Snapshot of the lane coordinate shown on the map when an order is issued. */
+export function fleetLanePoint(f: Fleet) {
+  const movement = f.movement;
+  return movement
+    ? { from: movement.from, to: movement.to, t: legT(movement, game.now()) }
+    : f.edge;
+}
 /** Где сейчас БАЗА вылета — космопорт мира или носитель. Точка живая (правило 2
  *  `strikeTrail.ts`): носитель волен уйти, пока челноки летят. */
 export function strikeBasePos(base: StrikeBase): { x: number; y: number } | null {
@@ -103,6 +112,17 @@ export function strikeWorldPos(strikeId: string): { x: number; y: number } | nul
   const k = strikeProgress(st, game.now());
   return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k };
 }
+
+/** The symbol under the pointer. Orders and sensors still use the patrol station. */
+export function strikeScreenPos(strikeId: string): { x: number; y: number } | null {
+  const st = game.world().strikes?.find((flight) => flight.id === strikeId);
+  if (st?.leg === 'patrol' && st.patrol) {
+    return patrolPose(world(st.to), st.to, st.patrol.radius, performance.now());
+  }
+  const pos = strikeWorldPos(strikeId);
+  return pos && world(pos);
+}
+
 /** Та же точка отсчёта, спроецированная НА ЭКРАН.
  *
  *  Отсюда меряют дальности способностей и отсюда выходят линии маршрутов — потому что
@@ -172,6 +192,15 @@ export function orbitRingRadius(pl: {
   }
   return orbitRadius(orbitBloom(game.lod().scale), nearest);
 }
+/** Радиус в экранных px того, что рисуется вокруг выбранной планеты: кольцо орбиты и флоты
+ *  на нём (шеврон — ещё 12 px). Окно выбора ПК встаёт за ним, а не в 30 px от центра. */
+export function planetReach(
+  pl: { position: { x: number; y: number }; links?: string[] } | null | undefined,
+  box: { width: number },
+  vw: number,
+): number {
+  return pl && vw > 0 ? ((orbitRingRadius(pl) + 12) * box.width) / vw : 0;
+}
 /** Angular position (radians) of a stationed fleet's orbit slot at index `idx` of
  *  `nPeers` sharing the ring — fanned out, and spinning when zoomed in close. */
 function orbitAngle(idx: number, nPeers: number): number {
@@ -207,6 +236,10 @@ export function fleetAnchor(f: Fleet): { x: number; y: number; ang: number } | n
     const mp = fleetPos(f);
     if (!mp) return null;
     const c = world(mp);
+    if (f.battleId && f.edge && !f.movement) {
+      const slot = clashAnchor(f, c, game.lod().detail);
+      if (slot) return slot;
+    }
     let ang = -Math.PI / 2;
     const lane = f.movement ?? f.edge; // heading = along the lane it is on
     if (lane) {
@@ -221,6 +254,8 @@ export function fleetAnchor(f: Fleet): { x: number; y: number; ang: number } | n
         ang = Math.atan2(wb.y - wa.y, wb.x - wa.x);
       }
     }
+    const offset = f.movement && approachOffset(f.id);
+    if (offset) return { x: c.x - Math.cos(ang) * offset, y: c.y - Math.sin(ang) * offset, ang };
     return { x: c.x, y: c.y, ang };
   }
   const pl = s.planets[f.location];
@@ -325,6 +360,7 @@ export function forkMarkAt(mx: number, my: number, r: number): ForkMark | null {
   let best: ForkMark | null = null;
   let bestD = r * r;
   for (const m of game.forkMarks()) {
+    if (m.trail < 0) continue; // An open-space junction has no fortress berth.
     if ((s.planets[forkSiteId(m.province, m.trail)]?.owner ?? null) !== null) continue;
     const c = world(m.at);
     const d = (c.x - mx) * (c.x - mx) + (c.y - my) * (c.y - my);
@@ -348,10 +384,10 @@ export function laneAim(
   const rules = ctx(s.time);
   const speed = fleetTravelSpeed(f, rules) || 1;
   // The lane's ROAD length (ROADS-2): `t` is a share of the road, so is the partial leg.
-  const len = laneRoadLength(s, lane.from, lane.to);
+  const pace = fleetProvincePace(s, f.owner, rules.config);
   const toNode = (to: string): number =>
     from === to ? 0 : (estimateTravelHours(s, rules, from, to, f) ?? Infinity);
-  const hFrom = toNode(lane.from) + (len * lane.t) / speed; // reach `from`, then advance t
-  const hTo = toNode(lane.to) + (len * (1 - lane.t)) / speed; // reach `to`, then back (1-t)
+  const hFrom = toNode(lane.from) + laneTravel(s, lane.from, lane.to, 0, lane.t, pace).length / speed; // reach `from`, then advance t
+  const hTo = toNode(lane.to) + laneTravel(s, lane.to, lane.from, 0, 1 - lane.t, pace).length / speed; // reach `to`, then back (1-t)
   return hFrom <= hTo ? { endId: lane.from, hrs: hFrom } : { endId: lane.to, hrs: hTo };
 }

@@ -154,6 +154,12 @@ describe('чат — границы и зажим геометрии', () => {
     expect(g.y).toBe(VH - g.h - 12);
     expect(clampGeom(g, VW, VH)).toEqual(g); // парковка сразу внутри границ
   });
+
+  it('на ПК встаёт рядом с колонкой инструментов и над памяткой клавиш (аудит 2026-11-24)', () => {
+    const g = initialGeom(VW, VH, { left: 90, bottom: 110 });
+    expect(g.x).toBe(90);
+    expect(g.y).toBe(VH - g.h - 110);
+  });
 });
 
 describe('чат — арифметика жеста', () => {
@@ -321,7 +327,7 @@ describe('чат — вкладки', () => {
       isGroup: (k: string) => groups.has(k),
       messages: () => messages,
       me: () => 'p1',
-      seatExists: (id: string) => seats.includes(id),
+      canMessageSeat: (id: string) => seats.includes(id),
       seatLabel: (id: string) => `имя-${id}`,
       seatIcon: () => '◆',
     };
@@ -476,6 +482,17 @@ describe('чат — разметка', () => {
     expect(windowHtml({ ...base, min: false })).toContain('—');
   });
 
+  it('цвет шрифта открыт только премиуму, и в кэше живёт только #rrggbb', () => {
+    expect(settingsHtml(geom(), cfg(), VW, VH)).toMatch(/data-cset="color"[^>]*disabled/);
+    const open = settingsHtml(geom(), { ...cfg(), color: '#ff8800' }, VW, VH, true);
+    expect(open).toContain('data-cset="color" value="#ff8800">');
+    expect(open).not.toContain('🔒');
+    const parsed = (color: unknown) =>
+      parseChatCache(JSON.stringify({ cfg: { color } }))?.cfg.color;
+    expect(parsed('#a1b2c3')).toBe('#a1b2c3');
+    for (const bad of ['red', '#fff', 'url(x)', '#12345g', 7]) expect(parsed(bad)).toBe('');
+  });
+
   it('поля размера в настройках несут те же пределы, что и зажим', () => {
     const html = settingsHtml(geom(), cfg(), VW, VH);
     expect(html).toContain(`min="${CHAT_MIN_H}" max="450"`);
@@ -492,7 +509,14 @@ describe('чат — делегированные клики', () => {
     const classes = new Set<string>();
     const el = {
       innerHTML: '',
-      style: {} as Record<string, string>,
+      style: {
+        setProperty(k: string, v: string) {
+          (this as Record<string, unknown>)[k] = v;
+        },
+        removeProperty(k: string) {
+          delete (this as Record<string, unknown>)[k];
+        },
+      } as Record<string, unknown>,
       classList: {
         toggle: (c: string, on?: boolean) => (on ? classes.add(c) : classes.delete(c)),
         contains: (c: string) => classes.has(c),
@@ -524,7 +548,7 @@ describe('чат — делегированные клики', () => {
         isGroup: (k: string) => k === 'session',
         messages: () => [],
         me: () => 'p1',
-        seatExists: () => true,
+        canMessageSeat: () => true,
         seatLabel: (id: string) => id,
         seatIcon: () => '◆',
         convoMessages: () => [],

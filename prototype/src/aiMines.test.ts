@@ -65,6 +65,7 @@ function minerOnFrontLane(war: boolean): { s: GameState; fleetId: string; to: st
 describe('минёр в отсеке героя', () => {
   it('пока минёра не везёт никто, спящий герой получает его, а не самое дешёвое', () => {
     const s = game2();
+    delete s.match.flagshipModules;
     const installs = only(orders(s), 'hero.install').map(
       (a) => (a.payload as { moduleId: string }).moduleId,
     );
@@ -73,6 +74,7 @@ describe('минёр в отсеке героя', () => {
 
   it('минёр уже есть у одного героя — второй получает прежнее «дешёвое вперёд»', () => {
     const s = game2();
+    delete s.match.flagshipModules;
     const first = only(orders(s), 'hero.install')[0]!.payload as { heroId: string };
     const staged: GameState = {
       ...s,

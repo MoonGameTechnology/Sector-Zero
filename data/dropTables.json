@@ -7,19 +7,21 @@
   ],
   "pool": [
     { "kind": "module", "defId": "targeting_array", "weight": 3 },
+    { "kind": "module", "defId": "intercept_turret", "weight": 3 },
     { "kind": "module", "defId": "shield_booster", "weight": 3 },
     { "kind": "module", "defId": "siege_platform", "weight": 2 },
     { "kind": "module", "defId": "tractor_beam", "weight": 2 },
     { "kind": "module", "defId": "repair_tender", "weight": 2 },
     { "kind": "module", "defId": "mine_layer", "weight": 2 },
-    { "kind": "module", "defId": "rocket_mine_layer", "weight": 1 }
+    { "kind": "module", "defId": "rocket_mine_layer", "weight": 1 },
+    { "kind": "module", "defId": "cloak_field", "weight": 1 },
+    { "kind": "module", "defId": "revival_pod", "weight": 1 }
   ],
   "salvage": {
     "default": 1,
     "perUnit": {
       "cruiser": 2,
       "heavy_cruiser": 3,
-      "siege_lance": 3,
       "tank": 2,
       "shuttle_carrier": 4
     }

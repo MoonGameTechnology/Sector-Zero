@@ -235,21 +235,47 @@ describe('BLD-1 — вторая постройка встаёт в очеред
     const a = okApply(kernel.applyAction(st, build('cruiser', 1), ctx(0)));
     const b = okApply(kernel.applyAction(a.state, build('drone', 2), ctx(0)));
     expect(b.state.players.p1?.resources.metal).toBe(90); // за дронов пока не платили
-    expect(b.state.planets.A?.buildQueue?.map((q) => q.unit)).toEqual(['drone']);
+    expect(b.state.planets.A?.buildQueue?.map((q) => q.unit)).toEqual(['drone', 'drone']);
 
     const built = okAdvance(kernel.advanceTo(b.state, ctx(2 * HOUR)));
-    expect(built.state.players.p1?.resources.metal).toBe(84); // 2 дрона по 3 — на старте
-    const later = okAdvance(kernel.advanceTo(built.state, ctx(3 * HOUR)));
+    expect(built.state.players.p1?.resources.metal).toBe(87); // оплачен первый дрон
+    const later = okAdvance(kernel.advanceTo(built.state, ctx(4 * HOUR)));
     expect(later.state.planets.A?.garrison.find((g) => g.unit === 'drone')?.count).toBe(2);
   });
 });
 
 describe('BLD-1 — деньги проверяются там же, где стартуют', () => {
-  it('свободная полоса и пустой карман — прежний E_INSUFFICIENT, а не тихая очередь', () => {
+  it('свободная площадка ждёт оплату и сохраняет порядок при добавлении дешёвого здания', () => {
     const kernel = createKernel([constructionModule]);
-    const st = stateWith({ players: [player('p1', { metal: 10 })], planets: [planet('A', 'p1')] });
-    expect(errCode(kernel.applyAction(st, construct('mine'), ctx(0)))).toBe('E_INSUFFICIENT');
-    expect(st.planets.A?.buildQueue).toBeUndefined();
+    const st = stateWith({ players: [player('p1', { metal: 25, credits: 5 })], planets: [planet('A', 'p1')] });
+    const first = okApply(kernel.applyAction(st, construct('mine'), ctx(0))).state;
+    const second = okApply(kernel.applyAction(first, construct('fort'), ctx(0))).state;
+    expect(second.planets.A?.buildQueue?.map(q => q.building)).toEqual(['mine', 'fort']);
+    expect(second.players.p1?.resources).toEqual({ metal: 25, credits: 5 });
+    expect(second.scheduled.map(e => e.type)).toEqual(['construction.queue.pump']);
+
+    const id = second.planets.A!.buildQueue![0]!.id;
+    const next = okApply(kernel.applyAction(second, cancel(id), ctx(0))).state;
+    expect(next.planets.A?.buildQueue).toBeUndefined();
+    expect(next.players.p1?.resources).toEqual({ metal: 5, credits: 0 });
+    expect(next.scheduled.filter(e => e.type === 'construction.complete')).toHaveLength(1);
+  });
+
+  it('улучшение на свободной площадке стартует после накопления ресурсов', () => {
+    const kernel = createKernel([economyModule, constructionModule]);
+    const st = stateWith({
+      players: [player('p1', { metal: 0 })],
+      planets: [planet('A', 'p1', [
+        { uid: 'm', type: 'mine', level: 1, hp: 10 },
+        { uid: 'f', type: 'fort', level: 1, hp: 30 },
+      ])],
+    });
+    const waiting = okApply(kernel.applyAction(st, upgrade('fort'), ctx(0))).state;
+    expect(waiting.planets.A?.buildQueue?.[0]).toMatchObject({ kind: 'upgrade', uid: 'f', level: 2 });
+    const done = okAdvance(kernel.advanceTo(waiting, ctx(8 * HOUR))).state;
+    expect(done.planets.A?.buildings.find(b => b.uid === 'f')?.level).toBe(2);
+    expect(done.planets.A?.buildQueue).toBeUndefined();
+    expect(done.players.p1?.resources.metal).toBeCloseTo(40);
   });
 
   it('голова без денег ЖДЁТ и стартует сама, когда шахта их накопит', () => {
@@ -371,7 +397,7 @@ describe('BLD-1 — отмена, потолок, захват, туман', () 
     });
     // Одна идущая + пять ждущих = потолок.
     for (let i = 0; i < 6; i++) {
-      s = okApply(kernel.applyAction(s, build('cruiser', i + 1), ctx(0))).state;
+      s = okApply(kernel.applyAction(s, build('cruiser', 1), ctx(0))).state;
     }
     expect(s.planets.A?.buildQueue).toHaveLength(5);
     expect(errCode(kernel.applyAction(s, build('cruiser', 7), ctx(0)))).toBe('E_QUEUE_FULL');

@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { parseGameData, safeParseGameData, buildingLevel, buildingMaxLevel } from './schemas';
+import { parseGameData, safeParseGameData, buildingLevel, buildingMaxLevel, TEAM_FORMATS } from './schemas';
 import { composeGameDataBundle } from './loadGameData';
-import { canEquip, moduleAllowed } from '../util/loadout';
+import { fleetSightBonus } from '../state/fleetSight';
+import { canEquip, moduleAllowed, validateLoadout } from '../util/loadout';
 import {
   DEFAULT_COALITION_FACTOR,
   DEFAULT_DOMINATION_PERCENT,
@@ -25,14 +26,12 @@ function loadShippedBundle(): Record<string, unknown> {
 }
 
 /**
- * Припаркованная ветка героя/узла (HERO-11). Ветки убраны ИЗ ИГРЫ, но не из репозитория:
+ * Припаркованная ветка героя (HERO-11). Ветки убраны ИЗ ИГРЫ, но не из репозитория:
  * значение лежит под ключом `parkedBranch`, которого схема не знает, поэтому в
- * РАЗОБРАННОМ каталоге его нет — читать надо сырой бандл. Утверждения о форме дерева
- * ниже переведены на него намеренно: они стерегут лестницу («ветка — это прогрессия, а не
- * пара перков»), и потерять этот сторож на время парковки значило бы вернуть ветки в день
- * распарковки уже сломанными. Живое отсутствие ветки стережёт `data/heroBranchParked.test.ts`.
+ * РАЗОБРАННОМ каталоге его нет — читать надо сырой бандл. Живое отсутствие ветки стережёт
+ * `data/heroBranchParked.test.ts`.
  */
-function parkedBranch(fragment: 'heroes' | 'heroSkillTrees', id: string): string | undefined {
+function parkedBranch(fragment: 'heroes', id: string): string | undefined {
   const bag = loadShippedBundle()[fragment] as Record<string, { parkedBranch?: unknown }>;
   const v = bag?.[id]?.parkedBranch;
   return typeof v === 'string' ? v : undefined;
@@ -42,14 +41,31 @@ function parkedBranch(fragment: 'heroes' | 'heroSkillTrees', id: string): string
  *  для репертуара бота: утверждение о коде берётся из кода, поэтому не может разъехаться
  *  с ним молча. Нужен сторожу пометки `issued` ниже. */
 const BUILD_GATE_SOURCE = readFileSync(
-  path.join(repoRoot, 'packages/shared-core/src/modules/construction.ts'),
+  path.join(repoRoot, 'packages/shared-core/src/modules/construction/orders.ts'),
   'utf8',
 );
 
 describe('game data schema (docs/architecture.md §2)', () => {
+  it('allows only drop infantry and the airborne IFV in new landing shuttles', () => {
+    const { units, technologies } = parseGameData(loadShippedBundle());
+    expect(units.landing_shuttle!.landingPayloads).toEqual(['drop_infantry', 'airborne_ifv']);
+    expect(technologies.airborne_armor!.unlocks.units).toEqual(['airborne_ifv']);
+    const tank = units.tank!.stats;
+    const vehicle = units.airborne_ifv!.stats;
+    for (const stat of ['attack', 'attackVsInfantry', 'attackVsVehicle', 'defense', 'defenseVsInfantry',
+      'defenseVsVehicle', 'hp', 'buildingDamage', 'speed'] as const) {
+      expect(vehicle[stat], stat).toBeCloseTo(tank[stat]! * 0.7);
+    }
+  });
+
   it('validates the shipped data bundle', () => {
     const data = parseGameData(loadShippedBundle());
-    expect(data.version).toBe('0.1.66'); // юнит ракеты `missile` (SM-3.7b; корпус и сигнатура ракеты переехали из модуля) поверх 0.1.64: юнит ракетной мины `rocket_mine` (SM-3.7a) поверх 0.1.63: круг патруля шаттлов 60 → 90 (SHU-6.9) поверх 0.1.62: площадка крепости на развилке (FORT-6.1) поверх 0.1.61: ракетная мина — только корабль героя, мины — только фрегаты (утилитарный слот) поверх 0.1.60: защита построек мира: форт 15/30/45%, прочие по 5%, потолок 90% поверх 0.1.59: улучшения НПЗ дешевле (решение владельца 2026-09-29) поверх 0.1.58: уровни налоговой и кредитного НПЗ (ECON-8)
+    expect(data.version).toBe('0.1.115');
+    for (const [id, hull] of Object.entries(data.units)) {
+      if (hull.traits.includes('recon')) expect(hull.orbitalBombardment, id).toBe(false);
+    }
+    expect(data.units.cruise_missile!.warhead!.damage).toBe(30);
+    expect(data.market.minUnitPrices).toEqual({ metal: 5, food: 3, energy: 3, microelectronics: 5 });
     expect(data.resources).toContain('microelectronics');
     // PERK-3.1: надбавка ветерана В ШИПНУТОМ каталоге включена. Числом не прибиваем —
     // ставка на то и в данных, чтобы её крутили без правки кода; сторожим ровно то, что
@@ -127,15 +143,20 @@ describe('game data schema (docs/architecture.md §2)', () => {
     // shuttles-roadmap SQ-0.1: a carrier-borne fighter shuttle + the new shuttle stats.
     expect(data.units.interceptor?.traits).toContain('shuttle');
     expect(data.units.interceptor?.stats.strikeRange).toBe(180); // Euclidean reach
-    expect(data.units.interceptor?.stats.fuel).toBe(3); // sorties before rearm
-    expect(data.units.interceptor?.stats.rearmRounds).toBe(2);
+    expect(data.units.interceptor?.stats.refuelMinutes).toBe(30); // refuel after landing
     expect(data.units.cruiser?.stats.strikeRange).toBe(0); // schema default (not a shuttle)
-    // SHU-6.2: patrol hours and circle (owner resolution 2026-10-04; the self-play run of
-    // SHU-6.9 raised the circle 60 → 90). The landing shuttle has neither, so it cannot patrol.
+    // All combat shuttles use the same local patrol circle.
     expect(data.units.interceptor?.stats.patrolHours).toBe(4);
     expect(data.units.bomber?.stats.patrolHours).toBe(3);
     expect(data.units.heavy_striker?.stats.patrolHours).toBe(2);
-    expect(data.units.interceptor?.stats.patrolRadius).toBe(90);
+    for (const id of ['interceptor', 'bomber', 'heavy_striker'])
+      expect(data.units[id]?.stats.patrolRadius).toBe(40);
+    // SHU-6.15 (owner 2026-11-01, «уменьшить скорость авиации»): every shuttle flies at half
+    // its former speed (92/62/44/54), so the ratios between the machines are unchanged.
+    expect(data.units.interceptor?.stats.speed).toBe(46);
+    expect(data.units.bomber?.stats.speed).toBe(31);
+    expect(data.units.heavy_striker?.stats.speed).toBe(22);
+    expect(data.units.landing_shuttle?.stats.speed).toBe(27);
     expect(data.units.landing_shuttle?.stats.patrolHours).toBe(0); // schema default
     expect(data.units.cruiser?.stats.patrolRadius).toBe(0); // schema default
     // reanimate_on_kill/Necromancer cut (designer-role) → assert a surviving event instead.
@@ -186,6 +207,39 @@ describe('game data schema (docs/architecture.md §2)', () => {
     }
   });
 
+  it('дальнюю оптику можно заказать на разведчике и установить вместе с радаром на дозорном фрегате', () => {
+    const data = parseGameData(loadShippedBundle());
+    const optics = 'long_range_optics';
+    expect(canEquip('scout', data.units.scout!, [], optics, data)).toEqual({ ok: true });
+    const picket = data.units.picket_frigate!;
+    const modules = ['radar_module', optics];
+    expect(canEquip('picket_frigate', picket, ['radar_module'], optics, data)).toEqual({ ok: true });
+    expect(validateLoadout('picket_frigate', picket, modules, data)).toEqual({ ok: true });
+    expect(fleetSightBonus({ units: [{ unit: 'picket_frigate', count: 1, modules }] }, data)).toBe(20);
+    for (const [id, hull] of Object.entries(data.units)) {
+      const expected = ['scout', 'picket_frigate'].includes(id) ? { ok: true } : { ok: false, code: 'E_NOT_ALLOWED' };
+      expect(validateLoadout(id, hull, [optics], data), id).toEqual(expected);
+    }
+  });
+
+  it('у разведчика нет трюма, грузового отсека и ремонтного ангара (решение владельца 2026-10-17)', () => {
+    const data = parseGameData(loadShippedBundle());
+    for (const id of ['scout', 'scout_drone']) {
+      const def = data.units[id]!;
+      expect(def.traits, id).toContain('recon');
+      expect(def.stats.cargoCapacity ?? 0, id).toBe(0);
+      for (const mod of ['cargo_bay', 'repair_bay'])
+        expect(moduleAllowed(id, def, data.modules[mod]!), `${id} + ${mod}`).toBe(false);
+    }
+    expect(canEquip('scout', data.units.scout!, [], 'cargo_bay', data)).toEqual({
+      ok: false,
+      code: 'E_NOT_ALLOWED',
+    });
+    // Остальным кораблям отсеки по-прежнему положены.
+    expect(canEquip('frigate', data.units.frigate!, [], 'cargo_bay', data)).toEqual({ ok: true });
+    expect(canEquip('frigate', data.units.frigate!, [], 'repair_bay', data)).toEqual({ ok: true });
+  });
+
   it('у разведчика свой радар — компактный, меньше и слабее (решение владельца 2026-09-24)', () => {
     // «Можно и разведчику, но ему отдельный, свой, поменьше и послабее».
     const data = parseGameData(loadShippedBundle());
@@ -211,7 +265,7 @@ describe('game data schema (docs/architecture.md §2)', () => {
     const bays = (u: typeof frigate): number =>
       u.slots.weapon + u.slots.defense + u.slots.utility;
     for (const [id, def] of Object.entries(data.units)) {
-      if (id === 'frigate' || id === 'pirate_frigate') continue;
+      if (id === 'frigate' || id === 'pirate_frigate' || def.traits.includes('issued')) continue;
       expect(bays(def), id).toBeLessThan(bays(frigate));
     }
     // Навеска не безразмерна: ЗАЩИТНЫЙ отсек у фрегата один, и второй защитный модуль
@@ -331,6 +385,9 @@ describe('game data schema (docs/architecture.md §2)', () => {
     // отобрать доступное. Новая строка здесь = осознанное решение с замером, а не
     // побочный эффект правки контента.
     //
+    // TT-5.2 (2026-12-09) — капстоун индустрии: Звёздная кузня — новое чудо, которого до
+    // узла не было вовсе; запирает несуществовавшее, у замеров BAL не отбирает ничего.
+    //
     // FORT-5.10 (2026-09-22) — СЕДЬМАЯ строка, и по той же мерке дешёвая: щитовой контур
     // крепости стоит только на ней (`onlyOn`), заведён вместе с этим кирпичом и в минуту
     // первую недоступен по определению — до него надо изучить саму крепость. У замеров
@@ -375,6 +432,7 @@ describe('game data schema (docs/architecture.md §2)', () => {
     // Main-game progression: every ordinary hull/troop and special building is researched.
     expect(gates).toEqual([
       'ai_stewardship → ability:steward',
+      'airborne_armor → unit:airborne_ifv',
       'area_interception → building:zonal_aa',
       'armored_warfare → unit:tank',
       'bomber_design → unit:bomber',
@@ -384,25 +442,36 @@ describe('game data schema (docs/architecture.md §2)', () => {
       'drop_training → unit:drop_infantry',
       'field_fortification → building:fort',
       'field_medicine → building:hospital',
+      'field_medicine → building:station_medbay',
       'fiscal_administration → building:tax_office',
       'flagship_command → unit:hero',
+      'flagship_command → unit:hero_assault',
+      'flagship_command → unit:hero_bastion',
+      'flagship_command → unit:hero_raider',
       'frigate_design → unit:frigate',
+      'guidance_arrays → unit:cruise_missile',
       'heavy_cruiser_design → unit:heavy_cruiser',
       'heavy_infantry_training → unit:heavy_infantry',
-      'industrial_automation → building:mine_t2',
       'interceptor_design → unit:interceptor',
       'landing_design → unit:landing_shuttle',
       'militia_training → unit:militia',
+      'missile_infrastructure → building:missile_silos',
+      'nuclear_payloads → unit:nuclear_missile',
       'orbital_defense_grid → building:orbital_aa',
+      'orbital_defense_grid → building:station_defense',
+      'orbital_resonance → ability:orbital_resonance',
       'picket_design → unit:picket_frigate',
       'scout_design → unit:scout',
-      'siege_doctrine → unit:siege_lance',
+      'shard_payloads → unit:shard_missile',
       'spaceport_infrastructure → building:spaceport',
       'special_operations → unit:special_forces',
+      'star_forge_project → building:star_forge',
       'strike_vectors → unit:heavy_striker',
       'vehicle_works → building:factory',
       'void_fortification → building:starfort',
+      'void_shielding → building:station_shield',
       'void_shielding → building:void_shield',
+      'void_shipworks → building:station_hangar',
       'void_shipworks → building:void_hangar',
     ]);
   });
@@ -411,7 +480,7 @@ describe('game data schema (docs/architecture.md §2)', () => {
     // Тот же класс дефекта, что CONV-15 поймал у `buildTimeHours`: `cost` и
     // `researchTimeHours` необязательны, схема подставляет `{}` и `0`, и технология без
     // них исследуется даром в тот же миг. У шести `meta_*` это НАМЕРЕННО — прототип
-    // выдаёт их уже завершёнными за узлы прокачки командира (`prototype/src/meta.ts`) и
+    // выдаёт их уже завершёнными за узлы прокачки командира (`game-client/src/meta.ts`) и
     // прячет из окна исследований по префиксу. Любая другая бесплатная технология —
     // забытые числа, а не задумка, и увидит её сначала игрок, а не ревьюер.
     const data = parseGameData(loadShippedBundle());
@@ -486,9 +555,6 @@ describe('game data schema (docs/architecture.md §2)', () => {
     for (const [id, def] of Object.entries(data.heroAbilities)) {
       check(def.cost, `hero ability ${id} cost`);
     }
-    for (const [id, def] of Object.entries(data.heroSkillTrees)) {
-      check(def.cost, `skill node ${id} cost`);
-    }
   });
 
   it('у каждого гейта `has_scientist{branch}` есть лидер этой ветки (BAL-13)', () => {
@@ -510,7 +576,17 @@ describe('game data schema (docs/architecture.md §2)', () => {
     );
     for (const [id, def] of Object.entries(data.technologies)) {
       for (const cond of def.conditions) {
-        if (cond.type !== 'has_scientist' || cond.branch === undefined) continue;
+        if (cond.type !== 'has_scientist') continue;
+        // BAL-19: a leader's own line names the leader — it must exist and fit the branch.
+        if (cond.scientist !== undefined) {
+          const leader = data.scientists[cond.scientist];
+          expect(
+            leader !== undefined && (cond.branch === undefined || leader.branch === cond.branch),
+            `technology "${id}" is gated on the scientist "${cond.scientist}", which the catalog does not hold (or not in that branch) — the node is unreachable`,
+          ).toBe(true);
+          continue;
+        }
+        if (cond.branch === undefined) continue;
         expect(
           leaderBranches.has(cond.branch),
           `technology "${id}" is gated on a ${cond.branch} scientist, but no scientist in the catalog leads that branch — the node is unreachable`,
@@ -569,8 +645,8 @@ describe('game data schema (docs/architecture.md §2)', () => {
 
   it('applies defaults for omitted optional fields', () => {
     const data = parseGameData(loadShippedBundle());
-    // scout_drone declares no traits in JSON → schema default [].
-    expect(data.units.scout_drone?.traits).toEqual([]);
+    // frigate declares no traits in JSON → schema default [].
+    expect(data.units.frigate?.traits).toEqual([]);
     // a custom `chance` is preserved, not defaulted to 1.
     expect(data.events.void_anomaly?.chance).toBeCloseTo(0.15);
   });
@@ -624,10 +700,8 @@ describe('hero archetypes + abilities (HERO-1, docs/heroes.md)', () => {
     expect(parkedBranch('heroes', 'commander')).toBe('transhuman');
     expect(commander!.ship.unit).toBe('hero');
     expect(commander!.slots).toBe(4);
-    // «Коридор» больше НЕ стартовая способность (заказ владельца): его открывает узел
-    // дерева `overclocked_helm`, иначе узел выдавал бы то, что у героя и так есть.
+    // «Коридор» — не стартовая способность (заказ владельца): его приносит карточка навыка.
     expect(commander!.startAbilities).not.toContain('corridor');
-    expect(data.heroSkillTrees.overclocked_helm?.grants.ability).toBe('corridor');
     // A hero branch is its OWN axis (transhuman/psionic), not a tech branch — parked
     // whole, both values together, so the axis stays coherent when it comes back.
     expect(data.heroes.ravager?.branch).toBeUndefined();
@@ -705,7 +779,7 @@ describe('hero archetypes + abilities (HERO-1, docs/heroes.md)', () => {
   });
 
   it('the two live abilities map to the engine built-in effect types', () => {
-    // The prototype marks exactly corridor/annihilate as live (prototype/src/heroes.ts);
+    // The prototype marks exactly corridor/annihilate as live (game-client/src/heroes.ts);
     // the core wires exactly temp_lane/annihilate. Guard the pairing so catalog↔engine
     // drift (a "live" ability with an unwired type ⇒ E_NO_EFFECT at cast) is caught here.
     const data = parseGameData(loadShippedBundle());
@@ -713,106 +787,18 @@ describe('hero archetypes + abilities (HERO-1, docs/heroes.md)', () => {
     expect(data.heroAbilities.annihilate?.type).toBe('annihilate');
   });
 
-  it('every ability STEP names a real tree node — otherwise the step is unreachable', () => {
-    // `HeroAbilityDef.tiers[].skill` is the ONE link between an ability's ladder and the
-    // tree that sells it, and nothing else validates it: a typo there parses fine and
-    // simply never fires, so the node the player paid for does nothing. All four ladders
-    // ride this link: corridor, scan, and the two auras whose radius grows with the
-    // command-net nodes (HERO-AURA-R).
-    const data = parseGameData(loadShippedBundle());
-    const nodes = new Set(Object.keys(data.heroSkillTrees));
-    const laddered: string[] = [];
-    for (const [id, def] of Object.entries(data.heroAbilities)) {
-      for (const step of def.tiers) {
-        expect(nodes.has(step.skill), `ability ${id} has a step keyed to unknown node "${step.skill}"`).toBe(true);
-        laddered.push(id);
-      }
-    }
-    expect([...new Set(laddered)].sort()).toEqual(['bulwark', 'corridor', 'rally', 'scan']);
-  });
-
-  it('the shipped skill tree is internally consistent (HERO-7 referential integrity)', () => {
-    const data = parseGameData(loadShippedBundle());
-    const nodes = data.heroSkillTrees;
-    const abilities = new Set(Object.keys(data.heroAbilities));
-    const passives = new Set(Object.keys(data.heroPassives));
-    for (const [id, def] of Object.entries(nodes)) {
-      for (const parent of def.requires) {
-        expect(nodes[parent], `node ${id} requires unknown node "${parent}"`).toBeDefined();
-      }
-      if (def.grants.ability !== undefined) {
-        expect(abilities.has(def.grants.ability), `node ${id} grants unknown ability`).toBe(true);
-      }
-      if (def.grants.passive !== undefined) {
-        expect(passives.has(def.grants.passive), `node ${id} grants unknown passive`).toBe(true);
-      }
-      // EVT-3: список проверяется наравне с одиночным полем — иначе опечатка в
-      // `passives` проезжает молча, а узел тихо не выдаёт половину обещанного.
-      for (const pid of def.grants.passives) {
-        expect(passives.has(pid), `node ${id} grants unknown passive "${pid}"`).toBe(true);
-      }
-    }
-    // Both design branches ship a root node — parked (HERO-11), so read from the file.
-    expect(nodes.neural_lace?.branch).toBeUndefined();
-    expect(nodes.void_attunement?.branch).toBeUndefined();
-    expect(parkedBranch('heroSkillTrees', 'neural_lace')).toBe('transhuman');
-    expect(parkedBranch('heroSkillTrees', 'void_attunement')).toBe('psionic');
-    // Both ship a full LADDER of four: `corridor` up the transhuman side, `scan` up the
-    // psionic one. A branch is a progression, not a pair of perks — and the owner's
-    // complaint that started this ("I don't see nodes 3 and 4") is only ever answered
-    // by a check, never by looking. HC-3 adds three more nodes, and the shape of what
-    // they hang off is the point of the assertions below: two forks and one summit.
-    const parkedNodes = loadShippedBundle().heroSkillTrees as Record<
-      string,
-      { parkedBranch?: unknown }
-    >;
-    const ladder = (branch: string): string[] =>
-      Object.entries(parkedNodes)
-        .filter(([, n]) => n.parkedBranch === branch)
-        .map(([id]) => id)
-        .sort();
-    expect(ladder('transhuman')).toEqual([
-      'corridor_open',
-      'corridor_sustained',
-      'fleet_uplink',
-      'neural_lace',
-      'overclocked_helm',
-      'void_translocator',
-    ]);
-    expect(ladder('psionic')).toEqual([
-      'false_echo',
-      'psi_evasion',
-      'psi_veil',
-      'psi_weak_points',
-      'void_attunement',
-    ]);
-    // HC-3.1 — the fleet-wide speed passive forks off the transhuman ROOT, so a player
-    // chooses between corridors and staging rather than getting both down one chain.
-    expect(nodes.fleet_uplink?.requires).toEqual(['neural_lace']);
-    expect(nodes.fleet_uplink?.grants.passive).toBe('convoy_impulse');
-    // HC-3.2 — a hero ability carries no rarity of its own (`rarity` appears nowhere in
-    // the schemas; `Hero.grade` is the HERO's tier), so "the rarest skill" can only be
-    // expressed as DEPTH. The warp jump therefore sits behind the whole corridor ladder;
-    // this assertion is what keeps it there when someone rebalances the tree.
-    expect(nodes.void_translocator?.requires).toEqual(['corridor_open']);
-    expect(nodes.void_translocator?.grants.ability).toBe('warp_jump');
-    // HC-3.3 — the decoy forks off `psi_veil`: the same branch that teaches reading a
-    // rival radar teaches writing into it.
-    expect(nodes.false_echo?.requires).toEqual(['psi_veil']);
-    expect(nodes.false_echo?.grants.ability).toBe('decoy_signal');
-    // Fail-closed: an unknown branch or a negative cost never parses.
-    expect(
-      safeParseGameData({
-        ...loadShippedBundle(),
-        heroSkillTrees: { bad: { name: 'X', branch: 'cyborg' } },
-      }).success,
-    ).toBe(false);
-    expect(
-      safeParseGameData({
-        ...loadShippedBundle(),
-        heroSkillTrees: { bad: { name: 'X', cost: { metal: -5 } } },
-      }).success,
-    ).toBe(false);
+  // HPR-1.7.1 — the hero skill tree is GONE (owner 2026-12-07): the bundle no longer
+  // ships it, and the passives only the tree granted went with it.
+  it('the hero skill tree is gone with its tree-only passives', () => {
+    const bundle = loadShippedBundle() as Record<string, unknown>;
+    expect('heroSkillTrees' in bundle).toBe(false);
+    const data = parseGameData(bundle);
+    expect('heroSkillTrees' in data).toBe(false);
+    for (const id of ['convoy_impulse', 'asteroid_pilot', 'wreck_optics', 'wreck_mastery_guns'])
+      expect(data.heroPassives[id], id).toBeUndefined();
+    // Card skills the tree also sold stay: the account cards still grant them.
+    for (const id of ['corridor', 'warp_jump', 'decoy_signal'])
+      expect(data.heroAbilities[id], id).toBeDefined();
   });
 
   // HPR-1.5.3/1.5.4 — the second equipment system is GONE, and this is the test that
@@ -824,18 +810,13 @@ describe('hero archetypes + abilities (HERO-1, docs/heroes.md)', () => {
     expect('heroFittings' in bundle).toBe(false);
     const data = parseGameData(bundle);
     expect('heroFittings' in data).toBe(false);
-    const grantsOf = (key: 'ability' | 'passive'): Set<string> =>
-      new Set(
-        Object.values(data.heroSkillTrees)
-          .map((node) => node.grants[key])
-          .filter((id): id is string => id !== undefined),
-      );
-    // `psi_amplifier` granted `scan`; `aegis_matrix` granted `rally_beacon` — both were
-    // already reachable from the tree, which is why the entries were duplicates.
-    expect(grantsOf('ability').has('scan')).toBe(true);
-    expect(grantsOf('passive').has('rally_beacon')).toBe(true);
+    // `psi_amplifier` granted `scan`; `aegis_matrix` granted `rally_beacon` — both are
+    // archetype start kit, which is why the entries were duplicates.
+    const kits = Object.values(data.heroes);
+    expect(kits.some((h) => h.startAbilities.includes('scan'))).toBe(true);
+    expect(kits.some((h) => h.startPassives.includes('rally_beacon'))).toBe(true);
     // `ablative_plating` was a dead copy of a REAL module carrying the same id.
-    expect(data.modules.ablative_plating?.effects.stats.hp).toBe(12);
+    expect(data.modules.ablative_plating?.effects.stats.hp).toBe(6); // halved with the other combat modules
   });
 
   it('rejects a hero ability with a negative cost (no resource minting)', () => {
@@ -884,7 +865,7 @@ describe('game modes (PVE-0.1, docs/pve-team-modes-roadmap.md)', () => {
     // за стол на четверых, поэтому пару проверяем именно вместе.
     const data = parseGameData(loadShippedBundle());
     expect(data.modes.duel?.teamFormat).toBe('1v1');
-    for (const n of [2, 3, 4, 5]) {
+    for (const n of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
       const mode = data.modes[`team_${n}v${n}`];
       expect({ id: `team_${n}v${n}`, format: mode?.teamFormat }).toEqual({
         id: `team_${n}v${n}`,
@@ -897,7 +878,8 @@ describe('game modes (PVE-0.1, docs/pve-team-modes-roadmap.md)', () => {
     // Пустой `victory` значит «базовые правила»; вписать туда числа значило бы, что
     // дуэль и 5v5 незаметно играются по РАЗНЫМ условиям победы.
     const data = parseGameData(loadShippedBundle());
-    for (const id of ['duel', 'team_2v2', 'team_3v3', 'team_4v4', 'team_5v5']) {
+    const teams = [2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `team_${n}v${n}`);
+    for (const id of ['duel', ...teams]) {
       expect({ id, victory: data.modes[id]?.victory, modules: data.modes[id]?.modules }).toEqual({
         id,
         victory: {},
@@ -928,7 +910,7 @@ describe('game modes (PVE-0.1, docs/pve-team-modes-roadmap.md)', () => {
   });
 
   it('accepts a PvE mode (waves + NPC faction) across every team format', () => {
-    for (const teamFormat of ['1v1', '2v2', '3v3', '4v4', '5v5', 'ffa']) {
+    for (const teamFormat of TEAM_FORMATS) {
       const parsed = withModes({
         waves: {
           name: 'Waves',
@@ -1006,7 +988,7 @@ describe('game modes (PVE-0.1, docs/pve-team-modes-roadmap.md)', () => {
   });
 
   it('rejects an unknown team format and a malformed PvE section (fail-closed)', () => {
-    expect(withModes({ m: { name: 'M', teamFormat: '6v6' } }).success).toBe(false);
+    expect(withModes({ m: { name: 'M', teamFormat: '11v11' } }).success).toBe(false);
     expect(withModes({ m: { name: 'M', pve: { waves: 0, npcFaction: 'swarm', waveIntervalHours: 6 } } }).success).toBe(
       false,
     );

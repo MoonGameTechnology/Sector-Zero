@@ -19,9 +19,13 @@ describe('browser progress is checkpointed per Cloudflare identity', () => {
   });
   it('never gives one authenticated account the previous account’s local run or profile', () => {
     const local = storage(); switchLocalAccount(local, 'cf:a');
+    const unverified = 'sector-zero.progress.unverified.v1';
+    local.setItem(unverified, 'legacy-a');
     local.setItem(PROFILE, 'private-a'); local.setItem('void.run.v1', 'run-a');
     switchLocalAccount(local, 'cf:b'); expect(local.getItem(PROFILE)).toBeNull(); expect(local.getItem('void.run.v1')).toBeNull();
+    expect(local.getItem(unverified)).toBeNull();
     local.setItem(PROFILE, 'private-b'); switchLocalAccount(local, 'cf:a');
+    expect(local.getItem(unverified)).toBe('legacy-a');
     expect(local.getItem(PROFILE)).toBe('private-a'); expect(local.getItem('void.run.v1')).toBe('run-a');
   });
   it('does not clear active progress when quota prevents the checkpoint', () => {

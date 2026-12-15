@@ -16,7 +16,7 @@ import { forkMarks, roadStrokes } from '../../../decisions/roadNetwork';
 import { buildTerrainEnvironment, type TerrainEnvironment } from '../../../decisions/terrainEnvironment';
 import { ambushOf } from '../../../decisions/forkAmbush';
 import { drawAmbushMark, drawForkMark } from './forkMark';
-import { effectiveStats, fleetPositionAt, isForkSite, isMineFleet, isMissileFleet, type GameData, type GameState, type PlayerId } from '@void/shared-core';
+import { effectiveStats, fleetPositionAt, isProvinceSite, isMineFleet, isMissileFleet, mosaicClip, type GameData, type GameState, type PlayerId } from '@void/shared-core';
 import { worldToScreen, fitTransform, inView, projection, type Cam, type Viewport, type Bounds } from './camera';
 import { blitGlow, blitSphere, rgba } from './holoDraw';
 import { drawTerritory, type TerritorySeed } from './territory';
@@ -110,7 +110,7 @@ export function renderMap(
   // Площадка крепости на развилке (FORT-6.1) — не провинция: клетки мозаики и узла карты у
   // неё нет. Эта поверхность её пока не рисует вовсе (рисует прототип), но и провинцией в
   // точке развилки не покажет.
-  const planets = Object.values(state.planets).filter((p) => !isForkSite(p))
+  const planets = Object.values(state.planets).filter((p) => isProvinceSite(p))
     .sort((a, b) => a.id.localeCompare(b.id));
   const gap = mapSpacing(planets.map((p) => ({ id: p.id, ...p.position, links: p.links })));
   const lod = mapLod(gap * fitTransform(vp, bounds).scale * cam.scale, cam.scale);
@@ -121,13 +121,17 @@ export function renderMap(
   // a province change shape on window resize, and would move its cached terrain with it.
   const screen = projection(cam, vp, bounds);
   const at = { scale: screen.a, x: screen.x, y: screen.y };
+  // A map that ends at its rim (`state.mapEdge`) clips by the core's own outline: the lanes
+  // were derived with it, so drawing another edge would draw another mosaic.
   const padB = Math.max(40, (bounds.maxX - bounds.minX) * 0.05);
-  const clip: Array<[number, number]> = [
-    [bounds.minX - padB, bounds.minY - padB],
-    [bounds.maxX + padB, bounds.minY - padB],
-    [bounds.maxX + padB, bounds.maxY + padB],
-    [bounds.minX - padB, bounds.maxY + padB],
-  ];
+  const clip: Array<[number, number]> = state.mapEdge
+    ? mosaicClip(planets.map((p) => p.position), state.mapEdge)
+    : [
+        [bounds.minX - padB, bounds.minY - padB],
+        [bounds.maxX + padB, bounds.minY - padB],
+        [bounds.maxX + padB, bounds.maxY + padB],
+        [bounds.minX - padB, bounds.maxY + padB],
+      ];
   const seeds: TerritorySeed[] = [];
   for (const p of planets) {
     seeds.push({
@@ -312,7 +316,7 @@ export function renderMap(
     // A flying missile is a fleet too (SM-3.7b), flying straight at a point: an arrow on
     // its course, no hull and no ship count.
     if (isMissileFleet(f, opts.data)) {
-      if (f.flight) drawMissile(g, c, worldToScreen(f.flight.to, cam, vp, bounds), col);
+      if (f.flight) drawMissile(g, c, worldToScreen(f.flight.to, cam, vp, bounds), col, f.units[0]?.unit);
       continue;
     }
     if (ambushOf(state, f)) drawAmbushMark(g, c.x, c.y, col);
@@ -330,10 +334,12 @@ export function renderMap(
       g.restore();
       continue;
     }
-    const ships = emblemTally(f.units, [], (id) => (opts.data.units[id]?.traits ?? []).includes('shuttle')).ships;
     // Reset the ship transform before drawing screen-aligned count text.
     g.restore();
-    drawFleetCount(g, c.x - fleetCountWidth(g, ships) / 2, c.y + 20, ships, col);
+    if (lod.showFleetCounts) {
+      const ships = emblemTally(f.units, [], (id) => (opts.data.units[id]?.traits ?? []).includes('shuttle')).ships;
+      drawFleetCount(g, c.x - fleetCountWidth(g, ships) / 2, c.y + 20, ships, col);
+    }
     g.save();
     g.translate(c.x, c.y);
     g.strokeStyle = col;

@@ -53,6 +53,8 @@ const GAME_STATE_EXPOSURE: Record<keyof GameState, Exposure> = {
   pve: 'public',
   version: 'public',
   mapId: 'public', // правила матча — общий факт
+  mapGeography: 'public',
+  mapEdge: 'public', // форма края карты — геометрия, которую и так видит каждый
   // BRW-0: режим — тот же класс факта, что и карта, и прятать его не от кого. Он уже
   // публичен ДО входа: строка браузера партий показывает его каждому, кто смотрит ленту
   // (`MatchSummary.modeId`), — снимать его в проекции значило бы скрыть от игрока за
@@ -64,6 +66,8 @@ const GAME_STATE_EXPOSURE: Record<keyof GameState, Exposure> = {
   // PVR-6.17: дерево технологий матча — тоже правила стола из режима; окно технологий
   // каждого игрока рисует по ним, какие узлы есть и заперты ли дни.
   techRules: 'public',
+  // Цены партии — тоже правила стола: окно стройки каждого игрока показывает по ним цену.
+  pricing: 'public',
   time: 'public',
   startedAt: 'public',
   match: 'filtered', // статус/победитель публичны, чужие строки счёта — нет
@@ -89,6 +93,9 @@ const GAME_STATE_EXPOSURE: Record<keyof GameState, Exposure> = {
   // зрителя: круг и состав), в живом состоянии его не бывает. Что бы там ни лежало, оно
   // не доезжает: проекция пишет своё.
   seenPatrols: 'filtered',
+  // Та же природа у чужих вылетов в полёте: точка, скорость и состав, проекция пишет своё.
+  seenSorties: 'filtered',
+  sensorView: 'filtered', // проекция заново считает геометрию только для своего зрителя
   strikeSeq: 'stripped', // чужие вылеты сняты целиком — их счётчик выдал бы налёт
   squadronSeq: 'stripped', // эскадра (SHU-4.2) рождается в чужом ангаре за туманом
   // Счётчик id флотов растёт от любого нового флота, и от скрытого пуска ракеты тоже:
@@ -101,6 +108,8 @@ const GAME_STATE_EXPOSURE: Record<keyof GameState, Exposure> = {
   scheduleSeq: 'stripped',
   swarmIntel: 'filtered', // only the viewer's observed Swarm composition
   fog: 'stripped', // память тумана — серверная кухня
+  provinceOwners: 'filtered',
+  surveyed: 'filtered', // свои обследованные провинции — да; чужие выдали бы, где летал сосед
   // EVT-2: котёл трофеев ключуется узлом и считается по тому, кто там погиб, — то есть
   // рассказал бы про цену боя на мирах, которых зритель не видит. Своё начисление игрок
   // узнаёт адресным `salvage.paid`, а не состоянием.
@@ -113,10 +122,20 @@ const GAME_STATE_EXPOSURE: Record<keyof GameState, Exposure> = {
   heroSeq: 'stripped', // его поднимает и коридор, и корабль героя, вставший в тумане
   diplomacy: 'public', // кто с кем воюет — открытое знание
   diplomacyOffers: 'filtered', // а кто с кем ТОРГУЕТСЯ — дело двоих
+  treaties: 'filtered',
+  resourceEmbargoes: 'filtered',
   mapShares: 'public', // кто с кем делится картой — тоже открытое знание (MAPSHARE-1)
   mapShareOffers: 'filtered', // предложение обмена — переговоры двоих
+  coalitions: 'public', // список коалиций, состав, эмблема и описание — открытые (COAL-1)
+  coalitionSeq: 'public',
+  coalitionClock: 'public', // clock rate is a public session rule
+  coalitionJoinAfter: 'public', // membership eligibility is public, like the coalition roster
   intel: 'filtered', // кто за кем шпионит — секрет самого шпиона
+  spies: 'filtered', // сеть шпионов (SPY-6/22) — тот же секрет шпиона, и кто кого перевербовал
+  spyOffers: 'filtered', // перебежчики ждут ответа — кто кого перевербовал
+  scouted: 'filtered', // что нашли свои шпионы (SPY-24) — да; чужая запись выдала бы, кого разведывал сосед
   market: 'public', // сессионный стакан публичен по замыслу
+  marketHistory: 'filtered',
   marketSeq: 'public',
   trader: 'public', // курс торговца экспедиции — цена рынка, одна на всех
   extraction: 'public', // накопитель главы IV — сценарий PvE, у Роя нет «тайны» носителя: он его не ищет
@@ -133,10 +152,11 @@ const GAME_STATE_EXPOSURE: Record<keyof GameState, Exposure> = {
 };
 
 /** Как поле `Player` ведёт себя в ЧУЖОЙ карточке (своя доезжает целиком). */
-const PLAYER_EXPOSURE: Record<keyof Player, 'public' | 'owner-private'> = {
+const PLAYER_EXPOSURE: Record<keyof Player, 'public' | 'owner-private' | 'filtered'> = {
   id: 'public',
-  name: 'public',
-  faction: 'public',
+  name: 'filtered', // A seat label derived from its house stays hidden before contact.
+  faction: 'filtered', // NPC factions are public; playable rivals require a sighting.
+  knownFactions: 'owner-private',
   status: 'public', // выбыл или играет — видно всем
   ai: 'public',
   npc: 'public',
@@ -156,7 +176,11 @@ const PLAYER_EXPOSURE: Record<keyof Player, 'public' | 'owner-private'> = {
   steward: 'owner-private', // «спит — можно бить»
   stewardLog: 'owner-private',
   stewardHoldPoints: 'owner-private', // якоря обороны — наводка
+  accountCollections: 'public',
+  heroSkillPresets: 'owner-private',
   arsenal: 'owner-private', // что соперник МОЖЕТ построить
+  speedup: 'owner-private', // сколько соперник заплатил за ускорение (TEC-3)
+  territoryTransferReadyAt: 'owner-private',
 };
 
 /** Ключи, которых нет в `GameState`, — их ДОБАВЛЯЕТ сама проекция. */
@@ -212,9 +236,12 @@ function maximalState(): GameState {
   return {
     ...base,
     mapId: 'frontier-100',
+    mapGeography: { version: 1, seed: 'atlas', regions: [] },
+    mapEdge: 'hull',
     modeId: 'pve_waves',
     sight: { world: 330, fleet: 90, radarScale: 2.5 },
     techRules: { dayGates: false, exclude: ['ai_stewardship'] },
+    pricing: { cost: { metal: 1.5 }, hours: 2, start: { metal: 1.5 } },
     startedAt: 0,
     match: {
       status: 'ongoing',
@@ -233,6 +260,7 @@ function maximalState(): GameState {
         status: 'active',
         ai: false,
         npc: 'neutral',
+        knownFactions: { p2: 'x' },
         team: 'A',
         claimedAt: 0,
         seated: true,
@@ -245,7 +273,11 @@ function maximalState(): GameState {
         steward: { posture: 'defend', until: 500 },
         stewardLog: [{ at: 50, kind: 'hold', node: 'A' }],
         stewardHoldPoints: ['A'],
+        accountCollections: true,
+        heroSkillPresets: { commander: ['rally'] },
         arsenal: { hulls: ['scout'], modules: [] },
+        speedup: { usedHours: 2, day: 1, dayHours: 2 },
+        territoryTransferReadyAt: 1234,
       },
       // Соперник: те же поля, засеянные канарейками.
       [RIVAL]: {
@@ -255,6 +287,7 @@ function maximalState(): GameState {
         status: 'active',
         ai: true,
         npc: 'pirate',
+        knownFactions: { rival: 'CANARY_faction_report' },
         team: 'B',
         claimedAt: 0,
         seated: true,
@@ -267,7 +300,11 @@ function maximalState(): GameState {
         steward: { posture: 'CANARY_posture', until: 900 },
         stewardLog: [{ at: 60, kind: 'evac', node: 'CANARY_node' }],
         stewardHoldPoints: ['CANARY_hold'],
+        accountCollections: true,
+        heroSkillPresets: { commander: ['CANARY_skill'] },
         arsenal: { hulls: ['CANARY_hull'], modules: [] },
+        speedup: { usedHours: 77, day: 7, dayHours: 7 },
+        territoryTransferReadyAt: 5678,
       },
     },
     planets: {
@@ -374,7 +411,9 @@ function maximalState(): GameState {
       },
     ],
     // Канарейка, которой в живом состоянии не бывает: проекция обязана её переписать.
+    sensorView: { viewerId: 'CANARY_viewer', circles: [], sharedRadars: [] },
     seenPatrols: [{ owner: 'CANARY_seer', at: { x: 0, y: 0 }, radius: 1, units: [] }],
+    seenSorties: [{ owner: 'CANARY_flyer', at: { x: 0, y: 0 }, velocity: { x: 0, y: 0 }, leg: 'out', units: [] }],
     strikeSeq: 3,
     squadronSeq: 3,
     fleetSeq: 7,
@@ -393,6 +432,11 @@ function maximalState(): GameState {
       [VIEWER]: {
         Z: { owner: RIVAL, garrison: [{ unit: 'scout', count: 1 }], buildings: [], at: 50 },
       },
+    },
+    provinceOwners: { [VIEWER]: { A: VIEWER }, [RIVAL]: { CANARY_province: RIVAL } },
+    surveyed: {
+      [VIEWER]: { Z: { kind: 'planet', at: 40 } },
+      [RIVAL]: { A: { kind: 'CANARY_surveyed', at: 60 } },
     },
     heroes: {
       mine_hero: { id: 'mine_hero', owner: VIEWER, location: 'A', cooldowns: {}, alive: true },
@@ -433,6 +477,8 @@ function maximalState(): GameState {
     topology: 3,
     heroSeq: 1,
     diplomacy: { [pairKey(VIEWER, RIVAL)]: 'war' },
+    treaties: { [pairKey(RIVAL, 'CANARY_third')]: [{ id: 1, at: 0, from: RIVAL, to: 'CANARY_third', give: { passage: { provinces: null, landing: false } }, request: {}, status: 'active' }] },
+    resourceEmbargoes: { [offerKey(RIVAL, 'CANARY_third')]: { metal: 'both' }, [offerKey(VIEWER, RIVAL)]: { metal: 'buy' } },
     diplomacyOffers: {
       [offerKey(VIEWER, RIVAL)]: 'peace', // зритель — сторона сделки, увидит
       [offerKey(RIVAL, 'CANARY_third')]: 'pact', // чужие переговоры
@@ -446,12 +492,37 @@ function maximalState(): GameState {
       [offerKey(VIEWER, RIVAL)]: true, // зритель — сторона, увидит
       [offerKey(RIVAL, 'CANARY_third')]: true, // чужие переговоры — вырезаются
     },
+    coalitions: {
+      c1: {
+        id: 'c1',
+        founder: 'bystanderA',
+        members: ['bystanderA', 'bystanderB'],
+        emblem: 'star',
+        description: '',
+      },
+    },
+    coalitionSeq: 1,
+    coalitionClock: { wallTime: 0, gameTime: 0, timeScale: 24 },
+    coalitionJoinAfter: { bystanderA: 900 },
     intel: {
       // Своё окно — безобидное (свой же мир), чтобы оно не пробило туман само.
       [VIEWER]: [{ kind: 'planet', target: 'A', until: 900 }],
       [RIVAL]: [{ kind: 'planet', target: 'CANARY_target', until: 900 }],
     },
+    spies: {
+      [VIEWER]: [{ id: 1, gen: 1, state: 'rest', location: 'n1' }],
+      [RIVAL]: [{ id: 1, gen: 1, state: 'travel', location: 'n1', op: 'recon', mission: 1 }],
+    },
+    spyOffers: {
+      [VIEWER]: [{ id: 1, from: 'bystanderA', planetId: 'A', kind: 'theft', at: 0, until: 900 }],
+      [RIVAL]: [{ id: 1, from: 'CANARY_spy', planetId: 'CANARY_target', kind: 'theft', at: 0, until: 900 }],
+    },
+    scouted: {
+      [VIEWER]: { Z: { owner: RIVAL, at: 50 } },
+      [RIVAL]: { CANARY_scouted: { owner: VIEWER, at: 60 } },
+    },
     market: [{ id: 'm1', side: 'sell', owner: RIVAL, resource: 'metal', amount: 5, price: 3 }],
+    marketHistory: [{ at: 0, buyer: RIVAL, seller: 'CANARY_third', resource: 'metal', amount: 5, price: 3, fee: 2.25 }],
     marketSeq: 1,
     trader: { metal: { shift: 0.1, at: 0 } },
     extraction: { vault: 'a', zone: 'b', hours: 4, doneMs: 0 },

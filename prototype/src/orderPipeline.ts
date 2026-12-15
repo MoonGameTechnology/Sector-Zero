@@ -14,19 +14,25 @@
  * оттуда был бы циклом. Сеть (`NET`, клиент, дозвон)
  * читается у её владельца, `netSession.ts`.
  */
-import type { Action, DomainEvent, GameState } from '../../packages/shared-core/src/index';
+import {
+  uncontrolledPlanets,
+  type Action,
+  type DomainEvent,
+  type GameState,
+} from '../../packages/shared-core/src/index';
 import { t } from '../../localization/runtime';
 import { orderPlan } from '../../decisions/orderRoute';
 import { refusalText as errText } from '../../decisions/refusalText';
 import { buildLogLine, type BuildLogKind } from './buildLog';
+import { controlLimitOf } from './economy';
 import { buildingName, fmtHrs, TECH_CUR } from './format';
 import { restoresWallet, snapshotWallet } from './freeBuild';
 import { data, HOUR, order, type StepOut } from './game';
 import type { HeroNews } from './heroNews';
 import { heroDisplayName } from './heroStaff';
 import { pruneSelection } from './interaction';
-import { introFor } from './introTrigger';
-import { NET, netClient, reconnecting } from './netSession';
+import { introFor, introForEvents } from './introTrigger';
+import { NET, netClient, netWorld, reconnecting } from './netSession';
 import { isBuildAction, sandboxConfig } from './sandbox';
 import { stewMetrics, type StewardMetrics } from './stewardScreen';
 import { decisionsField, diffFields, stewardReport, type StewardEvent } from './stewardLog';
@@ -36,6 +42,7 @@ declare const __PLAYER_BUILD__: boolean;
 /** Тур обучения, который учится на принятых приказах. */
 interface OrderTour {
   readonly active: boolean;
+  observe?(events: readonly DomainEvent[]): void;
   notifyAction(type: string): void;
 }
 
@@ -67,6 +74,8 @@ export interface OrderPipelineHost {
   intro(id: string): void;
   /** Окно вахты, если оно есть в этой сборке. */
   steward(): Repaintable | null;
+  /** Мир считает отдельный поток (`simLink.ts`): принятый приказ уходит и ему. */
+  forward(action: Action): void;
 }
 
 let game: OrderPipelineHost;
@@ -101,7 +110,7 @@ export function apply(out: StepOut) {
   // Что теряет силу вместе с флотом — владелец выбора (`interaction.ts`, REFM-208) по
   // правилам `selectionPrune.ts`: одиночная ссылка спрашивает только «существует ли», а
   // группа чистится дважды — живые И свои. Тот же вызов стоит в снимке сервера.
-  pruneSelection(out.state.fleets, game.me(), out.state.strikes);
+  pruneSelection(out.state.fleets, game.me(), out.state.strikes, out.state.planets);
   // Режим «Приказ»: пропавшие флоты выбрасываются покадрово в renderChainBar; здесь
   // достаточно ничего не делать — режим сам гаснет, когда fleetIds опустеет.
   game.handleEvents(out.events);
@@ -111,7 +120,7 @@ export function apply(out: StepOut) {
  *  click — wrong orbit, no capacity, can't afford — isn't silently swallowed). */
 // Имя отказа — `decisions/refusalText.ts` (MIG-2). Правило «ключ выводится из кода»
 // осталось тем же, но живёт оно теперь в общей папке: тот же отказ обязан читаться
-// одинаково в прототипе и в `packages/client`, а две копии этого не гарантируют.
+// одинаково в основном клиенте и в `packages/client`, а две копии этого не гарантируют.
 export function playerOrder(action: Action): boolean {
   // Возврат — «приказ не ОТВЕРГНУТ сейчас»: в соло это честный исход редьюсера,
   // в сети и при реконнекте — true (исход асинхронный). Нужен вызывающим, которые
@@ -121,7 +130,9 @@ export function playerOrder(action: Action): boolean {
   // трогает локальный редьюсер (иначе следующий снимок сотрёт «принятый» приказ), при
   // оборванной связи приказ честно отвергается (сервер о нём не узнает), а обучение
   // учится в сети на намерении, в соло — только на принятом приказе.
-  const plan = orderPlan({ net: NET, hasClient: !!netClient, reconnecting });
+  // Серверный мир без связи (`netWorld` без `NET`) — тот же обрыв, даже когда цикл
+  // переподключения сдался: локальный редьюсер по туманному снимку не применяется никогда.
+  const plan = orderPlan({ net: NET, hasClient: !!netClient, reconnecting: reconnecting || (netWorld && !NET) });
   if (plan.route === 'send' || plan.route === 'queue') {
     // Один и тот же вызов: живой провод отправляет сразу, оборванный — кладёт в очередь
     // транспорта (NETA2-5), и она уйдёт на реконнектном welcome. Разница только в том,
@@ -140,19 +151,40 @@ export function playerOrder(action: Action): boolean {
   const out = order(s, action, s.time);
   apply(out);
   sandboxBuildRestore(before, !out.error);
-  if (out.error) {
+  if (!out.error) game.forward(action);
+  return settleOrder(action.type, out.error);
+}
+
+/**
+ * Рассказать об исходе своего приказа в соло: отказ слышен и пишется в ленту, принятый учит
+ * тур и поднимает вставку. Тот же рассказ — у своих приказов, которые выдали драйверы
+ * отдельного потока расчёта, и у приказа, который экран принял, а поток отверг.
+ */
+export function settleOrder(type: string, error?: string): boolean {
+  if (error) {
     game.refusalSound(); // тёмный сбой — отказ слышен, не только виден
-    game.note('✖ ' + errText(out.error));
+    game.note('✖ ' + errText(error));
     return false;
-  } else {
-    // an accepted intent advances `action` steps
-    if (plan.tour === 'on-accept') game.tour()?.notifyAction(action.type);
-    // Какой ПРИНЯТЫЙ приказ какую вставку поднимает и почему во время тура молчат все —
-    // `introTrigger.ts` (REFM-100).
-    const intro = introFor(action.type, !!game.tour()?.active, NET);
-    if (intro) game.intro(intro);
   }
+  // an accepted intent advances `action` steps
+  game.tour()?.notifyAction(type);
+  // Какой ПРИНЯТЫЙ приказ какую вставку поднимает и почему во время тура молчат все —
+  // `introTrigger.ts` (REFM-100).
+  const intro = introFor(type, !!game.tour()?.active, NET);
+  if (intro) game.intro(intro);
   return true;
+}
+
+/** Вставку, которую поднимает пакет событий мира (госпиталь после наземного боя), решает
+ *  `introTrigger.ts`; тур молчит так же, как для приказов. */
+export function tellIntro(events: readonly DomainEvent[]): void {
+  game.tour()?.observe?.(events);
+  const s = game.world();
+  const me = game.me();
+  const beyondLimit = () =>
+    uncontrolledPlanets(s, data, me, s.modeId, controlLimitOf(s, me)).size > 0;
+  const intro = introForEvents(events, s, me, !!game.tour()?.active, beyondLimit);
+  if (intro) game.intro(intro);
 }
 
 // Snapshot of my standing at delegation time, diffed on expiry for the morning report.

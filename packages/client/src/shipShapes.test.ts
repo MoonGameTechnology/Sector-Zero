@@ -37,7 +37,7 @@ describe('approved ship hulls', () => {
       ['cruiser', 'swarmHunter'],
       ['landing_shuttle', 'swarmDevourer'],
       ['shuttle_carrier', 'swarmSporeCarrier'],
-      ['siege_lance', 'swarmDestroyer'],
+      ['heavy_cruiser', 'swarmDestroyer'],
       ['swarm_brood_mother', 'swarmMatriarch'],
       ['hero', 'swarmLeviathan'],
     ] as const;

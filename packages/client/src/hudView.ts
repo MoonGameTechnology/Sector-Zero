@@ -320,7 +320,7 @@ export function worldHtml(
   const orders: string[] = [];
   if (m.capital === 'marked') orders.push(`<b class="capital">${esc(t('hud.world.capital'))}</b>`);
   else if (m.capital === 'designate')
-    orders.push(`<button class="btn tiny" data-act="capital">${esc(t('hud.world.make-capital'))}</button>`);
+    orders.push(`<button class="btn tiny" data-act="capital">${esc(t(m.buildCapitol ? 'side.world.build-capitol' : 'hud.world.make-capital'))}</button>`);
   if (m.hold === 'clear')
     orders.push(`<button class="btn tiny" data-act="hold" data-on="0">${esc(t('hud.world.hold-clear'))}</button>`);
   else if (m.hold === 'set')

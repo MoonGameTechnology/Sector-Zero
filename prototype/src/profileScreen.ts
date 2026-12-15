@@ -1,3 +1,5 @@
+import { currencyIcon } from './currencyIcons';
+import { loadCorporationCard, type PublicCorporationCard } from './publicCorpProfile';
 /**
  * «Профиль командира» — the career dossier (docs/main-menu.md §4.2, REFM-10).
  *
@@ -5,8 +7,9 @@
  * Cosmetic edits persist on the account; nothing here touches the simulation.
  *
  * Where each number comes from, so nothing on this screen is invented:
- *   · matches / winrate / avg place / streak / season score — the local career
- *     counters folded at checkEnd (`meta.ts` `recordMatch`);
+ *   · authenticated matches / wins / XP — the server account projection;
+ *   · PvP counts / resource value / modes — completed authoritative career ledgers;
+ *   · guest career — local counters folded at checkEnd (`meta.ts` `recordMatch`);
  *   · league — a cosmetic band over the commander level (`leagueKey`);
  *   · influence + corporation — the live corp record, when a session has one;
  *   · corporation grants — the existing cached showcase;
@@ -19,12 +22,13 @@
  * finished `ProfileView`, so it needs neither storage nor a clock), and only
  * `initProfile(host)` touches the host, through explicit hooks.
  */
-import { t } from '../../localization/runtime';
+import { LOCALE, t, hasKey } from '../../localization/runtime';
 import { esc, kfmt, nfmt } from './format';
-import { SOV_SVG } from './icons';
-import { averagePlace, leagueKey, metaLevel, winRate, type MetaStats } from './meta';
+import { averagePlace, leagueKey, winRate, type MetaStats } from './meta';
 import { parseMedals } from './corp';
+import { accountLevel } from '../../decisions/playerCareer';
 import { detach } from './detach';
+import { friendApi, friendErrorText } from './friendApi';
 import {
   defaultAppearance,
   parseAppearance,
@@ -33,16 +37,20 @@ import {
   type PlayerProfile,
   type ProfileAppearance,
 } from '../../packages/protocol/src/playerProfile';
-import { parsePlayerProfile, placeProfileMedal } from '../../decisions/playerProfile';
+import { parsePlayerProfile, placeProfileMedal, wornMedals } from '../../decisions/playerProfile';
 import {
+  appearanceOf,
+  lookBannerClass,
+  toggleLook,
   parseProfileTab,
+  portraitSrc,
   profileSaveBarHtml,
   profileStudioHtml,
   PROFILE_TABS,
   type ProfileTab,
   type StudioState,
 } from './profileStudio';
-import { PORTRAITS } from './profileArt';
+import { lessonBadgesHtml } from './lessonQualifications';
 
 /** One medal as the server reports it: an id plus display text. */
 export interface MedalEntry {
@@ -56,6 +64,8 @@ export interface ProfileView {
   /** Commander XP — the level and its cosmetic league band derive from it here. */
   xp: number;
   stats: MetaStats;
+  account?: PlayerProfile;
+  accountReady?: boolean;
   /** The live corp record, or null when this commander flies alone. */
   corp: { name: string; influence: number } | null;
   sovereigns: number | null;
@@ -65,10 +75,19 @@ export interface ProfileView {
   /** Header portrait, a static asset URL; without it the avatar is the callsign's first
    *  letter. */
   face?: string;
+  frame?: boolean;
   /** The editor (`profileStudioHtml`), which places the career block itself. Generated
    *  locally from validated data, never server-provided HTML. */
   studio?: string;
+  /** A running premium account: the header wears its frame. */
+  premium?: boolean;
+  /** The season banner is worn: the header carries it. */
+  banner?: boolean;
 }
+
+/** The premium frame's mark under the callsign (the frame itself is `.pf-top.premium`). */
+const premiumMark = (on: boolean | undefined): string =>
+  on ? `<span class="pf-prem">★ ${esc(t('profile.premium'))}</span>` : '';
 
 /** The cached medal blob (per callsign), parsed fail-soft: a corrupt cache is an empty
  *  showcase, never a crash. */
@@ -123,16 +142,18 @@ export function profileCareerHtml(v: ProfileView, titled = true): string {
     : '';
   return (
     (titled ? `<div class="pf-h">${esc(t('profile.title'))}</div>` : '') +
-    `<div class="pf-grid">` +
-    pfCell(t('profile.matches'), String(stats.matches)) +
-    pfCell(t('profile.winrate'), played ? `${winRate(stats)}%` : null, true) +
-    pfCell(t('profile.place'), avg === null ? null : avg.toFixed(1)) +
-    // Influence is the corporation's ledger (metagame.md) — without one there is
-    // no number to show, and a bare 0 would read as «you earned nothing».
-    pfCell(t('profile.influence'), v.corp ? nfmt(v.corp.influence) : null, true) +
-    pfCell(t('profile.season'), nfmt(stats.score)) +
-    pfCell(t('profile.streak'), stats.streak > 0 ? `×${stats.streak}` : '—') +
-    `</div>` +
+    (v.account
+      ? accountCareerHtml(v.account, v.accountReady ?? true)
+      : `<div class="pf-grid">` +
+        pfCell(t('profile.matches'), String(stats.matches)) +
+        pfCell(t('profile.winrate'), played ? `${winRate(stats)}%` : null, true) +
+        pfCell(t('profile.place'), avg === null ? null : avg.toFixed(1)) +
+        // Influence is the corporation's ledger (metagame.md) — without one there is
+        // no number to show, and a bare 0 would read as «you earned nothing».
+        pfCell(t('profile.influence'), v.corp ? nfmt(v.corp.influence) : null, true) +
+        pfCell(t('profile.season'), nfmt(stats.score)) +
+        pfCell(t('profile.streak'), stats.streak > 0 ? `×${stats.streak}` : '—') +
+        `</div>`) +
     `<div class="pf-sec">${esc(t('profile.medals'))}</div>` +
     (medals
       ? `<div class="pf-medals">${medals}</div>`
@@ -143,19 +164,22 @@ export function profileCareerHtml(v: ProfileView, titled = true): string {
 /** The dossier — pure string building over an already-gathered view. */
 export function profileHtml(v: ProfileView): string {
   const nick = v.nick.trim() || t('auth.commander');
-  const league = t(leagueKey(metaLevel(v.xp)));
+  const league = t(leagueKey(accountLevel(v.xp).level));
+  const frame = (v.frame ? ' look-frame' : '') + (v.premium ? ' premium-frame' : '');
   // Subtitle mirrors the mock: «<corp> · Лига: <band>», degrading to the league
   // alone when this commander flies without a corporation.
   const sub =
     (v.corp ? `${esc(v.corp.name)} · ` : '') + `${esc(t('profile.league'))}: ${esc(league)}`;
   return (
     `<button class="pf-close btn-x" type="button" aria-label="${esc(t('card.close'))}">✕</button>` +
-    `<div class="pf-top">` +
+    `<div class="pf-top${v.premium ? ' premium' : ''}${v.banner ? ' look-banner' : ''}">` +
     (v.face
-      ? `<div class="pf-av face"><img src="${esc(v.face)}" alt=""></div>`
-      : `<div class="pf-av">${esc(nick.slice(0, 1).toUpperCase())}</div>`) +
-    `<div class="pf-who"><div class="pf-nm">${esc(nick)}</div><div class="pf-sub">${sub}</div></div>` +
-    (v.sovereigns === null ? '' : `<div class="pf-cur" title="${esc(t('hub.sovereigns'))}"><i>${SOV_SVG}</i><b>${kfmt(v.sovereigns)}</b><em>+</em></div>`) +
+      ? `<div class="pf-av face${frame}"><img src="${esc(v.face)}" alt=""></div>`
+      : `<div class="pf-av${frame}">${esc(nick.slice(0, 1).toUpperCase())}</div>`) +
+    `<div class="pf-who"><div class="pf-nm">${esc(nick)}</div><div class="pf-sub">${sub}</div>${premiumMark(v.premium)}</div>` +
+    (v.sovereigns === null
+      ? ''
+      : `<div class="pf-cur" title="${esc(t('hub.sovereigns'))}"><i>${currencyIcon('sovereigns')}</i><b>${kfmt(v.sovereigns)}</b><em>+</em></div>`) +
     `</div>` +
     `<div class="pf-body">` +
     (v.studio ?? profileCareerHtml(v)) +
@@ -163,13 +187,131 @@ export function profileHtml(v: ProfileView): string {
   );
 }
 
+/** Shared account career; bots additionally retain their bounded completed history. */
+function publicCareerHtml(profile: PlayerProfile, ready: boolean): string {
+  const grid = accountCareerHtml(profile, ready);
+  const history = profile.matchHistory ?? profile.recentMatches;
+  if (!ready || !history?.length) return grid;
+  const title = `<h3>${esc(t('profile.history.title'))}</h3>`;
+  const dateFormat = new Intl.DateTimeFormat(LOCALE, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  return (
+    grid +
+    title +
+    `<ol class="pf-history">` +
+    history
+      .map((match) => {
+        const date = new Date(match.endedAt);
+        const outcome =
+          match.outcome === 'win'
+            ? t('profile.history.win')
+            : match.outcome === 'draw'
+              ? t('profile.history.draw')
+              : t('profile.history.loss');
+        const place =
+          match.place === null
+            ? ''
+            : `<span>${esc(t('profile.history.place', { n: match.place }))}</span>`;
+        return (
+          `<li><div class="pf-history-main"><b>${esc(outcome)}</b><time datetime="${esc(date.toISOString())}">${esc(dateFormat.format(date))}</time></div>` +
+          `<div class="pf-history-details"><span class="pf-history-map">${esc(t('profile.history.map', { map: match.mapId }))}</span>${place}<span>${esc(t('profile.history.xp', { n: match.xp }))}</span></div></li>`
+        );
+      })
+      .join('') +
+    `</ol>`
+  );
+}
+
+/** No local career counters or invented zeroes enter a public account card. */
+export function accountCareerHtml(profile: PlayerProfile, ready: boolean): string {
+  const level = accountLevel(profile.xp);
+  const stats = ready
+    ? (profile.statistics ??
+      (profile.kind === 'bot'
+        ? { matches: profile.progress.matches ?? 0, wins: profile.progress.wins ?? 0 }
+        : undefined))
+    : undefined;
+  const career = ready ? profile.career : null;
+  const ratio = (destroyed: number, lost: number): string =>
+    lost > 0 ? (destroyed / lost).toFixed(2) : destroyed > 0 ? t('profile.career.no-losses') : '—';
+  const corporation =
+    !ready || (profile.corporation === undefined && profile.kind !== 'bot')
+      ? esc(t('profile.corporation.unknown'))
+      : profile.corporation == null
+        ? esc(t('profile.corporation.none'))
+        : `<button type="button" class="btn-second pf-corporation" data-profile-corp="${esc(profile.corporation.id)}">${esc(profile.corporation.name)}</button>`;
+  const totals = ready ? profile.economyTotals ?? (profile.kind === 'bot' ? profile.progress : undefined) : undefined;
+  const combat = career?.pvp;
+  const resources = combat
+    ? [...new Set([...Object.keys(combat.destroyedCost), ...Object.keys(combat.lostCost)])].sort()
+    : [];
+  const detail = career
+    ? `<p class="pf-hint">${esc(t('profile.career.since', { date: new Intl.DateTimeFormat(LOCALE).format(new Date(career.since)) }))}</p>` +
+      `<h4>${esc(t('profile.career.resources'))}</h4><ul>` +
+      resources
+        .map(
+          (resource) =>
+            `<li>${esc(t('profile.career.resource', { resource: t('hud.resource.' + resource), destroyed: nfmt(combat!.destroyedCost[resource] ?? 0), lost: nfmt(combat!.lostCost[resource] ?? 0), ratio: ratio(combat!.destroyedCost[resource] ?? 0, combat!.lostCost[resource] ?? 0) }))}</li>`,
+        )
+        .join('') +
+      `</ul>` +
+      `<h4>${esc(t('profile.career.modes'))}</h4><ul>` +
+      Object.entries(career.modes)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(
+          ([mode, n]) =>
+            `<li>${esc(t('profile.career.mode', { mode: mode === 'versus-bots' ? t('profile.career.versus-bots') : hasKey('data.' + mode.replaceAll('_','-')) ? t('data.' + mode.replaceAll('_','-')) : t('profile.career.mode-other'), matches: n.matches, wins: n.wins }))}</li>`,
+        )
+        .join('') +
+      `</ul>`
+    : `<p class="pf-hint">${esc(t('profile.career.none'))}</p>`;
+  return (
+    `<div class="pf-account-level"><b>${ready ? esc(t('profile.account.level', { n: level.level })) : '—'}</b>` +
+    (ready
+      ? `<progress max="${level.needed}" value="${level.earned}" aria-label="${esc(t('profile.xp'))}"></progress><span>${esc(t('profile.account.progress', level))}</span>`
+      : '') +
+    `</div>` +
+    `<div class="pf-corp-line">${esc(t('profile.corporation'))}: ${corporation}</div><div class="pf-grid">` +
+    pfCell(t('profile.matches'), stats ? String(stats.matches) : null) +
+    pfCell(t('profile.metric.wins'), stats ? String(stats.wins) : null) +
+    pfCell(
+      t('profile.winrate'),
+      stats?.matches ? `${Math.round((stats.wins / stats.matches) * 100)}%` : null,
+    ) +
+    pfCell(t('profile.career.destroyed'), combat ? nfmt(combat.destroyed) : null) +
+    pfCell(t('profile.career.lost'), combat ? nfmt(combat.lost) : null) +
+    pfCell(t('profile.career.ratio'), combat ? ratio(combat.destroyed, combat.lost) : null) +
+    (totals
+      ? pfCell(t('profile.metric.explored'), nfmt(totals.explored ?? 0)) +
+        pfCell(t('profile.metric.worlds'), nfmt(totals.worlds ?? 0)) +
+        pfCell(t('profile.metric.buildings'), nfmt(totals.buildings ?? 0))
+      : '') +
+    `</div><details class="pf-career-details"><summary>${esc(t('profile.career.details'))}</summary>${detail}<p class="pf-hint">${esc(t('profile.career.rules'))}</p></details>`
+  );
+}
+
+function profileFriendHtml(relation: PlayerProfile['friendship'], busy: boolean): string {
+  if (!relation) return '';
+  if (relation.kind === 'friend' || relation.kind === 'outgoing') {
+    const label = relation.kind === 'friend' ? t('friends.profile.connected') : t('friends.sent');
+    return `<span class="pf-friend-state" role="status">${esc(label)}</span>`;
+  }
+  const label = relation.kind === 'incoming' ? t('friends.profile.accept') : t('friends.profile.add');
+  return `<button type="button" class="pf-friend btn-second" data-profile-friend${busy ? ' disabled' : ''}>${esc(label)}</button>`;
+}
+
 /** What the dossier needs from the shell. */
 export interface ProfileHost {
+  friendsChanged?(): void;
+  corporationChanged?(): void;
   /** Scope cache and pending requests to the selected server AND account. */
   identity?(): string;
   readAppearance?(): unknown;
   writeAppearance?(value: ProfileAppearance): void;
-  appearanceChanged?(portrait: number): void;
+  appearanceChanged?(appearance: ProfileAppearance): void;
   /** The overlay element (`#profile`) — painted and click-delegated here. */
   root(): HTMLElement;
   /** Everything the card prints EXCEPT the medals (those are this module's cache). */
@@ -184,15 +326,148 @@ export interface ProfileHost {
   authorizedBase(): Promise<{ base: string; token: string } | null>;
 }
 
+function editMedalOrder(profile: PlayerProfile, selected: number, data: DOMStringMap) {
+  const worn = wornMedals(profile);
+  const index = Number(data.slot);
+  if (Number.isInteger(index) && worn[index]) return { profile, selected: index };
+  const id = worn[selected];
+  if (id && data.ps === 'remove') {
+    return {
+      profile: { ...profile, ...placeProfileMedal(profile, selected, null) },
+      selected: Math.max(0, Math.min(selected, worn.length - 2)),
+    };
+  }
+  if (id && (data.ps === 'earlier' || data.ps === 'later')) {
+    const next = selected + (data.ps === 'earlier' ? -1 : 1);
+    if (!worn[next]) return;
+    return { profile: { ...profile, ...placeProfileMedal(profile, next, id) }, selected: next };
+  }
+  const medal = PROFILE_MEDALS.find((m) => m.id === data.medal);
+  if (!medal || !medalGrade(medal.id, profile.progress)) return;
+  const already = worn.indexOf(medal.id);
+  if (already >= 0) return { profile, selected: already };
+  return {
+    profile: { ...profile, ...placeProfileMedal(profile, worn.length, medal.id) },
+    selected: worn.length,
+  };
+}
+
+function bindProfileTabKeys(root: HTMLElement, openTab: (tab: ProfileTab) => void): void {
+  // Arrow keys, Home and End walk the tabs (the WAI-ARIA tabs pattern); focus follows.
+  root.addEventListener('keydown', (ev) => {
+    const e = ev as KeyboardEvent;
+    const at = parseProfileTab(
+      (e.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-pstab]')?.dataset.pstab,
+    );
+    if (!at) return;
+    const i = PROFILE_TABS.indexOf(at);
+    const last = PROFILE_TABS.length - 1;
+    const to =
+      e.key === 'ArrowRight'
+        ? i === last
+          ? 0
+          : i + 1
+        : e.key === 'ArrowLeft'
+          ? i === 0
+            ? last
+            : i - 1
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? last
+              : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    const next = PROFILE_TABS[to]!;
+    openTab(next);
+    (root.querySelector?.(`[data-pstab="${next}"]`) as HTMLElement | null)?.focus();
+  });
+}
+
+function ownerView(host: ProfileHost, signedIn: boolean, ready: boolean,
+  owned: string[], catalog: MedalEntry[], custom: PlayerProfile): ProfileView {
+  return {
+    ...host.view(),
+    ...(signedIn ? { account: custom, accountReady: ready, xp: custom.xp, corp: null } : {}),
+    owned, catalog, face: portraitSrc(custom), frame: !!custom.look?.frame,
+    ...(custom.premium ? { premium: true } : {}),
+    ...(custom.look?.banner ? { banner: true } : {}),
+  };
+}
+
+type PublicCardState = PublicCorporationCard | 'loading' | 'error';
+
+function restoreProfileScroll(root: HTMLElement, scroll: number, tabSwitched = false): void {
+  const body = root.querySelector?.('.pf-body');
+  if (!body) return;
+  body.scrollTop = scroll;
+  // A new tab opens at its top if the viewer had scrolled past the tab bar.
+  const side = tabSwitched ? root.querySelector('.ps-side') : null;
+  if (side) body.scrollTop = Math.min(scroll, side.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop);
+}
+
+function paintPublicCorporation(
+  root: HTMLElement, corporation: PublicCardState, fromList: boolean, active: HTMLElement | null,
+): void {
+  const corporationHtml = typeof corporation === 'object'
+    ? corporation.html()
+    : `<p class="pf-hint" role="status">${esc(t(corporation === 'loading' ? 'profile.corporation.loading' : 'profile.corporation.error'))}</p>`;
+  const opened = ['.pf-corp-roster', '.pf-corp-record'].filter(cls => root.querySelector?.(cls + '[open]'));
+  const scroll = root.querySelector?.('.pf-corp-body')?.scrollTop ?? 0;
+  root.innerHTML = `<div class="pf-corp-view"><nav class="pf-corp-nav">` +
+    `<button type="button" class="btn-quiet" data-profile-corp-back><span aria-hidden="true">←</span>${esc(t(fromList ? 'corp.medals.back' : 'profile.corporation.back'))}</button>` +
+    `</nav><div class="pf-body pf-corp-body"><article class="pf-corp-card">${corporationHtml}</article></div>` +
+    (typeof corporation === 'object' ? corporation.footer() : '') + '</div>';
+  for (const cls of opened) root.querySelector(cls)?.setAttribute('open', '');
+  restoreProfileScroll(root, scroll);
+  if (active?.hasAttribute('data-profile-battles-more')) {
+    const focus = root.querySelector<HTMLElement>('[data-profile-battles-more]') ??
+      root.querySelector<HTMLElement>('.pf-corp-battles h3');
+    focus?.focus({ preventScroll: true });
+  }
+  if (active?.hasAttribute('data-profile-corp-back'))
+    root.querySelector<HTMLElement>('[data-profile-corp-back]')?.focus({ preventScroll: true });
+}
+
+/** Keep the sheet and its scroll position intact, including when a late profile
+ * refresh replaces the original tile while the player reads the requirements. */
+function openAward(root: HTMLElement, tile: HTMLButtonElement): void {
+  const dialog = document.createElement('dialog');
+  dialog.id = 'profile-award';
+  dialog.setAttribute('aria-label', tile.getAttribute('aria-label')!);
+  dialog.innerHTML = `<div><button type="button" class="btn-x" autofocus aria-label="${esc(t('card.close'))}">✕</button></div>`;
+  const content = dialog.querySelector('div')!;
+  content.append(
+    tile.querySelector('.ps-medal')!.cloneNode(true),
+    tile.querySelector('template')!.content.cloneNode(true),
+  );
+  const close = content.querySelector('button')!;
+  dialog.addEventListener('keydown', event => event.stopPropagation());
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog || event.target === close) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    root.querySelector<HTMLElement>(`[data-award="${CSS.escape(tile.dataset.award!)}"]`)?.focus({ preventScroll: true });
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 /** Wire the dossier up. Call once at boot (it attaches the overlay's click delegate);
  *  `open()` is what the hub strip and the in-match player card call. */
 export function initProfile(host: ProfileHost): {
-  open: (login?: string) => void;
+  open: (login?: string, initialTab?: ProfileTab) => void;
+  openCorporation: (id: string, trigger: HTMLElement) => void;
   close: () => void;
 } {
   let owned: string[] = [];
   let catalog: MedalEntry[] = [];
   let generation = 0;
+  let corporation: PublicCardState | null = null;
+  let corporationRequest = 0;
+  let listTrigger: HTMLElement | null = null;
+  let playerScroll = 0;
   let target: string | undefined;
   let identity = '';
   let custom: PlayerProfile = { ...defaultAppearance(), login: '', xp: 0, progress: {} };
@@ -212,10 +487,7 @@ export function initProfile(host: ProfileHost): {
   let barShown = false;
   const currentIdentity = (): string => host.identity?.() ?? host.view().nick;
   const current = (n: number): boolean => n === generation && identity === currentIdentity();
-  const appearance = (): ProfileAppearance => ({
-    portrait: custom.portrait,
-    slots: [...custom.slots],
-  });
+  const appearance = (): ProfileAppearance => appearanceOf(custom);
   const dirty = (): boolean => JSON.stringify(appearance()) !== JSON.stringify(saved);
 
   const paint = (opts: { tabSwitched?: boolean } = {}): void => {
@@ -237,30 +509,18 @@ export function initProfile(host: ProfileHost): {
       notice,
       tab,
     };
+    if (corporation !== null) {
+      paintPublicCorporation(root, corporation, listTrigger !== null, active);
+      return;
+    }
     if (target === undefined) {
-      const view: ProfileView = {
-        ...host.view(),
-        owned,
-        catalog,
-        face: PORTRAITS[custom.portrait - 1],
-      };
-      const studio = profileStudioHtml(custom, state, profileCareerHtml(view, preview));
+      const view = ownerView(host, !!auth, ready, owned, catalog, custom);
+      const studio = profileStudioHtml(custom, state, profileCareerHtml(view, preview) + lessonBadgesHtml(view.nick));
       root.innerHTML = profileHtml({ ...view, studio }) + profileSaveBarHtml(state);
     } else {
-      const grid = `<div class="pf-grid">${pfCell(t('profile.matches'), ready ? String(custom.progress.matches ?? 0) : null)}${pfCell(t('profile.wins'), ready ? String(custom.progress.wins ?? 0) : null)}${pfCell(t('profile.xp'), ready ? String(custom.xp) : null)}</div>`;
-      root.innerHTML = `<button class="pf-close btn-x" type="button" aria-label="${esc(t('card.close'))}">✕</button><div class="pf-top"><div class="pf-who"><div class="pf-nm">${esc(custom.login)}</div><div class="pf-sub">${esc(t('profile.public'))}</div></div></div><div class="pf-body">${profileStudioHtml(custom, state, grid)}</div>`;
+      root.innerHTML = `<button class="pf-close btn-x" type="button" aria-label="${esc(t('card.close'))}">✕</button><div class="pf-top${custom.premium ? ' premium' : ''}${lookBannerClass(custom)}"><div class="pf-who"><div class="pf-nm">${esc(custom.login)}</div><div class="pf-sub">${esc(t('profile.public'))}</div>${premiumMark(custom.premium)}</div>${profileFriendHtml(ready ? custom.friendship : undefined, saving)}</div><div class="pf-body">${profileStudioHtml(custom, state, publicCareerHtml(custom, ready))}</div>`;
     }
-    const body = root.querySelector?.('.pf-body');
-    if (body) {
-      body.scrollTop = bodyScroll;
-      // A new tab opens at its top: scrolled past the tab bar, come back up to it.
-      const side = opts.tabSwitched ? root.querySelector('.ps-side') : null;
-      if (side)
-        body.scrollTop = Math.min(
-          body.scrollTop,
-          side.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop,
-        );
-    }
+    restoreProfileScroll(root, bodyScroll, opts.tabSwitched);
     if (flash.stage) root.querySelector?.('.ps-stage')?.classList.add('ps-new');
     if (flash.slot !== undefined)
       root.querySelector?.(`[data-slot="${flash.slot}"]`)?.classList.add('ps-placed');
@@ -301,7 +561,7 @@ export function initProfile(host: ProfileHost): {
     }
   }
 
-  async function refresh(n: number): Promise<void> {
+  async function refresh(n: number, alignTab = false): Promise<void> {
     try {
       const session = await host.authorizedBase();
       if (!current(n)) return;
@@ -329,14 +589,35 @@ export function initProfile(host: ProfileHost): {
       notice = '';
       if (target === undefined) {
         host.writeAppearance?.(saved);
-        host.appearanceChanged?.(custom.portrait);
+        host.appearanceChanged?.(saved);
       }
     } catch {
       if (!current(n)) return;
       notice = t('profile.load-error');
       ready = false;
     }
+    paint({ tabSwitched: alignTab });
+  }
+
+  async function changeFriendship(): Promise<void> {
+    const relation = custom.friendship;
+    const n = generation;
+    if (!target || !ready || !auth || saving || !current(n) ||
+        (relation?.kind !== 'none' && relation?.kind !== 'incoming')) return;
+    const actor = identity;
+    const incoming = relation.kind === 'incoming';
+    saving = true;
+    notice = '';
     paint();
+    const { error } = incoming
+      ? await friendApi(auth, `/friends/${encodeURIComponent(relation.accountId)}/accept`, {})
+      : await friendApi(auth, '/friends/request', { callsign: custom.login });
+    if (!error && actor === currentIdentity()) host.friendsChanged?.();
+    if (!current(n)) return;
+    if (!error) custom.friendship = { kind: incoming ? 'friend' : 'outgoing' };
+    else if (error === 'E_EXISTS' || error === 'E_NO_EDGE') await refresh(n);
+    else notice = friendErrorText(error);
+    if (current(n)) { saving = false; paint(); }
   }
 
   async function save(): Promise<void> {
@@ -367,7 +648,7 @@ export function initProfile(host: ProfileHost): {
       if (!current(n)) return;
       saved = appearance();
       host.writeAppearance?.(saved);
-      host.appearanceChanged?.(saved.portrait);
+      host.appearanceChanged?.(saved);
       notice = t(auth ? 'profile.saved' : 'profile.saved-local');
     } catch {
       if (!current(n)) return;
@@ -381,12 +662,93 @@ export function initProfile(host: ProfileHost): {
   }
 
   const close = (): void => {
+    if (corporation !== null) {
+      corporationRequest++;
+      corporation = null;
+      if (listTrigger) {
+        generation++;
+        host.root().classList.remove('show');
+        listTrigger.focus({ preventScroll: true });
+        listTrigger = null;
+        return;
+      }
+      paint();
+      const root = host.root();
+      const body = root.querySelector?.('.pf-body');
+      if (body) body.scrollTop = playerScroll;
+      root.querySelector?.<HTMLElement>('[data-profile-corp]')?.focus({ preventScroll: true });
+      return;
+    }
     generation++;
     host.root().classList.remove('show');
   };
 
+  function showCorporation(id: string, trigger?: HTMLElement): void {
+    listTrigger = trigger ?? null;
+    if (trigger) { generation++; identity = currentIdentity(); }
+    const n = generation, request = ++corporationRequest;
+    playerScroll = host.root().querySelector?.('.pf-body')?.scrollTop ?? 0;
+    corporation = 'loading';
+    paint();
+    host.root().classList.add('show');
+    host.root().querySelector?.<HTMLElement>('[data-profile-corp-back]')?.focus();
+    detach('corporation card', loadCorporationCard(host, id)
+      .then(async card => {
+        if (!current(n) || request !== corporationRequest) return;
+        corporation = card;
+        detach('corporation leader', card.loadPortrait(() => {
+          if (current(n) && corporation === card && !card.editing) paint();
+        }));
+        await loadBattles(card);
+      }, () => {
+        if (!current(n) || request !== corporationRequest) return;
+        corporation = 'error';
+        paint();
+      }));
+  }
+
+  function loadBattles(card: PublicCorporationCard): Promise<void> {
+    const n = generation;
+    return card.battles.load(() => { if (current(n) && corporation === card && !card.editing) paint(); });
+  }
+
   host.root().addEventListener('click', (ev) => {
     const tg = ev.target as HTMLElement;
+    const award = tg.closest<HTMLButtonElement>('[data-award]');
+    if (award) return openAward(host.root(), award);
+    if (tg.closest('[data-profile-corp-back]')) {
+      close();
+      return;
+    }
+    const action = tg.closest<HTMLElement>('[data-public-act]')?.dataset.publicAct;
+    if (action && corporation && typeof corporation === 'object' && current(generation)) {
+      const card = corporation, n = generation;
+      detach('corporation profile', card.act(action, host.root(),
+        () => { if (current(n) && corporation === card) paint(); },
+        () => {
+          if (current(n) && corporation === card) close();
+          host.corporationChanged?.();
+        }, id => showCorporation(id, listTrigger ?? undefined)));
+      return;
+    }
+    if (tg.closest('[data-profile-battles-more]') && corporation && typeof corporation === 'object') {
+      detach('corporation battle history', loadBattles(corporation));
+      return;
+    }
+    if (tg.closest('[data-profile-friend]')) {
+      detach('profile friendship', changeFriendship());
+      return;
+    }
+    const corpButton = tg.closest<HTMLElement>('[data-profile-corp]');
+    if (
+      corpButton &&
+      auth &&
+      custom.corporation &&
+      corpButton.dataset.profileCorp === custom.corporation.id
+    ) {
+      showCorporation(custom.corporation.id);
+      return;
+    }
     // Close on the ✕ or on the backdrop itself, never on a tap inside the sheet.
     if (tg.closest('.pf-close') || tg === host.root()) {
       close();
@@ -415,6 +777,7 @@ export function initProfile(host: ProfileHost): {
     }
     if (button.dataset.ps === 'cancel') {
       custom = { ...custom, ...structuredClone(saved) };
+      selected = 0;
       notice = '';
       paint();
       return;
@@ -425,55 +788,31 @@ export function initProfile(host: ProfileHost): {
       if (next && next.portrait !== custom.portrait) flash.stage = true;
       if (next) custom = { ...custom, ...next };
     }
-    if (button.dataset.slot !== undefined) {
-      const index = Number(button.dataset.slot);
-      if (Number.isInteger(index) && index >= 0 && index < 15) selected = index;
-    }
-    if (button.dataset.ps === 'remove')
-      custom = { ...custom, ...placeProfileMedal(custom, selected, null) };
-    const medal = PROFILE_MEDALS.find((m) => m.id === button.dataset.medal);
-    if (medal && medalGrade(medal.id, custom.progress)) {
-      if (custom.slots[selected] !== medal.id) flash.slot = selected;
-      custom = { ...custom, ...placeProfileMedal(custom, selected, medal.id) };
+    const look = toggleLook(custom, button.dataset.look);
+    if (look) [custom, flash.stage] = [{ ...custom, look: look.look }, look.stage || flash.stage];
+    const edit = editMedalOrder(custom, selected, button.dataset);
+    if (edit) {
+      custom = edit.profile;
+      selected = edit.selected;
+      flash.slot = selected;
     }
     notice = dirty() ? t('profile.unsaved') : '';
     paint();
+    if (edit && (button.dataset.medal || button.dataset.slot !== undefined))
+      host.root().querySelector?.('.ps-order')?.scrollIntoView?.({ block: 'nearest' });
   });
 
-  // Arrow keys, Home and End walk the tabs (the WAI-ARIA tabs pattern); focus follows.
-  host.root().addEventListener('keydown', (ev) => {
-    const e = ev as KeyboardEvent;
-    const at = parseProfileTab(
-      (e.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-pstab]')?.dataset.pstab,
-    );
-    if (!at) return;
-    const i = PROFILE_TABS.indexOf(at);
-    const last = PROFILE_TABS.length - 1;
-    const to =
-      e.key === 'ArrowRight'
-        ? i === last
-          ? 0
-          : i + 1
-        : e.key === 'ArrowLeft'
-          ? i === 0
-            ? last
-            : i - 1
-          : e.key === 'Home'
-            ? 0
-            : e.key === 'End'
-              ? last
-              : -1;
-    if (to < 0) return;
-    e.preventDefault();
-    const next = PROFILE_TABS[to]!;
-    openTab(next);
-    (host.root().querySelector?.(`[data-pstab="${next}"]`) as HTMLElement | null)?.focus();
-  });
+  bindProfileTabKeys(host.root(), openTab);
 
   return {
-    open: (login) => {
+    openCorporation: showCorporation,
+    open: (login, initialTab) => {
+      if (initialTab) tab = initialTab;
       generation++;
       identity = currentIdentity();
+      corporationRequest++;
+      corporation = null;
+      listTrigger = null;
       target = login;
       ready = false;
       saving = false;
@@ -496,7 +835,8 @@ export function initProfile(host: ProfileHost): {
       saved = appearance();
       paint();
       host.root().classList.add('show');
-      detach('профиль: обновление с сервера', refresh(generation));
+      if (initialTab) host.root().querySelector?.('.ps-side')?.scrollIntoView?.({ block: 'start' });
+      detach('профиль: обновление с сервера', refresh(generation, !!initialTab));
     },
     close,
   };

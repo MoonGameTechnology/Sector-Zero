@@ -21,16 +21,25 @@ import {
   pveMissionIndex,
   pveMissionOfMap,
   pveModeId,
+  trainingObjectives,
 } from '../../packages/client/src/gameData';
-import type { GameState } from '../../packages/shared-core/src/index';
+import { extractionNeedMs, type GameState } from '../../packages/shared-core/src/index';
+import { chapterChain, type ChapterStep } from '../../decisions/chapterChain';
+import { bossMissionRow, missionRows, type MissionRow } from '../../decisions/missionView';
+import { runPauseStep, type RunPauseEvent } from '../../decisions/runPause';
+import { bossTask } from '../../decisions/runBoss';
 import { chapterBlueprint } from '../../decisions/moduleRarity';
 import {
   describeRun,
-  parsePortableRun,
   resumePortableRun,
-  serializePortableRun,
   type PortableRunSave,
 } from '../../decisions/portableRun';
+import {
+  parseSealedRunSave,
+  serializeSealedRunSave,
+  parseSealedPortableRun,
+  serializeSealedPortableRun,
+} from '../../decisions/runSeal';
 import { runAiSeats } from '../../decisions/runAiSeats';
 import { pveOutcomeEvent } from '../../decisions/runAnalytics';
 import {
@@ -40,8 +49,6 @@ import {
 } from '../../decisions/runDifficulty';
 import {
   RUN_SAVE_VERSION,
-  parseRunSave,
-  serializeRunSave,
   type RunSave,
 } from '../../decisions/runSave';
 import { RUN_TRAVEL_SPEED } from '../../decisions/runTempo';
@@ -55,7 +62,9 @@ import {
   prepareSectorZeroRun,
   settleSectorZeroRun,
 } from '../../decisions/sectorZeroProgress';
+import { unitTitle } from './dossiers';
 import {
+  ctx,
   data,
   matchMode,
   setMatchMode,
@@ -64,12 +73,14 @@ import {
   setMatchVeteranPower,
   type AiProfile,
 } from './game';
-import { getPlatform } from './platform/host';
+import { getPlatform, type PlatformHost } from './platform/host';
 import { readRaw, writeRaw } from './prefs';
 import {
+  chapterShown,
   chapterWorld,
   offerRunToCloud,
   portableRunStore,
+  persistSectorProgress,
   profileWaitsFor,
   progressWrite,
   runSaveStore,
@@ -109,6 +120,14 @@ export interface SectorRunHost {
   finalScenes(): void;
   /** …и финал главы поверх итогов, после засчёта. */
   chapterWon(): void;
+  /** Мир идёт: темп больше нуля и комикс не держит экран. */
+  playing(): boolean;
+  /** Темп мира сейчас (0 — пауза). */
+  speed(): number;
+  /** Поставить темп; возобновление не нагоняет время паузы. */
+  setSpeed(next: number): void;
+  /** Обычный темп кнопки ▶ — с ним паузу снимают, если до неё темпа не было. */
+  playSpeed(): number;
 }
 
 let game: SectorRunHost;
@@ -135,6 +154,10 @@ export let nextSectorDifficulty = parseRunDifficulty(readRaw('void.pveDifficulty
 export let nextSectorMission = pveMissionIndex(Number(readRaw('void.pveMission') ?? 0));
 export let runWrite = Promise.resolve();
 let clearedAttempt = 0;
+/** Terminal journal still protects an award until the profile is durable. This is
+ * separate from clearedAttempt, which also controls end-of-run scenes and analytics. */
+let protectedTerminalAttempt = 0;
+let awardWritten: Promise<boolean> = Promise.resolve(false);
 /** Реальное время последней записи. Снимок пишется НЕ каждый кадр: он весит десятки
  *  килобайт, а забегу хватает секундной точности. */
 let runSavedAtReal = 0;
@@ -251,18 +274,40 @@ function currentRunSave(): RunSave<GameState> | null {
 export function saveRun(): void {
   const save = currentRunSave();
   if (!save || (save.state.match.status === 'ended' && clearedAttempt === sectorAttempt)) return;
-  const blob = serializeRunSave(save);
+  const blob = serializeSealedRunSave(save, sectorProgress.seed);
   const boons = data.modes[save.mode]?.pve?.boons ?? [];
-  const portable = serializePortableRun(
+  const portable = serializeSealedPortableRun(
     describeRun(save.state, game.me(), (id) => boons.includes(id), {
       mode: save.mode,
       difficulty: save.difficulty,
       attempt: sectorAttempt,
     }),
+    sectorProgress.seed,
   );
-  runWrite = runWrite
-    .then(() => runSaveStore.save(blob))
-    .then(() => portableRunStore.save(portable));
+  // Capture the write before extending runWrite: a later award can make the profile
+  // wait for this journal, so starting persistence inside the callback would cycle.
+  const priorAwardWritten = protectedTerminalAttempt > 0 &&
+    protectedTerminalAttempt !== save.sectorZeroAttempt
+    ? persistSectorProgress()
+    : null;
+  if (save.state.match.status === 'ended' && protectedTerminalAttempt === 0) {
+    protectedTerminalAttempt = save.sectorZeroAttempt ?? 0;
+  }
+  const seed = sectorProgress.seed;
+  runWrite = runWrite.then(async () => {
+    const prior = priorAwardWritten
+      ? parseSealedRunSave(await runSaveStore.load(), seed)
+      : null;
+    const replacesTerminal = prior && prior.sectorZeroAttempt !== save.sectorZeroAttempt &&
+      (prior.state as GameState).match?.status === 'ended';
+    if (replacesTerminal && !(await priorAwardWritten)) return;
+    await runSaveStore.save(blob);
+    await portableRunStore.save(portable);
+    if (replacesTerminal && protectedTerminalAttempt === prior.sectorZeroAttempt) {
+      protectedTerminalAttempt = 0;
+    }
+    if (save.state.match.status === 'ended') protectedTerminalAttempt = save.sectorZeroAttempt ?? 0;
+  });
   // Дескриптор и мир забега — часть облачного профиля: когда они станут новой правкой,
   // решает его владелец (`offerRunToCloud`).
   offerRunToCloud(portable, blob);
@@ -287,6 +332,7 @@ export function awardSectorRun(): number {
     profileWaitsFor(runWrite);
     saveSectorProgress(next);
   }
+  awardWritten = persistSectorProgress();
   return sectorProgress.lastReward;
 }
 
@@ -312,11 +358,14 @@ export function tickRunSave(nowReal: number): void {
       clearedAttempt = sectorAttempt;
       // Победа — комикс главы поверх итогов (в первый раз); итоги под ним уже нарисованы.
       if (won) game.chapterWon();
-      const awardWrite = progressWrite;
-      runWrite = runWrite
-        .then(() => awardWrite)
-        .then(() => runSaveStore.clear())
-        .then(() => portableRunStore.clear());
+      const awardWrite = awardWritten;
+      const attempt = sectorAttempt;
+      runWrite = runWrite.then(async () => {
+        if (!(await awardWrite) || sectorAttempt !== attempt) return;
+        await runSaveStore.clear();
+        await portableRunStore.clear();
+        if (protectedTerminalAttempt === attempt) protectedTerminalAttempt = 0;
+      });
     }
     return;
   }
@@ -332,7 +381,7 @@ export function tickRunSave(nowReal: number): void {
 export async function loadSavedRun(): Promise<RunPreview | null> {
   await progressWrite;
   await runWrite;
-  savedRun = parseRunSave(await runSaveStore.load());
+  savedRun = parseSealedRunSave(await runSaveStore.load(), sectorProgress.seed);
   // Persistence can be unavailable. A paused run still exists in this tab.
   if (runInProgress() && !sectorDevActive) savedRun = currentRunSave();
   if (
@@ -340,6 +389,13 @@ export async function loadSavedRun(): Promise<RunPreview | null> {
     savedRun.mode === pveModeId() &&
     (savedRun.state as GameState).match?.status === 'ended'
   ) {
+    const terminalAttempt = savedRun.sectorZeroAttempt ?? 0;
+    protectedTerminalAttempt = terminalAttempt;
+    // The signed journal can outlive the failed metadata write that reserved its
+    // serial. Adopt that trusted reservation before settlement, as on live resume.
+    if (terminalAttempt >= sectorProgress.nextAttempt) {
+      saveSectorProgress({ ...sectorProgress, nextAttempt: terminalAttempt + 1 });
+    }
     const next = settleSectorZeroRun(
       sectorProgress,
       savedRun.sectorZeroAttempt ?? 0,
@@ -348,16 +404,22 @@ export async function loadSavedRun(): Promise<RunPreview | null> {
       data,
     );
     if (next !== sectorProgress) saveSectorProgress(next);
-    await progressWrite;
-    await runSaveStore.clear();
-    await portableRunStore.clear();
+    if (await persistSectorProgress()) {
+      await runSaveStore.clear();
+      await portableRunStore.clear();
+      if (protectedTerminalAttempt === terminalAttempt) protectedTerminalAttempt = 0;
+    }
     savedRun = null;
+    // При отказе записи журнал ещё нужен для награды. Его дескриптор не должен
+    // воскресить уже завершённую попытку и затереть этот журнал новым миром.
+    savedPortable = null;
+    return null;
   }
   const full = sectorZeroRunPreview(savedRun, pveModeId() ?? '');
   if (full) return full;
   // Полного снимка нет или он не читается (игру обновили, форма мира сменилась) —
   // карточка по дескриптору: тот же забег, та же волна, но мир соберётся заново.
-  savedPortable = parsePortableRun(await portableRunStore.load());
+  savedPortable = parseSealedPortableRun(await portableRunStore.load(), sectorProgress.seed);
   const mode = pveModeId() ?? '';
   const known = pveMissionOfMap(savedPortable?.map) !== null;
   return portableRunPreview(known ? savedPortable : null, mode, data.modes[mode]?.pve?.waves ?? 0);
@@ -380,6 +442,7 @@ export async function resetSectorZero(): Promise<void> {
   if (runInProgress()) setRunActive(false);
   await runSaveStore.clear();
   await portableRunStore.clear();
+  protectedTerminalAttempt = 0;
   forgetSavedRun();
   chooseMission(0);
   saveSectorProgress(freshSectorZeroProgress(data, sectorProgress.seed));
@@ -497,4 +560,104 @@ function restorePortable(): boolean {
   saveRun();
   game.note(t('setup.pve.restored-portable', { n: game.world().pve?.waveNumber ?? 0 }));
   return true;
+}
+
+// --- остатки забега из `main.ts` (REFM-243): разметка геймплея, инструменты экрана, задачи и
+// цепочка главы, пауза. Мир, своё место, сеть и темп — хуками {@link initSectorRun}.
+
+/**
+ * Разметка геймплея для площадки — одна дверь на все её поводы (`YAG-1.2a`, `YAG-6.2`).
+ * «Геймплей идёт» = забег идёт И мир не стоит: пауза игрока, уход со страницы и выход в
+ * меню забега останавливают его так же, как конец забега. Раньше разметку знал только
+ * флаг забега, и после выхода в меню индикатор площадки оставался зелёным.
+ *
+ * Зовётся из сеттера забега (`setRunActive`, хук `runChanged`) и из кадра — при смене
+ * ответа: темп мира меняют больше десятка мест (полоса скорости, кнопка паузы, запуск и
+ * восстановление), и поставить вызов в каждое — значит однажды забыть одно. Повторы гасит
+ * адаптер (`decisions/platformLifecycle`).
+ *
+ * «Мир идёт» отвечает игра (хук `playing`): темп и комиксы живут в `main.ts`.
+ */
+let gameplayMarked: boolean | null = null;
+export function markGameplay(): void {
+  const playing = sectorRunActive && game.playing();
+  gameplayMarked = playing;
+  const api = getPlatform() as Partial<PlatformHost>;
+  if (playing) api.gameplayStart?.();
+  else api.gameplayStop?.();
+}
+/** Кадровый такт разметки: ответ «геймплей идёт» сменился — разметить заново. */
+export function tickGameplayMark(): void {
+  if (gameplayMarked !== (sectorRunActive && game.playing())) markGameplay();
+}
+
+/** Идёт ли забег Sector Zero — для ИНТЕРФЕЙСА. Не `isSectorZeroRun()`: тот ждёт ещё и
+ *  секцию `s.pve`, а она появляется позже, чем `setRunActive(true)`, — синхронизация на
+ *  нём видела «не забег» и оставляла кнопки (поймал `sectorzerotest.mjs`). Флаг же ставят
+ *  только забеги Sector Zero. */
+export function sectorZeroToolsHidden(): boolean {
+  return sectorRunActive && !game.net();
+}
+
+/** Задачи этого забега для панели, меток и чипа (`missionView.ts`). */
+export function runMissionRows(): MissionRow[] {
+  if (isTraining()) return missionRows(trainingObjectives(), game.world(), game.me());
+  const chapter = pveChapter(sectorMission);
+  const s = game.world();
+  const rows = missionRows(chapterShown(sectorMission), s, game.me(), chapter.slots?.base);
+  // Босс — своя задача, пока он на поле или пал в этом забеге (PVR-4.7, `runBoss.ts`).
+  const boss = bossTask(s);
+  return boss ? [...rows, bossMissionRow(boss)] : rows;
+}
+
+/** Подпись флота для кнопки «Извлечь флотом …»: его корабли, «2× Крейсер, 1× Фрегат». */
+export function fleetLabelOf(fleetId: string): string {
+  const f = game.world().fleets[fleetId];
+  if (!f) return fleetId;
+  return f.units
+    .filter((u) => u.count > 0)
+    .map((u) => `${u.count}× ${unitTitle(u.unit)}`)
+    .join(', ');
+}
+
+/** Главная цепочка главы: IV (PVR-7.5) — связь → архив → накопитель → вывод; V (PVR-9.7) —
+ *  звено сети → очаги; VI (PVR-8.5) — доки → эвакуация → очаги → главные силы. `null` — в этой
+ *  главе цепочки нет. Доля работы — под темп матча (`extractionNeedMs` ядра). */
+export function runChain(): ChapterStep[] | null {
+  if (!sectorRunActive) return null;
+  const s = game.world();
+  return chapterChain(s, game.me(), extractionNeedMs(s, ctx(s.time, s)), data);
+}
+
+// --- пауза забега (YAG-6.2) ---------------------------------------------------
+// Резолюция владельца 2026-09-24: мир забега ЗАМИРАЕТ, пока игрока нет, и у игрока есть
+// кнопка паузы на любом устройстве. Правила — `decisions/runPause.ts`; здесь — память
+// паузы и её применение, поводы подключает `main.ts`.
+/** С каким темпом продолжить после паузы — обычным или ускоренным, как шли до неё. */
+let runResumeSpeed = 0;
+/** Паузу поставила площадка — её «продолжить» и снимет. */
+let runPlatformHeld = false;
+/** Кнопка паузы есть, пока идёт забег Sector Zero, — не сетевой и не законченный. */
+export function runPauseShown(): boolean {
+  return sectorRunActive && !game.net() && game.world().match.status !== 'ended';
+}
+/** Правило паузы забега (`decisions/runPause.ts`) — одно на все поводы: кнопку «‖» полосы
+ *  скорости, уход со страницы и паузу площадки. Возобновление не нагоняет время паузы:
+ *  сброс отметки реального времени делает хук `setSpeed`. */
+export function runPauseEvent(event: RunPauseEvent): void {
+  if (!runPauseShown()) return;
+  const next = runPauseStep(
+    {
+      speed: game.speed(),
+      resumeSpeed: runResumeSpeed || game.playSpeed(),
+      platformHeld: runPlatformHeld,
+    },
+    event,
+  );
+  game.setSpeed(next.speed);
+  runResumeSpeed = next.resumeSpeed;
+  runPlatformHeld = next.platformHeld;
+  for (const x of Array.from(document.querySelectorAll('[data-speed]')))
+    x.classList.toggle('on', Number((x as HTMLElement).dataset.speed) === next.speed);
+  markGameplay();
 }

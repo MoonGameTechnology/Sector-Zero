@@ -1,12 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import type { IntelGrant } from '../../packages/shared-core/src/index';
 import {
-  SPY_COST,
-  SPY_LOG_MAX,
   grantLeftMs,
   grantVision,
   liveGrants,
-  pushSpyEntry,
   targetsOf,
 } from './intel';
 
@@ -47,18 +44,10 @@ describe('разведка — цели по видам', () => {
   const grants = [
     grant({ kind: 'planet', target: 'C1R1' }),
     grant({ kind: 'planet', target: 'C2R2' }),
-    grant({ kind: 'fleets', target: 'p2' }),
-    grant({ kind: 'treasury', target: 'p3' }),
   ];
 
-  it('каждый вид отдаёт СВОИ цели и не подмешивает чужие', () => {
+  it('окна planet отдают свои миры', () => {
     expect(targetsOf(grants, 'planet')).toEqual(new Set(['C1R1', 'C2R2']));
-    expect(targetsOf(grants, 'fleets')).toEqual(new Set(['p2']));
-    expect(targetsOf(grants, 'treasury')).toEqual(new Set(['p3']));
-  });
-
-  it('вида нет среди окон — пустое множество', () => {
-    expect(targetsOf([grant({ kind: 'planet' })], 'fleets')).toEqual(new Set());
   });
 
   it('два окна на одну цель схлопываются в одну', () => {
@@ -100,30 +89,6 @@ describe('разведка — что она добавляет в туман', 
   });
 });
 
-describe('разведка — журнал шпионажа', () => {
-  it('строки копятся в порядке событий', () => {
-    const log = pushSpyEntry(pushSpyEntry([], { at: 1, text: 'первое' }), {
-      at: 2,
-      text: 'второе',
-    });
-    expect(log.map((e) => e.text)).toEqual(['первое', 'второе']);
-  });
-
-  it('журнал ограничен — старое вытесняется, новое остаётся', () => {
-    const log: { at: number; text: string }[] = [];
-    for (let i = 0; i < SPY_LOG_MAX + 5; i++) pushSpyEntry(log, { at: i, text: `#${i}` });
-    expect(log.length).toBe(SPY_LOG_MAX);
-    expect(log[0]!.text).toBe('#5'); // первые пять вытеснены
-    expect(log[log.length - 1]!.text).toBe(`#${SPY_LOG_MAX + 4}`);
-  });
-
-  it('потолок можно задать явно (окно вкладки короче)', () => {
-    const log: { at: number; text: string }[] = [];
-    for (let i = 0; i < 10; i++) pushSpyEntry(log, { at: i, text: `#${i}` }, 3);
-    expect(log.map((e) => e.text)).toEqual(['#7', '#8', '#9']);
-  });
-});
-
 describe('разведка — подписи', () => {
   it('остаток окна не уходит в минус, когда срок прошёл', () => {
     expect(grantLeftMs(grant({ until: 100 }), 500)).toBe(0);
@@ -131,9 +96,5 @@ describe('разведка — подписи', () => {
 
   it('остаток считается от текущего часа мира', () => {
     expect(grantLeftMs(grant({ until: 1000 }), 400)).toBe(600);
-  });
-
-  it('цена попытки — та, что показана игроку на кнопке', () => {
-    expect(SPY_COST).toBeGreaterThan(0);
   });
 });

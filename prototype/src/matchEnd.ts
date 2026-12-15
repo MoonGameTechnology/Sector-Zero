@@ -41,6 +41,8 @@ function operationEndText(op: OperationState | undefined): string {
  *  контракт главы, если он есть: текст победы по нему называет только объявленное. */
 export function endReasonText(reason: string | undefined, operation?: OperationState): string {
   switch (reason) {
+    case 'capital-capture':
+      return t('ai.end.capital-capture');
     case 'domination':
       return t('ai.end.domination');
     case 'elimination':
@@ -65,6 +67,9 @@ export function endReasonText(reason: string | undefined, operation?: OperationS
       return operationEndText(operation);
     case 'pve-evac-lost':
       return t('ai.end.pve-evac-lost');
+    // TRN-3: исход полигона объявляет его сценарий.
+    case 'training-held':
+      return t('training.end.held');
     default:
       return t('ai.end.over');
   }
@@ -155,6 +160,7 @@ export interface MatchEndHost {
   /** Ник для ключа метки: история наград у каждого своя. */
   nick(): string;
   /** Экран итогов уже на месте — второй раз считать нечего. */
+  privateMatch?(): boolean;
   endShown(): boolean;
   readMarker(key: string): string | null;
   writeMarker(key: string, value: string): void;
@@ -164,8 +170,10 @@ export interface MatchEndHost {
   runAward?(): number | null;
   /** Разбивка этого засчёта для экрана итогов (PVR-5.4); зовётся после `runAward`. */
   runSummary?(): RunSummary | null;
-  /** Идёт учебный полигон (§14): итог без карьерного опыта и без выплат профиля. */
+  /** Идёт учебный полигон (§14): итог без карьерного опыта основной игры. */
   training?(): boolean;
+  /** Выдать стартовый пакет полигона за победу (§14.7); `null` — уже получен раньше. */
+  trainingAward?(): { research: number; warrants: number } | null;
 }
 
 export interface MatchEndWatch {
@@ -186,6 +194,7 @@ export function initMatchEnd(host: MatchEndHost): MatchEndWatch {
     if (s.match?.status !== 'ended') return null;
     handled = true;
     const { won, draw } = outcomeOf(s.match, host.me());
+    if (host.privateMatch?.()) return { won, draw, why: endReasonText(s.match.reason, s.operation), xp: 0, levelUp: null, dismissed: false };
     const runReward = host.runAward?.();
     if (runReward !== undefined && runReward !== null) {
       const runSummary = host.runSummary?.() ?? undefined;
@@ -195,8 +204,14 @@ export function initMatchEnd(host: MatchEndHost): MatchEndWatch {
       };
     }
     // Полигон не платит карьерный опыт основной игры (§14.7) — это не партия, а симуляция.
-    if (host.training?.())
-      return { won, draw, why: endReasonText(s.match.reason, s.operation), xp: 0, levelUp: null, training: true, dismissed: false };
+    // Победа один раз на профиль приносит стартовый пакет Sector Zero.
+    if (host.training?.()) {
+      const trainingReward = won ? (host.trainingAward?.() ?? null) : null;
+      return {
+        won, draw, why: endReasonText(s.match.reason, s.operation), xp: 0, levelUp: null, training: true,
+        ...(trainingReward ? { trainingReward } : {}), dismissed: false,
+      };
+    }
     const key = awardKeyFor(host.nick());
     const stamp = endStampOf(s.match);
     const reward = s.match.rewards?.[host.me()];

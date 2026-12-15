@@ -130,12 +130,12 @@ function rowHtml(r: SplitRow, hooks: SplitDialogHooks): string {
       <span class="sname"><span class="bicon">${hooks.icon(r.unit)}</span>${esc(hooks.name(r.unit))}${mods}</span>
       <b class="scur">${r.stay}</b>
       <span class="sbtns">
-        <button class="btn-second" data-sx="dec" data-key="${esc(r.key)}" data-n="1" ${r.take <= 0 ? 'disabled' : ''}>−1</button>
-        <button class="btn-second" data-sx="inc" data-key="${esc(r.key)}" data-n="1" ${r.take >= r.have ? 'disabled' : ''}>+1</button>
-        <button class="btn-second" data-sx="inc" data-key="${esc(r.key)}" data-n="10" ${r.take >= r.have ? 'disabled' : ''}>+10</button>
+        <button class="btn-second" data-sx="dec" data-key="${esc(r.key)}" data-n="1" data-repeat ${r.take <= 0 ? 'disabled' : ''}>−1</button>
+        <button class="btn-second" data-sx="inc" data-key="${esc(r.key)}" data-n="1" data-repeat ${r.take >= r.have ? 'disabled' : ''}>+1</button>
         <button class="btn-second" data-sx="all" data-key="${esc(r.key)}" ${r.take >= r.have ? 'disabled' : ''}>${t('split.all')}</button>
       </span>
       <b class="snew">→ ${r.take}</b>
+      <input class="srange" type="range" data-sx="set" data-key="${esc(r.key)}" min="0" max="${r.have}" step="1" value="${r.take}" style="--fill:${r.have ? (100 * r.take) / r.have : 0}%" aria-label="${esc(t('split.range', { u: hooks.name(r.unit) }))}">
     </div>`;
 }
 
@@ -156,13 +156,18 @@ export function splitDialogHtml(m: SplitDialogModel, hooks: SplitDialogHooks): s
   const { takeTotal, total } = shipTotals(slots, take);
   const valid = canConfirmSplit(slots, take, m.cargo);
   const c = m.cargo;
+  // Трюм виден, когда в нём что-то едет: десант или шаттлы (правило 9 `splitPlan.ts`).
+  const over = c.keptMachines > 0 ? t('split.hold.full') : t('split.hold.over');
+  const cargoLine = `<div class="scargo${c.fits ? '' : ' bad'}">${t('split.hold', {
+    a: `<b>${c.takenUsed}/${c.takenCapacity}</b>`,
+    b: `<b>${c.keptUsed}/${c.keptCapacity}</b>`,
+  })}${c.fits ? '' : ` — ${over}`}</div>`;
   const hold = landing.length
     ? `<div class="shead2">${t('split.section.landing')}</div>${landing.map((r) => rowHtml(r, hooks)).join('')}
-    <div class="scargo${c.fits ? '' : ' bad'}">${t('split.hold', {
-      a: `<b>${c.takenUsed}/${c.takenCapacity}</b>`,
-      b: `<b>${c.keptUsed}/${c.keptCapacity}</b>`,
-    })}${c.fits ? '' : ` — ${t('split.hold.over')}`}</div>`
-    : '';
+    ${cargoLine}`
+    : c.keptMachines > 0
+      ? cargoLine
+      : '';
   return `<div class="sbox">
     <div class="shead">${t('split.title')} <b>${esc(m.fleetName ?? m.fleetId)}</b></div>
     <div class="ssub">${t('split.note')}</div>${

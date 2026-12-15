@@ -70,6 +70,7 @@ async function boot() {
     net: () => false,
     contacts: () => [],
     sight: () => [],
+    planets: () => Object.values(env.world.planets),
   });
   const note = (text: string, at?: string) => env.notes.push([text, at]);
   const pipe = await import('./orderPipeline');
@@ -86,6 +87,7 @@ async function boot() {
     tour: () => null,
     intro: () => {},
     steward: () => null,
+    forward: () => {},
   });
   const go = await import('./groupOrders');
   go.initGroupOrders({
@@ -94,6 +96,7 @@ async function boot() {
     note,
     seatName: (id) => (id === 'p2' ? 'Багровые' : undefined),
     selectFleets: (ids) => env.selected.push(ids),
+    clearSelection: () => env.selected.push([]),
   });
   const home = Object.values(world.planets).find((p) => p.owner === 'p1')!;
   const foe = Object.values(world.planets).find((p) => p.owner === 'p2')!;
@@ -170,7 +173,7 @@ describe('REFM-228 — курс группой', () => {
 
 describe('REFM-228 — штурм группой', () => {
   it('мир мирного игрока: окно войны о штурме, владелец цели среди виновников', async () => {
-    const { go, foe, fleet } = await boot();
+    const { go, env, foe, fleet } = await boot();
     const prompt = fakePrompt();
     go.tryAssaultGroup([fleet.id], foe.id);
     expect(go.warPrompt).toEqual({
@@ -180,6 +183,9 @@ describe('REFM-228 — штурм группой', () => {
       assault: true,
     });
     expect(prompt.el.innerHTML).toContain('wp-yes');
+    expect(env.selected).toEqual([]);
+    go.confirmWarPrompt();
+    expect(env.selected).toEqual([[]]);
   });
 
   it('стоящий у мира мирного игрока: путь свободен, но высадка требует войны', async () => {
@@ -204,6 +210,7 @@ describe('REFM-228 — штурм группой', () => {
     env.world = { ...env.world, diplomacy: { ...env.world.diplomacy, 'p1|p2': 'war' } };
     go.tryAssaultGroup([fleet.id], foe.id);
     expect(go.warPrompt).toBeNull();
+    expect(env.selected).toEqual([[]]);
     const plan = env.world.orders?.[fleet.id];
     expect(plan?.steps.map((s) => s.kind)).toEqual(['move', 'assault']);
     expect(plan?.steps[0]).toMatchObject({ to: foe.id });
@@ -211,11 +218,34 @@ describe('REFM-228 — штурм группой', () => {
     expect(env.notes).toEqual([[t('log.assault.warn-no-troops'), foe.id]]);
   });
 
+  it.each(['after', 'now'] as const)('respects %s when a fleet is loading before a distant assault', async choice => {
+    const { go, env, home, foe, fleet } = await boot();
+    const prompt = fakePrompt();
+    env.world = {
+      ...env.world,
+      fleets: { ...env.world.fleets, [fleet.id]: {
+        ...fleet, loading: [{ from: home.id, unit: 'militia', count: 1, startAt: 0, doneAt: 3600000 }],
+      } },
+    };
+    go.tryAssaultGroup([fleet.id], foe.id);
+    expect(prompt.el.innerHTML).toContain('lp-after');
+    expect(prompt.el.innerHTML).toContain('lp-now');
+    go.confirmLoadPrompt(choice);
+    expect(go.warPrompt?.blockers).toEqual(['p2']);
+    expect(env.world.orders?.[fleet.id]).toBeUndefined();
+    go.confirmWarPrompt();
+    const live = env.world.fleets[fleet.id]!;
+    expect(!!live.movement).toBe(choice === 'now');
+    expect(!!live.loading?.length).toBe(choice === 'after');
+    expect(env.world.orders?.[fleet.id]?.steps).toEqual([{ kind: 'move', to: foe.id }, { kind: 'assault' }]);
+  });
+
   it('стоящему у цели ядро отвечает сейчас: свой мир — отказ в ленте, приказа нет', async () => {
     const { go, env, home, fleet } = await boot();
     fakePrompt();
     const before = env.world;
     go.tryAssaultGroup([fleet.id], home.id);
+    expect(env.selected).toEqual([]);
     expect(env.world).toBe(before);
     expect(env.notes).toHaveLength(1);
     expect(env.notes[0]![0]).toMatch(/^✖ /);
@@ -231,7 +261,9 @@ describe('REFM-228 — слияние', () => {
     expect(env.world.fleets['p1-x']).toBeUndefined();
     expect(env.world.fleets[fleet.id]?.units.find((u) => u.unit === 'cruiser')?.count).toBe(3);
     expect(env.selected).toEqual([[fleet.id]]);
-    expect(env.notes.at(-1)?.[0]).toBe('⛬ fleets merged');
+    // Итог на месте объявляет лента по событию ядра `fleet.merged`, не приказ: строка
+    // приказа повторила бы его, да ещё и до ответа ядра.
+    expect(env.notes).toHaveLength(0);
   });
 
   it('далёкий летит к якорю и несёт намерение слиться', async () => {
@@ -241,7 +273,7 @@ describe('REFM-228 — слияние', () => {
     const mover = env.world.fleets['p1-x']!;
     expect(mover.movement?.to).toBe(home.id);
     expect((mover as { mergeInto?: string }).mergeInto).toBe(fleet.id);
-    expect(env.notes.at(-1)?.[0]).toBe('⛬ 1 fleet(s) en route to merge');
+    expect(env.notes.at(-1)?.[0]).toBe(t('log.fleet.merge-queued', { n: 1 }));
   });
 
   it('кнопка группы берёт якорем стоящего, одиночку не сливает', async () => {
@@ -284,6 +316,7 @@ describe('REFM-228 — авто-штурм и отход', () => {
     const sent: Action[] = [];
     vi.doMock('./netSession', () => ({
       NET: true,
+      netWorld: true,
       reconnecting: false,
       netClient: { sendAction: (a: Action) => sent.push(a) },
     }));
@@ -332,12 +365,31 @@ describe('REFM-228 — погрузка десанта', () => {
       ...env.world,
       fleets: { ...env.world.fleets, [fleet.id]: { ...fleet, loading } },
     };
+    const { prepareArmyGroups, groundClaims } = await import('../../packages/shared-core/src/util/armySelection');
+    const { data } = await import('./game');
+    prepareArmyGroups(env.world, env.world.planets[home.id]!.garrison, groundClaims(env.world, home.id), data);
     const input = go.troopsInputFor(fleet.id)!;
     expect(input.units.map((u) => u.unit).sort()).toEqual(['heavy_infantry', 'militia']);
     const militia = input.units.find((u) => u.unit === 'militia')!;
-    expect([militia.queued, militia.reserved, militia.hold]).toEqual([3, 2, 0]);
+    expect([militia.queued, militia.reserved, militia.hold]).toEqual([2, 2, 0]);
     expect(input.reservedCargo).toBe(2 + 1 + 2);
     expect(input.plan).toEqual({});
+  });
+
+  it('трюм общий с шаттлами: эскадра на борту занимает свои места', async () => {
+    const { go, env, fleet } = await boot();
+    const { data } = await import('./gameData');
+    const { hangarSize } = await import('../../packages/shared-core/src/index');
+    const before = go.troopsInputFor(fleet.id)!.used;
+    // Найдено в обучении: «максимум» меню набирал полный трюм при бомбардировщике на борту,
+    // и ядро отбивало погрузку «трюм полон».
+    const hangar = [{ id: 'sq:p1:1', units: [{ unit: 'bomber', count: 1 }] }];
+    env.world = {
+      ...env.world,
+      fleets: { ...env.world.fleets, [fleet.id]: { ...fleet, hangar } },
+    };
+    expect(go.troopsInputFor(fleet.id)!.used - before).toBe(hangarSize({ hangar }, data));
+    expect(hangarSize({ hangar }, data)).toBeGreaterThan(0);
   });
 
   it('флот в пути или чужой мир без трюма — меню нет', async () => {
@@ -371,6 +423,8 @@ describe('REFM-228 — погрузка десанта', () => {
 
 describe('REFM-228 — стык с main.ts', () => {
   const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  // Установка партии — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+  const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
   const GO = readFileSync(new URL('./groupOrders.ts', import.meta.url), 'utf8');
   const init = /initGroupOrders\(\{([\s\S]*?)\n\}\);/.exec(MAIN)?.[1] ?? '';
 
@@ -387,7 +441,7 @@ describe('REFM-228 — стык с main.ts', () => {
   });
 
   it('чужие зоны пишут стойку и окно только дверями', () => {
-    expect(MAIN).toContain('forgetAutoAssault();');
+    expect(LIFE).toContain('forgetAutoAssault();');
     expect(MAIN).toContain('restoreAutoAssault(save.autoAssault);');
     expect(MAIN).toContain('autoAssault: [...soloAutoAssault]');
     expect(MAIN).toContain('autoAssault: (id) => soloAutoAssault.has(id),');
@@ -400,4 +454,43 @@ describe('REFM-228 — стык с main.ts', () => {
     );
     expect(GO).not.toMatch(/from '\.\/main'/);
   });
+});
+
+it('a discovered border at the parked routing origin opens war confirmation before resuming', async () => {
+  const { go, env, home, foe, fleet } = await boot();
+  const prompt = fakePrompt();
+  env.world = {
+    ...env.world,
+    fog: undefined,
+    planets: {
+      [home.id]: { ...home, roads: undefined, position: { x: 0, y: 0 }, links: [foe.id] },
+      [foe.id]: {
+        ...foe,
+        roads: undefined,
+        position: { x: 100, y: 0 },
+        links: [home.id, 'target'],
+      },
+      target: {
+        ...home,
+        id: 'target',
+        roads: undefined,
+        position: { x: 200, y: 0 },
+        links: [foe.id],
+      },
+    },
+    fleets: {
+      [fleet.id]: {
+        ...fleet,
+        location: null,
+        movement: null,
+        edge: { from: home.id, to: foe.id, t: 0.9 },
+      },
+    },
+  };
+  go.tryMoveGroup([fleet.id], 'target', false);
+  expect(go.warPrompt?.blockers).toEqual(['p2']);
+  expect(prompt.shown()).toBe(true);
+  go.confirmWarPrompt();
+  expect(getStance(env.world, 'p1', 'p2')).toBe('war');
+  expect(journeyDestination(env.world.fleets[fleet.id]!.movement!)).toBe('target');
 });

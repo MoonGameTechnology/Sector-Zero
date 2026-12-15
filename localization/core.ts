@@ -18,13 +18,13 @@
 //
 // Выбор языка хранится в localStorage ('vd.locale'); переключение перезагружает
 // страницу — каждый рендерер строится заново, поэтому DOM на старом языке не выживает.
-import { DEFAULT_LOCALE, dataKey, isLocaleId } from './index';
+import { DEFAULT_LOCALE, INITIAL_LOCALE, dataKey, isLocaleId } from './index';
 import type { LocaleId, Messages } from './index';
 
 // Потребителю рантайма нужны и подписи языков в переключателе — чтобы ему хватало
 // одного импорта, а не двух из соседних файлов.
 export type { LocaleId, Messages };
-export { LOCALE_LABEL, LOCALE_IDS, DEFAULT_LOCALE, isLocaleId } from './index';
+export { LOCALE_LABEL, LOCALE_IDS, DEFAULT_LOCALE, INITIAL_LOCALE, isLocaleId } from './index';
 
 const STORE_KEY = 'vd.locale';
 
@@ -45,28 +45,20 @@ function savedLocale(): LocaleId | null {
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORE_KEY) : null;
     if (isLocaleId(saved)) return saved;
   } catch {
-    /* storage disabled — fall through to the browser language */
+    /* storage disabled — fall through to the first-run language */
   }
   return null;
 }
 
 function detect(): LocaleId {
-  const saved = savedLocale();
-  if (saved) return saved;
-  const nav = typeof navigator !== 'undefined' ? navigator.language : DEFAULT_LOCALE;
-  return nav?.toLowerCase().startsWith('ru') ? 'ru' : 'en';
+  return savedLocale() ?? INITIAL_LOCALE;
 }
 
 export let LOCALE: LocaleId = detect();
 
 /**
- * Язык, подсказанный окружением ПОСЛЕ старта рантайма — сегодня это площадка (`YAG-1.3`):
- * её SDK поднимается позже, чем `detect()` успевает выбрать язык по браузеру.
- *
- * Явный выбор игрока сильнее подсказки: переключил язык — площадка его не перебьёт.
- * Подсказка НЕ сохраняется, иначе она сама стала бы «выбором» и пережила смену языка на
- * площадке. Возвращает, сменился ли язык: вызывающему нужно перерисовать то, что уже
- * успело отрисоваться (`localizeStaticDom`).
+ * Применить подсказку первого запуска без записи в настройки. Сохранённый выбор игрока
+ * важнее подсказки. Вызывать до разметки экрана или обновить её через localizeStaticDom.
  */
 export function suggestLocale(id: LocaleId): boolean {
   if (savedLocale() !== null || id === LOCALE) return false;
@@ -176,6 +168,21 @@ function interpolate(s: string, vars: Record<string, string | number> | undefine
 export function t(key: string, vars?: Record<string, string | number>): string {
   const hit = found(key);
   return interpolate(hit?.text ?? key, vars, hit?.id ?? LOCALE);
+}
+
+const HTML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** `t()` для разметки (`innerHTML`): каждая строковая подстановка экранирована (CWE-79).
+ *  `t()` подставляет значения как есть, поэтому `innerHTML = t('ключ', { name })` с именем
+ *  игрока — готовая XSS (аудит интерфейса 2026-12-09, находка 4). Текст самой локали —
+ *  наш и не экранируется: в нём бывает своя разметка. Линтер `no-unsanitized` принимает
+ *  `tHtml(…)` в разметке наравне с `esc(…)`. */
+export function tHtml(key: string, vars?: Record<string, string | number>): string {
+  if (!vars) return t(key);
+  const safe: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(vars))
+    safe[k] = typeof v === 'number' ? v : v.replace(/[&<>"']/g, (c) => HTML_ENTITIES[c]!);
+  return t(key, safe);
 }
 
 /** Имя игровых ДАННЫХ. Промах → исходное английское имя из data/*.json: новый юнит

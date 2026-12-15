@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { setLocale, t } from '../../localization/runtime';
 import { DEFAULT_PHONE_BAR, PHONE_PINNABLE } from '../../decisions/phoneNav';
 import {
@@ -19,10 +19,15 @@ const viewOf = (over: Partial<SettingsView> = {}): SettingsView => ({
   ownPings: true,
   glow: true,
   starfield: true,
+  regionNames: true,
   motion: true,
   fps: false,
+  frameRate: '60',
+  musicOn: true,
+  effectsOn: true,
   soundOn: true,
   volume: 0.5,
+  musicVolume: 0.7,
   youColor: '#00ffcc',
   neutralColor: '#446677',
   palette: 'classic',
@@ -104,8 +109,8 @@ function fakeWin() {
           return nodes.get(key) as never;
         });
       }
-      // Места и окна нижней панели (UIX-3.3) — тоже из разметки.
-      const bar = /data-(barslot|baritem)/.exec(sel)?.[1];
+      // Места и окна нижней панели (UIX-3.3) и единица дохода — тоже из разметки.
+      const bar = /data-(barslot|baritem|rate)/.exec(sel)?.[1];
       if (bar) {
         return [...el.innerHTML.matchAll(new RegExp(`data-${bar}="([a-z0-9]+)"`, 'g'))].map(([, id]) => {
           const key = `${bar}:${id}`;
@@ -140,6 +145,8 @@ function fakeWin() {
     /** Нажать место нижней панели или окно для него. */
     barSlot: (i: number) => nodes.get(`barslot:${i}`)?.on.click?.(),
     barItem: (id: string) => nodes.get(`baritem:${id}`)?.on.click?.(),
+    /** Нажать кнопку единицы дохода. */
+    rate: (id: string) => nodes.get(`rate:${id}`)?.on.click?.(),
     /** Нажать вкладку. Узлы строятся при отрисовке — тут их только находим. */
     tab: (id: string) => nodes.get(`tab:${id}`)?.on.click?.(),
     /** Клавиша на кнопке вкладки. */
@@ -168,10 +175,15 @@ function wired(over: Partial<SettingsHost> = {}, view: SettingsView = viewOf()) 
     setOwnPings: (v) => calls.push(['ownpings', v]),
     setGlow: (v) => calls.push(['glow', v]),
     setStarfield: (v) => calls.push(['starfield', v]),
+    setRegionNames: (v) => calls.push(['regionNames', v]),
     setMotion: (v) => calls.push(['motion', v]),
     setFps: (v) => calls.push(['fps', v]),
+    setFrameRate: (v) => calls.push(['frameRate', v]),
+    setMusicEnabled: (v) => calls.push(['music-on', v]),
+    setEffectsEnabled: (v) => calls.push(['effects-on', v]),
     setSound: (v) => calls.push(['snd', v]),
     setVolume: (v) => calls.push(['vol', v]),
+    setMusicVolume: (v) => calls.push(['music', v]),
     previewSound: () => previews++,
     setColors: (y, n, p) => calls.push(['colors', [y, n, p]]),
     resetColors: () => calls.push(['reset', true]),
@@ -181,6 +193,20 @@ function wired(over: Partial<SettingsHost> = {}, view: SettingsView = viewOf()) 
 }
 
 describe('настройки — разметка', () => {
+  it('режимы FPS доступны из «Графики»; выбор отдаётся владельцу без перезагрузки окна', () => {
+    const { api, win, calls } = wired({}, viewOf({ frameRate: '90' }));
+    api.open();
+    win.tab('graphics');
+    expect(win.html()).toContain('value="90" selected');
+    expect(win.html()).toContain('value="auto"');
+    const select = win.node('set-frame-rate')!;
+    select.value = '120';
+    win.fire('set-frame-rate');
+    expect(calls).toContainEqual(['frameRate', '120']);
+    select.value = '999';
+    win.fire('set-frame-rate');
+    expect(calls.filter(([name]) => name === 'frameRate')).toHaveLength(1);
+  });
   it('«Управление»: на ПК — клавиши и жесты, на телефоне — только жесты (UX-KEYS-1)', () => {
     const pc = settingsBoxHtml(viewOf(), false, 'controls');
     const phone = settingsBoxHtml(viewOf({ touchOnly: true }), false, 'controls');
@@ -234,6 +260,20 @@ describe('настройки — разметка', () => {
 
   // UX-SET-1 (заказ владельца 2026-09-23): звук, графика, карта и управление — вкладками,
   // и первой открывается «Звук».
+  it('shows account actions only in the signed-in account tab', () => {
+    expect(settingsBoxHtml(viewOf())).not.toContain('set-tab-account');
+    const view = { ...viewOf(), account: true };
+    expect(settingsBoxHtml(view)).toContain('set-tab-account');
+    expect(settingsBoxHtml(view)).not.toContain('set-change-password');
+    const account = settingsBoxHtml(view, false, 'account');
+    expect(account).toContain('id="set-change-password"');
+    expect(account).toContain('id="set-delete-account" hidden');
+    expect(account).not.toContain('id="set-web-ads"');
+    const officialAccount = { ...view, webAds: true };
+    expect(settingsBoxHtml(officialAccount, false, 'account')).toContain('id="set-web-ads"');
+    expect(settingsBoxHtml(officialAccount, false, 'sound')).not.toContain('id="set-web-ads"');
+  });
+
   it('вкладки: Звук · Графика · Карта · Управление, первой — «Звук»', () => {
     expect(SETTINGS_TABS.map((x) => x.id)).toEqual(['sound', 'graphics', 'map', 'controls']);
     const html = settingsBoxHtml(viewOf());
@@ -242,14 +282,14 @@ describe('настройки — разметка', () => {
   });
 
   const HOME: Record<string, readonly string[]> = {
-    sound: ['set-snd', 'set-snd-vol'],
-    graphics: ['set-ui-scale', 'set-window-opacity', 'set-glow', 'set-starfield', 'set-motion', 'set-fps'],
-    map: ['set-sweep', 'set-ownpings', 'set-colyou', 'set-colneutral', 'set-colreset'],
+    sound: ['set-snd', 'set-snd-vol', 'set-music-vol'],
+    graphics: ['set-ui-scale', 'set-window-opacity', 'set-map-sharp', 'set-glow', 'set-starfield', 'set-motion', 'set-frame-rate', 'set-fps'],
+    map: ['set-sweep', 'set-ownpings', 'set-region-names', 'set-colyou', 'set-colneutral', 'set-colreset'],
     controls: [],
   };
 
   it('каждая настройка живёт ровно в одной вкладке, «Готово» — во всех', () => {
-    const view = viewOf({ renderCompatibilitySupported: true, windowOpacity: 0.9, uiScale: 1 });
+    const view = viewOf({ renderCompatibilitySupported: true, windowOpacity: 0.9, uiScale: 1, mapSharp: true });
     const all = Object.values(HOME).flat();
     for (const { id: tab } of SETTINGS_TABS) {
       const html = settingsBoxHtml(view, false, tab);
@@ -344,6 +384,16 @@ describe('настройки — разметка', () => {
     expect(html).toContain('value="#abcdef"');
   });
 
+  it('чёткая карта — только там, где экрану есть что понижать, и с её состоянием', () => {
+    expect(settingsBoxHtml(viewOf(), false, 'graphics')).not.toContain('id="set-map-sharp"');
+    const on = settingsBoxHtml(viewOf({ mapSharp: true }), false, 'graphics');
+    const off = settingsBoxHtml(viewOf({ mapSharp: false }), false, 'graphics');
+    expect(on).toMatch(/id="set-map-sharp" type="checkbox" checked/);
+    expect(off).toContain('id="set-map-sharp" type="checkbox"');
+    expect(off).not.toMatch(/id="set-map-sharp" type="checkbox" checked/);
+    expect(on).toContain(t('settings.gfx.map-sharp.hint'));
+  });
+
   it('ползунок непрозрачности окон — только там, где есть стеклянные окна', () => {
     expect(settingsBoxHtml(viewOf(), false, 'graphics')).not.toContain('id="set-window-opacity"');
     const html = settingsBoxHtml(viewOf({ windowOpacity: 0.9 }), false, 'graphics');
@@ -388,13 +438,25 @@ describe('настройки — окно и обработчики', () => {
   it('каждый тумблер зовёт СВОЙ сеттер', () => {
     const w = wired();
     w.api.open();
-    for (const [tab, id] of [['map', 'ownpings'], ['graphics', 'glow'], ['graphics', 'starfield'], ['graphics', 'fps']]) {
+    for (const [tab, id] of [['map', 'ownpings'], ['map', 'region-names'], ['graphics', 'glow'], ['graphics', 'starfield'], ['graphics', 'fps']]) {
       w.win.tab(tab!);
       const n = w.win.node(`set-${id}`)!;
       n.checked = true;
       w.win.fire(`set-${id}`);
     }
-    expect(w.calls.map(([k]) => k)).toEqual(['ownpings', 'glow', 'starfield', 'fps']);
+    expect(w.calls.map(([k]) => k)).toEqual(['ownpings', 'regionNames', 'glow', 'starfield', 'fps']);
+  });
+
+  it('тумблер чёткой карты зовёт свой сеттер', () => {
+    const sharp: boolean[] = [];
+    const w = wired({ setMapSharp: (v) => sharp.push(v) }, viewOf({ mapSharp: false }));
+    w.api.open();
+    w.win.tab('graphics');
+    w.win.node('set-map-sharp')!.checked = true;
+    w.win.fire('set-map-sharp');
+    expect(sharp).toEqual([true]);
+    expect(w.calls).toEqual([]);
+    expect(w.win.node('set-map-sharp-val')?.textContent).toBe(t('settings.on'));
   });
 
   it('движение можно отключить без переключения на старый интерфейс', () => {
@@ -437,8 +499,19 @@ describe('настройки — окно и обработчики', () => {
     expect(w.win.node('set-render-compat-pending')?.textContent).toBe(
       t('settings.gfx.render-compat.pending'),
     );
-    toggle.checked = false;
-    w.win.fire('set-render-compat');
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('window', { confirm });
+    try {
+      toggle.checked = false;
+      w.win.fire('set-render-compat');
+      expect(confirm).toHaveBeenCalledWith(t('settings.gfx.render-compat.disable-confirm'));
+      expect(toggle.checked).toBe(true);
+      expect(changes).toEqual([true]);
+      toggle.checked = false;
+      w.win.fire('set-render-compat');
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(changes).toEqual([true, false]);
     expect(w.win.node('set-render-compat-val')?.textContent).toBe(t('settings.off'));
     expect(w.win.node('set-render-compat-pending')?.textContent).toBe('');
@@ -541,6 +614,10 @@ describe('настройки — окно и обработчики', () => {
   it('громкость отдаётся долей и звучит предпросмотром', () => {
     const w = wired();
     w.api.open();
+    w.win.node('set-music-vol')!.value = '30';
+    w.win.fire('set-music-vol', 'input');
+    expect(w.calls).toContainEqual(['music', 0.3]);
+    expect(w.previews()).toBe(0);
     const n = w.win.node('set-snd-vol')!;
     n.value = '60';
     w.win.fire('set-snd-vol', 'input');
@@ -641,5 +718,127 @@ describe('настройки — окно и обработчики', () => {
     w.api.open();
     w.win.fire('set-close', 'click');
     expect(w.win.shown()).toBe(false);
+  });
+});
+
+describe('настройки — номер партии (FRIENDS-2)', () => {
+  it('в сетевой партии во «Игре» есть номер и «Скопировать номер»', () => {
+    const html = settingsBoxHtml(viewOf({ matchId: '48219370' }), false, 'game');
+    expect(html).toContain('data-settab="game"');
+    expect(html).toContain('№ 48219370');
+    expect(html).toContain('id="set-copy-match"');
+  });
+
+  it('вне сетевой партии строки нет', () => {
+    expect(settingsBoxHtml(viewOf({ rateUnit: 'hour' }), false, 'game')).not.toContain(
+      'set-copy-match',
+    );
+  });
+});
+
+describe('настройки — доход в час или в сутки', () => {
+  it('вкладка «Игра» есть там, где есть единица дохода, и стоит перед «Уведомлениями»', () => {
+    expect(settingsBoxHtml(viewOf())).not.toContain('data-settab="game"');
+    const html = settingsBoxHtml(
+      viewOf({ rateUnit: 'hour', push: { state: 'off', kinds: [], failed: false } }),
+    );
+    expect(html).toContain(`>${t('settings.tab.game')}</button>`);
+    expect(html.indexOf('data-settab="controls"')).toBeLessThan(html.indexOf('data-settab="game"'));
+    expect(html.indexOf('data-settab="game"')).toBeLessThan(html.indexOf('data-settab="push"'));
+  });
+
+  it('две кнопки — «в час» и «в сутки», выбранная подсвечена и нажата', () => {
+    const html = settingsBoxHtml(viewOf({ rateUnit: 'day' }), false, 'game');
+    expect(html).toContain(t('settings.rate'));
+    expect(html).toContain('data-rate="hour" aria-pressed="false">в час</button>');
+    expect(html).toContain('class="set-pal on" data-rate="day" aria-pressed="true">в сутки</button>');
+    // Единица живёт только во «Игре».
+    for (const { id } of SETTINGS_TABS)
+      expect(settingsBoxHtml(viewOf({ rateUnit: 'day' }), false, id)).not.toContain('data-rate=');
+  });
+
+  it('нажатая единица уходит в сеттер, окно перерисовывается и остаётся на «Игре»', () => {
+    const view = viewOf({ rateUnit: 'hour' });
+    const set: string[] = [];
+    const w = wired(
+      {
+        setRateUnit: (u) => {
+          set.push(u);
+          view.rateUnit = u;
+        },
+      },
+      view,
+    );
+    w.api.open();
+    w.win.tab('game');
+    expect(w.win.selected()).toBe('game');
+    const renders = w.win.renderCount();
+    w.win.rate('day');
+    expect(set).toEqual(['day']);
+    expect(w.win.renderCount()).toBe(renders + 1);
+    expect(w.win.selected()).toBe('game');
+    expect(w.win.html()).toContain('class="set-pal on" data-rate="day"');
+  });
+});
+
+describe('настройки — уведомления (UIX-4.4)', () => {
+  const push = (over: Partial<NonNullable<SettingsView['push']>> = {}) => ({
+    state: 'on' as const,
+    kinds: ['attacked', 'built'] as const,
+    failed: false,
+    ...over,
+  });
+
+  it('вкладка есть в сетевой игре и отсутствует в сборке без push', () => {
+    expect(settingsBoxHtml(viewOf())).not.toContain('data-settab="push"');
+    const html = settingsBoxHtml(viewOf({ push: push() }));
+    expect(html).toContain(`>${t('settings.tab.push')}</button>`);
+    expect(html.indexOf('data-settab="controls"')).toBeLessThan(html.indexOf('data-settab="push"'));
+  });
+
+  it('без входа и при запрете в браузере — только что сделать, без выключателей', () => {
+    const guest = settingsBoxHtml(viewOf({ push: push({ state: 'guest' }) }), false, 'push');
+    expect(guest).toContain(t('settings.push.guest'));
+    expect(guest).not.toContain('id="set-push"');
+    const blocked = settingsBoxHtml(viewOf({ push: push({ state: 'blocked' }) }), false, 'push');
+    expect(blocked).toContain(t('settings.push.blocked'));
+    expect(blocked).not.toContain('id="set-push"');
+  });
+
+  it('выключено — один общий выключатель; включено — ещё четыре вида с их состоянием', () => {
+    const off = settingsBoxHtml(viewOf({ push: push({ state: 'off' }) }), false, 'push');
+    expect(off).toContain('id="set-push" type="checkbox" aria-label');
+    expect(off).not.toContain('id="set-push-attacked"');
+    const on = settingsBoxHtml(viewOf({ push: push() }), false, 'push');
+    expect(on).toContain('id="set-push" type="checkbox" checked');
+    expect(on).toContain('id="set-push-attacked" type="checkbox" checked');
+    expect(on).toContain('id="set-push-battle" type="checkbox" aria-label');
+    expect(on).toContain('id="set-push-built" type="checkbox" checked');
+    expect(on).toContain('id="set-push-researched" type="checkbox" aria-label');
+    expect(settingsBoxHtml(viewOf({ push: push({ failed: true }) }), false, 'push')).toContain(
+      t('settings.push.failed'),
+    );
+  });
+
+  it('выключатель вида зовёт свой сеттер, общий — включение и перерисовку по ответу', async () => {
+    const calls: unknown[] = [];
+    const w = wired(
+      {
+        setPush: async (on) => void calls.push(['push', on]),
+        setPushKind: async (kind, on) => void calls.push([kind, on]),
+      },
+      viewOf({ push: push() }),
+    );
+    w.api.open();
+    w.win.tab('push');
+    const battle = w.win.node('set-push-battle')!;
+    battle.checked = true;
+    w.win.fire('set-push-battle');
+    expect(calls).toEqual([['battle', true]]);
+    const master = w.win.node('set-push')!;
+    master.checked = false;
+    w.win.fire('set-push');
+    await Promise.resolve();
+    expect(calls).toContainEqual(['push', false]);
   });
 });

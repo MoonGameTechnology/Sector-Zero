@@ -16,17 +16,23 @@ const CLIENT_ACTION_TYPES = [
   'battle.attack',
   'battle.retreat',
   'fleet.layMines',
+  'fleet.radarPulse',
+  'army.prepare',
   'army.load',
   'army.unload',
   'hero.ability',
+  'hero.flagship',
+  'hero.mobilization.cancel',
+  'hero.demobilize',
   'hero.spawn',
-  'hero.skill.unlock',
   'hero.equip',
   'hero.unequip',
   'hero.install',
   'hero.uninstall',
   'pve.boon',
   'station.deploy',
+  'station.repair',
+  'building.repair',
   'building.construct',
   'building.upgrade',
   'unit.build',
@@ -34,9 +40,26 @@ const CLIENT_ACTION_TYPES = [
   'construction.resume',
   'technology.research',
   'technology.boost',
+  'queue.finish',
+  'technology.queue',
+  'technology.dequeue',
+  'technology.queue.move',
   'diplomacy.declare',
+  'diplomacy.decline',
+  'diplomacy.withdraw',
+  'diplomacy.embargo',
+  'diplomacy.treaty',
+  'diplomacy.transfer',
   'diplomacy.mapshare',
+  'coalition.create',
+  'coalition.edit',
+  'coalition.leave',
+  'coalition.kick',
   'espionage.spy',
+  'espionage.cancel',
+  'espionage.defector.accept',
+  'espionage.defector.refuse',
+  'espionage.recall',
   'market.list',
   'market.cancel',
   'trader.buy',
@@ -46,12 +69,14 @@ const CLIENT_ACTION_TYPES = [
   'captive.load',
   'ally.order',
   'ally.cancel',
+  'missile.launch',
   // REL-2 — the prototype-host intents (the netserver runs the prototype's kernel):
   'market.take',
   'fleet.launch',
   'fleet.merge',
   'fleet.split',
   'fleet.engage',
+  'shuttle.engage',
   'shuttle.hold',
   'shuttle.load',
   'shuttle.merge',
@@ -72,7 +97,6 @@ const CLIENT_ACTION_TYPES = [
   'order.chain',
   'fleet.forcemarch',
   'fleet.instantRepair',
-  'fleet.repair',
 ];
 
 describe('SV-1.2 · action payload schemas', () => {
@@ -105,7 +129,6 @@ describe('SV-1.2 · action payload schemas', () => {
       ['hero.ability', { heroId: 'hero:p1', abilityId: 'corridor', target: 'p2' }],
       ['hero.ability', { heroId: 'hero:p1', abilityId: 'recall' }], // untargeted cast
       ['hero.spawn', { heroId: 'hero:p1', at: 'home_a' }],
-      ['hero.skill.unlock', { heroId: 'hero:p1', node: 'neural_lace' }],
       ['hero.equip', { heroId: 'hero:p1', abilityId: 'corridor' }],
       ['hero.install', { heroId: 'hero:p1', moduleId: 'ion_engine' }],
       ['hero.unequip', { heroId: 'hero:p1', abilityId: 'corridor' }],
@@ -119,17 +142,31 @@ describe('SV-1.2 · action payload schemas', () => {
       ['construction.resume', { planetId: 'p1', id: 3 }],
       ['technology.research', { technology: 'railgun' }],
       ['technology.boost', { technology: 'railgun' }], // SES-3: premium research sink
+      ['technology.queue', { technology: 'railgun' }], // RQ-1: research queue
+      ['technology.dequeue', { technology: 'railgun' }],
+      ['technology.queue.move', { technology: 'railgun', to: 0 }],
       ['diplomacy.declare', { target: 'p2', stance: 'war' }],
       ['diplomacy.declare', { target: 'p2', stance: 'alliance' }], // friendly declare = an offer
       ['diplomacy.mapshare', { target: 'p2', on: true }], // MAPSHARE-1: предложить/принять
       ['diplomacy.mapshare', { target: 'p2', on: false }], // расторгнуть / отозвать
-      ['espionage.spy', { target: 'p2', kind: 'treasury' }],
-      ['espionage.spy', { target: 'p2', kind: 'planet', planetId: 'home_b' }],
+      ['coalition.create', {}],
+      ['espionage.spy', { planetId: 'home_b', op: 'recon' }],
+      ['espionage.spy', { planetId: 'home_b', op: 'relocate', fleetId: 'f2', spyId: 65 }],
+      ['espionage.cancel', { spyId: 1000 }],
+      ['espionage.spy', { planetId: 'home_b', op: 'sabotage' }],
+      ['espionage.spy', { planetId: 'home_b', op: 'research' }],
+      ['espionage.spy', { planetId: 'home_a', op: 'counter' }], // SPY-11: your own world too
+      ['espionage.recall', { planetId: 'home_a' }],
+      ['espionage.spy', { planetId: 'home_b', op: 'relocate', spyId: 2 }], // SPY-23: a named spy moves
+      ['espionage.cancel', { spyId: 1 }],
+      ['espionage.defector.accept', { offerId: 1 }], // take a turned agent in
+      ['espionage.defector.refuse', { offerId: 1 }],
       // REL-2 — prototype-host intents
       ['market.list', { side: 'buy', resource: 'metal', amount: 4, price: 2 }], // two-sided book
       ['market.take', { id: 'lot:1', amount: 2 }],
       ['market.take', { id: 'lot:1' }], // amount optional (fill the whole lot)
       ['market.cancel', { id: 'lot:1' }], // the prototype book cancels by `id`
+      ['missile.launch', { planetId: 'A', squadronId: 'sq:p:1', targetFleetId: 'f1', count: 3 }],
       ['fleet.launch', { planetId: 'p1' }],
       ['fleet.merge', { from: 'f1', into: 'f2' }],
       ['fleet.split', { fleetId: 'f1', take: [{ unit: 'interceptor', count: 2 }] }],
@@ -143,7 +180,6 @@ describe('SV-1.2 · action payload schemas', () => {
       ['order.auto', { fleetId: 'f1', on: true }],
       ['fleet.forcemarch', { fleetId: 'f1', on: true }],
       ['fleet.instantRepair', { fleetId: 'f1' }],
-      ['fleet.repair', { fleetId: 'f1' }],
       ['order.chain', { fleetId: 'f1', steps: [] }], // [] = cancel the plan
       [
         'order.chain',
@@ -168,6 +204,7 @@ describe('SV-1.2 · action payload schemas', () => {
       ['shuttle.hold', { strikeId: 'strike:p1:0:1', on: true }],
       ['shuttle.hold', { planetId: 'p1', squadronId: 'sq:p1:1', on: false }],
       ['shuttle.hold', { fleetId: 'f1', squadronId: 'sq:p1:1', on: false }],
+      ['shuttle.engage', { strikeId: 'strike:p1:0:1', radar: true }],
       // SHU-6.4: перелёт — с мира на корабль и с корабля на мир.
       ['shuttle.relocate', { planetId: 'p1', squadronId: 'sq:p1:1', toFleetId: 'f1' }],
       ['shuttle.relocate', { fleetId: 'f1', squadronId: 'sq:p1:1', toPlanetId: 'p2' }],
@@ -200,7 +237,6 @@ describe('SV-1.2 · action payload schemas', () => {
       ['battle.attack', { battleId: 'b1', side: 2 }],
       ['battle.retreat', { battleId: 'b1' }],
       ['fleet.retreat', {}], // missing fleetId
-      ['fleet.repair', {}], // missing fleetId
       ['order.chain', { fleetId: 'f1' }], // missing steps
       ['order.chain', { fleetId: 'f1', steps: [{ kind: 'warp' }] }], // unknown step kind
       ['order.chain', { fleetId: 'f1', steps: [{ kind: 'wait', hours: 0 }] }], // no zero waits
@@ -226,19 +262,30 @@ describe('SV-1.2 · action payload schemas', () => {
       ['army.load', { fleetId: 'f1' }], // missing unit
       ['technology.research', {}], // missing technology
       ['technology.boost', {}], // missing technology
+      ['technology.queue', {}], // missing technology
+      ['technology.dequeue', { technology: '' }], // empty id
+      ['technology.queue.move', { technology: 'railgun' }], // missing target place
+      ['technology.queue.move', { technology: 'railgun', to: -1 }], // negative place
+      ['technology.queue.move', { technology: 'railgun', to: 1.5 }], // place not an integer
+      ['technology.queue.move', { technology: 'railgun', to: 99 }], // beyond the queue cap
       ['station.deploy', { planetId: '' }], // empty id
       ['hero.ability', { heroId: 'hero:p1' }], // missing abilityId
       ['hero.ability', { heroId: 'hero:p1', abilityId: 'corridor', target: 7 }], // target not an id
       ['hero.spawn', { heroId: 'hero:p1' }], // missing spawn world
-      ['hero.skill.unlock', { node: 'neural_lace' }], // missing heroId
       ['hero.install', { heroId: 'hero:p1' }], // missing moduleId
       ['diplomacy.declare', { target: 'p2', stance: 'frenemy' }], // not a known stance
       ['diplomacy.declare', { target: 'p2' }], // missing stance
       ['diplomacy.declare', { stance: 'war' }], // missing target
       ['diplomacy.mapshare', { target: 'p2' }], // MAPSHARE-1: нет `on`
       ['diplomacy.mapshare', { target: 'p2', on: 'yes' }], // `on` не булев
-      ['espionage.spy', { target: 'p2', kind: 'planet' }], // planet theft needs a planetId
-      ['espionage.spy', { target: 'p2', kind: 'pings' }], // not a stealable kind (yet)
+      ['espionage.spy', { op: 'recon' }], // an operation needs a target world
+      ['espionage.spy', { planetId: 'home_b', op: 'pings' }], // not an operation (yet)
+      ['espionage.recall', {}], // recall needs the world
+      ['espionage.spy', { planetId: 'home_b', op: 'recon', spyId: 0 }], // spies count from 1
+      ['espionage.spy', { planetId: 'home_b', op: 'recon', spyId: 1.5 }],
+      ['espionage.cancel', {}], // which spy?
+      ['espionage.defector.refuse', { offerId: 'x' }],
+      ['espionage.defector.accept', {}], // which offer?
       ['shuttle.patrol', { planetId: 'p1', squadronId: 'sq:p1:1' }], // SHU-6.2: no point
       ['shuttle.patrol', { planetId: 'p1', squadronId: 'sq:p1:1', at: { x: 5 } }], // half a point
       ['shuttle.patrol', { planetId: 'p1', squadronId: 'sq:p1:1', at: { x: NaN, y: 0 } }], // not finite
@@ -248,6 +295,8 @@ describe('SV-1.2 · action payload schemas', () => {
       ['shuttle.patrol', { planetId: 'p1', squadronId: 'sq:p1:1', at: { x: 0, y: 0 }, hold: 1 }],
       ['shuttle.hold', { strikeId: 'strike:p1:0:1' }], // missing on
       ['shuttle.hold', { strikeId: 'strike:p1:0:1', on: 'yes' }], // `on` не булев
+      ['shuttle.engage', { strikeId: 'strike:p1:0:1' }], // без правила
+      ['shuttle.engage', { strikeId: 'strike:p1:0:1', radar: 'any' }], // правило не булево
       ['shuttle.relocate', { planetId: 'p1', toPlanetId: 'p2' }], // SHU-6.4: missing squadronId
       ['shuttle.relocate', { planetId: 'p1', squadronId: 'sq:p1:1', toPlanetId: 7 }], // not an id
       // SHU-6.13: без id вылета эскадры в воздухе нет; точка — целиком и конечная.
@@ -264,6 +313,13 @@ describe('SV-1.2 · action payload schemas', () => {
     }
   });
 
+  it.each(['__proto__', 'constructor', 'toString', 'valueOf', 'hasOwnProperty'])(
+    'rejects inherited action name %s without throwing',
+    (type) => {
+      expect(isValidActionPayload(type, {})).toBe(false);
+    },
+  );
+
   it('rejects internal and unknown action types (not client-submittable)', () => {
     expect(isValidActionPayload('arrive', { fleetId: 'f1', at: 'p1' })).toBe(false);
     expect(isValidActionPayload('fleet.arrival', { fleetId: 'f1' })).toBe(false);
@@ -271,6 +327,9 @@ describe('SV-1.2 · action payload schemas', () => {
     // Ремонт за Суверены: валюта — на счёте, вне матча; действие выпускает ХОСТ после
     // списания. Прими его гейт от клиента — корпус чинился бы бесплатно.
     expect(isValidActionPayload('fleet.premiumRepair', { fleetId: 'f1' })).toBe(false);
+    // Ремонт за металл у дока снят (заказ владельца 2026-11-01): у дока корпус чинится
+    // только постепенно, и гейт старый приказ больше не принимает.
+    expect(isValidActionPayload('fleet.repair', { fleetId: 'f1' })).toBe(false);
     // Снабжение забега — по той же причине: платят Сувернами на счёте, пакет выдаётся
     // только после списания. Прими его гейт — пакеты шли бы бесплатно (2026-09-24).
     expect(isValidActionPayload('pve.supply', {})).toBe(false);

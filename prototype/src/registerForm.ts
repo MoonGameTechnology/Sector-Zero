@@ -11,9 +11,7 @@
  * 2. **Повтор пароля проверяется ПОСЛЕ длины.** Порядок не косметический: набравшему
  *    короткий пароль надо сказать про длину, а не про несовпадение — иначе он
  *    исправит не то и упрётся в тот же отказ второй раз.
- * 3. **Почта НЕОБЯЗАТЕЛЬНА, и пустая не уходит вовсе.** Пустая строка в теле запроса —
- *    это «почта задана, и она пустая»: сервер ответит отказом на поле, которого игрок
- *    не заполнял. Её просто нет (то же правило, что в `joinRules.ts` и `pendingJoin.ts`).
+ * 3. Почта обязательна для проверки одноразовым кодом.
  * 4. **Подсказка позывного детерминирована.** Ни `Math.random`, ни `Date` даже в
  *    интерфейсной обвязке: счётчик шагает по фиксированному списку, поэтому один и тот
  *    же экран на одном и том же счётчике выглядит одинаково, а второе нажатие «Новый
@@ -23,13 +21,13 @@
  */
 
 import { validPassword } from '../../decisions/authRules';
+import { parseRecoveryEmail } from '../../packages/protocol/src/inputPolicy';
 
 /** Поле формы, на которое надо вернуть курсор. */
-export type RegisterField = 'nick' | 'pass' | 'pass2';
+export type RegisterField = 'pass' | 'pass2' | 'email';
 
 /** Что игрок набрал в форме. */
 export interface RegisterDraft {
-  nick: string;
   pass: string;
   pass2: string;
   email: string;
@@ -43,27 +41,29 @@ export interface RegisterProblem {
 
 /** Проверить форму. `null` — форма цела, можно идти в сеть. */
 export function checkRegister(draft: RegisterDraft): RegisterProblem | null {
-  if (!draft.nick.trim()) return { key: 'auth.need-name', field: 'nick' };
-  // Правило 2: сначала длина, потом совпадение.
-  if (!validPassword(draft.pass)) return { key: 'acc.pass.rule', field: 'pass' };
-  if (draft.pass !== draft.pass2) return { key: 'auth.pass-mismatch', field: 'pass2' };
-  return null;
+  return registerProblems(draft)[0] ?? null;
 }
 
-/** Что уходит на сервер. Почты нет вовсе, если её не заполнили (правило 3). */
+/** All independent errors, so correcting one field does not hide another. */
+export function registerProblems(draft: RegisterDraft): RegisterProblem[] {
+  const problems: RegisterProblem[] = [];
+  // Правило 2: сначала длина, потом совпадение.
+  if (!validPassword(draft.pass)) problems.push({ key: 'acc.pass.rule', field: 'pass' });
+  else if (draft.pass !== draft.pass2) problems.push({ key: 'auth.pass-mismatch', field: 'pass2' });
+  if (!parseRecoveryEmail(draft.email)) problems.push({ key: 'acc.email.rule', field: 'email' });
+  return problems;
+}
+
+/** Проверенные поля первого экрана. Позывной выбирают вместе с портретом. */
 export interface RegisterPayload {
-  nick: string;
   pass: string;
-  email?: string;
+  email: string;
 }
 
 /** Собрать запрос из формы. `null`, если форма не цела — проверку не обойти. */
 export function registerPayload(draft: RegisterDraft): RegisterPayload | null {
   if (checkRegister(draft)) return null;
-  const payload: RegisterPayload = { nick: draft.nick.trim(), pass: draft.pass };
-  const email = draft.email.trim();
-  if (email) payload.email = email;
-  return payload;
+  return { pass: draft.pass, email: draft.email.trim() };
 }
 
 /** Список позывных для подсказки — ключи, а не текст: имена живут в /localization. */

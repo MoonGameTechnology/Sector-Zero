@@ -1,3 +1,4 @@
+import { isRouteJunction } from '../../packages/shared-core/src/state/forkSite';
 /**
  * Экран настройки схватки — у одного владельца (REFM-212): состояние сетапа (карта, роли
  * мест, команды, родной мир, совет учёных, дом игрока, темп), его разметка, `openSetup`,
@@ -16,6 +17,7 @@
  * живыми привязками ({@link setupEl}, {@link sciWin}): их прячут старт партии, реестр слоёв
  * Back и вход в сеть.
  */
+import { heroPresetKey, readHeroPresets } from './heroPresetClient';
 import { t, tData } from '../../localization/runtime';
 import {
   reconcileSelection,
@@ -23,7 +25,7 @@ import {
   type EntryOffer,
 } from '../../decisions/entrySetup';
 import { nearestHit } from '../../decisions/pointerPick';
-import { joinHref } from '../../decisions/seatJoin';
+import { GUIDE_MAP } from '../../decisions/firstMatchGuide';
 import { esc } from './format';
 import {
   data,
@@ -36,10 +38,12 @@ import {
 } from './game';
 import { DEFAULT_HEROES, type HeroLoadout } from './heroes';
 import { DEFAULT_MAP_ID, fixedSideMode, isCurrentMap, isFrontier, mapPreset, seatsByCount, teamForStart, MAP_IDS, type MapId } from './mapCatalog';
-import { metaGrant, type MetaState } from './meta';
 import { mapWorldName } from './planetName';
 import { resetSandboxConfig } from './sandbox';
+import { refreshMatchCreation } from './matchCreation';
+import { detach } from './detach';
 import { initSciPick, sciCouncilRowHtml } from './sciPick';
+import { createScientistClient } from './scientistStock';
 import { SNAP_REACH, drawOrder, lanes, mapViewBox, viewBoxPoint } from './setupMap';
 import { setupRivalsHtml } from './setupRivals';
 import {
@@ -56,6 +60,7 @@ import {
 import { DEFAULT_SHIP_LOADOUTS, type ShipLoadout } from './ships';
 import { askReplace, saveSolo } from './soloCheckpoint';
 import { branchLabel } from './techTree';
+import { readLocal, writeLocal } from './localStore';
 
 /** Что экрану нужно от игры. Места, позывной, часы, экраны и старт партии живут в `main.ts`. */
 export interface SetupScreenHost {
@@ -63,8 +68,8 @@ export interface SetupScreenHost {
   seats: ReadonlyArray<{ id: string; name: string; faction: string; color: string }>;
   /** Позывной из поля входа — имя главного героя. */
   nick(): string;
-  /** Прокачка командующего: её грант едет в матч снимком. */
-  meta(): MetaState;
+  authorizedBase?(): Promise<{ base: string; token: string } | null>;
+  serverBase?(): string | undefined;
   /** Идёт сетевая партия: её часы ведёт сервер. */
   net(): boolean;
   /** Остановить локальный мир под экраном. */
@@ -75,6 +80,8 @@ export interface SetupScreenHost {
   openHub(): void;
   /** Старт схватки по собранной настройке. */
   startMatch(setup: SetupConfig): void;
+  /** Войти в сетевую партию с выбранным местом — в ЭТОЙ же странице. */
+  joinMatch(matchId: string, slot: string | undefined, faction: string | undefined, scientists: readonly string[]): void;
   /** Подпись карты — та же, что в строке обозревателя партий. */
   mapLabel(mapId: string): string;
   /** Цвета карты матча: твой (настройка «свой цвет») и соперника (выбранная палитра).
@@ -93,7 +100,8 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 // The hidden skirmish screen still initializes; its authored maps are absent from the standalone bundle.
 export let setupMapId: MapId =
   typeof __SECTOR_ZERO_ONLY__ !== 'undefined' && __SECTOR_ZERO_ONLY__ ? 'nexus' : DEFAULT_MAP_ID;
-const setupPreset = () => mapPreset(setupMapId);
+let layoutSeed: string | undefined;
+const setupPreset = () => mapPreset(setupMapId, layoutSeed);
 const setupSeatCount = () => setupPreset().starts.length;
 
 // Single-player setup screen state: per-seat role (seat 0 is always you) + your
@@ -131,7 +139,8 @@ let setupFaction = 'azure'; // H3: the house the HUMAN plays; AI seats take the 
 // normal play pace; the launch maps it onto the speedbar (applyTimeSpeed). ×100 is a
 // single-player-only sandbox pace — in net mode the server owns the clock, so this list
 // (and the in-match pace chips) only ever affect the local sim (see `frame()`'s `!NET` guard).
-const SETUP_SPEEDS = [1, 2, 5, 10, 50, 100];
+/** Тот же ряд, что в полосе скорости партии (`build.mjs`): ×3600 — час в секунду для проверок. */
+const SETUP_SPEEDS = [1, 10, 100, 3600];
 export let setupSpeed = 10;
 
 // Pick your homeworld on a mini-map and choose how many AI rivals join, then
@@ -182,7 +191,12 @@ const setupShips: ShipLoadout[] = DEFAULT_SHIP_LOADOUTS.map((l) => ({
  *  правке. Меняется не разметка, а источник данных: кандидаты приходят от сервера, а не
  *  из `START_CANDIDATES`, занятые миры видны и не выбираются, а выбор карты, боты и
  *  скорость времени скрыты (класс экрана `net`): в сетевом матче это не твои решения. */
-export let netSetup: { matchId: string; offer: EntryOffer } | null = null;
+export let netSetup: { matchId: string; randomSpawn?: boolean; offer: EntryOffer } | null = null;
+
+/** Network choices come from this session, intersected with playable houses. */
+function setupHouseIds(): string[] {
+  return PLAYABLE_FACTIONS.filter((id) => !netSetup || netSetup.offer.houses.includes(id));
+}
 
 /** Стартовые миры, которые сейчас предлагает экран. */
 function setupCandidateIds(): string[] {
@@ -225,6 +239,10 @@ function renderSetupMap(): void {
     svg += `<line x1="${l.from.x}" y1="${l.from.y}" x2="${l.to.x}" y2="${l.to.y}" stroke="#1d3640" stroke-width="3"/>`;
   }
   for (const n of order.plain) {
+    if (isRouteJunction(n.id)) {
+      svg += `<circle cx="${n.x}" cy="${n.y}" r="6" fill="#c59b52"/>`;
+      continue;
+    }
     if (n.sector === 'black_hole') {
       svg += `<circle cx="${n.x}" cy="${n.y}" r="140" fill="#03030a" stroke="#8764ce" stroke-width="20"><title>${esc(t('setup.map.hole'))}</title></circle>`;
       continue;
@@ -317,7 +335,7 @@ function renderSetupSlots(): void {
   let f2 = `<div class="fph">${t('setup.faction.note')}</div><div class="fpick">`;
   // Только ДОМА: каталог фракций несёт ещё Рой и легаси-`vanguard`, и перебор каталога
   // давал сыграть за Улей в обычной партии (баг, замечен владельцем 2026-09-23).
-  for (const fid of PLAYABLE_FACTIONS) {
+  for (const fid of setupHouseIds()) {
     const f = data.factions[fid];
     if (!f) continue;
     const on = fid === setupFaction;
@@ -391,12 +409,14 @@ function renderSetupMaps(): void {
 }
 
 function renderSetup(): void {
-  // Сетевой режим прячет решения сервера и показывает шапку партии (`build.mjs`, класс `net`).
+  // Сетевой режим прячет решения сервера и показывает шапку партии (класс `net` в
+  // `prototype/styles/`).
   setupEl.classList.toggle('net', !!netSetup);
   renderSetupMaps();
   $('setup-map-info').textContent = t(
     setupMapId === 'duel-1' ? 'setup.map.duel-1-info'
       : setupMapId === 'ffa-4' ? 'setup.map.ffa-4-info'
+      : setupMapId === 'ffa-14' ? 'setup.map.ffa-14-info'
       : setupMapId === 'ffa-20' ? 'setup.map.ffa-20-info'
       : setupMapId === 'ffa-50' ? 'setup.map.ffa-50-info'
       : setupMapId === 'team-2v2' ? 'setup.map.team-2v2-info'
@@ -407,7 +427,8 @@ function renderSetup(): void {
         ? 'setup.map.frontier-info'
         : 'setup.map.nexus-info',
   );
-  renderSetupMap();
+  setupEl.classList.toggle('random-spawn', !!netSetup?.randomSpawn);
+  if (!netSetup?.randomSpawn) renderSetupMap();
   renderSetupSlots();
   renderSetupCouncil();
   for (const c of Array.from(setupSpeedEl.querySelectorAll('[data-spd]')))
@@ -424,12 +445,13 @@ function renderSetup(): void {
     setupSubEl.innerHTML =
       `<b>${esc(game.mapLabel(setupMapId))}</b><span class="mid">${esc(netSetup.matchId)}</span>` +
       `<span>${esc(t('setup.net.free', { n: free, m: worlds.length }))}</span>`;
-    const ready = netStartEnabled(slotForWorld(setupStart), worlds);
+    const ready = netSetup.randomSpawn ? free > 0 : netStartEnabled(slotForWorld(setupStart), worlds);
     setupGoEl.disabled = !ready;
     setupGoEl.textContent = t('seatpick.go');
     setupHintEl.textContent =
       free === 0
         ? t('seatpick.none-free')
+        : netSetup.randomSpawn ? t('setup.random-spawn')
         : ready
           ? t('setup.home.pick', { home: homeName(setupStart) })
           : t('setup.map-hint');
@@ -450,6 +472,14 @@ let setupReturn: 'welcome' | 'hub' = 'welcome';
 // Окно живёт в `sciPick.ts` (REFM-18); здесь только проводка. Список выбранных —
 // `setupScientists` — принадлежит сетапу (его читает старт матча), поэтому ходит хуками.
 export let sciWin: HTMLElement;
+const councilStock = createScientistClient(
+  () => netSetup?.matchId ?? '',
+  () => game.authorizedBase?.() ?? Promise.resolve(null),
+  () => sciPick.render(),
+);
+function refreshCouncil(): void {
+  detach('scientist collection', councilStock.refresh());
+}
 let setupCouncilEl: HTMLElement;
 function renderSetupCouncil(): void {
   setupCouncilEl.innerHTML = sciCouncilRowHtml(setupScientists, data);
@@ -458,13 +488,18 @@ let sciPick: ReturnType<typeof initSciPick>;
 const openSciPick = (): void => sciPick.open();
 
 export function openSetup(from: 'welcome' | 'hub' = 'welcome'): void {
+  detach('match creation access', refreshMatchCreation());
   saveSolo();
   if (!game.net()) game.halt();
   setupReturn = from;
   // Каждый заход начинается ОДИНОЧНЫМ: сетевой режим ставит `openSeatPicker`
   // сразу после этого вызова. Иначе брошенный сетевой заход утёк бы в следующую
   // одиночную схватку — тот же довод, что у чистого выбора в `seatJoin.ts`.
+  councilStock.forget();
   netSetup = null;
+  layoutSeed = Array.from(crypto.getRandomValues(new Uint32Array(2))).join('-');
+  // A cleared network choice must not seed a solo player without a house.
+  if (!PLAYABLE_FACTIONS.includes(setupFaction)) setupFaction = 'azure';
   game.stopNetPoll();
   if (!isCurrentMap(setupMapId)) setupMapId = DEFAULT_MAP_ID;
   setupSlots = freshSetupSlots();
@@ -480,7 +515,7 @@ export function openSetup(from: 'welcome' | 'hub' = 'welcome'): void {
   // A lively default: ×1 wall-clock reads as a FROZEN screen to a newcomer, so the
   // setup opens on the last chosen multiplier (first launch: ×10). True real time
   // stays one tap away — the ×1 chip.
-  const savedSpeed = Number(localStorage.getItem('void.setupSpeed'));
+  const savedSpeed = Number(readLocal('void.setupSpeed'));
   setupSpeed = SETUP_SPEEDS.includes(savedSpeed) ? savedSpeed : 10;
   game.showConnect(false);
   setupEl.style.display = 'flex';
@@ -519,13 +554,13 @@ export function buildSetupConfig(): SetupConfig {
         : setupTeams && setupMapId !== 'ffa-4' ? { team: setupSeatTeam[i] } : {}),
     };
   });
-  // Carry the player's division templates + hero roster into the match (deep-cloned),
-  // plus the meta-progression grant (snapshot — no live account reads mid-match).
+  // Carry the player's division templates + hero roster into the match (deep-cloned).
   return {
     mapId: setupMapId,
-    meta: metaGrant(game.meta()),
+    ...(layoutSeed ? { layoutSeed } : {}),
     seats,
     ...(setupScientists.length ? { scientists: [...setupScientists] } : {}),
+    heroSkillPresets: readHeroPresets(heroPresetKey(game.serverBase?.(), game.nick())),
     heroes: setupHeroes.map((h) => ({
       name: heroName(h),
       grade: h.grade,
@@ -536,18 +571,26 @@ export function buildSetupConfig(): SetupConfig {
 }
 
 /** Гид по первому матчу (ONB-2) готовит свою партию: дуэльную карту без соперников и
- *  предсказуемый родной мир. Остальной выбор экрана гид не трогает. */
+ *  предсказуемый родной мир и совет, независимо от предыдущей партии. */
 export function prepareGuidedSetup(): void {
-  setupMapId = DEFAULT_MAP_ID;
+  setupMapId = GUIDE_MAP;
   setupSlots = ['human', 'off']; // no rivals — a safe, calm sandbox
   setupStart = setupPreset().starts[0]!; // a deterministic homeworld
+  setupFaction = 'azure';
+  setupScientists = ['overseer', 'polymath'].filter((id) => data.scientists[id]);
+  setupTeams = false;
 }
 
 /** Сетевой вход (ENTRY-2): экран уже открыт `openSetup('hub')`, карта и места пришли от
  *  сервера. Опрос мест заводит вызывающий. */
-export function enterNetSetup(matchId: string, mapId: MapId | undefined, offer: EntryOffer): void {
+export function enterNetSetup(matchId: string, mapId: MapId | undefined, offer: EntryOffer, seed?: string, randomSpawn = false): void {
+  layoutSeed = seed;
   setupMapId = mapPreset(mapId).id;
-  netSetup = { matchId, offer };
+  netSetup = { matchId, offer, randomSpawn };
+  setupScientists = ['overseer'];
+  councilStock.forget();
+  refreshCouncil();
+  if (!setupHouseIds().includes(setupFaction)) setupFaction = '';
   // Стартовый мир не подставляем: правило 4 `entrySetup.ts` — кнопка заперта, пока
   // игрок сам не ткнул в свободный мир. Иначе выбор превратился бы в пожелание.
   setupStart = '';
@@ -558,8 +601,10 @@ export function enterNetSetup(matchId: string, mapId: MapId | undefined, offer: 
  *  на соседний (`reconcileSelection`). Если экран уже не сетевой, ответ опоздал — его
  *  отбрасывают. */
 export function updateNetOffer(matchId: string, offer: EntryOffer): void {
-  if (!netSetup) return;
-  netSetup = { matchId, offer };
+  if (!netSetup || netSetup.matchId !== matchId) return;
+  netSetup = { ...netSetup, offer };
+  const houseLost = !!setupFaction && !setupHouseIds().includes(setupFaction);
+  if (houseLost) setupFaction = '';
   const fate = reconcileSelection(slotForWorld(setupStart), netSetup.offer.worlds);
   if (fate.kind === 'lost') {
     setupStart = '';
@@ -568,11 +613,12 @@ export function updateNetOffer(matchId: string, offer: EntryOffer): void {
     return;
   }
   renderSetup();
+  if (houseLost) setupHintEl.textContent = t('acc.house-unavailable');
 }
 
 /** Выбрать стартовый мир тапом, щелчком или с клавиатуры. */
 function pickStart(pick: string): void {
-  if (!setupCandidateIds().includes(pick)) return;
+  if (netSetup?.randomSpawn || !setupCandidateIds().includes(pick)) return;
   // Занятый мир виден, но не выбирается (`entrySetup.ts`, правило 2). Молча
   // проигнорировать тап нельзя — это выглядит как непрожатая кнопка, поэтому говорим,
   // что случилось.
@@ -606,6 +652,8 @@ export function initSetupScreen(host: SetupScreenHost): void {
     body: () => $('scipickbody'),
     data: () => data,
     branchLabel,
+    stock: () => netSetup ? councilStock.state() : undefined,
+    retry: refreshCouncil,
     chosen: () => setupScientists,
     setChosen: (ids) => {
       setupScientists = ids;
@@ -684,7 +732,7 @@ export function initSetupScreen(host: SetupScreenHost): void {
     const fp = (ev.target as Element).closest('[data-fpick]');
     if (!fp) return;
     const pick = fp.getAttribute('data-fpick');
-    if (pick && PLAYABLE_FACTIONS.includes(pick)) setupFaction = pick;
+    if (pick && setupHouseIds().includes(pick)) setupFaction = pick;
     renderSetup();
   });
   setupSlotsEl.addEventListener('click', (ev) => {
@@ -720,23 +768,21 @@ export function initSetupScreen(host: SetupScreenHost): void {
     const t = (ev.target as Element).closest('[data-spd]');
     if (!t) return;
     setupSpeed = Number(t.getAttribute('data-spd'));
-    localStorage.setItem('void.setupSpeed', String(setupSpeed));
+    writeLocal('void.setupSpeed', String(setupSpeed));
     renderSetup();
   });
   setupGoEl.addEventListener('click', () => {
-    // В сетевом режиме экран не запускает матч — он собирает выбор в адрес входа
-    // (`seatJoin.ts`), а мир приходит от сервера. Тот же переход, что раньше делало окно
-    // выбора дома: `location.href`, а не новая вкладка (её блокирует браузер).
+    // В сетевом режиме экран не запускает матч — он отдаёт выбор входу в партию, а мир
+    // приходит от сервера. Вход идёт в ЭТОЙ странице, как возвращение в свою партию: раньше
+    // здесь был переход по адресу, и игра загружалась заново отдельной страницей поверх
+    // меню (плейтест 2026-10-17). Экран прячет вход в партию (`enter` в `main.ts`); до
+    // впуска кнопка заперта, чтобы второе нажатие не звонило второй раз.
     if (netSetup) {
       const slot = slotForWorld(setupStart);
-      if (!slot) return; // кнопка и так заперта, но выбор мог протухнуть между рендерами
-      location.href = joinHref(
-        location.pathname,
-        netSetup.matchId,
-        slot,
-        setupFaction || null,
-        setupScientists,
-      );
+      if (netSetup.randomSpawn ? !netSetup.offer.free : !slot) return; // кнопка и так заперта, но выбор мог протухнуть между рендерами
+      game.stopNetPoll();
+      (setupGoEl as HTMLButtonElement).disabled = true;
+      game.joinMatch(netSetup.matchId, slot ?? undefined, setupFaction || undefined, setupScientists);
       return;
     }
     const sandbox = !__PLAYER_BUILD__ && ($('setupsandbox') as HTMLInputElement).checked;

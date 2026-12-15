@@ -13,6 +13,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+// Установка партии и запуски — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
 // Сами вопросы к туману живут у его владельца (`mapFog.ts`, REFM-231); `main.ts` их задаёт.
 const fog = readFileSync(new URL('./mapFog.ts', import.meta.url), 'utf8');
 // Разбор событий живёт у ленты (`eventFeed.ts`, REFM-230); `main.ts` её сбрасывает.
@@ -23,9 +25,12 @@ describe('туман спрашивает о флоте и бое только �
   it('узел флота напрямую спрашивает только fleetKnown', () => {
     expect(count('known(fleetNode(')).toBe(0);
     expect(count('known(fleetNode(', feed)).toBe(0);
-    expect(count('known(fleetNode(', fog)).toBe(1);
+    expect(count('known(fleetNode(', fog)).toBe(0);
+    // Опознанный узел выдаёт флот тем же правилом, что ядро: маскировочное поле (SM-4.3)
+    // его прячет, шпион на мире — нет (`seenAtNode`).
+    expect(fog).toContain('const atNode = !vision || seenAtNode(game.world(), game.me(), f, vision.identify, data);');
     expect(fog).toContain(
-      'return known(fleetNode(f)) || !!vision?.engaged.fleets.has(f.id) || !!vision?.seenAt.has(f.id);',
+      'return atNode || !!vision?.engaged.fleets.has(f.id) || !!vision?.seenAt.has(f.id);',
     );
   });
 
@@ -56,7 +61,7 @@ describe('туман спрашивает о флоте и бое только �
   it('память боёв блока зрения не переживает смену матча', () => {
     // id боёв (`battle:0`…) повторяются от матча к матчу (замечание Codex на #1417).
     expect(feed).toMatch(/myBattleLocs\.clear\(\);\n\s*engagedBattleIds\.clear\(\);/);
-    const install = main.slice(main.indexOf('function installMatch('));
-    expect(install.slice(0, install.indexOf('\n}\n'))).toContain('resetEventFeed();');
+    const install = LIFE.slice(LIFE.indexOf('function installMatch('));
+    expect(install.slice(0, install.indexOf('\n}\n'))).toContain('resetMatchReports();');
   });
 });

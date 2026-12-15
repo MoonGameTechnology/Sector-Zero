@@ -18,11 +18,13 @@
  * уникальным в пределах ОДНОЙ загрузки клиента. Это не решение и не правило мира —
  * пространство имён для id, поэтому у каждой сборки оно своё и сходиться им не нужно.
  */
+import type { TreatyCommand, EmbargoChange } from '../packages/shared-core/src/state/treaties';
 import {
   getStance,
   type Action,
   type DiplomaticStance,
   type GameState,
+  type SpyOp,
   type StewardPosture,
 } from '../packages/shared-core/src/index';
 
@@ -39,15 +41,16 @@ export const act = (playerId: string, type: string, payload: unknown): Action =>
   issuedAt: 0,
 });
 
-export const moveFleet = (playerId: string, fleetId: string, to: string) =>
-  act(playerId, 'fleet.move', { fleetId, to });
+export const moveFleet = (playerId: string, fleetId: string, to: string, attackApproach = false) =>
+  act(playerId, 'fleet.move', { fleetId, to, ...(attackApproach && { attackApproach: true }) });
 /** March to a continuous point ON a lane (Bytro-style): the army routes to the
  *  road and parks at fraction `t` along (`from`,`to`) instead of at a node. */
 export const moveFleetEdge = (
   playerId: string,
   fleetId: string,
   edge: { from: string; to: string; t: number },
-) => act(playerId, 'fleet.move', { fleetId, toEdge: edge });
+  attackApproach = false,
+) => act(playerId, 'fleet.move', { fleetId, toEdge: edge, ...(attackApproach && { attackApproach: true }) });
 export const stopFleet = (playerId: string, fleetId: string) =>
   act(playerId, 'fleet.stop', { fleetId });
 // A single orbit (GDD §7.4): the only value is 'near' — "enter orbit".
@@ -87,6 +90,15 @@ export const strikeShuttle = (
   squadronId: string,
   target: { targetFleetId: string } | { targetPlanetId: string },
 ) => act(playerId, 'shuttle.strike', { ...base, squadronId, ...target });
+/** Пустить ракеты эскадры по цели (missiles-roadmap): база и цель — как у удара, `count` —
+ *  размер залпа, по умолчанию одна. */
+export const launchMissiles = (
+  playerId: string,
+  base: { planetId: string } | { fleetId: string },
+  squadronId: string,
+  target: { targetFleetId: string } | { targetPlanetId: string },
+  count = 1,
+) => act(playerId, 'missile.launch', { ...base, squadronId, ...target, count });
 /** Поставить ЭСКАДРУ в патруль над точкой карты (SHU-6.2): та же база, что у удара, а
  *  цель — точка в мировых координатах, а не флот или мир. `hold` — «Держать патруль»
  *  (SHU-6.6): вернувшись, эскадра встанет снова сама. */
@@ -122,6 +134,10 @@ export const redirectSquadron = (
  *  патруль не повернул домой, снять — всегда. */
 export const holdPatrol = (playerId: string, strikeId: string, on: boolean) =>
   act(playerId, 'shuttle.hold', { strikeId, on });
+/** Правило целей патруля в воздухе (SHU-6.18) — по id вылета: `radar` — бросаться на любую
+ *  метку радара в круге, иначе только на опознанную цель. */
+export const engagePatrol = (playerId: string, strikeId: string, radar: boolean) =>
+  act(playerId, 'shuttle.engage', { strikeId, radar });
 /** Снять «Держать патруль» с эскадры, которая ждёт дома перезарядки (SHU-6.6). Включить
  *  дома нечего: точку берут у патруля, для этого есть `patrolShuttle` с `hold`. */
 export const releaseHold = (
@@ -146,10 +162,10 @@ export const relocateAloft = (
 ) => act(playerId, 'shuttle.relocate', { strikeId, ...dest });
 /** Перегрузка ЭСКАДРЫ между космопортом мира и стоящим там носителем (SHU-2.1):
  *  `load` — с мира на борт, `unload` — с борта на мир. Соединение едет целиком. */
-export const loadShuttle = (playerId: string, fleetId: string, squadronId: string) =>
-  act(playerId, 'shuttle.load', { fleetId, squadronId });
-export const unloadShuttle = (playerId: string, fleetId: string, squadronId: string) =>
-  act(playerId, 'shuttle.unload', { fleetId, squadronId });
+export const loadShuttle = (playerId: string, fleetId: string, squadronId: string, planetId?: string) =>
+  act(playerId, 'shuttle.load', { fleetId, squadronId, ...(planetId ? { planetId } : {}) });
+export const unloadShuttle = (playerId: string, fleetId: string, squadronId: string, planetId?: string) =>
+  act(playerId, 'shuttle.unload', { fleetId, squadronId, ...(planetId ? { planetId } : {}) });
 /** Делёж и слияние эскадр в пределах базы (SHU-4.2). */
 export const splitSquadron = (
   playerId: string,
@@ -170,10 +186,29 @@ export const mergeSquadron = (
   squadronId: string,
   intoId: string,
 ) => act(playerId, 'shuttle.merge', { ...base, squadronId, intoId });
-export const loadArmy = (playerId: string, fleetId: string, unit: string, count = 1) =>
-  act(playerId, 'army.load', { fleetId, unit, count });
-export const unloadArmy = (playerId: string, fleetId: string, unit: string, count = 1) =>
-  act(playerId, 'army.unload', { fleetId, unit, count });
+export const prepareArmy = (playerId: string, fleetId: string) =>
+  act(playerId, 'army.prepare', { fleetId });
+/** Explicit group ID, or the legacy wounded/healthy priority for type-only callers. */
+export const loadArmy = (
+  playerId: string,
+  fleetId: string,
+  unit: string,
+  count = 1,
+  groupOrFirst?: string,
+) => act(playerId, 'army.load', {
+  fleetId, unit, count,
+  ...(groupOrFirst === 'wounded' || groupOrFirst === 'healthy'
+    ? { first: groupOrFirst }
+    : groupOrFirst !== undefined ? { group: groupOrFirst } : {}),
+});
+export const unloadArmy = (
+  playerId: string,
+  fleetId: string,
+  unit: string,
+  count = 1,
+  group?: string,
+) =>
+  act(playerId, 'army.unload', { fleetId, unit, count, ...(group !== undefined ? { group } : {}) });
 export const launchFleet = (playerId: string, planetId: string) =>
   act(playerId, 'fleet.launch', { planetId });
 export const mergeFleet = (playerId: string, from: string, into: string) =>
@@ -224,30 +259,49 @@ export const buildShip = (
     ...(troop !== undefined ? { troop } : {}),
   });
 /** Cancel an ACTIVE (already paid) building/upgrade/unit order: refunds the unbuilt
- *  share of its cost and parks it as a resumable paused site — `seq` is the order's
+ *  share of its cost and parks it as a resumable paused site, or with `discard` drops it
+ *  for good (PRD-CANCEL, the conveyor's ×) — `seq` is the order's
  *  `construction.complete` scheduled-event seq (already read off `s.scheduled`, e.g.
  *  by `activeConstruction()`). */
-export const cancelConstruction = (playerId: string, planetId: string, seq: number) =>
-  act(playerId, 'construction.cancel', { planetId, seq });
+export const cancelConstruction = (playerId: string, planetId: string, seq: number, discard = false) =>
+  act(playerId, 'construction.cancel', discard ? { planetId, seq, discard } : { planetId, seq });
 /** Resume a paused site: pays exactly what was refunded, continues from the same
  *  progress. `id` is the `PausedConstructionSite.id` (= the original order's `seq`). */
 export const resumeConstruction = (playerId: string, planetId: string, id: number) =>
   act(playerId, 'construction.resume', { planetId, id });
 export const engageFleet = (playerId: string, fleetId: string, targetId: string) =>
   act(playerId, 'fleet.engage', { fleetId, targetId });
-/** Возвести КОСМИЧЕСКУЮ КРЕПОСТЬ на своём узле (`stationModule`): местность становится
- *  владением с орбитой и своим ростером построек. Можно ли — решает `fortressRaise.ts`
- *  тем же правилом, что и редьюсер. */
-export const deployStation = (playerId: string, planetId: string) =>
-  act(playerId, 'station.deploy', { planetId });
+/** Lay a separate immobile fortress at an owned province; terrain stays intact. */
+export const deployStation = (playerId: string, planetId: string, modules?: string[]) =>
+  act(playerId, 'station.deploy', { planetId, ...(modules ? { modules } : {}) });
 /** Поставить космическую крепость на РАЗВИЛКУ тропы `trail` своей провинции `province`
  *  (FORT-6.1): крепость встаёт на ромб развилки, её орудия ловят каждого на этой тропе.
  *  Можно ли — решает `forkFortressRaise` (`fortressRaise.ts`) тем же правилом, что и ядро. */
-export const deployForkFortress = (playerId: string, province: string, trail: number) =>
-  act(playerId, 'station.deploy', { planetId: province, trail });
+export const deployForkFortress = (playerId: string, province: string, trail: number, modules?: string[]) =>
+  act(playerId, 'station.deploy', { planetId: province, trail, ...(modules ? { modules } : {}) });
+export const repairStation = (playerId: string, planetId: string) =>
+  act(playerId, 'station.repair', { planetId });
+export const repairBuilding = (playerId: string, planetId: string, building: string, uid?: string) =>
+  act(playerId, 'building.repair', { planetId, building, ...(uid ? { uid } : {}) });
 /** Begin researching a session technology (one active at a time — technologyModule). */
 export const researchTech = (playerId: string, technology: string) =>
   act(playerId, 'technology.research', { technology });
+/** RQ-1: поставить тему в хвост очереди исследований. Свободный слот и деньги — ядро
+ *  начнёт её сразу; иначе она ждёт и стартует сама, когда до неё дойдёт очередь. */
+export const queueTech = (playerId: string, technology: string) =>
+  act(playerId, 'technology.queue', { technology });
+/** RQ-1: снять тему из очереди — вместе с темами, чей предок без неё не изучится. */
+export const dequeueTech = (playerId: string, technology: string) =>
+  act(playerId, 'technology.dequeue', { technology });
+/** RQ-1: переставить тему очереди на место `to` (с нуля). Выше своего предка — отказ. */
+export const moveQueuedTech = (playerId: string, technology: string, to: number) =>
+  act(playerId, 'technology.queue.move', { technology, to });
+/** TEC-3: бесплатно закончить последние минуты своей очереди — заказ стройки по номеру
+ *  или идущее исследование. Остаток длиннее `freeFinishMinutes` — ядро откажет. */
+export const finishQueue = (
+  playerId: string,
+  ref: { kind: 'construction'; seq: number } | { kind: 'research'; technology: string },
+) => act(playerId, 'queue.finish', ref);
 /** «Хранитель»: hand this seat to the AI until game-time `until`, running `posture` —
  *  'defend' («Оборона», the safe default) or 'active_defend' («Активная оборона»,
  *  ST-3.3: + forecast-gated counterstrike and shuttle fire-watch on own soil).
@@ -265,18 +319,41 @@ export const setHoldPoint = (playerId: string, planetId: string, on: boolean) =>
   act(playerId, 'steward.holdpoint', { planetId, on });
 /** Declare war on (or otherwise re-stance) another commander. */
 /** MAPSHARE-1: предложить / принять / расторгнуть договор об обмене картами. */
+export const treatyOrder = (playerId: string, payload: TreatyCommand, transfer = false) =>
+  act(playerId, transfer ? 'diplomacy.transfer' : 'diplomacy.treaty', payload);
+export const setResourceEmbargo = (playerId: string, target: string, changes: EmbargoChange[]) => act(playerId, 'diplomacy.embargo', { target, changes });
 export const shareMap = (playerId: string, target: string, on: boolean) =>
   act(playerId, 'diplomacy.mapshare', { target, on });
+/** COAL-1: отказаться от предложения стойки, которое сделал `target`. */
+export const declineOffer = (playerId: string, target: string) =>
+  act(playerId, 'diplomacy.decline', { target });
+export const withdrawOffer = (playerId: string, target: string, stance: DiplomaticStance) =>
+  act(playerId, 'diplomacy.withdraw', { target, stance });
+/** Create a coalition before inviting another player. */
+export const createCoalition = (playerId: string) => act(playerId, 'coalition.create', {});
+/** COAL-1: выйти из своей коалиции. */
+export const leaveCoalition = (playerId: string) => act(playerId, 'coalition.leave', {});
+/** Schedule another coalition member's departure. */
+export const kickCoalitionMember = (playerId: string, target: string) =>
+  act(playerId, 'coalition.kick', { target });
+/** COAL-1: эмблема и описание своей коалиции. */
+export const editCoalition = (playerId: string, emblem: string, description: string) =>
+  act(playerId, 'coalition.edit', { emblem, description });
 export const declareWar = (playerId: string, target: string, stance: DiplomaticStance = 'war') =>
   act(playerId, 'diplomacy.declare', { target, stance });
-/** Steal a time-boxed intel window on another commander (SPY-1 core module):
- *  `treasury` / `fleets` spy on the player; `planet` needs the world's id too. */
-export const spyOn = (
-  playerId: string,
-  target: string,
-  kind: 'treasury' | 'planet' | 'fleets',
-  planetId?: string,
-) => act(playerId, 'espionage.spy', { target, kind, ...(planetId ? { planetId } : {}) });
+/** Send a spy on an operation against a world, or to wait there (`relocate`) — the named
+ *  spy, or the closest free one (SPY-8/9/22). */
+export const spyOn = (playerId: string, planetId: string, op: SpyOp, spyId?: number, fleetId?: string) =>
+  act(playerId, 'espionage.spy', { planetId, op, ...(spyId !== undefined && { spyId }), ...(fleetId && { fleetId }) });
+/** Call a named spy off its order and home to the capital (SPY-23). */
+export const cancelSpy = (playerId: string, spyId: number) => act(playerId, 'espionage.cancel', { spyId });
+/** Answer a turned enemy agent asking to join (SPY-18): take it in, or turn it down — it flees. */
+export const answerDefector = (playerId: string, offerId: number, accept: boolean) =>
+  act(playerId, accept ? 'espionage.defector.accept' : 'espionage.defector.refuse', { offerId });
+/** Call a counter-intelligence agent off its post on this world (SPY-11), or the posted
+ *  recon agent with `op: 'recon'` (SPY-13). */
+export const recallSpy = (playerId: string, planetId: string, op?: 'recon') =>
+  act(playerId, 'espionage.recall', op ? { planetId, op } : { planetId });
 /** Cast a hero ability (HERO-4 dispatcher); `target` — planet id for ranged casts.
  *  Pulled ahead of the rest of the "hero engine" builder cluster (REFP-22's deferred
  *  remainder) because REFP-24's `serverChainActions` (CC-1 chain driver) needs it for
@@ -309,6 +386,8 @@ export const orderChain = (playerId: string, fleetId: string, steps: ChainStep[]
 /** BOOST-1: toggle форс-марш on an owned fleet (+50% speed, hull wear in transit). */
 export const forceMarchFleet = (playerId: string, fleetId: string, on: boolean) =>
   act(playerId, 'fleet.forcemarch', { fleetId, on });
+export const pulseFleetRadar = (playerId: string, fleetId: string) =>
+  act(playerId, 'fleet.radarPulse', { fleetId });
 /** SM-3.4: поставить минное поле на узле, где стоит флот с заградителем. */
 export const layMinesFleet = (playerId: string, fleetId: string) =>
   act(playerId, 'fleet.layMines', { fleetId });
@@ -319,9 +398,6 @@ export const instantRepairFleet = (playerId: string, fleetId: string) =>
  *  списания; гейт его от клиента не принимает — схемы у типа нет намеренно. */
 export const premiumRepairFleet = (playerId: string, fleetId: string) =>
   act(playerId, 'fleet.premiumRepair', { fleetId });
-/** ECON-3а: экспресс-ремонт за metal у своего дока (цена — `dockRepairCost`). */
-export const repairFleet = (playerId: string, fleetId: string) =>
-  act(playerId, 'fleet.repair', { fleetId });
 /** The chain driver's runtime stamp: consumed head / armed wait deadline. */
 export const chainStamp = (
   playerId: string,
@@ -385,7 +461,8 @@ export const allyOrder = (
   target: { planet: string } | { fleet: string },
 ) => act(playerId, 'ally.order', { ally, kind, ...target });
 /** Глава IV: отменить операцию союзника. */
-export const allyCancel = (playerId: string, ally: string) => act(playerId, 'ally.cancel', { ally });
+export const allyCancel = (playerId: string, ally: string) =>
+  act(playerId, 'ally.cancel', { ally });
 /** Reclaim your own lot, refunding its remaining escrow. */
 export const marketCancel = (playerId: string, id: string) =>
   act(playerId, 'market.cancel', { id });
@@ -394,6 +471,9 @@ export const designateCapital = (playerId: string, planetId: string) =>
   act(playerId, 'capital.designate', { planetId });
 /** Точка сбора мира-верфи (RALLY-1): куда сами летят построенные там корабли. `null`
  *  снимает точку. */
+export const setGroundRally = (playerId: string, planetId: string, fleetId: string, enabled: boolean) =>
+  act(playerId, 'army.rally', { planetId, fleetId, enabled });
+
 export const setRallyPoint = (playerId: string, planetId: string, to: string | null) =>
   act(playerId, 'rally.point', { planetId, to });
 
@@ -414,11 +494,15 @@ export const abandonRun = (playerId: string) => act(playerId, 'pve.abandon', {})
  *  when the hero carries the matching spawn-marker ability). */
 export const spawnHero = (playerId: string, heroId: string, at: string) =>
   act(playerId, 'hero.spawn', { heroId, at });
-/** Unlock a hero skill-tree node (branch/requires/cost gate the order). */
-export const unlockHeroSkill = (playerId: string, heroId: string, node: string) =>
-  act(playerId, 'hero.skill.unlock', { heroId, node });
-/** Install an ordinary ship module into one of the hero ship's typed bays (HPR-1.5.2).
- *  Only outside the field — the core refuses a deployed hero (`E_HERO_DEPLOYED`). */
+/** Change the hero's hull and keep the listed modules (HPR-1.7.2). Where and at what price —
+ *  the refit rule of every kit change (`heroRefitMode`, HPR-1.6.1). */
+export const selectHeroFlagship = (playerId: string, heroId: string, unit: string, modules: string[]) =>
+  act(playerId, 'hero.flagship', { heroId, unit, modules });
+export const demobilizeHero = (playerId: string, heroId: string) =>
+  act(playerId, 'hero.demobilize', { heroId });
+export const cancelHeroMobilization = (playerId: string, heroId: string) =>
+  act(playerId, 'hero.mobilization.cancel', { heroId });
+
 export const installHeroModule = (playerId: string, heroId: string, moduleId: string) =>
   act(playerId, 'hero.install', { heroId, moduleId });
 /** Take a module back out of its bay — the hero keeps owning it, the ship just flies без него. */

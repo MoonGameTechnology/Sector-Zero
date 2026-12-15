@@ -8,10 +8,25 @@ import { crossingT, laneRoad, pointAlong } from './roads';
  *  anchor) all read it from here, so the
  *  interpolation semantics cannot silently fork. */
 export function legT(mv: NonNullable<Fleet['movement']>, now: number): number {
-  const span = mv.arrivesAt - mv.departedAt;
-  const progress = span > 0 ? Math.min(1, Math.max(0, (now - mv.departedAt) / span)) : 1;
-  const startT = mv.startT ?? 0;
-  return startT + ((mv.endT ?? 1) - startT) * progress;
+  const beforeBorder = mv.border && now < mv.border.at;
+  const startT = mv.border && !beforeBorder ? mv.border.t : (mv.startT ?? 0);
+  const endT = beforeBorder ? mv.border!.t : (mv.endT ?? 1);
+  const startAt = mv.border && !beforeBorder ? mv.border.at : mv.departedAt;
+  const endAt = beforeBorder ? mv.border!.at : mv.arrivesAt;
+  const span = endAt - startAt;
+  const progress = span > 0 ? Math.min(1, Math.max(0, (now - startAt) / span)) : 1;
+  return startT + (endT - startT) * progress;
+}
+
+/** Inverse of legT, including the change of pace at the province border. */
+export function legTimeAt(mv: NonNullable<Fleet['movement']>, t: number): number {
+  const beforeBorder = mv.border && t < mv.border.t;
+  const startT = mv.border && !beforeBorder ? mv.border.t : (mv.startT ?? 0);
+  const endT = beforeBorder ? mv.border!.t : (mv.endT ?? 1);
+  const startAt = mv.border && !beforeBorder ? mv.border.at : mv.departedAt;
+  const endAt = beforeBorder ? mv.border!.at : mv.arrivesAt;
+  const share = endT > startT ? Math.min(1, Math.max(0, (t - startT) / (endT - startT))) : 0;
+  return startAt + share * (endAt - startAt);
 }
 
 /** Where a straight flight (SM-3.7b) is at `now`: evenly along the line, clamped to

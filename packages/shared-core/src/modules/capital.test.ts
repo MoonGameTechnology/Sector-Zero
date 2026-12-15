@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { createKernel } from '../kernel/kernel';
+import { constructionModule } from './construction';
+import { espionageModule } from './espionage';
+import { seedCapitols } from '../state/capitol';
 import { capitalModule, capitalOf, capitalsOf } from './capital';
 import {
   createInitialState,
@@ -140,5 +143,80 @@ describe('capital — designating a home world (hero respawn anchor)', () => {
     const s = stateWith({ players: [player('p1')] });
     expect(capitalOf(s, 'p1')).toBeUndefined();
     expect(capitalsOf(s)).toEqual({});
+  });
+});
+
+describe('Capitol construction and capture', () => {
+  const catalog = parseGameData({ ...data, buildings: {
+    counterintel: { name: 'Bureau', cost: {}, buildTimeHours: 1 },
+    seat: { name: 'Seat', traits: ['capitalSeat'], hp: 25, cost: { metal: 10 }, buildTimeHours: 1 },
+  } });
+  const start = () => {
+    const s = stateWith({ players: [player('p1'), player('p2')],
+      planets: [planet('A', 'p1', 'homeworld'), planet('B', 'p1', 'homeworld'), planet('C', 'p2', 'homeworld')] });
+    s.players.p1!.resources.metal = 100;
+    s.capital = { p1: 'A', p2: 'C' };
+    seedCapitols(s, catalog);
+    return s;
+  };
+  const kernel = createKernel([constructionModule, capitalModule, espionageModule, {
+    id: 'test-capture', version: '1', setup(api) {
+      api.onAction('test.capture', (_, h) => {
+        h.state.planets.B!.owner = 'p2';
+        h.emit('planet.captured', { planetId: 'B', from: 'p1', owner: 'p2' });
+      });
+    },
+  }]);
+  const at = (now: number) => ({ data: catalog, now });
+  it.each(['capital.designate','building.construct'])('%s moves the seat only after paid completion', type => {
+    const action = { ...designate('B'), type, payload: { planetId: 'B', building: 'seat' } };
+    const placed = okApply(kernel.applyAction(start(), action, at(0))).state;
+    expect(placed.capital?.p1).toBe('A');
+    expect(placed.planets.A!.buildings).toHaveLength(1);
+    expect(placed.players.p1!.resources.metal).toBe(90);
+    const end = placed.scheduled.find(e => e.type === 'construction.complete')!.at;
+    const built = okApply(kernel.advanceTo(placed, at(end))).state;
+    expect(built.capital?.p1).toBe('B');
+    expect(built.planets.A!.buildings).toHaveLength(0);
+    expect(built.planets.B!.buildings[0]?.type).toBe('seat');
+    const taken = okApply(kernel.applyAction(built, { ...action, type: 'test.capture' }, at(end))).state;
+    expect(taken.capital?.p1).toBeUndefined();
+    expect(taken.planets.B!.buildings).toHaveLength(0);
+    expect(taken.planets.C!.buildings).toHaveLength(1);
+  });
+  it('moves the first bureau agent to the finished Capitol and gives no second agent for rebuilding', () => {
+    const s = start();
+    s.planets.A!.links = ['B'];
+    s.planets.B!.links = ['A'];
+    const bureau = (planetId: string) => ({
+      ...designate(planetId), type: 'building.construct', payload: { planetId, building: 'counterintel' },
+    });
+    const placed = okApply(kernel.applyAction(s, bureau('A'), at(0))).state;
+    const bureauDone = placed.scheduled.find(e => e.type === 'construction.complete')!.at;
+    const staffed = okApply(kernel.advanceTo(placed, at(bureauDone))).state;
+    expect(staffed.spies?.p1).toMatchObject([{ location: 'A', state: 'rest' }]);
+    const transfer = okApply(kernel.applyAction(staffed, designate('B'), at(bureauDone))).state;
+    const seatDone = transfer.scheduled.find(e => e.type === 'construction.complete')!.at;
+    const moved = okApply(kernel.advanceTo(transfer, at(seatDone))).state;
+    expect(moved.spies?.p1).toMatchObject([{ location: 'B', state: 'rest' }]);
+    const second = okApply(kernel.applyAction(moved, bureau('B'), at(seatDone))).state;
+    const finished = second.scheduled.find(e => e.type === 'construction.complete')!.at;
+    expect(okApply(kernel.advanceTo(second, at(finished))).state.spies?.p1).toHaveLength(1);
+  });
+
+  it('cancels an unfinished transfer when the destination is captured, even if retaken', () => {
+    const placed = okApply(kernel.applyAction(start(), designate('B'), at(0))).state;
+    const end = placed.scheduled.find(e => e.type === 'construction.complete')!.at;
+    const taken = okApply(kernel.applyAction(placed, { ...designate('B'), type: 'test.capture' }, at(0))).state;
+    taken.planets.B!.owner = 'p1';
+    const after = okApply(kernel.advanceTo(taken, at(end))).state;
+    expect(after.capital?.p1).toBe('A');
+    expect(after.planets.B!.buildings).toEqual([]);
+  });
+
+  it('prevents a construction order from moving a locked victory objective', () => {
+    const action = { ...designate('B'), type: 'building.construct', payload: { planetId: 'B', building: 'seat' } };
+    expect(kernel.applyAction(start(), action, { ...at(0), config: { timeScale: 1, victory: { capitalCapture: true } } }))
+      .toMatchObject({ ok: false, code: 'E_CAPITAL_LOCKED' });
   });
 });

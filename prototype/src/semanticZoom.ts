@@ -12,15 +12,18 @@
  *    поломка, а не бледная картинка.
  * 3. Арт узла и залп осады используют один масштаб: от 45% до 100%. На общем плане
  *    отдельный коэффициент mapLod.art полностью исключает дорогой арт узла.
- * 4. **СВОЙ мир подписан ВСЕГДА** — не ниже 0.9 даже на полной схеме: это якорь игрока
- *    на любом зуме, как название города на глобусе. Чужая подпись уходит вместе с
- *    детализацией.
+ * 4. **СВОЙ мир подписан и на схеме** — не ниже 0.9, когда чужие подписи уже ушли: это
+ *    якорь игрока, как название города на глобусе. Чужая подпись уходит вместе с
+ *    детализацией. На общем плане, где проступают имена игроков, уходят и свои
+ *    (`decisions/empireName.ts`, правило 2).
  * 5. **Шеврон и полная выкладка флота — ВСТРЕЧНЫЙ кросс-фейд:** их непрозрачности в
  *    сумме всегда единица, поэтому в середине перехода не бывает ни двойной картинки,
  *    ни пустого места.
  * 6. Яркость видимой сферы зависит от нормализованного масштаба и имеет пол 0.3.
  *    На общем плане сфера и её свечение вообще не рисуются.
  */
+
+import { planetNameFade } from '../../decisions/empireName';
 
 /** Порог подписей и анимации в нормализованном масштабе (расстояние / 64 CSS px). */
 export { LOD_FROM, LOD_SPAN, detailAt } from '../../packages/client/src/mapLod';
@@ -30,10 +33,15 @@ export function artScale(detail: number): number {
   return 0.45 + 0.55 * detail;
 }
 
+/** Stars and black holes grow smoothly through the closest half of the map's zoom range. */
+export function celestialZoomScale(zoom: number, maxZoom: number): number {
+  const close = Math.max(0, Math.min(1, (2 * zoom / maxZoom) - 1));
+  return 1 + 0.4 * close * close * (3 - 2 * close);
+}
+
 /** Непрозрачность подписи узла; ноль значит «не рисовать вовсе» (правило 4). */
-export function calloutAlpha(detail: number, mineWorld: boolean): number {
-  if (mineWorld) return Math.max(detail, 0.9);
-  return detail;
+export function calloutAlpha(detail: number, mineWorld: boolean, provinceDetail = 1): number {
+  return (mineWorld ? Math.max(detail, 0.9) : detail) * planetNameFade(provinceDetail);
 }
 
 /** Непрозрачность схематичного шеврона флота — встречная к выкладке (правило 5). */

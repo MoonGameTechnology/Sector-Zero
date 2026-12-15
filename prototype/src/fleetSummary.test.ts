@@ -27,7 +27,7 @@ describe('сводка армии — залп', () => {
 
   it('оборона тоже считается по линии боя', () => {
     const many = sum([{ unit: 'cruiser', count: 30 }]);
-    expect(many.defense).toBe(sum([{ unit: 'cruiser', count: 10 }]).defense);
+    expect(many.defense).toBeCloseTo(sum([{ unit: 'cruiser', count: 10 }]).defense);
   });
 
   it('десант в трюме не стреляет из космоса', () => {

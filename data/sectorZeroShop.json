@@ -55,24 +55,6 @@
       },
       "weight": 4
     },
-    "void_attunement": {
-      "kind": "skill",
-      "grants": "void_attunement",
-      "prices": {
-        "warrants": 200,
-        "sovereigns": 28
-      },
-      "weight": 2
-    },
-    "neural_lace": {
-      "kind": "skill",
-      "grants": "neural_lace",
-      "prices": {
-        "warrants": 200,
-        "sovereigns": 28
-      },
-      "weight": 2
-    },
     "data_small": {
       "kind": "resource",
       "grants": "research",

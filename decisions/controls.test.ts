@@ -9,8 +9,11 @@ const src = (path: string): string => readFileSync(new URL(path, import.meta.url
 const main = src('../prototype/src/main.ts');
 const build = src('../prototype/build.mjs');
 const hotkeys = src('../prototype/src/pcHotkeys.ts');
+const dock = src('../prototype/src/quickDock.ts');
 // Жесты карты (перетаскивание, колесо, двойной клик, щипок) — у ввода на холсте (REFM-236).
 const input = src('../prototype/src/mapInput.ts');
+// Правый клик по плитке листа — у хозяина боковой панели (REFM-225).
+const panel = src('../prototype/src/sidePanel.ts');
 const press = (over: Partial<PressInput>): PressInput => ({
   touch: false,
   shift: false,
@@ -59,8 +62,8 @@ const PROOF: Record<string, () => void> = {
     expect(input).toContain("canvas.addEventListener('contextmenu', rightClick);");
   },
   'quick-build': () => {
-    expect(main).toContain("side.addEventListener('contextmenu'");
-    expect(main).toContain("closest('[data-buildorder]')");
+    expect(panel).toContain("side.addEventListener('contextmenu'");
+    expect(panel).toContain("closest('[data-buildorder]')");
   },
   back: () => expect(src('../prototype/src/backGesture.ts')).toContain("key === 'Escape'"),
   'panel-move': () => {
@@ -75,8 +78,8 @@ const PROOF: Record<string, () => void> = {
   },
   'key-speed': () => {
     key('key-speed', 'speed', ['Digit1', 'Digit2', 'Digit3', 'Digit4']);
-    expect(hotkeys).toContain("'#speedbar .spd-mult-pc .spdmini'");
-    expect(build).toMatch(/<span class="spd-mult-pc">(<button class="spdmini" data-mult="\d+"[^>]*>[^<]+<\/button>){4}<\/span>/);
+    expect(hotkeys).toContain("'#speedbar .spd-mult .spdmini'");
+    expect(build).toMatch(/<span class="spd-mult">(<button class="spdmini" data-mult="\d+"[^>]*>[^<]+<\/button>){4}<\/span>/);
   },
   'key-next-fleet': () => {
     key('key-next-fleet', 'next-fleet', ['Tab']);
@@ -90,9 +93,27 @@ const PROOF: Record<string, () => void> = {
   },
   'key-tech': () => key('key-tech', 'tech', ['KeyT'], 'rail-tech'),
   'key-production': () => key('key-production', 'production', ['KeyB'], 'rail-constructor'),
+  'key-heroes': () => key('key-heroes', 'heroes', ['KeyG'], 'holo-heroes'),
   'key-events': () => key('key-events', 'events', ['KeyL'], 'rail-log'),
   'key-messages': () => key('key-messages', 'messages', ['KeyM'], 'rail-msgs'),
   'key-help': () => key('key-help', 'help', ['F1'], 'rail-help'),
+  // Кнопки колонки быстрого доступа рисует `quickDock.ts`, а не статичная разметка.
+  'key-aviation': () => {
+    key('key-aviation', 'aviation', ['KeyA']);
+    expect(hotkeys).toContain("aviation: ['qd-avia']");
+    expect(dock).toContain('id="qd-avia"');
+  },
+  'key-spies': () => {
+    key('key-spies', 'spies', ['KeyS']);
+    expect(hotkeys).toContain("spies: ['qd-spy']");
+    expect(dock).toContain('id="qd-spy"');
+  },
+  'key-pinned': () => {
+    expect(HOTKEYS.find((k) => k.id === 'key-pinned')?.alt).toBe(true);
+    for (const code of ['Digit1', 'Digit6']) expect(hotkeyOf(code, true)?.id).toBe('key-pinned');
+    expect(hotkeys).toContain('return pickPinned(slot);');
+    expect(dock).toContain('host.fleets([id]);');
+  },
   'long-press': () => {
     expect(pressIntent(press({ touch: true })).longPress).toBe(true);
     expect(longPressAction(true)).toBe('toggle-fleet');

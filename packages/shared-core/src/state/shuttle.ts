@@ -1,15 +1,12 @@
 /**
  * Shuttle mechanics (shuttles-roadmap SQ-1.1/SQ-2.1/SQ-3.1) — the carrier-borne
- * strike wing's pure math: which stacks a fleet can launch, the sortie fuel/rearm
- * counter, and the strike-radius reach check. Was a 1:1 port of the prototype's
+ * strike wing's pure math: which stacks a fleet can launch and the strike-radius
+ * reach check. Was a 1:1 port of the prototype's
  * `shuttle.ts` — no numbers or semantics changed; since CONV-6 that copy is gone and
  * this is the only one, called by both hosts with an explicit `data`. The prototype's
  * client-side wing predicates (`isWing`/`wingCanAct`/`wingCanReturn`, REFM-135) did NOT
  * come here — they decide what to offer the player, not what the world does, and live
- * in `/decisions/wingOrders.ts`. NOT wired into a `fleet.launch` action or any
- * kernel module yet: that needs new GameState shape (where a launched wing's
- * `SortieState` lives) and touches the action/reducer pipeline, a separate,
- * riskier pass. The patrol tick's target pick (`patrolTarget`, SHU-6.2) lives in
+ * in `/decisions/wingOrders.ts`. The patrol tick's target pick (`patrolTarget`, SHU-6.2) lives in
  * `state/patrol.ts`.
  */
 import type { Fleet, GameState, Planet, Squadron, UnitStack } from './gameState';
@@ -28,73 +25,19 @@ export function shuttleTake(
     .map((st) => ({ unit: st.unit, count: st.count }));
 }
 
-/** A wing's sortie budget: `fuel` strikes left before rearm, `rearming` rounds left
- *  on the rearm cooldown (0 = flight-ready). */
-export interface SortieState {
-  fuel: number;
-  rearming: number;
-  /** Сколько мс перезарядки уже отстояно сверх целых часов (AUD-27). Ядро режет время на
-   *  отрезки у каждого события, и во время боёв они короче часа: без остатка часы
-   *  отрезков по отдельности давали бы ноль, и перезарядка стояла бы. Нет — 0. */
-  carry?: number;
+/** Сколько игровых минут эскадра заправляется после посадки — самая долгая заправка среди
+ *  её живых машин (то же правило слабого звена, что у радиуса и скорости). 0 — сразу. */
+export function squadronRefuelMinutes(units: readonly UnitStack[], data: GameData): number {
+  let m = 0;
+  for (const st of units) {
+    if (st.count > 0) m = Math.max(m, data.units[st.unit]?.stats.refuelMinutes ?? 0);
+  }
+  return m;
 }
 
-/**
- * Запас вылетов базы и длина перезарядки — по ПЕРВОЙ живой машине В ЕЁ АНГАРЕ
- * (дефолты схемы — нули).
- *
- * Читается именно ангар, и это не мелочь. Функция пережила модель, для которой
- * писалась: в старом «крыле» (снято целиком в SHU-2.2) челноки летали КАК ФЛОТ и лежали
- * в `fleet.units` — оттуда она их и брала. С SHU-1.1 челнок живёт в `hangar` базы, а в
- * `units` носителя стоит его КОРПУС, у которого никакого `fuel` нет. Продолжая смотреть
- * в старое место, функция отвечала «топлива 0» на ЛЮБОЙ носитель — и панель показывала
- * полный трюм сухим, а кнопку удара держала мёртвой. Ядро при этом считало верно своей
- * копией правила (`baseSortieSpec` в модуле челноков), так что расходились не правила,
- * а два чтения одного правила.
- *
- * Хост — любая база: и мир, и носитель. Форма ангара у них одна, поэтому и функция одна.
- */
-export function sortieSpec(
-  host: { hangar?: Squadron[] },
-  data: GameData,
-): { maxFuel: number; rearmRounds: number } {
-  const st = hangarMachines(host).find((s) => s.count > 0);
-  const u = st ? data.units[st.unit]?.stats : undefined;
-  return {
-    maxFuel: Math.max(0, Math.floor(u?.fuel ?? 0)),
-    rearmRounds: Math.max(0, Math.floor(u?.rearmRounds ?? 0)),
-  };
-}
-
-/** A fresh, fully-fuelled wing. */
-export function freshSortie(maxFuel: number): SortieState {
-  return { fuel: Math.max(0, Math.floor(maxFuel)), rearming: 0 };
-}
-
-/** Flight-ready = not mid-rearm and has fuel to burn. */
-export function canSortie(s: SortieState): boolean {
-  return s.rearming <= 0 && s.fuel > 0;
-}
-
-/** Burn one sortie. When the last of the fuel goes the wing drops onto a rearm
- *  cooldown of `rearmRounds` (unavailable until it counts back down). A spend
- *  while not flight-ready is a no-op — guard with canSortie first. */
-export function spendSortie(s: SortieState, rearmRounds: number): SortieState {
-  if (!canSortie(s)) return s;
-  const fuel = s.fuel - 1;
-  return fuel <= 0
-    ? { fuel: 0, rearming: Math.max(1, Math.floor(rearmRounds)) }
-    : { fuel, rearming: 0 };
-}
-
-/** Advance the rearm cooldown one round; when it elapses the wing refuels to max
- *  and is flight-ready again. A wing that isn't rearming is unchanged. */
-export function tickRearm(s: SortieState, maxFuel: number): SortieState {
-  if (s.rearming <= 0) return s;
-  const rearming = s.rearming - 1;
-  return rearming <= 0
-    ? { fuel: Math.max(0, Math.floor(maxFuel)), rearming: 0 }
-    : { fuel: s.fuel, rearming };
+/** Заправляется ли эскадра в миг `now` (`Squadron.readyAt` ещё впереди). */
+export function squadronRefueling(sq: Pick<Squadron, 'readyAt'>, now: number): boolean {
+  return sq.readyAt !== undefined && sq.readyAt > now;
 }
 
 /** Does this fleet carry a launchable strike wing (shuttle-trait ships)? */
@@ -114,11 +57,12 @@ export function fleetHasShuttle(f: Fleet | undefined, data: GameData): boolean {
  * старом «крыле» (снято в SHU-2.2) шаттлы летали КАК ФЛОТ и лежали в `fleet.units`, а с
  * SHU-1.1 туда они не попадают ниоткуда. Продолжая смотреть в старое место, функция
  * отвечала ноль на любой носитель, и кольцо радиуса вокруг выбранного корабля не
- * рисовалось ни разу — та же поломка, что `sortieSpec` пережила в SHU-3.1.
+ * рисовалось ни разу (та же поломка, что прежнее чтение запаса вылетов пережило в SHU-3.1).
  */
 export function shuttleStrikeRange(host: { hangar?: Squadron[] }, data: GameData): number {
   let r = 0;
   for (const st of hangarMachines(host)) {
+    if (isMissileStack(st, data)) continue; // дальность ракеты — свой круг, не круг вылета
     r = Math.max(r, data.units[st.unit]?.stats.strikeRange ?? 0);
   }
   return r;
@@ -240,11 +184,25 @@ export function fleetShuttleBay(fleet: Fleet, data: GameData): number {
   );
 }
 
+/** A ground lift and an aircraft boarding order both use the match clock. */
+export const LOAD_HOURS = 1;
+export const AIRCRAFT_LOAD_HOURS = LOAD_HOURS / 2;
+
+export function aircraftLoadingPlaces(fleet: Fleet): number {
+  return fleet.aircraftLoading?.reduce((total, claim) => total + claim.volume, 0) ?? 0;
+}
+
+export function aircraftLoadingCarrier(state: GameState, portId: string, squadronId: string): Fleet | undefined {
+  return Object.values(state.fleets).find((fleet) =>
+    fleet.aircraftLoading?.some((c) => c.from === portId && c.squadronId === squadronId),
+  );
+}
+
 /** Свободные места трюма флота прямо сейчас: всё, что не занято наземкой, заявками на
  *  погрузку, эскадрами в ангаре и эскадрами в полёте (SHU-5.1). Этим числом меряют и
  *  погрузку десанта, и погрузку шаттлов — одно число на один трюм. */
 export function fleetHoldFree(state: GameState, fleet: Fleet, data: GameData): number {
-  return fleetShuttleBay(fleet, data) - hangarSize(fleet, data) - strikesReserved(state, fleet.id, data);
+  return fleetShuttleBay(fleet, data) - hangarSize(fleet, data) - strikesReserved(state, fleet.id, data) - aircraftLoadingPlaces(fleet);
 }
 
 /** Все МАШИНЫ базы одним списком — ангар без деления на эскадры (SHU-4.2).
@@ -258,6 +216,19 @@ export function hangarMachines(host: { hangar?: Squadron[] }): UnitStack[] {
     for (const st of sq.units) if (st.count > 0) out.push(st);
   }
   return out;
+}
+
+/** Ракета ли это в ангаре (missiles-roadmap, решение владельца 2026-11-09): ракеты стоят в
+ *  порту и трюме эскадрами, как челноки, но не вылетают на удар, патруль и перелёт, а
+ *  пускаются (`missile.launch`). Топливо и перезарядка базы — от челноков, не от ракет. */
+export function isMissileStack(st: Pick<UnitStack, 'unit'>, data: GameData): boolean {
+  return data.units[st.unit]?.traits.includes('missile') ?? false;
+}
+
+/** Есть ли в эскадре ракета: такую эскадру не поднять ни на удар, ни на патруль, ни на
+ *  перелёт, и с челноками её не свести. */
+export function hasMissiles(sq: Pick<Squadron, 'units'>, data: GameData): boolean {
+  return sq.units.some((st) => st.count > 0 && isMissileStack(st, data));
 }
 
 /** Сколько машин в эскадре. */
@@ -365,9 +336,10 @@ export function basedMachine(
   modules?: readonly string[],
   stars?: Record<string, number>,
   rarity?: Record<string, string>,
+  available: (id: string) => boolean = () => true,
 ): Squadron[] {
   const out = hangar.map((q) => ({ ...q, units: q.units.map((st) => ({ ...st })) }));
-  const home = out.find((q) => q.units.some((st) => st.unit === unit));
+  const home = out.find((q) => q.units.some((st) => st.unit === unit) && available(q.id));
   if (home) {
     addUnits(home.units, unit, count, modules, stars, rarity);
     return out;
@@ -389,6 +361,7 @@ export function basedLander(
   count: number,
   troop: string,
   freshId: string,
+  available: (id: string) => boolean = () => true,
 ): Squadron[] {
   const out = hangar.map((q) => ({
     ...q,
@@ -400,7 +373,8 @@ export function basedLander(
       q.units.length > 0 &&
       q.units.every((st) => st.unit === unit) &&
       (q.cargo ?? []).length > 0 &&
-      (q.cargo ?? []).every((c) => c.unit === troop),
+      (q.cargo ?? []).every((c) => c.unit === troop) &&
+      available(q.id),
   );
   if (home) {
     addUnits(home.units, unit, count);
@@ -448,4 +422,12 @@ export function trimHangar(hangar: readonly Squadron[], bay: number, data: GameD
     out.push({ ...bare, units, ...(cargo.length > 0 ? { cargo } : {}) });
   }
   return out;
+}
+
+/** Снять с чужой эскадры то, что выдаёт планы хозяина: точку удержания патруля (SHU-6.6)
+ *  и срок заправки (по нему читался бы недавний вылет). Правит переданный объект — зовётся
+ *  на копии мира в проекции тумана. */
+export function hideSquadronPlans(sq: Squadron): void {
+  delete sq.hold;
+  delete sq.readyAt;
 }

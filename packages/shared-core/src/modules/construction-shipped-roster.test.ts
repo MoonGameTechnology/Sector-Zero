@@ -90,6 +90,8 @@ const SELF_RESTRICTED = [
   // крепости — щит он даёт ЕЙ, надевая ступень на её орудия, и на планете надевать его
   // было бы не на что.
   'void_shield',
+  'station_shipyard', 'station_sensor', 'station_reactor', 'station_fabricator',
+  'station_hangar', 'station_medbay', 'station_shield', 'station_defense',
 ];
 
 /**
@@ -119,6 +121,18 @@ const EXPECTED: Record<string, string[] | null> = {
   // MAP-BARRIER: a rift is a HOLE in the map — nothing routes through it and no lane
   // may lead into it, so nothing can be raised there either.
   rift: [],
+  // The accretion disk round the Abyss black hole: impassable plasma, the same hole as a rift.
+  accretion_disk: [],
+  // A star in its own province: impassable and uncapturable, nothing is raised in a corona.
+  star: [],
+  // The ring a star's class makes round it (owner 2026-11-18/19): impassable, closed to
+  // aviation and uncapturable, the same wall as the accretion disk round a black hole.
+  corona: [],
+  dust_shell: [],
+  stellar_wind: [],
+  planetary_nebula: [],
+  pulsar_wind: [],
+  circumbinary_disk: [],
   pirate_base: ['shipyard', 'spaceport', 'radar', 'fort', 'power_plant', 'fabricator', 'orbital_aa'],
   neutral_base: ['shipyard', 'spaceport', 'radar', 'fort', 'power_plant', 'fabricator', 'orbital_aa'],
   // owner decision 8: a fortress does not exclude mining — the rig can be rebuilt here
@@ -143,6 +157,8 @@ const EXPECTED: Record<string, string[] | null> = {
   // ангар, форт с гарнизоном и производство там бессмысленны: корабли и войска с площадки
   // не ушли бы никуда. Остаётся то, что работает на месте: зрение засады и щит орудий.
   fork_station: ['radar', 'void_shield'],
+  station_site: ['station_shipyard', 'station_sensor', 'station_reactor', 'station_fabricator',
+    'station_hangar', 'station_medbay', 'station_shield', 'station_defense'],
 };
 
 describe('shipped province types: what each one hosts (ORB-4 golden table)', () => {
@@ -155,7 +171,7 @@ describe('shipped province types: what each one hosts (ORB-4 golden table)', () 
       const actual = hosts(kind);
       if (expected === null) {
         const anything = Object.keys(data.buildings).filter(
-          (b) => !SELF_RESTRICTED.includes(b) && !SWARM_ONLY.includes(b),
+          (b) => !SELF_RESTRICTED.includes(b) && !SWARM_ONLY.includes(b) && !data.buildings[b]?.retired,
         );
         expect(actual.sort()).toEqual(anything.sort());
       } else {

@@ -56,7 +56,7 @@ const NEUTRAL = { credits: 1000, metal: 500, food: 100, energy: 100, microelectr
 
 describe('AI-BAL-9 — бот снимает чужой `sell`, когда товар нужен', () => {
   it('снимает лот на дефицитный товар по цене не выше своей', () => {
-    // Микроэлектроники 10 при рабочем запасе 40 — нехватка; просят 2 при своём bid 3.
+    // Микроэлектроники 10 при рабочем запасе 40 — нехватка; просят 2 при своём bid 5.
     const s = book({ ...NEUTRAL, microelectronics: 10 }, [
       { id: 'lot:micro', side: 'sell', resource: 'microelectronics', price: 2, amount: 12 },
     ]);
@@ -103,9 +103,9 @@ describe('AI-BAL-9 — бот снимает чужой `sell`, когда то�
 
 describe('AI-BAL-9 — бот исполняет чужой `buy`, когда товар в излишке', () => {
   it('продаёт излишек, если ЧИСТАЯ выручка не ниже своего `ask`', () => {
-    // Микроэлектроники 200 при запасе 40 ⇒ излишек 160; цена 3 даёт 3×0.85 = 2.55 ≥ 2.
+    // Микроэлектроники 200 при запасе 40 ⇒ излишек 160; цена 6 даёт 6×0.85 = 5.1 ≥ 5.
     const s = book({ ...NEUTRAL, microelectronics: 200 }, [
-      { id: 'lot:bid', side: 'buy', resource: 'microelectronics', price: 3, amount: 20 },
+      { id: 'lot:bid', side: 'buy', resource: 'microelectronics', price: 6, amount: 20 },
     ]);
     expect(takes(s)).toEqual([{ id: 'lot:bid', amount: 20 }]);
   });
@@ -113,7 +113,7 @@ describe('AI-BAL-9 — бот исполняет чужой `buy`, когда т
   it('считает выручку ПОСЛЕ комиссии — валовая цена систематически завышала бы выгоду', () => {
     // Цена подобрана так, что валовая ≥ ask, а чистая уже нет: ровно та ошибка, на
     // которой бот отдавал бы товар дешевле собственной оценки.
-    const gross = 2 / (1 - MARKET_COMMISSION); // чистая ровно = ask
+    const gross = 5 / (1 - MARKET_COMMISSION); // чистая ровно = ask
     const s = book({ ...NEUTRAL, microelectronics: 200 }, [
       { id: 'lot:thin', side: 'buy', resource: 'microelectronics', price: gross - 0.2, amount: 20 },
     ]);
@@ -126,7 +126,7 @@ describe('AI-BAL-9 — бот исполняет чужой `buy`, когда т
 
   it('рабочий запас не продаётся — отдаётся только то, что сверх него', () => {
     const s = book({ ...NEUTRAL, microelectronics: 55 }, [
-      { id: 'lot:bid', side: 'buy', resource: 'microelectronics', price: 3, amount: 100 },
+      { id: 'lot:bid', side: 'buy', resource: 'microelectronics', price: 6, amount: 100 },
     ]);
     expect(takes(s)[0]!.amount).toBe(15); // 55 − 40
   });
@@ -154,7 +154,7 @@ describe('AI-BAL-9 — границы книги', () => {
     const s = book({ ...NEUTRAL, microelectronics: 10 }, [
       { id: 'lot:sour', side: 'sell', resource: 'microelectronics', price: 1, amount: 12 },
     ]);
-    // Шкала расположения — прототипное расширение состояния (`approval`, botFavour.ts):
+    // Шкала расположения — расширение состояния `approval` (`shared-core/src/state/botFavour.ts`):
     // 0 у p1 к p2 это глубоко ниже порога эмбарго (35).
     const soured = { ...s, approval: { p1: { p2: 0 } } } as GameState;
     expect(takes(s)).toHaveLength(1);

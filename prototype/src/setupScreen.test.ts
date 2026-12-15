@@ -13,10 +13,8 @@ import { readFileSync } from 'node:fs';
 
 import { t, tData } from '../../localization/runtime';
 import { entryOffer, type MatchSeat } from '../../decisions/entrySetup';
-import { joinHref } from '../../decisions/seatJoin';
 import type { SetupConfig } from './game';
 import { mapPreset } from './mapCatalog';
-import { metaGrant, parseMetaState } from './meta';
 import { SOLO_SAVE_KEY } from './soloSaveLocal';
 
 interface El {
@@ -151,17 +149,18 @@ async function boot(net = false) {
     hubs: 0,
     connect: [] as boolean[],
     started: [] as SetupConfig[],
+    joined: [] as unknown[][],
   };
   screen.initSetupScreen({
     seats: SEATS,
     nick: () => env.nick,
-    meta: () => parseMetaState(null),
     net: () => env.net,
     halt: () => void env.halts++,
     stopNetPoll: () => void env.polls++,
     showConnect: (show) => void env.connect.push(show),
     openHub: () => void env.hubs++,
     startMatch: (setup) => void env.started.push(setup),
+    joinMatch: (...args) => void env.joined.push(args),
     mapLabel: (id) => `map:${id}`,
     sideColors: () => ({ you: YOU, rival: RIVAL }),
   });
@@ -204,10 +203,14 @@ describe('REFM-212 — заход на экран', () => {
   it('темп открывается последним выбранным, а чужое число — дефолтом ×10', async () => {
     const { screen } = await boot();
     screen.openSetup();
-    tap('setupspeed', { 'data-spd': '50' });
-    expect(cell.get('void.setupSpeed')).toBe('50');
+    tap('setupspeed', { 'data-spd': '3600' });
+    expect(cell.get('void.setupSpeed')).toBe('3600');
     screen.openSetup();
-    expect(screen.setupSpeed).toBe(50);
+    expect(screen.setupSpeed).toBe(3600);
+    // Прежний ×50 из старого ряда — уже чужое число.
+    cell.set('void.setupSpeed', '50');
+    screen.openSetup();
+    expect(screen.setupSpeed).toBe(10);
     cell.set('void.setupSpeed', '7');
     screen.openSetup();
     expect(screen.setupSpeed).toBe(10);
@@ -243,7 +246,7 @@ describe('REFM-212 — что уезжает в матч', () => {
     expect(screen.setupSlots.slice(0, 3)).toEqual(['human', 'ai-strong', 'ai-strong']);
     expect(setup.scientists).toEqual(['overseer', 'polymath']);
     expect(setup.heroes!.find((h) => h.grade === 'main')!.name).toBe('Орион');
-    expect(setup.meta).toEqual(metaGrant(parseMetaState(null)));
+    expect(setup).not.toHaveProperty('meta');
   });
 
   it('пустой позывной — герой со своим именем; дом — только из играбельных', async () => {
@@ -298,7 +301,10 @@ describe('REFM-212 — что уезжает в матч', () => {
     expect(el('setupslots').innerHTML).toContain('data-teamseat');
     tap('setupmap', { 'data-cand': 'home_3' });
     expect(screen.buildSetupConfig().seats.map((s) => [s.start, s.team])).toEqual([
-      ['home_3', 'B'], ['home_1', 'A'], ['home_2', 'A'], ['home_4', 'B'],
+      ['home_3', 'B'],
+      ['home_1', 'A'],
+      ['home_2', 'A'],
+      ['home_4', 'B'],
     ]);
     tap('setupslots', { 'data-teamseat': '1' });
     expect(screen.buildSetupConfig().seats[1]!.team).toBe('A');
@@ -352,7 +358,8 @@ describe('REFM-212 — двери гида и сети', () => {
     screen.prepareGuidedSetup();
     expect(screen.setupMapId).toBe('duel-1');
     const setup = screen.buildSetupConfig();
-    expect(setup.seats.map((s) => [s.id, s.start, s.faction])).toEqual([['p1', DUEL[0], 'amber']]);
+    expect(setup.seats.map((s) => [s.id, s.start, s.faction])).toEqual([['p1', DUEL[0], 'azure']]);
+    expect(setup.scientists).toEqual(['overseer', 'polymath']);
   });
 
   it('сетевой вход: карта и места от сервера, вход заперт до свободного мира', async () => {
@@ -384,10 +391,83 @@ describe('REFM-212 — двери гида и сети', () => {
     ]);
     tap('setupmap', { 'data-cand': NEXUS[0]! });
     expect([el('setupgo').disabled, el('setupgo').textContent]).toEqual([false, t('seatpick.go')]);
-    // Вход — адресом с выбранным креслом, а не локальным стартом.
+    // Вход — в этой же странице с выбранным креслом, а не локальным стартом и не переходом.
+    const polls = env.polls;
     el('setupgo').click();
     expect(env.started).toHaveLength(0);
-    expect(location.href).toBe(joinHref('/', 'm1', 'p1', 'azure', ['overseer', 'polymath']));
+    expect(env.joined).toEqual([['m1', 'p1', 'azure', ['overseer']]]);
+    expect(location.href).toBe('');
+    expect([env.polls, el('setupgo').disabled]).toEqual([polls + 1, true]);
+  });
+
+  it('случайный старт сохраняет выбор фракции и учёного и не требует выбора мира', async () => {
+    const { screen, env } = await boot();
+    screen.openSetup('hub');
+    const offer = entryOffer([seat('p1', NEXUS[0]!, false)]);
+    screen.enterNetSetup('m1', 'nexus', offer, undefined, true);
+    screen.updateNetOffer('m1', entryOffer([seat('p1', NEXUS[0]!, true)]));
+    expect(el('setupgo').disabled).toBe(true);
+    screen.updateNetOffer('m1', offer);
+    expect(el('setupgo').disabled).toBe(false);
+    expect(el('setuphint').textContent).toBe(t('setup.random-spawn'));
+    el('setupgo').click();
+    expect(env.joined).toEqual([['m1', undefined, 'azure', ['overseer']]]);
+  });
+
+  it('сетевой выбор предлагает только дома сессии и не переносит недоступный дом из соло', async () => {
+    const { screen, env } = await boot();
+    screen.openSetup('hub');
+    tap('setupfactions', { 'data-fpick': 'amber' });
+    screen.enterNetSetup('m1', 'nexus', entryOffer([seat('p1', NEXUS[0]!, false)]));
+    expect(el('setupfactions').innerHTML).toContain('data-fpick="azure"');
+    for (const id of ['crimson', 'amber', 'violet', 'swarm'])
+      expect(el('setupfactions').innerHTML).not.toContain(`data-fpick="${id}"`);
+    tap('setupfactions', { 'data-fpick': 'crimson' });
+    tap('setupmap', { 'data-cand': NEXUS[0]! });
+    el('setupgo').click();
+    expect(env.joined[0]?.slice(0, 3)).toEqual(['m1', 'p1', undefined]);
+  });
+
+  it('отмена сетевого входа восстанавливает допустимый дом перед стартом соло', async () => {
+    const { screen, env } = await boot();
+    screen.openSetup('hub');
+    tap('setupfactions', { 'data-fpick': 'amber' });
+    screen.enterNetSetup('m1', 'nexus', entryOffer([seat('p1', NEXUS[0]!, false)]));
+    screen.openSetup('hub');
+    expect(el('setupgo').disabled).toBe(false);
+    el('setupgo').click();
+    expect(env.started[0]?.seats[0]?.faction).toBe('azure');
+    expect(el('setupfactions').innerHTML).toContain('fchip on');
+  });
+
+  it('исчезнувший дом очищается при опросе, а свободный выбранный мир сохраняется', async () => {
+    const { screen, env } = await boot();
+    screen.openSetup('hub');
+    screen.enterNetSetup('m1', 'nexus', entryOffer([
+      seat('p1', NEXUS[0]!, false),
+      { ...seat('p2', NEXUS[1]!, false), faction: 'crimson' },
+    ]));
+    tap('setupfactions', { 'data-fpick': 'crimson' });
+    tap('setupmap', { 'data-cand': NEXUS[0]! });
+    screen.updateNetOffer('m1', entryOffer([
+      seat('p1', NEXUS[0]!, false), seat('p2', NEXUS[1]!, true),
+    ]));
+    expect(el('setuphint').textContent).toBe(t('acc.house-unavailable'));
+    expect(el('setupgo').disabled).toBe(false);
+    expect(el('setupfactions').innerHTML).not.toContain('data-fpick="crimson"');
+    el('setupgo').click();
+    expect(env.joined[0]?.slice(0, 3)).toEqual(['m1', 'p1', undefined]);
+  });
+
+  it('ответ опроса другой сессии не заменяет текущий выбор', async () => {
+    const { screen, env } = await boot();
+    screen.openSetup('hub');
+    screen.enterNetSetup('m2', 'nexus', entryOffer([seat('p1', NEXUS[0]!, false)]));
+    tap('setupmap', { 'data-cand': NEXUS[0]! });
+    screen.updateNetOffer('m1', entryOffer([seat('p2', NEXUS[1]!, true)]));
+    expect(screen.netSetup?.matchId).toBe('m2');
+    el('setupgo').click();
+    expect(env.joined[0]?.slice(0, 3)).toEqual(['m2', 'p1', 'azure']);
   });
 
   it('опрос: занятый выбранный мир сбрасывает выбор; опоздавший ответ отбрасывается', async () => {
@@ -501,22 +581,28 @@ describe('REFM-212 — стык с main.ts: двери вместо присво
   const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
   // Сетевой вход и опрос мест живут у входа в партию (`matchJoin.ts`, REFM-217).
   const JOIN = readFileSync(new URL('./matchJoin.ts', import.meta.url), 'utf8');
+  // Ведомый первый матч живёт у обучения (`guideFlow.ts`, REFM-221).
+  const GUIDE = readFileSync(new URL('./guideFlow.ts', import.meta.url), 'utf8');
   const body = (name: string, src = MAIN): string =>
     new RegExp(`function ${name}\\([^)]*\\)[^{]*\\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1] ?? '';
 
   it('гид готовит партию дверью экрана до старта', () => {
-    const guided = body('startGuidedMatch');
+    const guided = body('startGuidedMatch', GUIDE);
     const door = guided.indexOf('prepareGuidedSetup();');
     expect(door).toBeGreaterThan(-1);
-    expect(guided.indexOf('startMatch(buildSetupConfig(), false);')).toBeGreaterThan(door);
+    // The lesson's own world (guideScenario) is laid over the setup the door prepared.
+    expect(guided.indexOf('const setup = buildSetupConfig();')).toBeGreaterThan(door);
+    expect(
+      guided.indexOf('game.startMatch(setup, false,'),
+    ).toBeGreaterThan(door);
   });
 
   it('сетевой вход открывает экран, затем ставит сетевой режим; опрос отдаёт места владельцу', () => {
     expect(body('openSeatPicker', JOIN)).toMatch(
-      /openSetup\('hub'\);[^\n]*\n\s+enterNetSetup\(matchId, body\.mapId, offer\);/,
+      /openSetup\('hub'\);[^\n]*\n\s+enterNetSetup\(matchId, body\.mapId, offer, body\.layoutSeed, body\.randomSpawn\);/,
     );
     expect(body('startNetSetupPoll', JOIN)).toContain(
-      'updateNetOffer(matchId, entryOffer(body.seats ?? []));',
+      'updateNetOffer(matchId, entryOffer(body.seats ?? [], body.houses));',
     );
   });
 
@@ -525,5 +611,8 @@ describe('REFM-212 — стык с main.ts: двери вместо присво
     expect(MAIN).toContain('net: () => NET,');
     expect(MAIN).toContain('stopNetPoll: () => stopNetSetupPoll(),');
     expect(MAIN).toContain('startMatch: (setup) => startMatch(setup),');
+    expect(MAIN).toContain(
+      'joinMatch: (id, slot, faction, scientists) => connectToMatch(id, slot, faction, scientists),',
+    );
   });
 });

@@ -21,8 +21,10 @@ import {
   STATION_CORE,
   STATION_COST,
   technologiesUnlocking,
+  stationSiteId,
 } from '../packages/shared-core/src/index';
-import type { GameData, Planet, ResourceBag } from '../packages/shared-core/src/index';
+import { matchCost } from '../packages/shared-core/src/index';
+import type { GameData, GameState, Planet, ResourceBag } from '../packages/shared-core/src/index';
 
 /** Почему крепость поставить нельзя. `null` в {@link FortressRaise} — значит можно. */
 export type FortressBlock =
@@ -58,16 +60,20 @@ export interface FortressRaise {
  * была бы мусором в панели.
  */
 export function fortressRaise(
-  node: Pick<Planet, 'kind' | 'owner'>,
+  node: Pick<Planet, 'kind' | 'owner'> & Partial<Pick<Planet, 'id'>>,
   viewerId: string,
   treasury: ResourceBag,
   data: GameData,
   completed: readonly string[] = [],
+  match: Pick<GameState, 'pricing'> & Partial<Pick<GameState, 'planets'>> = {},
 ): FortressRaise {
   const locks = technologiesUnlocking(data, 'building', STATION_CORE);
-  if (node.owner !== viewerId) return notHere('not-owned', locks);
-  if (!isStationable(data, node)) return notHere('kind', locks);
-  return placeable(locks, treasury, completed);
+  const cost = matchCost(match, STATION_COST);
+  if (node.owner !== viewerId) return notHere('not-owned', locks, cost);
+  if (!isStationable(data, node)) return notHere('kind', locks, cost);
+  const occupied = node.id ? match.planets?.[stationSiteId(node.id)] : undefined;
+  if (occupied?.owner != null) return notHere('kind', locks, cost);
+  return placeable(locks, treasury, completed, cost);
 }
 
 /**
@@ -76,34 +82,43 @@ export function fortressRaise(
  * когда-то стояла крепость (у ядра она живёт узлом `forkSiteId(province, trail)`).
  *
  * Правила — редьюсера (`station.deploy` с `trail`), и порядок их тот же: провинция твоя
- * (развилка — в ЗАХВАЧЕННОЙ провинции, и только сейчас), площадка свободна (одна развилка —
+ * (развилка — в ЗАХВАЧЕННОЙ провинции, и только сейчас), вид провинции принимает крепость
+ * (в провинции с планетой её нет и на развилке), площадка свободна (одна развилка —
  * одна крепость), дальше общие ворота технологии и казны. Сама развилка тут не
  * проверяется: кнопку рисуют на отметке развилки, а отметку без развилки не ставят.
  */
 export function forkFortressRaise(
-  province: Pick<Planet, 'owner'> | undefined,
+  province: Pick<Planet, 'owner' | 'kind'> | undefined,
   site: Pick<Planet, 'owner'> | undefined,
   viewerId: string,
   treasury: ResourceBag,
   data: GameData,
   completed: readonly string[] = [],
+  match: Pick<GameState, 'pricing'> = {},
 ): FortressRaise {
   const locks = technologiesUnlocking(data, 'building', STATION_CORE);
-  if (province?.owner !== viewerId) return notHere('not-owned', locks);
-  if (site && site.owner !== null) return notHere('kind', locks);
-  return placeable(locks, treasury, completed);
+  const cost = matchCost(match, STATION_COST);
+  if (province?.owner !== viewerId) return notHere('not-owned', locks, cost);
+  // Вид провинции решает и за её развилку: в провинции с планетой крепости нет нигде.
+  if (!isStationable(data, province)) return notHere('kind', locks, cost);
+  if (site && site.owner !== null) return notHere('kind', locks, cost);
+  return placeable(locks, treasury, completed, cost);
 }
 
 /** Кнопки нет: сюда крепость не ставят (чужое место или место занято). */
-function notHere(blocked: 'not-owned' | 'kind', needs: string[]): FortressRaise {
-  return { show: false, enabled: false, blocked, cost: STATION_COST, needs };
+function notHere(blocked: 'not-owned' | 'kind', needs: string[], cost: ResourceBag): FortressRaise {
+  return { show: false, enabled: false, blocked, cost, needs };
 }
 
 /** Место годится — дальше общие ворота обоих путей. Технология — раньше казны: без неё
  *  деньги не помогут, и «накопи» было бы неправдой. Ядро спрашивает тот же список тем же
  *  правилом «любая из» (FORT-5.1). */
-function placeable(locks: string[], treasury: ResourceBag, completed: readonly string[]): FortressRaise {
-  const cost = STATION_COST;
+function placeable(
+  locks: string[],
+  treasury: ResourceBag,
+  completed: readonly string[],
+  cost: ResourceBag,
+): FortressRaise {
   if (locks.length > 0 && !locks.some((id) => completed.includes(id))) {
     return { show: true, enabled: false, blocked: 'tech', cost, needs: locks };
   }

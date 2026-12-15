@@ -1,4 +1,4 @@
-/* Node smoke-test: drives the prototype game wiring through the real kernel. */
+/* Node smoke-test: drives the game client through the real kernel. */
 import {
   newGame,
   advance,
@@ -79,4 +79,4 @@ note(s.time, `launched fleet units = ${JSON.stringify(launched?.units)} landing=
 note(s.time, `final p1 treasury: ${treas(s, 'p1')}`);
 note(s.time, `fleets: ${Object.keys(s.fleets).join(', ')}`);
 
-console.log('=== Void Dominion prototype smoke ===\n' + log.join('\n'));
+console.log('=== Averion game client smoke ===\n' + log.join('\n'));

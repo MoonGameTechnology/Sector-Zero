@@ -6,10 +6,23 @@ import {
   type TerrainEnvironmentTile,
   type TerrainPoint,
 } from '../../decisions/terrainEnvironment';
+import { isCelestialRing, ringBodyOf } from '../../decisions/celestialRing';
 import type { TerrainField } from './holographicSurface';
 
 interface EnvironmentKnowledge { kind?: string; terrain?: string }
 export interface TerrainEnvironmentProjection { scale: number; x: number; y: number }
+
+/** The environment the viewer may know, as is rather than a copy: the live one when
+ * identified, the remembered snapshot otherwise, then the type a ship found on crossing
+ * the border (`surveyed`), `undefined` when there is none of them. */
+export function knownEnvironment(
+  live: EnvironmentKnowledge | undefined,
+  identified: boolean,
+  remembered?: { environment?: EnvironmentKnowledge },
+  surveyed?: EnvironmentKnowledge,
+): EnvironmentKnowledge | undefined {
+  return (identified ? live : remembered?.environment ?? surveyed) ?? undefined;
+}
 
 /** A remembered province uses its snapshot, never the now-hidden live environment.
  * Older saves without an environment snapshot safely remain undecorated. */
@@ -17,8 +30,9 @@ export function terrainKnowledge(
   live: EnvironmentKnowledge | undefined,
   identified: boolean,
   remembered?: { environment?: EnvironmentKnowledge },
+  surveyed?: EnvironmentKnowledge,
 ): { known: boolean; kind?: string; terrain?: string } {
-  const allowed = identified ? live : remembered?.environment;
+  const allowed = knownEnvironment(live, identified, remembered, surveyed);
   if (!allowed) return { known: false };
   return {
     known: true,
@@ -128,3 +142,42 @@ export function projectTerrainTile(
     environment: { tile, projection },
   };
 }
+
+interface CentredNode {
+  readonly x: number;
+  readonly y: number;
+  readonly sector: string;
+}
+
+const centres = new WeakMap<readonly CentredNode[], Map<CentredNode, CentredNode>>();
+
+/**
+ * The point a province's terrain art is drawn round: its own node, except for a body's ring
+ * (the accretion disk, a star's ring), whose strokes circle the nearest body of its kind, so
+ * the ring of provinces reads as one piece. Without such a body on the map the ring falls
+ * back to its own node.
+ */
+export function terrainArtCentre<N extends CentredNode>(
+  nodes: readonly N[],
+  node: N,
+  kind: string | undefined,
+): CentredNode {
+  if (!isCelestialRing(kind)) return node;
+  let memo = centres.get(nodes);
+  if (memo === undefined) {
+    memo = new Map();
+    centres.set(nodes, memo);
+  }
+  let centre = memo.get(node);
+  if (centre === undefined) {
+    centre = ringBodyOf(nodes, node, kind) ?? node;
+    memo.set(node, centre);
+  }
+  return centre;
+}
+
+/** Kinds drawn by their own art over the province, not by the shared environment field:
+ *  the rift, the black hole and every body's ring (`holographicTerrainArt.ts`). */
+const OWN_ART = new Set(['rift', 'black_hole']);
+export const hasOwnTerrainArt = (kind: string | undefined): kind is string =>
+  kind !== undefined && (OWN_ART.has(kind) || isCelestialRing(kind));

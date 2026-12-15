@@ -1,3 +1,4 @@
 {
-  "goods": ["metal", "food", "energy", "microelectronics"]
+  "goods": ["metal", "food", "energy", "microelectronics"],
+  "minUnitPrices": { "metal": 5, "food": 3, "energy": 3, "microelectronics": 5 }
 }

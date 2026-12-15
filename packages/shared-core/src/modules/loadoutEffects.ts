@@ -1,18 +1,20 @@
 /**
  * Модули кораблей со СВОЕЙ механикой (фаза 3 `docs/ship-modules-roadmap.md`).
  *
- * Модуль корабля обычно даёт прибавку к стату, и её читает тот, кто стат считает
- * (`effectiveStats`). Этот модуль ядра — для тех, у кого прибавка меняет не число корпуса,
- * а правило игры: стат носителя здесь вливается в чужой хук. Своего состояния у модуля
- * нет, прямых связей с соседями тоже — только хуки (инвариант #3). Нет носителя — хук
- * возвращает базу как есть, и партия идёт бит-в-бит как прежде.
+ * Fleet equipment supplies combat hooks and the active, owner-only radar pulse.
  *
  * Действует ЛУЧШИЙ носитель (`bestFleetStat`), а не сумма: два одинаковых модуля механику
  * не удваивают.
  */
+import { fleetPositionAt } from '../state/fleetPosition';
+import type { Fleet } from '../state/gameState';
+import { strikePosition } from '../state/strikePosition';
+import { inRadius, isMissileFleet } from '../state/ordnance';
+import { requireOwnedUnengagedFleet } from '../util/fleet';
+import { fittedCycleMs } from '../util/moduleCycles';
 import type { GameModule, HandlerContext } from '../kernel/module';
 import { bestFleetStat } from '../util/loadout';
-import { isAllied } from '../util/combat';
+import { isAllied, isHostile } from '../util/combat';
 
 /** SM-3.1 «Тяговый луч»: прибавка к цене отступления (`combat.retreatToll`), доля единицы. */
 export const RETREAT_PULL_STAT = 'retreatPull';
@@ -32,8 +34,34 @@ function bestAt(h: HandlerContext, owner: string, node: string, stat: string): n
 
 export const loadoutEffectsModule: GameModule = {
   id: 'loadoutEffects',
-  version: '1.0.0',
+  version: '1.1.0',
   setup(api) {
+    api.onAction('fleet.radarPulse', (action, h) => {
+      const fleetId = (action.payload as { fleetId?: unknown } | null)?.fleetId;
+      if (typeof fleetId !== 'string') return h.reject('E_BAD_PAYLOAD');
+      const fleet = requireOwnedUnengagedFleet(h, fleetId, action.playerId);
+      const range = bestFleetStat(fleet.units, 'radarPulseRange', h.ctx.data);
+      if (range <= 0) return h.reject('E_NO_MODULE');
+      if ((fleet.radarPulseReadyAt ?? 0) > h.ctx.now) return h.reject('E_COOLDOWN');
+      const origin = fleetPositionAt(h.state, fleet, h.ctx.now);
+      if (!origin) return h.reject('E_FLEET_BUSY');
+      const contacts: NonNullable<Fleet['radarPulse']>['contacts'] = [];
+      const record = (kind: 'missile' | 'shuttle', at: { x: number; y: number } | null) => {
+        if (at && inRadius(origin, at, range)) contacts.push({ kind, x: Math.round(at.x), y: Math.round(at.y) });
+      };
+      for (const target of Object.values(h.state.fleets)) {
+        if (isMissileFleet(target, h.ctx.data) && isHostile(h, fleet.owner, target.owner))
+          record('missile', fleetPositionAt(h.state, target, h.ctx.now));
+      }
+      for (const strike of h.state.strikes ?? []) {
+        if (strike.units.length > 0 && isHostile(h, fleet.owner, strike.owner))
+          record('shuttle', strikePosition(strike, h.state, h.ctx.now));
+      }
+      contacts.sort((a, b) => a.x - b.x || a.y - b.y || (a.kind === b.kind ? 0 : a.kind === 'missile' ? -1 : 1));
+      fleet.radarPulse = { at: h.ctx.now, contacts };
+      fleet.radarPulseReadyAt = h.ctx.now + fittedCycleMs(fleet.units, 'radarPulseRange', h.ctx);
+    });
+
     // SM-3.1. Отступающий из боя флот платит дороже, если среди ВРАЖДЕБНЫХ ему сторон
     // этого боя есть корабль с тяговым лучом. Считаются только стороны, что ещё в бою:
     // носитель, отступивший раньше, из списка сторон уже ушёл. Союзник и сам отступающий

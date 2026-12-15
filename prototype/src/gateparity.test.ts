@@ -34,14 +34,11 @@ import {
   orderAuto,
   castHeroAbility,
   spawnHero,
-  unlockHeroSkill,
   installHeroModule,
   uninstallHeroModule,
-  freshSortie,
   orderChain,
   forceMarchFleet,
   instantRepairFleet,
-  repairFleet,
 } from './game';
 import { holdPatrol, patrolShuttle, releaseHold } from '../../decisions/actions';
 
@@ -71,7 +68,7 @@ const CLIENT_ACTIONS: Action[] = [
   buildShip(P, 'C1R1', 'cruiser', 1, ['targeting_array']),
   researchTech(P, 'propulsion_1'),
   declareWar(P, 'p2'),
-  spyOn(P, 'p2', 'treasury'),
+  spyOn(P, 'C0R1', 'recon'),
   marketList(P, 'sell', 'metal', 10, 5),
   marketTake(P, 'lot:1', 5),
   marketCancel(P, 'lot:1'),
@@ -94,10 +91,8 @@ const CLIENT_ACTIONS: Action[] = [
   forceMarchFleet(P, 'f1', true),
   forceMarchFleet(P, 'f1', false),
   instantRepairFleet(P, 'f1'),
-  repairFleet(P, 'f1'), // CONV-2, та же причина
   castHeroAbility(P, 'hero:p1:1', 'scan', 'B2'),
   spawnHero(P, 'hero:p1:2', 'C1R1'),
-  unlockHeroSkill(P, 'hero:p1:1', 'neural_lace'),
   installHeroModule(P, 'hero:p1:1', 'ion_engine'),
   uninstallHeroModule(P, 'hero:p1:1', 'ion_engine'),
   // CHAIN-UX: многоточечный план через реальный билдер — дрейф формы шага между
@@ -117,13 +112,13 @@ describe('gate parity (REL-2) — the schemas cover every prototype intent', () 
     expect(rejected.map((a) => a.type)).toEqual([]);
   });
 
-  // SHU-2.2: `patrol.stamp` снят вместе с моделью «крыло как флот» — запас вылетов
-  // принадлежит БАЗЕ и тратится самим `shuttle.strike`, штамповать нечего. Гейт обязан
+  // SHU-2.2: `patrol.stamp` снят вместе с моделью «крыло как флот» — штамповать вылеты
+  // нечего (с 2026-11-17 общего запаса нет вовсе, эскадра заправляется сама). Гейт обязан
   // отбивать его и как СНЯТЫЙ тип, а не только как серверный.
   it('снятый patrol.stamp с провода не проходит', () => {
-    expect(isValidActionPayload('patrol.stamp', { fleetId: 'f1', sortie: freshSortie(3) })).toBe(
-      false,
-    );
+    expect(
+      isValidActionPayload('patrol.stamp', { fleetId: 'f1', sortie: { fuel: 3, rearming: 0 } }),
+    ).toBe(false);
   });
 
   // SHU-6.6: дежурный вылет снят целиком — его приказ с провода не проходит, как и любой

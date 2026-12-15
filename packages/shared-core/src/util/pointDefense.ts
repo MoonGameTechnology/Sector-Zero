@@ -1,17 +1,26 @@
 import type { Fleet, Planet } from '../state/gameState';
 import { buildingLevel, type GameData } from '../data/schemas';
-import { sumUnitStat } from './stacks';
+import { MODULE_CYCLE_MINUTES } from './moduleCycles';
+import { cappedUnitStat } from './stacks';
 
 /** Default PD engagement range (map units) when the unit's `pointDefenseRange` is 0. */
 export const PD_RANGE = 120;
-/** PD cooldown after a volley (game-minutes). Reducible by module upgrades + tech. */
-export const PD_COOLDOWN_MINUTES = 20;
+export const PD_COOLDOWN_MINUTES = MODULE_CYCLE_MINUTES.pointDefense;
+/** A legacy hull/catalogue with no separate missile rating uses its air rating. */
+export function fleetMissileDefense(fleet: Fleet, data: GameData): number {
+  return cappedUnitStat(fleet.units, data, 'missileDefense');
+}
 
-/** Total point-defense (anti-shuttle/anti-missile) firepower of a fleet —
+export const DIRECT_AIR_RETURN_SHARE = 0.05;
+export function fleetAirReturnFire(fleet: Fleet, data: GameData): number {
+  return cappedUnitStat(fleet.units, data, 'attack') * DIRECT_AIR_RETURN_SHARE;
+}
+
+/** Total zonal anti-shuttle firepower of a fleet —
  *  Σ the `pointDefense` stat of its live units (via effectiveStats, so modules
  *  are included). 0 = no point defense. */
 export function fleetPointDefense(fleet: Fleet, data: GameData): number {
-  return sumUnitStat(fleet.units, data, 'pointDefense');
+  return cappedUnitStat(fleet.units, data, 'pointDefense');
 }
 
 /** Σ the `pointDefense` of a planet's standing buildings — ЗОНАЛЬНОЕ ПВО мира
@@ -21,6 +30,7 @@ export function fleetPointDefense(fleet: Fleet, data: GameData): number {
 export function planetPointDefense(planet: Planet, data: GameData): number {
   let total = 0;
   for (const b of planet.buildings) {
+    if (b.hp <= 0) continue;
     const def = data.buildings[b.type];
     if (def) total += buildingLevel(def, b.level).pointDefense;
   }

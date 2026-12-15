@@ -4,7 +4,7 @@ import {
   isLander,
   landerCost,
   landerTroopCandidates,
-  orderableTroops,
+  orderableTroop,
   orderHours,
 } from './landerTroops';
 
@@ -52,7 +52,7 @@ const data: GameData = parseGameData({
       faction: 'x',
       domain: 'space',
       traits: ['shuttle', 'lander'],
-      stats: { attack: 0, defense: 1, hp: 24, speed: 60, strikeRange: 300, fuel: 4 },
+      stats: { attack: 0, defense: 1, hp: 24, speed: 60, strikeRange: 300 },
       cost: { metal: 30 },
       buildTimeHours: 2,
     },
@@ -71,7 +71,7 @@ describe('боец десантного челнока (SHU-5.2)', () => {
 
   it('КАНДИДАТЫ — заказываемые наземные, от самого ударного; равенство — по id', () => {
     // conscript (`issued`) и bunker (`immobile`) ядро не строит — их нет и в списке.
-    expect(landerTroopCandidates(data)).toEqual(['rover', 'tank', 'militia']);
+    expect(landerTroopCandidates(data, data.units.lander!)).toEqual(['rover', 'tank', 'militia']);
   });
 
   it('НЕХВАТКА ДЕНЕГ НЕ ИСКЛЮЧАЕТ БОЙЦА, запрет ядра — исключает', () => {
@@ -80,7 +80,7 @@ describe('боец десантного челнока (SHU-5.2)', () => {
       tank: 'E_INSUFFICIENT',
       militia: null,
     };
-    expect(orderableTroops(['rover', 'tank', 'militia'], (g) => codes[g] ?? null)).toEqual([
+    expect(['rover', 'tank', 'militia'].filter(g => orderableTroop(codes[g] ?? null))).toEqual([
       'tank',
       'militia',
     ]);

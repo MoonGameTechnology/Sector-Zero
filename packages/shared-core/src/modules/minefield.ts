@@ -1,3 +1,5 @@
+import { fittedCycleMs, MODULE_CYCLE_MINUTES } from '../util/moduleCycles';
+import { captureCasualtyCost } from '../util/casualtyCost';
 /**
  * Минный заградитель (SM-3.4) и мина как неподвижный отряд (SM-3.6).
  *
@@ -59,7 +61,7 @@ export const MINEFIELD_MAX_CHARGE = 6;
 /** Потолок суммарной доли за один вход, сколько бы мин ни стояло на узле. */
 export const MINE_HIT_MAX = 0.5;
 /** Перезарядка заградителя между постановками, в игровых часах. */
-export const MINE_COOLDOWN_HOURS = 6;
+export const MINE_COOLDOWN_HOURS = MODULE_CYCLE_MINUTES.mineCharge / 60;
 
 function slice(h: HandlerContext): MinefieldState {
   return (h.state.minefields ??= { readyAt: {} });
@@ -193,13 +195,14 @@ function damageShips(h: HandlerContext, fleet: Fleet, hit: number, at: string, b
     const newHull = (1 - hit) * (stack.hp ?? stack.count * perHull);
     const newCount = Math.ceil(newHull / perHull);
     if (!(newCount > 0) || newCount > stack.count) continue; // fail-secure: ни гибели флота, ни роста
+    const value = captureCasualtyCost(h.state, [stack], data);
     const died = stack.count - newCount;
     stack.count = newCount;
     stack.hp = newHull;
     if (stack.shieldHp !== undefined) stack.shieldHp = Math.min(stack.shieldHp, newCount * (eff.shield ?? 0));
     if (died > 0) {
       lost += died;
-      h.emit('unit.died', { unit: stack.unit, count: died, at, owner: fleet.owner, fleetId: fleet.id, killedBy: by });
+      h.emit('unit.died', { unit: stack.unit, count: died, at, owner: fleet.owner, fleetId: fleet.id, killedBy: by, lossCost: value()[stack.unit] ?? {} });
     }
   }
   fleet.lastDamagedAt = h.ctx.now;
@@ -305,7 +308,7 @@ export const minefieldModule: GameModule = {
   // 2.1.0: ревью #1411 — мина не ставит мины; мины одной точки дороги срабатывают одним
   // подрывом с общим потолком; пополнение не назначает вторую встречу.
   // 2.2.0: заряды не вливаются в ракетную мину той же точки — она тоже отряд (SM-3.7a).
-  version: '2.2.0',
+  version: '2.3.0',
   setup(api) {
     api.onAction('fleet.layMines', (action, h) => {
       const { fleetId } = (action.payload ?? {}) as { fleetId?: unknown };
@@ -330,7 +333,7 @@ export const minefieldModule: GameModule = {
         stack,
       };
       h.schedule(readyAt, 'mines.armed', { fleetId, readyAt });
-      m.readyAt[fleetId] = h.ctx.now + hoursToMs(h.ctx, MINE_COOLDOWN_HOURS);
+      m.readyAt[fleetId] = h.ctx.now + fittedCycleMs([stack], 'mineCharge', h.ctx);
       (m.ownerReadyAt ??= {})[fleet.owner] = m.readyAt[fleetId]!;
       h.emit('mines.installing', { fleetId, owner: fleet.owner, readyAt });
     });

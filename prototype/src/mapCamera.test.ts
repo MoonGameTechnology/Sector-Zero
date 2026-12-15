@@ -138,6 +138,21 @@ describe('REFM-231 — перевод «карта ↔ экран»', () => {
     expect(back.y).toBeCloseTo(p.y, 9);
   });
 
+  it('экран с запасом в координатах карты: внутри рамки — те точки, что видны с тем же запасом', async () => {
+    const { camera } = await boot();
+    camera.setView({ scale: 2.5, x: -700, y: -300 });
+    const r = camera.visibleOnMap(40);
+    const lo = camera.world({ x: r.minX, y: r.minY });
+    const hi = camera.world({ x: r.maxX, y: r.maxY });
+    expect([lo.x, lo.y, hi.x, hi.y].map((v) => +v.toFixed(9))).toEqual([-40, -40, 1640, 940]);
+    for (let x = -200; x <= 1200; x += 37) {
+      for (let y = -200; y <= 700; y += 41) {
+        const inside = x >= r.minX && x <= r.maxX && y >= r.minY && y <= r.maxY;
+        expect(inside, `${x},${y}`).toBe(camera.visible(camera.world({ x, y }), 40));
+      }
+    }
+  });
+
   it('дальность карты в пикселях — тот же множитель, что у перевода, и растёт с зумом', async () => {
     const { camera } = await boot();
     const span = camera.world({ x: 100, y: 0 }).x - camera.world({ x: 0, y: 0 }).x;
@@ -158,6 +173,31 @@ describe('REFM-231 — двери камеры', () => {
     expect(camera.cam.x).toBeLessThan(10_000);
   });
 
+  it('протяжка за край тянется упруго, а отпущенная камера плывёт обратно в предел', async () => {
+    // Просьба владельца 2026-10-25: у границы карты камера упиралась будто в стену.
+    const { camera } = await boot();
+    camera.setView({ scale: 2, x: 1e6, y: 0 });
+    camera.clampCam();
+    const edge = { ...camera.cam };
+    camera.dragBy(200, 0);
+    const pulled = camera.cam.x;
+    expect(pulled).toBeGreaterThan(edge.x); // не стена: камера идёт за край
+    expect(pulled).toBeLessThan(edge.x + 200); // но медленнее пальца
+    camera.easeCam(1000);
+    expect(camera.cam.x).toBe(pulled); // пока палец держит, камера стоит растянутой
+    camera.releaseCam();
+    camera.easeCam(16);
+    const easing = camera.cam.x;
+    expect(easing).toBeLessThan(pulled);
+    expect(easing).toBeGreaterThan(edge.x); // плывёт, а не прыгает
+    camera.holdCam();
+    camera.easeCam(1000);
+    expect(camera.cam.x).toBe(easing); // палец снова взял карту — возврат встал
+    camera.releaseCam();
+    for (let i = 0; i < 60; i++) camera.easeCam(16);
+    expect(camera.cam).toEqual(edge);
+  });
+
   it('вид ставится целиком, и камера для чтения — тот же живой объект', async () => {
     const { camera } = await boot();
     const seen = camera.cam;
@@ -170,6 +210,25 @@ describe('REFM-231 — двери камеры', () => {
       camera.cam.x = 1;
     };
     expect(typeof write).toBe('function');
+  });
+
+  it('обзор на время мерки: камера на виде всей карты и возвращается, даже если мерка бросила', async () => {
+    const { camera } = await boot();
+    camera.setView({ scale: 3, x: 11, y: -22 });
+    const fit = camera.world({ x: 500, y: 250 });
+    expect(camera.atOverview(() => ({ ...camera.cam }))).toEqual({ scale: 1, x: 0, y: 0 });
+    // На обзоре середина карты — в середине поля, как на общем плане.
+    expect(camera.atOverview(() => camera.world({ x: 500, y: 250 }))).toEqual(
+      middle(camera.insets()),
+    );
+    expect(camera.cam).toEqual({ scale: 3, x: 11, y: -22 });
+    expect(() =>
+      camera.atOverview(() => {
+        throw new Error('мерка');
+      }),
+    ).toThrow('мерка');
+    expect(camera.cam).toEqual({ scale: 3, x: 11, y: -22 });
+    expect(camera.world({ x: 500, y: 250 })).toEqual(fit);
   });
 
   it('зум держит точку под пальцем на месте', async () => {
@@ -209,6 +268,23 @@ describe('REFM-231 — стартовый вид', () => {
     expect(camera.cam.scale).toBe(HOME_ZOOM);
     const at = camera.world({ x: 500, y: 250 });
     expect(at.x).toBeCloseTo(middle(camera.insets()).x, 9);
+  });
+
+  it('keeps the home and objective on the phone screen when a training hint reveals either one', async () => {
+    const sites = { home: home(-65, 25), target: home(86, -62), relay: home(268, 100) };
+    const { camera } = await boot({ vw: 390, vh: 844, mobile: true }, sites, 'training-missile');
+    camera.frameMap(Object.values(sites).map(p => p.position), 'training-missile');
+    camera.defaultView();
+    for (const id of ['target', 'home']) {
+      camera.focusWorld(id);
+      for (const site of Object.values(sites)) {
+        const p = camera.world(site.position);
+        expect(p.x).toBeGreaterThan(22);
+        expect(p.x + 100).toBeLessThan(390);
+        expect(p.y).toBeGreaterThan(100);
+        expect(p.y).toBeLessThan(720);
+      }
+    }
   });
 
   it('домом считается свой мир, а без своих телефон тоже берёт общий план', async () => {
@@ -281,6 +357,8 @@ describe('REFM-231 — стык с main.ts', () => {
   const INPUT = readFileSync(new URL('./mapInput.ts', import.meta.url), 'utf8');
   // Привязку покоя к сетке выпечки делает слой карты (REFM-232).
   const LAYER = readFileSync(new URL('./mapLayer.ts', import.meta.url), 'utf8');
+  // Подъём выбора над листом телефона — у хозяина боковой панели (REFM-225).
+  const PANEL = readFileSync(new URL('./sidePanel.ts', import.meta.url), 'utf8');
   const init = /initMapCamera\(\{([\s\S]*?)\n\}\);/.exec(MAIN)?.[1] ?? '';
 
   it('хуки камеры — экран, раскладка, мир, своё место и побочные действия перехода', () => {
@@ -302,7 +380,7 @@ describe('REFM-231 — стык с main.ts', () => {
   });
 
   it('камеру и рамку меняют только двери владельца', () => {
-    for (const src of [MAIN, INPUT, LAYER]) {
+    for (const src of [MAIN, INPUT, LAYER, PANEL]) {
       expect(src).not.toMatch(/\bcam\.(scale|x|y)\s*[-+]?=[^=]/);
       expect(src).not.toContain('Object.assign(cam');
       expect(src).not.toMatch(/\b(MINX|MAXX|MINY|MAXY)\b/);
@@ -311,15 +389,18 @@ describe('REFM-231 — стык с main.ts', () => {
       );
     }
     // Рамку ставят старт и смена карты; камеру целиком — щипок и подгонка под новое окно.
-    expect(MAIN.match(/\bframeMap\(MAP\);/g)).toHaveLength(2);
+    expect(MAIN).toContain('frameMap(MAP);');
+    expect(MAIN).toContain('frameMap(MAP, state.mapId);');
     expect(INPUT).toMatch(/\bsetView\(\s*camPinchAt\(/);
     expect(MAIN).toContain(
       'setView(reframePresentation(cam, previousViewport, insets(), mapBounds()));',
     );
-    // Протяжку пальцем двигает ввод, покой на сетку выпечки ставит слой карты, третий сдвиг —
-    // `main.ts`.
-    expect(MAIN.match(/\bpanBy\(/g)).toHaveLength(1);
-    expect(INPUT.match(/\bpanBy\(/g)).toHaveLength(1);
+    // Протяжку пальцем двигает ввод (упругой дверью `dragBy`), покой на сетку выпечки ставит
+    // слой карты, второй сдвиг — подъём выбора над листом телефона (`sidePanel.ts`).
+    expect(MAIN).not.toMatch(/\bpanBy\(/);
+    expect(PANEL.match(/\bpanBy\(/g)).toHaveLength(1);
+    expect(INPUT).not.toMatch(/\bpanBy\(/);
+    expect(INPUT.match(/\bdragBy\(/g)).toHaveLength(1);
     expect(LAYER.match(/\bpanBy\(/g)).toHaveLength(1);
   });
 

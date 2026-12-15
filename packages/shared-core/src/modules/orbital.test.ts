@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createKernel } from '../kernel/kernel';
+import type { GameModule } from '../kernel/module';
 import { combatModule } from './combat';
 import { orbitalModule } from './orbital';
 import { interceptModule } from './intercept';
@@ -14,7 +15,7 @@ import {
   type Player,
 } from '../state/gameState';
 import { parseGameData, buildingLevel, type GameData } from '../data/schemas';
-import type { Action, AdvanceResult, ApplyResult, Context } from '../action/types';
+import type { Action, AdvanceResult, ApplyResult, Context, DomainEvent } from '../action/types';
 
 /** The combat family in canonical manifest order — the split of the old monolith
  *  (orbital stamps orbit before combat engages; orbital's AA/bombard span runs
@@ -43,6 +44,9 @@ const dataLiteral = {
       stats: { attack: 4, defense: 8, speed: 4, hp: 120, siegeDamage: 30 },
       line: 'rear',
     },
+    // Ремонтный тендер: свой ремонтный отсек чинит половину корпуса в игровой час где угодно
+    // вне боя — 20 корпуса в час, 5 за четверть часа.
+    tender: { faction: 'x', domain: 'space', stats: { attack: 1, defense: 4, speed: 4, hp: 40, hullRepair: 0.5 } },
   },
   factions: {},
   buildings: {
@@ -178,6 +182,234 @@ describe('orbital — bombardment toggle (fleet.bombard)', () => {
 });
 
 describe('orbital — bombardment effects (GDD §7.4)', () => {
+  it('an accepted neutral-world bombard order damages buildings and troops without taking the world', () => {
+    const kernel = createKernel([...combatFamily, constructionModule]);
+    const st = stateWith({
+      planets: [planet('P', null, { buildings: [['mine', 1]], garrison: [['marine', 2]] })],
+      fleets: [fleet('F', 'p1', 'P', [['cruiser', 2]], { orbit: 'near' })],
+    });
+    const ordered = okApply(kernel.applyAction(st, bombard('F', true), ctx));
+    const first = okAdvance(kernel.advanceTo(ordered.state, at(HOUR)));
+    expect(first.events.map((e) => e.type)).toContain('planet.bombarded');
+    expect(first.state.planets.P?.buildings[0]?.hp).toBe(10);
+    expect(first.state.planets.P?.garrison).toMatchObject([{ count: 2, hp: 38 }]);
+
+    // Orbital fire still leaves the last defender at 1 HP: capturing needs a landing.
+    const worn = okAdvance(kernel.advanceTo(first.state, at(30 * HOUR)));
+    expect(worn.state.planets.P?.buildings).toEqual([]);
+    expect(worn.state.planets.P?.garrison).toMatchObject([{ count: 1, hp: 1 }]);
+    expect(worn.state.planets.P?.owner).toBeNull();
+
+    const stopped = okApply(kernel.applyAction(first.state, bombard('F', false), at(HOUR)));
+    const idle = okAdvance(kernel.advanceTo(stopped.state, at(2 * HOUR)));
+    expect(idle.state.planets.P).toEqual(first.state.planets.P);
+    expect(idle.events.map((e) => e.type)).not.toContain('planet.bombarded');
+  });
+
+  // Заказ владельца 2026-11-02: обстрел бьёт залпом раз в игровой час, «как обычная атака
+  // флота, только на планету». Часы — свои у флота (`bombardNextAt`), как у атаки в бою.
+  describe('залп раз в час по своим часам флота', () => {
+    const setup = () =>
+      stateWith({
+        players: [player('p2', { metal: 0 })],
+        planets: [planet('P', 'p2', { buildings: [['depot', 1]] })], // hp 30, прикрытия нет
+        fleets: [fleet('F', 'p1', 'P', [['cruiser', 1]], { orbit: 'near' })], // 5 за залп
+      });
+    const kernel = () => createKernel([economyModule, ...combatFamily, constructionModule]);
+    const depotHp = (st: GameState) => st.planets.P?.buildings.find((b) => b.type === 'depot')?.hp;
+
+    it('первый залп — через час после приказа, весь часовой урон разом; до него — ни царапины', () => {
+      const k = kernel();
+      const on = okApply(k.applyAction(setup(), bombard('F', true), at(0)));
+      expect(on.state.fleets.F?.bombardNextAt).toBe(HOUR);
+      const before = okAdvance(k.advanceTo(on.state, at(HOUR - 1)));
+      expect(depotHp(before.state)).toBe(30);
+      expect(before.events.map((e) => e.type)).not.toContain('planet.bombarded');
+      const volley = okAdvance(k.advanceTo(before.state, at(HOUR)));
+      expect(depotHp(volley.state)).toBe(25);
+      expect(volley.state.fleets.F?.bombardNextAt).toBe(2 * HOUR);
+      const second = okAdvance(k.advanceTo(volley.state, at(2 * HOUR + HOUR / 2)));
+      expect(depotHp(second.state)).toBe(20);
+    });
+
+    it('один длинный отрезок и много коротких дают те же залпы', () => {
+      const k = kernel();
+      const on = okApply(k.applyAction(setup(), bombard('F', true), at(0))).state;
+      const long = okAdvance(k.advanceTo(on, at(3 * HOUR + 1000))).state;
+      let short = on;
+      for (let t = 600_000; t <= 3 * HOUR + 1000; t += 600_000) short = okAdvance(k.advanceTo(short, at(t))).state;
+      short = okAdvance(k.advanceTo(short, at(3 * HOUR + 1000))).state;
+      expect(depotHp(long)).toBe(15);
+      expect(depotHp(short)).toBe(15);
+      expect(short.fleets.F?.bombardNextAt).toBe(long.fleets.F?.bombardNextAt);
+    });
+
+    it('повторное «вкл» часы не сбивает, «выкл» их снимает, новое «вкл» заводит заново', () => {
+      const k = kernel();
+      const on = okApply(k.applyAction(setup(), bombard('F', true), at(0))).state;
+      const again = okApply(k.applyAction(on, bombard('F', true), at(HOUR / 2))).state;
+      expect(again.fleets.F?.bombardNextAt).toBe(HOUR);
+      const off = okApply(k.applyAction(again, bombard('F', false), at(HOUR / 2))).state;
+      expect(off.fleets.F?.bombardNextAt).toBeUndefined();
+      const quiet = okAdvance(k.advanceTo(off, at(2 * HOUR))).state;
+      expect(depotHp(quiet)).toBe(30);
+      const reOn = okApply(k.applyAction(quiet, bombard('F', true), at(2 * HOUR))).state;
+      expect(reOn.fleets.F?.bombardNextAt).toBe(3 * HOUR);
+    });
+
+    it('флот, у которого обстрел включён без часов (старое сохранение), бьёт через час от начала отрезка', () => {
+      const k = kernel();
+      const st = setup();
+      st.fleets.F!.bombarding = true;
+      const r = okAdvance(k.advanceTo(st, at(HOUR))).state;
+      expect(depotHp(r)).toBe(25);
+      expect(r.fleets.F?.bombardNextAt).toBe(2 * HOUR);
+    });
+  });
+
+  // FORT-5.17. Флак мира и обстрел флота — два огня одного отрезка `time.advanced`. Длина
+  // отрезка не наша: матч без зрителей спит до следующего события, под присмотром сервер
+  // тикает раз в секунду. Поэтому залпы обязаны лечь в порядке времени, а не «сперва весь
+  // флак отрезка, потом весь обстрел», иначе мир, на который смотрят, и мир, который
+  // догоняют после офлайна, расходятся. Эталон — мелкая нарезка: в ней каждый отрезок
+  // вмещает не больше одного мгновения залпа. В одно мгновение флак ложится раньше обстрела.
+  describe('флак и обстрел ложатся в порядке времени при любой нарезке (FORT-5.17)', () => {
+    const kernel = () => createKernel([...combatFamily, constructionModule]);
+    /** Довести мир до `to` шагами `steps` по кругу (последний шаг обрезан до `to`). */
+    const advanceIn = (st: GameState, to: number, steps: readonly number[]) => {
+      const k = kernel();
+      const events: DomainEvent[] = [];
+      let state = st;
+      for (let t = 0, i = 0; t < to; ) {
+        t = Math.min(to, t + steps[i++ % steps.length]!);
+        const r = okAdvance(k.advanceTo(state, at(t)));
+        state = r.state;
+        events.push(...r.events);
+      }
+      return { state, events };
+    };
+    /** Залпы обоих огней в том порядке, в каком они легли. */
+    const volleys = (events: DomainEvent[]) =>
+      events
+        .filter((e) => e.type === 'aa.fired' || e.type === 'planet.bombarded')
+        .map((e) => ({ type: e.type, payload: e.payload }));
+    const MINUTE = 60_000;
+
+    it('зенитка, снесённая залпом обстрела, следующий свой залп уже не даёт', () => {
+      const world = () => {
+        const st = stateWith({
+          // Орбитальная зенитка: 25 прочности, залп в 28 раз в игровой час, на отметке часа.
+          planets: [planet('P', 'p2', { buildings: [['flak', 1]] })],
+          // Осадная платформа бьёт по постройкам 30 за залп; её часы — на получасе.
+          fleets: [fleet('F', 'p1', 'P', [['siege', 1]], { orbit: 'near', bombarding: true })],
+        });
+        st.fleets.F!.bombardNextAt = HOUR / 2;
+        return st;
+      };
+      const long = advanceIn(world(), HOUR + 1000, [HOUR + 1000]);
+      // 0:30 — залп платформы сносит зенитку; в 1:00 стрелять уже некому.
+      expect(long.state.planets.P?.buildings).toEqual([]);
+      expect(long.events.map((e) => e.type)).not.toContain('aa.fired');
+      expect(long.state.fleets.F?.units).toEqual([{ unit: 'siege', count: 1 }]);
+      expect(long.state).toEqual(advanceIn(world(), HOUR + 1000, [MINUTE]).state);
+    });
+
+    it('флот, сбитый ближним флаком, успевает дать залп, который лёг до его гибели', () => {
+      const world = () => {
+        const st = stateWith({
+          // Три зенитных расчёта: ближний флак 3 × 14 / 4 = 10,5 каждые четверть часа.
+          planets: [planet('P', 'p2', { buildings: [['depot', 1]], garrison: [['aa', 3]] })],
+          // Крейсер: 40 корпуса, по постройкам 10 × 0,5 = 5 за залп целым корпусом.
+          fleets: [fleet('F', 'p1', 'P', [['cruiser', 1]], { orbit: 'near', bombarding: true })],
+        });
+        st.fleets.F!.bombardNextAt = HOUR / 2;
+        return st;
+      };
+      const long = advanceIn(world(), 2 * HOUR, [2 * HOUR]);
+      // 0:15 и 0:30 — два залпа флака (21 урона, корпус 19 из 40); в 0:30 следом залп крейсера
+      // долей корпуса: 5 × 19/40 = 2,375. В 1:00 четвёртый залп флака крейсер добивает.
+      expect(long.state.planets.P?.buildings[0]?.hp).toBeCloseTo(30 - 2.375, 9);
+      expect(long.state.fleets.F).toBeUndefined();
+      expect(long.state).toEqual(advanceIn(world(), 2 * HOUR, [MINUTE]).state);
+    });
+
+    it('смешанный бой над миром: любая нарезка — тот же мир и те же залпы в том же порядке', () => {
+      const world = () => {
+        const st = stateWith({
+          planets: [
+            planet('P', 'p2', {
+              buildings: [['flak', 1], ['depot', 1], ['mine', 1]],
+              garrison: [['aa', 2], ['marine', 2]],
+            }),
+          ],
+          fleets: [
+            fleet('F', 'p1', 'P', [['siege', 1], ['cruiser', 2]], { orbit: 'near', bombarding: true }),
+            fleet('G', 'p1', 'P', [['cruiser', 3]], { orbit: 'near', bombarding: true }),
+          ],
+        });
+        st.fleets.F!.bombardNextAt = 20 * MINUTE;
+        st.fleets.G!.bombardNextAt = 45 * MINUTE;
+        return st;
+      };
+      const to = 4 * HOUR + 1234;
+      const fine = advanceIn(world(), to, [MINUTE]);
+      // Бой содержательный: зенитку снесли, оба огня легли, флоты под флаком потрёпаны.
+      expect(fine.state.planets.P?.buildings.map((b) => b.type)).not.toContain('flak');
+      expect(volleys(fine.events).some((v) => v.type === 'planet.bombarded')).toBe(true);
+      expect(volleys(fine.events).some((v) => v.type === 'aa.fired')).toBe(true);
+      for (const steps of [[to], [HOUR], [15 * MINUTE], [7 * MINUTE, 13 * MINUTE + 17, MINUTE, 41 * MINUTE]]) {
+        const other = advanceIn(world(), to, steps);
+        expect(other.state).toEqual(fine.state);
+        expect(volleys(other.events)).toEqual(volleys(fine.events));
+      }
+    });
+
+    it('залпы флака и ремонт корпуса идут вперемешку при любой нарезке', () => {
+      // Ближний флак одного расчёта: 14 / 4 = 3,5 каждые четверть часа. Тендер за ту же
+      // четверть чинит 5, так что под мелкой нарезкой он держится на полном корпусе. Один
+      // отрезок в 4 часа не вправе сперва положить все 16 залпов (56 при корпусе 40), а потом
+      // начислить ремонт: флот погиб бы, хотя по времени всё время успевал чиниться.
+      const world = () =>
+        stateWith({
+          planets: [planet('P', 'p2', { garrison: [['aa', 1]] })],
+          fleets: [fleet('F', 'p1', 'P', [['tender', 1]], { orbit: 'near' })],
+        });
+      const long = advanceIn(world(), 4 * HOUR, [4 * HOUR]);
+      const fine = advanceIn(world(), 4 * HOUR, [MINUTE]);
+      expect(fine.state.fleets.F?.units).toEqual([{ unit: 'tender', count: 1, hp: 36.5 }]);
+      expect(long.state.fleets.F?.units).toEqual(fine.state.fleets.F?.units);
+      expect(volleys(long.events)).toEqual(volleys(fine.events));
+    });
+
+    it('чужая остановка мира между отметками сетки не даёт флаку второго залпа', () => {
+      // Другой модуль останавливает мир в 0:07 и 1:22 — не на отметках флака. Залп 0:00…1:15
+      // уже лёг на своём шаге; на чужой остановке флак молчит, обстрел — по своим часам.
+      const offGrid: GameModule = {
+        id: 'test-off-grid-stops',
+        version: '1.0.0',
+        setup(api) {
+          api.hook<number>('time.stop', (stop, args) => {
+            const { from, to } = args as { from: number; to: number };
+            for (const t of [7 * MINUTE, 82 * MINUTE]) if (t > from && t <= Math.min(stop, to)) return t;
+            return stop;
+          });
+        },
+      };
+      const world = () =>
+        stateWith({
+          planets: [planet('P', 'p2', { garrison: [['aa', 1]] })],
+          fleets: [fleet('F', 'p1', 'P', [['tender', 1]], { orbit: 'near' })],
+        });
+      const run = (modules: GameModule[]) =>
+        okAdvance(createKernel(modules).advanceTo(world(), at(2 * HOUR)));
+      const plain = run([...combatFamily, constructionModule]);
+      const cut = run([...combatFamily, constructionModule, offGrid]);
+      expect(volleys(cut.events)).toEqual(volleys(plain.events));
+      expect(volleys(plain.events)).toHaveLength(8);
+      expect(cut.state.fleets.F?.units).toEqual(plain.state.fleets.F?.units);
+    });
+  });
+
   it('freezes the production of the bombarded world and wears its structures', () => {
     const kernel = createKernel([economyModule, ...combatFamily, constructionModule]);
     const st = stateWith({
@@ -188,6 +420,8 @@ describe('orbital — bombardment effects (GDD §7.4)', () => {
     const r = okAdvance(kernel.advanceTo(st, at(2 * HOUR)));
     expect(r.state.players.p2?.resources.metal ?? 0).toBe(0); // production frozen
     const mine = r.state.planets.P?.buildings.find((b) => b.type === 'mine');
+    expect(r.events.filter(e => e.type === 'planet.bombarded').map(e => e.payload))
+      .toEqual([expect.objectContaining({ buildingsHit: ['mine'] }), expect.objectContaining({ buildingsHit: ['mine'] })]);
     expect(mine?.hp).toBeLessThan(20); // 10 attack × 0.5 × 2h = 10 structural damage
   });
 

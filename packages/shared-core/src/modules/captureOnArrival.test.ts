@@ -18,6 +18,7 @@ const data: GameData = parseGameData({
   buildings: {},
   events: {},
   sectorKinds: {
+    asteroid: { capturable: true, buildable: true, orbit: false },
     planet: { capturable: true, buildable: true, orbit: true },
     empty: { capturable: false, buildable: false, orbit: false },
   },
@@ -91,7 +92,7 @@ function arriveAt(
   extraFleets: Fleet[] = [],
   diplomacy?: Record<string, 'war' | 'peace' | 'pact' | 'alliance'>,
 ): { state: GameState; events: { type: string }[] } {
-  const a = planet('A', 'p1', 0, { kind: 'planet' });
+  const a = planet('A', 'p1', 0, { kind: 'asteroid' });
   a.links = ['B'];
   b.links = ['A'];
   const kernel = createKernel([movementModule, captureOnArrivalModule]);
@@ -104,7 +105,7 @@ function arriveAt(
 
 describe('captureOnArrival module (map-roadmap.md M2.2)', () => {
   it('captures an undefended, uncontested, capturable neutral on arrival', () => {
-    const { state, events } = arriveAt(planet('B', null, 30, { kind: 'planet' }));
+    const { state, events } = arriveAt(planet('B', null, 30, { kind: 'asteroid' }));
     expect(state.planets.B!.owner).toBe('p1');
     expect(events.some((e) => e.type === 'planet.captured')).toBe(true);
   });
@@ -115,9 +116,9 @@ describe('captureOnArrival module (map-roadmap.md M2.2)', () => {
     // планете, а она всё ещё не моя — почему?»). Новое правило Iron-Order-стиль:
     // ПУСТАЯ провинция (нет гарнизона) берётся прилётом любого флота, без десанта;
     // провинция с ≥1 юнитом гарнизона — только штурмом.
-    const b = planet('B', null, 30, { kind: 'planet' });
+    const b = planet('B', null, 30, { kind: 'asteroid' });
     const empty = fleet('F', 'p1', 'A', ['scout'], []);
-    const a = planet('A', 'p1', 0, { kind: 'planet' });
+    const a = planet('A', 'p1', 0, { kind: 'asteroid' });
     a.links = ['B'];
     b.links = ['A'];
     const kernel = createKernel([movementModule, captureOnArrivalModule]);
@@ -129,8 +130,8 @@ describe('captureOnArrival module (map-roadmap.md M2.2)', () => {
   });
 
   it('десант из НУЛЯ — не десант (но пустая провинция всё равно берётся прилётом)', () => {
-    const a = planet('A', 'p1', 0, { kind: 'planet' });
-    const b = planet('B', null, 30, { kind: 'planet' });
+    const a = planet('A', 'p1', 0, { kind: 'asteroid' });
+    const b = planet('B', null, 30, { kind: 'asteroid' });
     a.links = ['B'];
     b.links = ['A'];
     const f = fleet('F', 'p1', 'A', ['scout'], []);
@@ -142,8 +143,8 @@ describe('captureOnArrival module (map-roadmap.md M2.2)', () => {
   });
 
   it('НЕИЗВЕСТНЫЙ юнит в трюме десантом не считается (fail-secure) — но пустая провинция берётся прилётом', () => {
-    const a = planet('A', 'p1', 0, { kind: 'planet' });
-    const b = planet('B', null, 30, { kind: 'planet' });
+    const a = planet('A', 'p1', 0, { kind: 'asteroid' });
+    const b = planet('B', null, 30, { kind: 'asteroid' });
     a.links = ['B'];
     b.links = ['A'];
     const f = fleet('F', 'p1', 'A', ['scout'], []);
@@ -155,8 +156,8 @@ describe('captureOnArrival module (map-roadmap.md M2.2)', () => {
   });
 
   it('КОРАБЛЬ в трюме десантом не считается — но пустая провинция берётся прилётом', () => {
-    const a = planet('A', 'p1', 0, { kind: 'planet' });
-    const b = planet('B', null, 30, { kind: 'planet' });
+    const a = planet('A', 'p1', 0, { kind: 'asteroid' });
+    const b = planet('B', null, 30, { kind: 'asteroid' });
     a.links = ['B'];
     b.links = ['A'];
     const f = fleet('F', 'p1', 'A', ['scout'], []);
@@ -173,39 +174,40 @@ describe('captureOnArrival module (map-roadmap.md M2.2)', () => {
   });
 
   it('does NOT capture a defended sector (live garrison → needs a real assault)', () => {
-    const { state } = arriveAt(planet('B', null, 30, { kind: 'planet', garrison: ['scout'] }));
+    const { state } = arriveAt(planet('B', null, 30, { kind: 'asteroid', garrison: ['scout'] }));
     expect(state.planets.B!.owner).toBeNull();
   });
 
   it('does NOT capture a contested sector (an enemy fleet with units is present)', () => {
-    const { state } = arriveAt(planet('B', null, 30, { kind: 'planet' }), [fleet('E', 'p2', 'B')]);
+    const { state } = arriveAt(planet('B', null, 30, { kind: 'asteroid' }), [fleet('E', 'p2', 'B')]);
     expect(state.planets.B!.owner).toBeNull();
   });
 
-  it('captures a sector with no kind (graceful default = capturable)', () => {
-    const { state } = arriveAt(planet('B', null, 30)); // no kind → permissive default
-    expect(state.planets.B!.owner).toBe('p1');
+  it.each([undefined, 'planet'])('leaves a vacant planet (%s) for an explicit assault', kind => {
+    const { state, events } = arriveAt(planet('B', null, 30, { kind }));
+    expect(state.planets.B!.owner).toBeNull();
+    expect(events.some(event => event.type === 'planet.captured')).toBe(false);
   });
 
   it('captures an at-WAR enemy undefended world (default FFA stance is war)', () => {
-    const { state } = arriveAt(planet('B', 'p2', 30, { kind: 'planet' }));
+    const { state } = arriveAt(planet('B', 'p2', 30, { kind: 'asteroid' }));
     expect(state.planets.B!.owner).toBe('p1');
   });
 
   it('does NOT walk into an allied / at-peace undefended world (needs a declared war)', () => {
-    const { state, events } = arriveAt(planet('B', 'p2', 30, { kind: 'planet' }), [], {
+    const { state, events } = arriveAt(planet('B', 'p2', 30, { kind: 'asteroid' }), [], {
       'p1|p2': 'alliance',
     });
     expect(state.planets.B!.owner).toBe('p2'); // stays the ally's
     expect(events.some((e) => e.type === 'planet.captured')).toBe(false);
   });
 
-  it('captures an INTERMEDIATE hop in transit, not only the final destination', () => {
+  it.each(['planet', 'asteroid'])('applies the same capture rule to a %s in transit', kind => {
     // A—B—C chain: the fleet marches A→C and announces `fleet.transit` at B —
     // the module's second subscription, which must walk in exactly like an arrival.
-    const a = planet('A', 'p1', 0, { kind: 'planet' });
-    const b = planet('B', null, 30, { kind: 'planet' });
-    const c = planet('C', null, 60, { kind: 'planet' });
+    const a = planet('A', 'p1', 0, { kind: 'asteroid' });
+    const b = planet('B', null, 30, { kind });
+    const c = planet('C', null, 60, { kind: 'asteroid' });
     a.links = ['B'];
     b.links = ['A', 'C'];
     c.links = ['B'];
@@ -214,8 +216,8 @@ describe('captureOnArrival module (map-roadmap.md M2.2)', () => {
     const dep = okApply(kernel.applyAction(state, move('F', 'C'), ctx(0)));
     // 3h: the fleet transits B (30 units at speed 10) — B flips mid-journey.
     const mid = okAdvance(kernel.advanceTo(dep.state, ctx(3 * HOUR)));
-    expect(mid.state.planets.B!.owner).toBe('p1');
-    expect(mid.events.some((e) => e.type === 'planet.captured')).toBe(true);
+    expect(mid.state.planets.B!.owner).toBe(kind === 'planet' ? null : 'p1');
+    expect(mid.events.some((e) => e.type === 'planet.captured')).toBe(kind !== 'planet');
     // 6h: it arrives at C and captures that too.
     const end = okAdvance(kernel.advanceTo(mid.state, ctx(6 * HOUR)));
     expect(end.state.planets.C!.owner).toBe('p1');

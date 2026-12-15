@@ -1,8 +1,16 @@
+import { reserveFlightBadge } from './flightTag';
+import { viewWidth } from './mapCamera';
 /** Fleet hold readouts: fixed-width bars replace per-unit map pips. */
 import { holdBadgePosition, type FleetHold } from '../../decisions/fleetHolds';
 import { t } from '../../localization/runtime';
 import { esc } from './format';
-import { fleetCountWidth } from '../../packages/client/src/fleetCountBadge';
+import { livePctHtml } from './liveTimers';
+import {
+  FLEET_COUNT_FONT,
+  countTextWidth,
+  drawFleetSign,
+  fleetCountWidth,
+} from '../../packages/client/src/fleetCountBadge';
 import { drawChevron } from './veteranChevrons';
 
 const number = (n: number): string => String(Math.round(n * 10) / 10);
@@ -21,25 +29,21 @@ export function fleetHoldsHtml(meters: readonly FleetHold[]): string {
         m.over > 0
           ? t('cargo.meter.over', { n: number(m.over) })
           : t('cargo.meter.free', { n: number(m.free) });
+      // Доля — живой узел (`liveTimers.ts`): с цифрой в разметке карточка флота
+      // пересобиралась бы с каждым процентом вместе с кнопками приказов.
       const loading =
         m.reserved > 0
-          ? t('cargo.meter.loading', {
-              n: number(m.reserved),
-              p: Math.floor(m.loadingProgress * 100),
-            })
+          ? t('cargo.meter.loading', { n: number(m.reserved), p: livePctHtml(m.loadingWindows) })
           : '';
       // Выгрузка по таймеру (MSB-9): войска ещё в трюме, строка говорит, что они сходят.
       const unloading =
         m.unloading > 0
-          ? t('cargo.meter.unloading', {
-              n: number(m.unloading),
-              p: Math.floor(m.unloadingProgress * 100),
-            })
+          ? t('cargo.meter.unloading', { n: number(m.unloading), p: livePctHtml(m.unloadingWindows) })
           : '';
       return `<div class="holdmeter${m.over > 0 ? ' over' : ''}" style="--hold-color:${color(m)}">
       <div class="holdmeter-head"><span>${icon(m)} ${esc(label(m))}</span><b>${number(m.used)} / ${number(m.capacity)}</b></div>
       <div class="holdmeter-track" aria-hidden="true"><i style="width:${m.usedFraction * 100}%"></i><i class="reserved" style="width:${m.reservedFraction * 100}%"></i></div>
-      <div class="holdmeter-note"><span>${esc(status)}</span>${loading ? `<span class="holdmeter-loading">${esc(loading)}</span>` : ''}${unloading ? `<span class="holdmeter-loading">${esc(unloading)}</span>` : ''}</div>
+      <div class="holdmeter-note"><span>${esc(status)}</span>${loading ? `<span class="holdmeter-loading">${loading}</span>` : ''}${unloading ? `<span class="holdmeter-loading">${unloading}</span>` : ''}</div>
     </div>`;
     })
     .join('')}</div>`;
@@ -47,7 +51,12 @@ export function fleetHoldsHtml(meters: readonly FleetHold[]): string {
 
 /** All readings stay upright; their box moves away from the planet, independently
  * of the ship's heading. Unselected fleets use short bars; selection/close zoom adds
- * exact figures. The model is supplied only for the player's own fleets. */
+ * exact figures. The model is supplied only for the player's own fleets.
+ *
+ * It runs for every fleet on every frame, so it does without save()/restore(): each save
+ * leaves ~0.8 KB on the browser's heap that only a major GC frees (`fleetCountBadge.ts`).
+ * It sets what it uses and leaves the fill, stroke, line width, text alignment and
+ * {@link FLEET_COUNT_FONT} set — the caller's own save() around its layer takes them back. */
 export function drawFleetHoldBadge(
   cx: CanvasRenderingContext2D,
   anchor: { x: number; y: number },
@@ -58,20 +67,29 @@ export function drawFleetHoldBadge(
   ownerColor: string,
   /** Высшая степень «Выслуги» во флоте (`fleetVeteranGrade`); >0 — у числа кораблей шеврон. */
   veteran = 0,
-): void {
-  cx.save();
-  cx.font = '700 16px ui-monospace,Menlo,monospace';
+  clashSide = 0,
+): { x: number; y: number; w: number; h: number } {
+  cx.font = FLEET_COUNT_FONT;
   cx.textBaseline = 'middle';
   cx.textAlign = 'left';
 
+  const count = String(ships);
   const countWidth = fleetCountWidth(cx, ships) + (veteran > 0 ? 10 : 0);
   const figures = meters.map((m) => `${number(m.used)}/${number(m.capacity)}`);
-  const textWidth = detailed ? Math.max(0, ...figures.map((s) => cx.measureText(s).width)) : 0;
+  const textWidth = detailed ? Math.max(0, ...figures.map((s) => countTextWidth(cx, s))) : 0;
   const meterWidth = meters.length ? 44 + (detailed ? textWidth + 5 : 0) : 0;
   const gutter = meters.length ? 7 : 0;
   const width = countWidth + gutter + meterWidth;
   const height = Math.max(26, meters.length * 12 + 4);
   const box = holdBadgePosition(anchor, planet, width, height);
+  if (clashSide) {
+    const desired = box.x + clashSide * (width / 2 + 19);
+    box.y += Math.abs(clashSide) * (anchor.y + 10 - height / 2 - box.y);
+    // At the viewport edge let a long cargo meter drop below its own hull.
+    const vw = viewWidth();
+    box.x = anchor.x >= 0 && anchor.x <= vw ? Math.max(4, Math.min(desired, vw - width - 4)) : desired;
+    box.y += Math.min(24, Math.abs(box.x - desired));
+  }
 
   // One shared frame: fleet tally on the left, hold occupancy on the right.
   // The old nested count badge created two competing borders and made the readout
@@ -85,13 +103,11 @@ export function drawFleetHoldBadge(
   cx.fillRect(box.x, box.y, 3, height);
 
   const centerY = box.y + height / 2;
-  cx.font = '600 10px sans-serif';
-  cx.fillText('▱', box.x + 7, centerY);
-  cx.font = '700 16px ui-monospace,Menlo,monospace';
+  drawFleetSign(cx, box.x + 7, centerY);
   cx.fillStyle = '#f4f8fc';
-  cx.fillText(String(ships), box.x + 20, centerY);
+  cx.fillText(count, box.x + 20, centerY);
   // Ветераны во флоте (решение владельца 2026-09-25): шеврон сразу за числом кораблей.
-  if (veteran > 0) drawChevron(cx, box.x + 26 + cx.measureText(String(ships)).width, centerY);
+  if (veteran > 0) drawChevron(cx, box.x + 26 + countTextWidth(cx, count), centerY);
 
   if (meters.length) {
     const dividerX = box.x + countWidth + 0.5;
@@ -138,7 +154,9 @@ export function drawFleetHoldBadge(
         cx.fillText(figures[index]!, barX + barWidth + 5, y + 6);
       }
     });
+    cx.font = FLEET_COUNT_FONT;
   }
-
-  cx.restore();
+  // Где встала плашка: рядом с ней значок ангара носителя (`mapHangars.ts`).
+  reserveFlightBadge(box.x, box.y, width, height);
+  return { x: box.x, y: box.y, w: width, h: height };
 }

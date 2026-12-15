@@ -55,9 +55,12 @@ function reorderKeys(value: unknown): unknown {
 describe('hashState', () => {
   // Golden: locks the digest algorithm + canonical serialization. If this changes
   // unintentionally, cross-version hash comparison is invalid — change on purpose.
-  // Last deliberate change: added GameState.startedAt (match-start anchor for dayGate).
+  // The new-match digest includes its starting spy count. Older saves still hash identically.
   it('is a stable golden digest of a fixture state', () => {
-    expect(hashState(fixtureState())).toBe('0e9f320374ccc4');
+    const state = fixtureState();
+    expect(hashState(state)).toBe('14faa407a94dc6');
+    delete state.match.startingSpies;
+    expect(hashState(state)).toBe('0e9f320374ccc4');
   });
 
   it('is independent of object key order (server-built vs delta-reconstructed)', () => {

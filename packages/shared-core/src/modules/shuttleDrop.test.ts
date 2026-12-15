@@ -53,8 +53,6 @@ const data: GameData = parseGameData({
         speed: 100,
         hp: 10,
         strikeRange: 180,
-        fuel: 4,
-        rearmRounds: 2,
       },
     },
     // Вооружённый челнок — сторож на то, что запрет бить корабли идёт от ОРУЖИЯ.
@@ -62,7 +60,7 @@ const data: GameData = parseGameData({
       faction: 'x',
       domain: 'space',
       traits: ['shuttle'],
-      stats: { attack: 20, defense: 4, speed: 100, hp: 16, strikeRange: 180, fuel: 4, rearmRounds: 2 },
+      stats: { attack: 20, defense: 4, speed: 100, hp: 16, strikeRange: 180 },
     },
     militia: {
       faction: 'x',
@@ -353,9 +351,12 @@ describe('SHU-5.2 — челнок строится с бойцом внутри
 
   it('цена — челнок плюс боец, срок — дольший из двух; готовый встаёт в ангар с бойцом', () => {
     const s = apply(yard(['spaceport', 'factory']), build('tank', 2));
-    expect(s.players.p1?.resources.metal).toBe(10_000 - 2 * (70 + 120));
+    expect(s.players.p1?.resources.metal).toBe(10_000 - (70 + 120));
     expect(advance(s, 3).state.planets.A?.hangar ?? []).toEqual([]); // танк строится 4 ч
-    const done = advance(s, 4).state;
+    const first = advance(s, 4).state;
+    expect(first.players.p1?.resources.metal).toBe(10_000 - 2 * (70 + 120));
+    expect(hangarOf(first)[0]?.cargo).toEqual([{ unit: 'tank', count: 1 }]);
+    const done = advance(first, 8).state;
     expect(hangarOf(done)).toEqual([
       expect.objectContaining({
         units: [{ unit: 'landing_shuttle', count: 2 }],

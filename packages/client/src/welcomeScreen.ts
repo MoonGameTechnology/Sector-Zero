@@ -18,10 +18,10 @@
 import { t, LOCALE, LOCALE_IDS, LOCALE_LABEL } from '../../../localization/core';
 import type { LocaleId } from '../../../localization/core';
 
-/** External sign-in providers we plan to support (docs/accounts-roadmap.md AC-1.1:
- *  Google / Apple via OIDC). Facebook from the genre reference is intentionally
- *  dropped — it is not in our identity plan. */
-export type AuthProviderId = 'google' | 'apple';
+/** External sign-in providers (docs/accounts-roadmap.md AC-1.1). Discord is the first
+ *  REAL one (OAuth2 identify, packages/server/src/discordOAuth.ts); Google/Apple remain
+ *  styled stubs until their OIDC lands. */
+export type AuthProviderId = 'google' | 'apple' | 'discord';
 
 export interface AuthProvider {
   id: AuthProviderId;
@@ -70,7 +70,7 @@ export const defaultStrings: WelcomeStrings = {
   newPlayer: t('welcome.new'),
   signInWith: t('welcome.divider'),
   login: t('welcome.login'),
-  providerLabels: { google: t('welcome.google'), apple: t('welcome.apple') },
+  providerLabels: { google: t('welcome.google'), apple: t('welcome.apple'), discord: t('welcome.discord') },
   legal: [
     { id: 'imprint', label: t('welcome.imprint') },
     { id: 'terms', label: t('welcome.terms') },
@@ -105,6 +105,7 @@ export function createWelcomeModel(strings: WelcomeStrings = defaultStrings): We
     newPlayerLabel: strings.newPlayer,
     signInWithLabel: strings.signInWith,
     providers: [
+      { id: 'discord', label: strings.providerLabels.discord, available: true },
       { id: 'google', label: strings.providerLabels.google, available: false },
       { id: 'apple', label: strings.providerLabels.apple, available: false },
     ],

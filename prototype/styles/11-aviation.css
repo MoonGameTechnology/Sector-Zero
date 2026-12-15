@@ -1,0 +1,159 @@
+/* UIX-10.15: список «◇ Авиация» (aviationPanel.ts). ПК — панель справа под строкой статуса;
+   карточка выбранной эскадры живёт рядом, поэтому панель узкая и не модальная. */
+#aviapanel{position:fixed;right:18px;top:calc(var(--tbh) + 96px);z-index:44;display:none;
+  width:min(300px,92vw);max-height:calc(100vh - var(--tbh) - 200px);overflow:auto;background:rgba(6,16,20,.97);
+  border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.6);}
+#aviapanel.show{display:block;}
+.av-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px 6px 12px;
+  border-bottom:1px solid var(--line);font-size:var(--fs-body);color:var(--cyan);}
+.av-head .btn-x{width:26px;height:26px;flex:0 0 auto;}
+.av-gh{padding:8px 12px 4px;font-size:var(--fs-caption);color:var(--dim);}
+.av-row{display:flex;flex-direction:column;align-items:stretch;gap:2px;width:100%;padding:6px 12px;border:0;
+  border-top:1px solid rgba(46,150,160,.14);background:transparent;color:var(--ink);text-align:left;cursor:pointer;
+  font:inherit;}
+.av-row:hover{background:rgba(53,214,230,.08);}
+.av-name{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:var(--fs-body);}
+.av-name i{font-style:normal;color:var(--dim);font-size:var(--fs-caption);flex:0 0 auto;}
+.av-st{font-size:var(--fs-caption);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.av-empty{padding:14px 12px;font-size:var(--fs-body);}
+#avia-fab{display:none;}
+
+/* UIX-10.15: список «◇ Авиация» на телефоне — лист над нижней панелью ростом по списку,
+   не выше 56% экрана (карта сверху видна); вход — плавающая кнопка справа над кнопкой
+   скорости, пока ничего не выделено. */
+body.mobile-ui #aviapanel {
+  left: max(8px, env(safe-area-inset-left));
+  right: max(8px, env(safe-area-inset-right));
+  top: auto;
+  bottom: calc(var(--phone-navh) + 8px);
+  width: auto;
+  /* Лист по росту списка, но не выше 56% экрана: три эскадры не закрывают полкарты пустотой. */
+  max-height: min(56dvh, calc(100dvh - var(--tbh) - var(--phone-navh) - 16px));
+  border-radius: 18px;
+  /* Над кнопкой скорости и стопкой сообщений (z 40), под окнами (44+). */
+  z-index: 41;
+}
+body.mobile-ui .av-row {
+  min-height: 48px;
+  padding: 8px 14px;
+}
+/* Крестик — как у листа выбора (`.mobile-close`): тот же размер и скругление. */
+body.mobile-ui .av-head .btn-x {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background-color: #0c1b2b;
+  font: 24px/1 sans-serif;
+}
+/* First free position above the navigation or the visible speed control. */
+body.mobile-ui { --phone-map-action-bottom: calc(var(--phone-navh) + 12px); }
+body.mobile-ui.phone-speed-on { --phone-map-action-bottom: calc(var(--phone-navh) + 64px); }
+body.mobile-ui #avia-fab:not([hidden]) {
+  display: inline-flex;
+  position: fixed;
+  right: max(8px, env(safe-area-inset-right));
+  /* Над кнопкой скорости (`#phone-speed`, 44 px у того же края). */
+  bottom: var(--phone-map-action-bottom);
+  z-index: 28;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid rgba(95, 224, 208, 0.7);
+  border-radius: 24px;
+  background: rgba(3, 14, 20, 0.94);
+  color: #5fe0d0;
+  font: 700 16px var(--sf-font);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+body.mobile-ui:is(.aim-mode, .chain-mode, .sheet-open, :has(#mobile-sheet.choosing)) #avia-fab {
+  display: none;
+}
+/* Приказы эскадры плитками, как ряд команд флота (wingOrders.ts, заказ владельца 2026-11-09):
+   значок над подписью, три колонки. Колонка не уже самого длинного слова: «Перебазировать»
+   иначе вылезало бы из плитки. «Ещё» нужна только свёрнутому листу телефона. */
+#side .row.wing-orders{display:grid;grid-template-columns:repeat(3,minmax(min-content,1fr));gap:8px;
+  margin:10px 0 4px;}
+#side .wing-orders > .fc-title{grid-column:1/-1;}
+#side .wing-orders > button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  min-width:0;min-height:64px;margin:0;padding:8px 6px;border-radius:6px;text-align:center;white-space:normal;
+  line-height:1.2;}
+#side .wing-orders > button .ci{font-size:19px;line-height:1;}
+#side .wing-orders > button .ci svg{width:24px;height:24px;}
+#side .wing-orders > button .cl{font-size:var(--fs-body);}
+body:not(.mobile-ui) #side .wing-orders > .wing-more{display:none;}
+/* Телефон: ряд прямо под шапкой листа, без заголовка; плитки по размеру — как у флота. Пока
+   лист свёрнут и «Ещё» не нажата, видны две первые плитки и «Ещё»; раскрытый лист — все. */
+body.mobile-ui #mobile-sheet #side .aloft-acts.wing-orders > .wing-orders-title{display:none;}
+body.mobile-ui #mobile-sheet #side .aloft-acts.wing-orders > button{min-height:48px;padding:5px 3px;
+  border-radius:11px;}
+body.mobile-ui #mobile-sheet #side .aloft-acts.wing-orders > button .cl{font-size:var(--fs-caption);}
+body.mobile-ui #mobile-sheet:not(.expanded) #side .wing-orders:not(.open) > .extra,
+body.mobile-ui #mobile-sheet.expanded #side .wing-orders > .wing-more{display:none;}
+body.mobile-ui #mobile-sheet #side .wing-orders > .wing-more{order:1;}
+
+/* «Ещё здесь» — соседние эскадры базы отдельным блоком под приказами (тест владельца
+   2026-11-15: имя соседки в ряду приказов читалось как приказ). Плитка повторяет значок
+   ангара на карте: бирюзовая рамка, «◇ имя», под ним число бортов. */
+#side .row.wing-sibs{display:grid;grid-template-columns:repeat(3,minmax(min-content,1fr));gap:8px;margin:10px 0 4px;}
+#side .wing-sibs > .fc-title{grid-column:1/-1;}
+#side .wing-sibs > .wing-sib{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;
+  min-width:0;min-height:44px;margin:0;padding:6px 8px;border-radius:6px;border-color:rgba(95,224,208,.55);
+  background:rgba(2,9,13,.82);color:#5fe0d0;text-align:left;white-space:normal;line-height:1.2;}
+#side .wing-sibs > .wing-sib.into{border-color:var(--amber);color:var(--amber);}
+#side .wing-sib .ws-name{font-size:var(--fs-body);font-weight:700;overflow-wrap:anywhere;}
+#side .wing-sib .ws-sub{font-size:var(--fs-caption);color:var(--dim);}
+/* Телефон: блок виден и в свёрнутом листе, под рядом приказов, со своей подписью. */
+body.mobile-ui #mobile-sheet #side .aloft-acts.wing-sibs{margin-top:8px;}
+body.mobile-ui #mobile-sheet #side .aloft-acts.wing-sibs > .fc-title{margin:0;min-height:0;}
+body.mobile-ui #mobile-sheet #side .aloft-acts.wing-sibs > .fc-title b{font-size:var(--fs-caption);font-weight:400;color:var(--dim);}
+body.mobile-ui #mobile-sheet #side .aloft-acts.wing-sibs > .wing-sib{border-radius:11px;padding:5px 8px;}
+/* Значки приказов эскадры на телефоне — те же рисунки, что на ПК (тест владельца 2026-11-15:
+   «✳ ◎ ⇄» на телефоне и перекрестие, круг, стрелки на ПК учили игрока дважды). */
+body.mobile-ui #side .wing-orders > button .ci .holo-icon{display:inline-flex;}
+body.mobile-ui #side .wing-orders > button .ci .simple-icon{display:none;}
+body.mobile-ui #side .wing-orders > button .ci svg{width:22px;height:22px;fill:currentColor;}
+/* Телефон: плитки соседок в две колонки — «◇ HARPOON 1» помещается в строку. Под открытым
+   листом «Авиация» кнопка скорости не просвечивает. */
+body.mobile-ui #mobile-sheet.aloft #side .aloft-acts.wing-sibs{grid-template-columns:repeat(2,minmax(0,1fr));}
+body.mobile-ui:has(#aviapanel.show) #phone-speed{display:none;}
+
+#side .sq-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+#side .sq-tile {
+  min-width: 0;
+  border: 1px solid var(--line, #34515c);
+  border-radius: 9px;
+  background: #0b202b;
+  overflow: hidden;
+}
+#side .sq-tile button {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 3px 8px;
+  width: 100%;
+  min-height: 74px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  white-space: normal;
+}
+#side .sq-tile button:focus-visible { outline-offset: -3px; }
+#side .sq-tile b { grid-column: 1 / -1; overflow-wrap: anywhere; }
+#side .sq-silhouette { line-height: 0; }
+#side .sq-count { color: var(--cyan, #5fe0d0); font-weight: 700; }
+#side .sq-cargo { display: grid; gap: 4px; padding: 7px 10px; background: #112e36; overflow-wrap: anywhere; }
+#side .sq-cargo small, #side .sq-empty { color: var(--dim); }
+#side .sq-load { font-size: var(--fs-caption); }
+#side .sq-load i { font-style: normal; }
+#side .sq-tiles > .sq-cargo { grid-column: 1 / -1; border-radius: 6px; }

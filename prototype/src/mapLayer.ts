@@ -3,8 +3,9 @@
  * провинций, местность, дороги, край доски и кольца обзора, — выпеченные под камерой в свой
  * холст с запасом за экраном. Модуль решает, когда выпекать, сдвигать окно выпечки или
  * дорисовывать её в фоне полосами (`decisions/mapLayerView.ts`), и кладёт небо с картой под
- * живой кадр (`blitStaticLayer`). Здесь же рецепт подготовки карты за заставкой входа
- * (`mapPreparationJobs`) и рисунок сети дорог.
+ * живой кадр (`blitStaticLayer`), а медленному устройству — ещё и подложку из всей карты на
+ * обзоре там, где отдаление открыло край выпечки (правило 9). Здесь же рецепт подготовки карты
+ * за заставкой входа (`mapPreparationJobs`) и рисунок сети дорог.
  *
  * Модуль — владелец холстов слоя, кэшей местности и геометрии провинций последней выпечки.
  * Снаружи их только читают: кадр — перенос из пространства выпечки на экран `mapView`,
@@ -33,9 +34,15 @@ import {
   type TerritoryPalette,
 } from '../../packages/client/src/territory';
 import { placePoly, TerritoryGeometryCache, type ShapePlacement, type TerritoryShape } from '../../packages/client/src/territoryGeometry';
-import { borderTolerance } from '../../packages/client/src/territoryLod';
+import { borderTolerance, fillTolerance } from '../../packages/client/src/territoryLod';
 import { t } from '../../localization/runtime';
+import { framedRect, intersectRect, uncoveredRects } from '../../decisions/livingBorderLayer';
 import {
+  DRAFT_DENSITY,
+  DRAFT_OVERSCAN_SHARE,
+  GESTURE_BAKE_MS,
+  LIVE_RING_BUDGET,
+  MAX_BAKE_PIXELS,
   NO_SCROLL,
   SETTLE_MS,
   bakeBudgetMs,
@@ -46,6 +53,7 @@ import {
   exposedStrips,
   gridNudge,
   layerTransform,
+  liveRingsShown,
   mapLayerAction,
   onPixelGrid,
   overscanFor,
@@ -60,21 +68,22 @@ import {
 } from '../../decisions/mapLayerView';
 import { forkMarks, roadStrokes, type ForkMark, type NetPoint } from '../../decisions/roadNetwork';
 import type { TerrainEnvironment } from '../../decisions/terrainEnvironment';
-import { projectTerrainTile, terrainKnowledge, TerrainEnvironmentSceneCache } from './terrainEnvironmentView';
+import { hasOwnTerrainArt, knownEnvironment, projectTerrainTile, terrainArtCentre, terrainKnowledge, TerrainEnvironmentSceneCache } from './terrainEnvironmentView';
 import { gridGap, gridLines, gridOffset } from './backdropGrid';
+import { OverviewRingSprites } from './overviewRingSprites';
 import { canvasCompatibilityOptions } from './canvasCompatibility';
 import { SECTOR_TYPES, type MapNode } from './game';
 import { data } from './gameData';
 import { glowOn, starfieldOn } from './graphicsPrefs';
-import { clipGlassSurface, drawGlassScreen, type TerrainField } from './holographicSurface';
-import { cam, insets, mapBounds, panBy, world } from './mapCamera';
-import { known, memory } from './mapFog';
+import { clipGlassSurface, drawGlassRim, drawGlassScreen, drawGlassWave, glassFrame, type GlassFrame, type TerrainField } from './holographicSurface';
+import { atOverview, cam, insets, mapBounds, panBy, world } from './mapCamera';
+import { known, memory, surveyed, vision, type Vision } from './mapFog';
 import { pinchStart } from './mapInput';
 import { GRID, ownerColor } from './mapPalette';
 import type { PreparationJob } from './mapPreparation';
 import { clipPolygon, clipRect, provinceSeeds, type ProvinceSeed } from './provinceMap';
 import { COLOR } from './sideColors';
-import { bakeSignature, ownersSignature } from './staticLayerCache';
+import { bakeSignature, KnowledgeRevision } from './staticLayerCache';
 import { floorDensityFor, TERRAIN_PAD, TerrainRasterCache } from './terrainRasterCache';
 import { TerrainGeometryCache } from './terrainGeometryCache';
 import { NEBULAE, STARS } from './viewport';
@@ -111,6 +120,11 @@ export interface MapLayerHost {
   lod(): MapLod;
   /** Холсты карты потеряли пиксели: слой живых границ забывает свои тоже. */
   surfacesLost(): void;
+  /** Часы голограммы. */
+  clock(): number;
+  /** Часы голограммы стоят по выбору игрока — выключено движение: рамку и волну стекла держит
+   *  выпечка, а не кадр. */
+  still(): boolean;
 }
 
 let game: MapLayerHost;
@@ -147,7 +161,9 @@ const mapContextOptions = canvasCompatibilityOptions();
 // into a spare canvas over a few frames while the frame keeps showing the old one, and
 // the two canvases then trade places (rule 7). The SKY under it (backdrop art, grid, stars)
 // keeps its own bounded parallax, so moving frames paint it live — it is cheap. A settled
-// camera composes sky and map into `bg` once, and idle frames are one 1:1 blit.
+// camera composes sky and map into `bg` once, and idle frames are one 1:1 blit. A slow device
+// also keeps the whole map at the overview in an UNDERLAY, painted at rest in bands: a zoom out
+// shows it where it uncovers the bake, instead of baking the map mid-gesture (rule 9).
 const bg = document.createElement('canvas');
 export const bgx = (mapContextOptions ? bg.getContext('2d', mapContextOptions) : bg.getContext('2d')) as CanvasRenderingContext2D;
 let mapLayer = document.createElement('canvas');
@@ -156,6 +172,10 @@ let mapLayerX = (mapContextOptions ? mapLayer.getContext('2d', mapContextOptions
  *  back once the camera has rested with nothing to bake ({@link SPARE_KEEP_MS}). */
 let mapSpare = document.createElement('canvas');
 let mapSpareX = (mapContextOptions ? mapSpare.getContext('2d', mapContextOptions) : mapSpare.getContext('2d')) as CanvasRenderingContext2D;
+/** Rule 9: a slow device's underlay — the whole board at the overview, without rings like its
+ *  bakes. It gets pixels only once the device proves slow. */
+const mapUnder = document.createElement('canvas');
+const mapUnderX = (mapContextOptions ? mapUnder.getContext('2d', mapContextOptions) : mapUnder.getContext('2d')) as CanvasRenderingContext2D;
 const terrainRaster = new TerrainRasterCache(undefined, mapContextOptions);
 const terrainGeometry = new TerrainGeometryCache();
 const terrainEnvironment = new TerrainEnvironmentSceneCache();
@@ -166,6 +186,8 @@ let mapLayerAt: MapProjection = { a: 1, x: 0, y: 0 }; // projection the map laye
 let mapLayerMargin: Overscan = { x: 0, y: 0 }; // its margin beyond the screen, CSS px
 let mapLayerScroll: LayerScroll = NO_SCROLL; // how far its window moved since (rule 3), CSS px
 let mapLayerBakes = 0; // bumps on every bake and move, so the composite knows its map is current
+let mapLayerDensity = 1; // its canvas pixels per CSS px: the DPR, or a draft's (rule 8)
+let mapLayerDraft = false; // it is a draft, baked mid-gesture on a slow device (rule 8)
 /** This frame's transform from the map layer's bake space to the screen. The province
  *  geometry below (polygons, borders, terrain fields, glass frame) lives in bake space. */
 export let mapView: LayerTransform = { k: 1, tx: 0, ty: 0 };
@@ -212,7 +234,20 @@ interface BakeJob {
   pending: boolean;
 }
 let bakeJob: BakeJob | null = null;
+/** Rule 9: the underlay being painted, a band a frame at rest like the next bake. */
+let underJob: BakeJob | null = null;
+let underContent = ''; // content signature of the underlay ('' — none, stale or half-painted)
+let underAt: MapProjection = { a: 1, x: 0, y: 0 }; // projection it was painted at: the overview
+let underOffset = { x: 0, y: 0 }; // where its point (0, 0) lies on its canvas, device px
+let underBakes = 0; // bumps on every underlay painted, so the composite knows its underlay
+let underRefused = ''; // content whose underlay had no pixels: not measured again at rest
+/** The underlay holds the board this much wider than its glass and province clip, CSS px: the
+ *  board edge, the glass rim and the terrain's raster padding reach past them. */
+const UNDER_PAD = TERRAIN_PAD + 2;
+/** Rule 8: what the last whole bake cost this device, its raster included, ms. */
+let bakeCostMs = 0;
 let bgComposite = ''; // what `bg` holds: which map bake, at which offset, over which sky
+const ringSprites = new OverviewRingSprites(mapContextOptions, () => { bgComposite = ''; });
 let camSeen = ''; // projection of the previous frame, to notice the camera moving
 let camMovedAt = -Infinity;
 /** Provinces as the frame and input read them: the geometry of the last bake handed over
@@ -221,19 +256,32 @@ let camMovedAt = -Infinity;
 export let provinceGeometry: MapLayerGeometry | null = null;
 /** The camera has rested `SETTLE_MS` (as {@link blitStaticLayer} judged this frame). */
 export let mapSettled = false;
+/** Rule 10 of `simClock.ts`: settled, and nothing is left to bake, sharpen or make at rest. */
+export let mapLayerIdle = false;
+/** The camera is moving at `now`: a pinch is open, or a frame saw it move less than `SETTLE_MS`
+ *  ago. Judged at the moment asked, so a camera that stopped while the map was not drawn is not
+ *  moving. */
+export function mapMoving(now: number): boolean {
+  return pinchStart !== null || now - camMovedAt < SETTLE_MS;
+}
+/** A whole bake costs this device more than `GESTURE_BAKE_MS`: a gesture does not wait for one
+ *  (rule 8, as {@link blitStaticLayer} judged this frame). */
+export let mapCostly = false;
 export let terrainFields: TerrainField[] = [];
-export let holographicFrame = { x: 0, y: 0, width: 0, height: 0 };
+export let holographicFrame: GlassFrame = { x: 0, y: 0, width: 0, height: 0 };
 
 /** WebView can restore contexts without changing canvas dimensions or camera state. */
 export function invalidateMapSurfaces(): void {
   cancelBakeJob();
   releaseMapSpare();
   mapLayerContent = '';
+  forgetUnderlay();
   bgComposite = '';
   game.surfacesLost();
   terrainRefine = -1;
   terrainRaster.clear();
   clearHolographicSprites();
+  ringSprites.clear();
 }
 // Offscreen contexts can also be lost independently. Their events do not bubble
 // through document, so observe the actual cached surfaces.
@@ -251,6 +299,19 @@ for (const surface of [mapLayer, mapSpare])
       mapLayerContent = '';
       bgComposite = '';
     });
+for (const type of ['contextlost', 'contextrestored'] as const)
+  mapUnder.addEventListener?.(type, () => {
+    backgroundContextEvents[type === 'contextlost' ? 'lost' : 'restored']++;
+    forgetUnderlay();
+    bgComposite = '';
+  });
+
+/** Rule 9: the underlay no longer shows the map, and its painting starts over. */
+function forgetUnderlay(): void {
+  underContent = '';
+  underJob = null;
+  underRefused = '';
+}
 
 /**
  * ROADS-7: рисунок сети дорог — штрихи и отметки развилок — меняется только вместе с
@@ -294,6 +355,7 @@ export function forgetMapArt(): void {
   terrainEnvironment.clear();
   environmentMade = null;
   terrainRaster.clear();
+  forgetUnderlay(); // подложка — рисунок прежней карты
 }
 
 /** Подготовка карты упала: недопечённый слой не годится, кадр выпечет карту обычным путём. */
@@ -303,26 +365,56 @@ export function forgetMapBake(): void {
 
 
 /** The owner of node `id` AS THE VIEWER MAY KNOW IT: live when identified (or fog
- *  off), last-known from memory when only remembered, unknown otherwise. The
+ *  off), otherwise the last border sighting or full scan. The
  *  political fill and its cache signature both read THIS, never the raw truth —
  *  the map must not repaint a hidden capture (an intel leak the fog exists to stop). */
 export function knownOwner(id: string): string | null {
   const s = game.world();
   if (known(id)) return s.planets[id]?.owner ?? null;
+  const owners = s.provinceOwners?.[game.me()];
+  if (owners && Object.hasOwn(owners, id)) return owners[id]!;
   return memory.ownerOf(id);
 }
-function ownersSig(): string {
-  const MAP = game.nodes();
-  // Подпись читает ЗНАНИЕ игрока (`knownOwner`), а не правду — см. `staticLayerCache.ts`
-  // (REFM-60): иначе скрытый захват выдал бы себя самим фактом перерисовки.
-  return ownersSignature(
-    MAP.map((n) => n.id),
-    knownOwner,
+/** Знание игрока о мирах для подписи выпечки: сверяется каждым кадром без строки по всем
+ *  мирам (`staticLayerCache.ts`, правило 2). */
+const knowledge = new KnowledgeRevision();
+/** С чем знание о мирах сверено в последний раз. Знание читает мир, зрение кадра, память
+ *  разведки, игрока и узлы карты. Мир не правят на месте, а заменяют целиком, зрение
+ *  меняется вместе с ним (договор `visionMemo` в `mapFog.ts`), память считает свои правки
+ *  (`version`). Пока всё это прежнее, прежний и номер, и обход всех миров карты (на большой
+ *  их больше тысячи) кадр пропускает. Без тумана зрения нет, а песочница правит мир на
+ *  месте: там сверка идёт каждым кадром, как раньше. */
+let knowledgeSeen: {
+  world: GameState;
+  vision: Vision;
+  scans: number;
+  me: string;
+  nodes: readonly MapNode[];
+  revision: number;
+} | null = null;
+/** Номер знания о мирах: сверка, только когда сменилось то, что она читает. */
+function knowledgeRevision(s: GameState, me: string): number {
+  const nodes = game.nodes();
+  const scans = memory.version();
+  const seen = knowledgeSeen;
+  if (
+    seen &&
+    seen.world === s &&
+    seen.vision === vision &&
+    seen.scans === scans &&
+    seen.me === me &&
+    seen.nodes === nodes
+  )
+    return seen.revision;
+  const revision = knowledge.check(nodes, knownOwner, (id) =>
+    knownEnvironment(s.planets[id], known(id), memory.get(id), surveyed(id)),
   );
+  knowledgeSeen = vision ? { world: s, vision, scans, me, nodes, revision } : null;
+  return revision;
 }
 
-/** Чем обрезаются провинции. На картах Фронтира это выпуклый контур галактики, на
- *  прочих — прежняя рамка по границам карты. Координаты ЭКРАННЫЕ: кэш геометрии
+/** Чем обрезаются провинции: выпуклый контур галактики (Фронтир; `state.mapEdge` — контур
+ *  ядра `mosaicClip`), на прочих картах — прежняя рамка по границам карты. Координаты ЭКРАННЫЕ: кэш геометрии
  *  (`territoryGeometry.ts`) нормализует вход по первой точке клипа и масштабу сам,
  *  поэтому панорама и зум из его подписи сокращаются, а на выход он отдаёт форму в этих
  *  нормализованных координатах и место, куда её поставить в экранные (`placePoly`). */
@@ -337,14 +429,13 @@ function provinceClip(): Array<[number, number]> {
   return clipPolygon(world(frame.topLeft), world(frame.bottomRight));
 }
 
-/** Одна на прототип: геометрия провинций не зависит от того, в какой холст её пишут. */
+/** Одна на клиент: геометрия провинций не зависит от того, в какой холст её пишут. */
 export const territoryGeometry = new TerritoryGeometryCache();
 
 /** Everything the map layer depends on except the camera (`staticLayerCache.ts`): the
  *  viewer's knowledge of owners and of explored provinces, never the raw truth. */
 function mapLayerSignature(): string {
   const s = game.world();
-  const MAP = game.nodes();
   const ME = game.me();
   const VW = game.vw();
   const VH = game.vh();
@@ -354,13 +445,16 @@ function mapLayerSignature(): string {
     vh: VH,
     dpr: DPR,
     me: ME,
-    owners: ownersSig(),
+    // Подпись читает ЗНАНИЕ игрока (`knownOwner`, `knownEnvironment`), а не правду — см.
+    // `staticLayerCache.ts` (REFM-60): иначе скрытый захват выдал бы себя самим фактом перерисовки.
+    knowledge: knowledgeRevision(s, ME),
     starfield: starfieldOn(),
   }) + `|holo:${holographicMapOn()}|glow:${glowOn()}` +
+    // A standing hologram's glass is baked at the moment its clock stands at.
+    `|still:${holographicMapOn() && game.still() ? game.clock() : '-'}` +
     // The roads: a hero's corridor lays new lanes mid-match. A scroll paints its strips with
     // the roads of the moment, so a bake that missed them would end at the strip's edge.
-    `|topo:${roadDrawingOf(s).topology}` +
-    `|environment:${JSON.stringify(MAP.map(n => terrainKnowledge(s.planets[n.id], known(n.id), memory.get(n.id))))}`;
+    `|topo:${roadDrawingOf(s).topology}`;
 }
 
 /** The sky under the map — backdrop art (or the fallback nebulae), grid and stars — in
@@ -399,11 +493,18 @@ function paintSky(g: CanvasRenderingContext2D): void {
     g.lineTo(VW, y);
   }
   g.stroke();
-  if (starfieldOn())
+  if (starfieldOn()) {
+    // One colour for all the stars, their brightness in the alpha: the canvas parses a colour
+    // string through a cache of eight, and 280 distinct ones missed it in every frame of a
+    // gesture, each miss leaving a heap object that only a major GC frees.
+    const alpha = g.globalAlpha;
+    g.fillStyle = '#bfeee6';
     for (const st of STARS) {
-      g.fillStyle = rgba('#bfeee6', st.b * 0.45);
+      g.globalAlpha = alpha * st.b * 0.45;
       g.fillRect(st.x * VW, st.y * VH, 0.7, 0.7);
     }
+    g.globalAlpha = alpha;
+  }
 }
 
 /** A screen rectangle in CSS pixels; a bake's view reaches past the screen by its margin. */
@@ -426,6 +527,9 @@ export interface MapLayerGeometry {
   /** One permitted world-space scene, reused by the bake and all its exposed strips. */
   environment: TerrainEnvironment | null;
   readonly lod: MapLod;
+  /** The bake carries the overview's node rings. A slow device's leaves them to the frame
+   *  ({@link drawLiveRings}, rule 8): stretched with the bake, they would swell with the map. */
+  readonly rings: boolean;
   readonly seeds: ProvinceSeed[];
   /** The province of `seeds[i]`. */
   readonly nodes: readonly MapNode[];
@@ -442,7 +546,7 @@ export interface MapLayerGeometry {
   /** The cell of each province, built when first asked ({@link provincePolygon}). */
   index: Map<string, number> | null;
   readonly clip: Array<[number, number]>;
-  readonly frame: { x: number; y: number; width: number; height: number };
+  readonly frame: GlassFrame;
 }
 /** The current bake's geometry; `null` before the first bake. */
 let mapLayerGeometry: MapLayerGeometry | null = null;
@@ -470,7 +574,7 @@ function measureMapLayer(): MapLayerGeometry {
   });
   for (let i = 0; i < seeds.length; i++) {
     const id = nodes[i]!.id;
-    seeds[i]!.kind = terrainKnowledge(s.planets[id], known(id), memory.get(id)).kind ?? 'unknown';
+    seeds[i]!.kind = terrainKnowledge(s.planets[id], known(id), memory.get(id), surveyed(id)).kind ?? 'unknown';
   }
   // Clip cells to the MAP boundary (province bounding box + padding), not the
   // viewport — otherwise the outermost provinces stretch to the screen edge. This
@@ -503,6 +607,7 @@ function measureMapLayer(): MapLayerGeometry {
     at,
     environment: null,
     lod: currentMapLod(),
+    rings: !mapCostly,
     seeds,
     nodes,
     shape,
@@ -511,7 +616,7 @@ function measureMapLayer(): MapLayerGeometry {
     polys: new Array(shape.cells.length),
     index: null,
     clip,
-    frame: { x: tl.x, y: tl.y, width: br.x - tl.x, height: br.y - tl.y },
+    frame: glassFrame(clip, tl, br, game.outline().length > 0),
   };
 }
 
@@ -588,7 +693,7 @@ function environmentOf(geo: MapLayerGeometry, roads: RoadDrawing): TerrainEnviro
   const seed = s.mapId ?? 'terrain';
   const knowledge = geo.shape.cells.map((cell) => {
     const id = geo.nodes[cell.idx]!.id;
-    const k = terrainKnowledge(s.planets[id], known(id), memory.get(id));
+    const k = terrainKnowledge(s.planets[id], known(id), memory.get(id), surveyed(id));
     return `${id}:${k.known ? 1 : 0}:${k.kind ?? ''}:${k.terrain ?? ''}`;
   }).join('|');
   // Where the shape's coordinates land in the world; camera roundoff only costs a miss.
@@ -606,7 +711,7 @@ function environmentOf(geo: MapLayerGeometry, roads: RoadDrawing): TerrainEnviro
       const n = geo.nodes[cell.idx]!;
       return {
         id: n.id,
-        ...terrainKnowledge(s.planets[n.id], known(n.id), memory.get(n.id)),
+        ...terrainKnowledge(s.planets[n.id], known(n.id), memory.get(n.id), surveyed(n.id)),
         poly: cell.poly.map(([x, y]): [number, number] => [
           (x * geo.place.scale + geo.place.x - projection.x) / projection.a,
           (y * geo.place.scale + geo.place.y - projection.y) / projection.a,
@@ -630,10 +735,9 @@ function environmentOf(geo: MapLayerGeometry, roads: RoadDrawing): TerrainEnviro
  * Returns the terrain fields it met there: the frame draws their live glints.
  */
 function paintMapLayer(g: CanvasRenderingContext2D, view: ScreenRect, zooming: boolean, preparing: boolean,
-  geo = measureMapLayer()): TerrainField[] {
+  geo = measureMapLayer(), density = game.dpr()): TerrainField[] {
   const s = game.world();
   const DPR = game.dpr();
-  const galaxyOutline = game.outline();
   const { at, lod } = geo;
   // Every map point goes through the bake's own projection, so a strip painted into the
   // bake later lands exactly where the first paint put its neighbours.
@@ -665,11 +769,11 @@ function paintMapLayer(g: CanvasRenderingContext2D, view: ScreenRect, zooming: b
     // карта запекает её ниже, из классов, общих для всех выпечек.
     strokeBorders: false,
   };
-  // Only the cells the view meets — the renderer's own test (by vertices, pad 1), made here
-  // by box — with the owner and kind the viewer knows. They stay in the shape's space: the
-  // fill places each point as it traces it (`geo.place`), no placed copy is made.
+  // Only the cells the view meets (the renderer's test, by box), with the owner and kind the viewer
+  // knows, in the shape's space: the fill places each point as it traces it (`geo.place`), and
+  // takes only the points a pixel of `density` shows (`territoryLod.ts`, rule 4).
   const cells: TerritoryCell[] = [];
-  geo.shape.cells.forEach((cell, i) => {
+  territoryGeometry.cellsAt(geo.shape, fillTolerance(density * geo.place.scale)).forEach((cell, i) => {
     if (!meets(i, 1)) return;
     const seed = geo.seeds[cell.idx]!;
     cells.push({ poly: cell.poly, tags: cell.tags, owner: seed.owner, kind: seed.kind, idx: cell.idx });
@@ -715,17 +819,17 @@ function paintMapLayer(g: CanvasRenderingContext2D, view: ScreenRect, zooming: b
     if (!preparing) terrainRaster.draw(g, field, DPR, zooming);
   }
   g.restore();
-  // Rifts retain their exceptional local identity; ordinary environments use the field above.
+  // Rifts and the accretion disk retain their own art; ordinary environments use the field above.
   if (holographicMapOn() && lod.art > 0) {
     g.save();
     g.globalAlpha *= lod.art;
     for (let i = 0; i < geo.shape.cells.length; i++) {
       if (!meets(i, reach)) continue;
       const n = geo.nodes[geo.shape.cells[i]!.idx]!;
-      const visible = terrainKnowledge(s.planets[n.id], known(n.id), memory.get(n.id));
-      if (visible.kind !== 'rift') continue;
-      const field = terrainGeometry.project(n.id, 'rift', sectorTypeOf(n.id)?.color ?? '#9fb6bd',
-        cellPoly(geo, i), visible.known, inBake(n));
+      const visible = terrainKnowledge(s.planets[n.id], known(n.id), memory.get(n.id), surveyed(n.id));
+      if (!hasOwnTerrainArt(visible.kind)) continue;
+      const field = terrainGeometry.project(n.id, visible.kind, sectorTypeOf(n.id)?.color ?? '#9fb6bd',
+        cellPoly(geo, i), visible.known, inBake(terrainArtCentre(geo.nodes, n, visible.kind)));
       if (!field) continue;
       fields.push(field);
       if (!preparing) terrainRaster.draw(g, field, DPR, zooming);
@@ -792,29 +896,17 @@ function paintMapLayer(g: CanvasRenderingContext2D, view: ScreenRect, zooming: b
   if (holographicMapOn()) g.restore();
   g.strokeStyle = 'rgba(90,151,165,0.2)';
   g.lineWidth = 0.7;
-  // На картах Фронтира территория обрезается выпуклым контуром галактики
-  // (`provinceClip`), а рамка рисовалась прежним прямоугольником — между ними
-  // оставалась широкая пустая полоса, и рамка переставала обозначать край доски.
-  // Рисуем то же, чем обрезаем; прочие карты сохраняют прямоугольник.
-  // Край доски — линия КАРТЫ, а не провинций (владелец 2026-09-24): `classifyBorders`
-  // больше не обводит грани края. Прямоугольник на голограмме — это рамка стекла,
-  // контур галактики там рисует только эта линия, поэтому он идёт в обоих режимах.
-  if (galaxyOutline.length) {
-    g.beginPath();
-    galaxyOutline.forEach((pt, i) => {
-      const v = inBake(pt);
-      if (i === 0) g.moveTo(v.x, v.y);
-      else g.lineTo(v.x, v.y);
-    });
-    g.closePath();
-    g.stroke();
-  } else if (!holographicMapOn()) {
-    g.strokeRect(geo.frame.x, geo.frame.y, geo.frame.width, geo.frame.height);
-  }
+  // Край доски — прямоугольная рамка (владелец 2026-11-17: «рамка квадратная»). На карте,
+  // что кончается по своему контуру (`state.mapEdge`, Фронтир), провинции обрезаны контуром,
+  // а рамка — его описанный прямоугольник (`glassFrame`): крайние касаются её, но не
+  // тянутся к ней. Грани края провинции не обводят (владелец 2026-09-24): край — линия
+  // карты. На голограмме рамка — кайма стекла, без неё — эта линия.
+  if (!holographicMapOn()) g.strokeRect(geo.frame.x, geo.frame.y, geo.frame.width, geo.frame.height);
   // The overview's node rings belong to the map, not to the moment: every province the same
   // neutral ring (`drawSchematicNode`), fading as the node art comes in. Baked on top of the
-  // roads they end, since a frame stroking 1675 of them spent half its raster on them.
-  if (lod.art < 1) {
+  // roads they end, since a frame stroking 1675 of them spent half its raster on them. A slow
+  // device's bake leaves them to the frame (`drawLiveRings`, rule 8).
+  if (geo.rings && lod.art < 1) {
     g.save();
     g.globalAlpha *= 1 - lod.art;
     const reach = lod.markerRadius + 1;
@@ -825,78 +917,97 @@ function paintMapLayer(g: CanvasRenderingContext2D, view: ScreenRect, zooming: b
     }
     g.restore();
   }
+  // Motion off: the hologram stands, and the glass wave and rim the frame lays over the map
+  // (`mapSurface.ts`) are part of its picture. Baked over all of it, they cost a strip of the
+  // bake only where they pass.
+  if (holographicMapOn() && game.still()) {
+    drawGlassWave(g, geo.frame, game.vw(), game.vh(), game.clock(), glowOn(), view);
+    drawGlassRim(g, geo.frame, game.clock(), glowOn(), view);
+  }
   return fields;
 }
 
-/** A bake's size at the current screen: its margin beyond the screen, where the bake's point
- *  (0, 0) lies on its canvas, and the canvas, all but the margin in device pixels. */
-function mapLayerSize(): { margin: Overscan; ox: number; oy: number; width: number; height: number } {
+/** A bake's size at the current screen and `density` canvas pixels per CSS px: its margin beyond
+ *  the screen (a draft's is narrower, rule 8), where the bake's point (0, 0) lies on its canvas,
+ *  and the canvas, all but the margin in its pixels. */
+function mapLayerSize(density = game.dpr(), draft = false): { margin: Overscan; ox: number; oy: number; width: number; height: number } {
   const VW = game.vw();
   const VH = game.vh();
-  const DPR = game.dpr();
-  const margin = overscanFor(VW, VH, DPR);
-  const ox = Math.round(margin.x * DPR);
-  const oy = Math.round(margin.y * DPR);
-  return { margin, ox, oy, width: Math.round(VW * DPR) + 2 * ox, height: Math.round(VH * DPR) + 2 * oy };
+  const margin = draft ? overscanFor(VW, VH, density, MAX_BAKE_PIXELS, DRAFT_OVERSCAN_SHARE) : overscanFor(VW, VH, density);
+  const ox = Math.round(margin.x * density);
+  const oy = Math.round(margin.y * density);
+  return { margin, ox, oy, width: Math.round(VW * density) + 2 * ox, height: Math.round(VH * density) + 2 * oy };
 }
 
-/** Bake the map layer at the current camera, with its margin beyond the screen. */
-function bakeMapLayer(content: string, zooming: boolean, preparing = false): void {
+/** Bake the map layer at the current camera, with its margin beyond the screen. A `draft` (rule 8)
+ *  is baked at {@link DRAFT_DENSITY}, with the terrain rasters at hand, and is never left at rest. */
+function bakeMapLayer(content: string, zooming: boolean, preparing = false, draft = false): void {
   const VW = game.vw();
   const VH = game.vh();
   const DPR = game.dpr();
   cancelBakeJob(); // this bake supersedes it
   if (mapLayerX.isContextLost?.()) return;
-  const { margin, ox, oy, width, height } = mapLayerSize();
+  const at = performance.now();
+  const density = draft ? Math.min(DPR, DRAFT_DENSITY) : DPR;
+  const { margin, ox, oy, width, height } = mapLayerSize(density, draft);
   mapLayerContent = ''; // publish the signature only after a complete paint
   // Preserve the allocation when only the scene changed.
   if (mapLayer.width !== width) mapLayer.width = width;
   if (mapLayer.height !== height) mapLayer.height = height;
   mapLayerX.setTransform(1, 0, 0, 1, 0, 0);
   mapLayerX.clearRect(0, 0, width, height);
-  mapLayerX.setTransform(DPR, 0, 0, DPR, ox, oy);
+  mapLayerX.setTransform(density, 0, 0, density, ox, oy);
   const geo = measureMapLayer();
   publishMapGeometry(geo);
+  if (draft) terrainRaster.beginFrame(0);
   terrainFields = paintMapLayer(mapLayerX, { x0: -margin.x, y0: -margin.y, x1: VW + margin.x, y1: VH + margin.y },
-    zooming, preparing, geo);
+    zooming, preparing, geo, density);
+  if (!preparing) {
+    // Rule 8: the raster is four fifths of a bake, and it would land in the frame that shows the
+    // bake anyway: made here, it is counted in the bake's cost. A draft's cost is not the bake's.
+    flushRaster(mapLayer);
+    if (!draft) bakeCostMs = performance.now() - at;
+  }
   mapLayerGeometry = geo;
   mapLayerAt = geo.at;
   mapLayerMargin = margin;
   mapLayerScroll = NO_SCROLL;
+  mapLayerDensity = density;
+  mapLayerDraft = draft;
   mapLayerBakes++;
   // A loading bake is geometry only; the finished one follows it (`prepareEnteringMap`).
   if (!preparing && !mapLayerX.isContextLost?.()) mapLayerContent = content;
   // Sharp terrain the frame budget could not afford is refined a few rasters per frame
-  // and baked once at the end — the map is not re-baked every frame meanwhile.
-  terrainRefine = !preparing && terrainRaster.pending ? 0 : -1;
+  // and baked once at the end — the map is not re-baked every frame meanwhile. A draft owes
+  // nothing: the bake that replaces it at rest makes its own.
+  terrainRefine = !preparing && !draft && terrainRaster.pending ? 0 : -1;
   terrainOwed = terrainRefine < 0 ? [] : null;
 }
 
-/** Canvas pixel `c` of the map layer shows the bake's point `(c − offset) / DPR`: the bake
- *  sits past the screen by its margin, and its window moved by its scroll. */
+/** Canvas pixel `c` of the map layer shows the bake's point `(c − offset) / mapLayerDensity`: the
+ *  bake sits past the screen by its margin, and its window moved by its scroll. */
 function mapLayerOffset(): { x: number; y: number } {
-  const DPR = game.dpr();
+  const d = mapLayerDensity;
   return {
-    x: Math.round(mapLayerMargin.x * DPR) - Math.round(mapLayerScroll.x * DPR),
-    y: Math.round(mapLayerMargin.y * DPR) - Math.round(mapLayerScroll.y * DPR),
+    x: Math.round(mapLayerMargin.x * d) - Math.round(mapLayerScroll.x * d),
+    y: Math.round(mapLayerMargin.y * d) - Math.round(mapLayerScroll.y * d),
   };
 }
 
 /** Paint the canvas rect `r` of the map layer (or of `g`, where the bake's point (0, 0) lies at
- *  `o`) afresh from the bake's geometry; the terrain fields it meets join `fields` (once: `met`
- *  holds their ids). */
+ *  `o` and a CSS px is `d` of its pixels) afresh from the bake's geometry; the terrain fields it
+ *  meets join `fields` (once: `met` holds their ids). */
 function paintMapLayerRect(r: PixelRect, geo: MapLayerGeometry, zooming: boolean, fields: TerrainField[],
-  met: Set<string>, g = mapLayerX, o = mapLayerOffset()): void {
-  const DPR = game.dpr();
+  met: Set<string>, g = mapLayerX, o = mapLayerOffset(), d = mapLayerDensity): void {
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(r.x, r.y, r.width, r.height);
   g.beginPath();
   g.rect(r.x, r.y, r.width, r.height);
   g.clip();
-  g.setTransform(DPR, 0, 0, DPR, o.x, o.y);
-  const view = { x0: (r.x - o.x) / DPR, y0: (r.y - o.y) / DPR, x1: (r.x + r.width - o.x) / DPR, y1: (r.y + r.height - o.y) / DPR };
-  for (const field of paintMapLayer(g, view, zooming, false, geo))
+  g.setTransform(d, 0, 0, d, o.x, o.y);
+  const view = { x0: (r.x - o.x) / d, y0: (r.y - o.y) / d, x1: (r.x + r.width - o.x) / d, y1: (r.y + r.height - o.y) / d };
+  for (const field of paintMapLayer(g, view, zooming, false, geo, d))
     if (!met.has(field.id)) {
       met.add(field.id);
       fields.push(field);
@@ -911,13 +1022,13 @@ function paintMapLayerRect(r: PixelRect, geo: MapLayerGeometry, zooming: boolean
  * does not move, so the geometry the frame and input read stays valid as it is.
  */
 function scrollMapLayer(to: LayerScroll, zooming: boolean): void {
-  const DPR = game.dpr();
+  const d = mapLayerDensity;
   const geo = mapLayerGeometry;
   const content = mapLayerContent;
   mapLayerContent = ''; // a half-moved picture is no picture of the map
   if (!geo || mapLayerX.isContextLost?.()) return;
-  const dx = Math.round(to.x * DPR) - Math.round(mapLayerScroll.x * DPR);
-  const dy = Math.round(to.y * DPR) - Math.round(mapLayerScroll.y * DPR);
+  const dx = Math.round(to.x * d) - Math.round(mapLayerScroll.x * d);
+  const dy = Math.round(to.y * d) - Math.round(mapLayerScroll.y * d);
   const g = mapLayerX;
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
@@ -927,8 +1038,8 @@ function scrollMapLayer(to: LayerScroll, zooming: boolean): void {
   mapLayerScroll = to;
   const o = mapLayerOffset();
   // The frame's glints need the fields of the window, not of every place it has been.
-  const fields = terrainFields.filter((f) => f.box.x + f.box.width >= -o.x / DPR && f.box.x <= (mapLayer.width - o.x) / DPR &&
-    f.box.y + f.box.height >= -o.y / DPR && f.box.y <= (mapLayer.height - o.y) / DPR);
+  const fields = terrainFields.filter((f) => f.box.x + f.box.width >= -o.x / d && f.box.x <= (mapLayer.width - o.x) / d &&
+    f.box.y + f.box.height >= -o.y / d && f.box.y <= (mapLayer.height - o.y) / d);
   const met = new Set(fields.map((f) => f.id));
   const strips = exposedStrips(mapLayer.width, mapLayer.height, dx, dy);
   for (const r of strips) paintMapLayerRect(r, geo, zooming, fields, met);
@@ -937,7 +1048,8 @@ function scrollMapLayer(to: LayerScroll, zooming: boolean): void {
   if (!mapLayerX.isContextLost?.()) mapLayerContent = content;
   // A strip may meet terrain the frame budget could not raster yet: sharpen it as after a
   // bake, then paint the strips that owe it once more, not the whole map. They are kept in
-  // the bake's own pixels, which a later move does not shift.
+  // the bake's own pixels, which a later move does not shift. A draft owes nothing (rule 8).
+  if (mapLayerDraft) return;
   if (terrainRaster.pending && terrainOwed) {
     for (const r of strips) terrainOwed.push({ ...r, x: r.x - o.x, y: r.y - o.y });
     if (terrainOwed.length > MAX_OWED_STRIPS) terrainOwed = null; // past this the bake is cheaper
@@ -991,11 +1103,12 @@ function startBakeJob(content: string, zooming: boolean, final: boolean): boolea
 }
 
 /**
- * Paint the next `rows` of the bake in the background. `flush` rasters them in this frame:
- * Chromium records a canvas's paint and rasters it only when the canvas is next drawn from,
- * so without it the raster of every band would land at once on the frame that shows the bake.
+ * Paint the next `rows` of the bake in the background (or of the underlay: `g` draws into
+ * `surface`). `flush` rasters them in this frame: Chromium records a canvas's paint and rasters
+ * it only when the canvas is next drawn from, so without it the raster of every band would land
+ * at once on the frame that shows the bake.
  */
-function paintBakeBand(job: BakeJob, rows: number, flush: boolean): void {
+function paintBakeBand(job: BakeJob, rows: number, flush: boolean, g = mapSpareX, surface = mapSpare): void {
   const at = performance.now();
   const owed = terrainRaster.pending;
   // A refinement's bake makes the last rasters the cache owes: never leave one owed again.
@@ -1003,10 +1116,10 @@ function paintBakeBand(job: BakeJob, rows: number, flush: boolean): void {
   // of the frame, and the refinement makes them after the bake, in a budget of its own.
   terrainRaster.beginFrame(job.final ? Infinity : 0);
   paintMapLayerRect({ x: 0, y: job.done, width: job.width, height: rows }, job.geo, job.zooming, job.fields,
-    job.met, mapSpareX, job.offset);
+    job.met, g, job.offset, game.dpr());
   job.pending ||= terrainRaster.pending;
   terrainRaster.pending = owed;
-  if (flush) flushRaster(mapSpare);
+  if (flush) flushRaster(surface);
   job.done += rows;
   job.lastRows = rows;
   job.lastMs = performance.now() - at;
@@ -1028,20 +1141,17 @@ function flushRaster(source: HTMLCanvasElement): void {
 /** A floor is the tile's drawing whatever the camera: any projection names its tile. */
 const FLOOR_PROJECTION = { scale: 1, x: 0, y: 0 };
 
-/**
- * The frames at rest make the floors the known map still lacks (`terrainRasterCache.ts`): of the
- * tiles exploration revealed since the loading, a few per frame in the share of the frame a
- * bake in the background gets. Then a later zoom out finds every known tile at least soft,
- * never missing.
- */
-function prepareFloors(): void {
+/** The frames at rest make the floors the known map still lacks (`terrainRasterCache.ts`), a few
+ *  per frame in a background bake's share, so a later zoom out finds every known tile at least
+ *  soft. `true` — they are all made, and this frame made none. */
+function prepareFloors(): boolean {
   const scene = provinceGeometry?.environment;
-  if (!scene || mapLayerX.isContextLost?.()) return;
+  if (!scene || mapLayerX.isContextLost?.()) return false;
   if (scene !== floorScene) {
     floorScene = scene;
     floorNext = 0;
   }
-  if (floorNext >= scene.tiles.length) return;
+  if (floorNext >= scene.tiles.length) return true;
   const DPR = game.dpr();
   const at = performance.now();
   const budget = bakeBudgetMs(game.fps());
@@ -1060,12 +1170,17 @@ function prepareFloors(): void {
   // Rastered here, at rest, not by the first frame of the next gesture.
   const atlas = terrainRaster.floorAtlas;
   if (made && atlas) flushRaster(atlas);
+  return false;
+}
+
+function swapMapCanvases(): void {
+  [mapLayer, mapSpare] = [mapSpare, mapLayer];
+  [mapLayerX, mapSpareX] = [mapSpareX, mapLayerX];
 }
 
 /** Rule 7: the bake in the background is complete, and it becomes the map layer. */
 function swapBakeJob(job: BakeJob): void {
-  [mapLayer, mapSpare] = [mapSpare, mapLayer];
-  [mapLayerX, mapSpareX] = [mapSpareX, mapLayerX];
+  swapMapCanvases();
   bakeJob = null;
   publishMapGeometry(job.geo);
   mapLayerGeometry = job.geo;
@@ -1073,25 +1188,175 @@ function swapBakeJob(job: BakeJob): void {
   mapLayerAt = job.geo.at;
   mapLayerMargin = job.margin;
   mapLayerScroll = NO_SCROLL;
+  mapLayerDensity = game.dpr();
+  mapLayerDraft = false;
   mapLayerBakes++;
   mapLayerContent = mapLayerX.isContextLost?.() ? '' : job.content;
+  // Rule 8: its bands were rastered as they were painted, so they add up to a whole bake.
+  bakeCostMs = job.startMs + job.paintedMs;
   // As after a bake: the terrain its bands could not afford is sharpened next.
   terrainRefine = job.pending ? 0 : -1;
   terrainOwed = terrainRefine < 0 ? [] : null;
 }
 
-/** Draw the map layer into `g` under `view` (bake space → screen). */
-function showMapLayer(g: CanvasRenderingContext2D, view: LayerTransform): void {
+/** Rule 9: start painting the underlay — the whole board at the overview, measured there — into
+ *  its canvas. `false` — it has no pixels to paint into. */
+function startUnderlay(content: string): boolean {
+  const DPR = game.dpr();
+  if (mapUnderX.isContextLost?.()) return false;
+  const at = performance.now();
+  const geo = atOverview(measureMapLayer);
+  // The board: its glass and the province clip, which holds the terrain, the roads and the edge.
+  let x0 = geo.frame.x;
+  let y0 = geo.frame.y;
+  let x1 = geo.frame.x + geo.frame.width;
+  let y1 = geo.frame.y + geo.frame.height;
+  for (const [x, y] of geo.clip) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  const offset = { x: -Math.floor((x0 - UNDER_PAD) * DPR), y: -Math.floor((y0 - UNDER_PAD) * DPR) };
+  const width = Math.ceil((x1 + UNDER_PAD) * DPR) + offset.x;
+  const height = Math.ceil((y1 + UNDER_PAD) * DPR) + offset.y;
+  if (!(width > 0 && height > 0) || width * height > MAX_BAKE_PIXELS) return false;
+  if (mapUnder.width !== width) mapUnder.width = width;
+  if (mapUnder.height !== height) mapUnder.height = height;
+  underContent = ''; // a half-painted underlay is no picture of the map
+  underJob = { content, geo, margin: { x: 0, y: 0 }, offset, width, height, zooming: true, final: false,
+    budget: bakeBudgetMs(game.fps()), startMs: performance.now() - at, fields: [], met: new Set(),
+    work: bakeWork(geo.boxes, width, height, DPR, offset), done: 0, paintedMs: 0, lastRows: 0, lastMs: 0,
+    pending: false };
+  return true;
+}
+
+/** Rule 9: the next band of the underlay of `content`; a content change starts it over, since a
+ *  stale underlay is never shown. Its terrain is the floors': rasters it makes none. */
+function paintUnderlay(content: string): void {
+  if (underContent === content || underRefused === content) return;
+  const going = underJob?.content === content;
+  if (!going && !startUnderlay(content)) {
+    underRefused = content;
+    return;
+  }
+  const job = underJob!;
+  const rows = bandRows({ work: job.work, done: job.done, paintedMs: job.paintedMs, lastRows: job.lastRows,
+    lastMs: job.lastMs, budgetMs: job.budget, spentMs: going ? 0 : job.startMs });
+  if (rows > 0) paintBakeBand(job, rows, true, mapUnderX, mapUnder);
+  if (job.done < job.height) return;
+  underJob = null;
+  if (mapUnderX.isContextLost?.()) return;
+  underContent = job.content;
+  underAt = job.geo.at;
+  underOffset = job.offset;
+  underBakes++;
+}
+
+/** Rule 9: what of the screen the bake leaves to the underlay. In device pixels. */
+interface UnderlayPlan {
+  /** From the underlay's space to the screen. */
+  readonly view: LayerTransform;
+  /** The bake's whole pixels on the screen; `null` — none. */
+  readonly bake: PixelRect | null;
+  /** The rest of the screen: at most four rects, apart from the bake and from each other. */
+  readonly strips: PixelRect[];
+}
+
+/** Rule 9: the plan for the bake shown under `view` over an underlay fresh for this frame; `null` —
+ *  the bake covers the screen. */
+function underlayPlan(view: LayerTransform, here: MapProjection): UnderlayPlan | null {
+  const DPR = game.dpr();
+  const screen = { x: 0, y: 0, width: Math.round(game.vw() * DPR), height: Math.round(game.vh() * DPR) };
+  const o = mapLayerOffset();
+  // The bake in the screen's pixels at its scale: a draft's are larger (rule 8).
+  const sc = DPR / mapLayerDensity;
+  const framed = framedRect({ x: -o.x * sc, y: -o.y * sc, width: mapLayer.width * sc, height: mapLayer.height * sc }, view, DPR);
+  const bake = framed && intersectRect(framed, screen);
+  const strips = uncoveredRects(screen, bake);
+  return strips.length ? { view: onPixelGrid(layerTransform(underAt, here), DPR), bake, strips } : null;
+}
+
+/** Draw the device-pixel rect `r` of the screen from `source`, whose pixel `c` shows the point
+ *  `(c − o) / d` of a space the screen shows under `tr`: a source rect, not a clip — a clip
+ *  around a scaled image costs the software raster as much again. */
+function drawPixels(g: CanvasRenderingContext2D, source: HTMLCanvasElement, o: { x: number; y: number },
+  tr: LayerTransform, r: PixelRect, d = game.dpr()): void {
+  const DPR = game.dpr();
+  const s = (tr.k * DPR) / d;
+  g.drawImage(source, (r.x - tr.tx * DPR) / s + o.x, (r.y - tr.ty * DPR) / s + o.y, r.width / s, r.height / s,
+    r.x, r.y, r.width, r.height);
+}
+
+/** Draw the map layer into `g` under `view` (bake space → screen), over the underlay where `plan`
+ *  says the bake leaves the screen (rule 9). */
+function showMapLayer(g: CanvasRenderingContext2D, view: LayerTransform, plan: UnderlayPlan | null): void {
   const DPR = game.dpr();
   const { x: ox, y: oy } = mapLayerOffset();
-  const exact = exactOffset(view, DPR);
   g.setTransform(1, 0, 0, 1, 0, 0);
-  // On its pixel grid the layer is a plain copy; otherwise it is resampled — for the
-  // frames of a gesture only, since a settled camera gets an exact bake (rule 4).
+  if (plan) {
+    // The underlay where the bake leaves the screen, the bake in its own whole pixels: the two
+    // meet edge to edge, and neither translucent glass is drawn over the other.
+    const under = framedRect({ x: -underOffset.x, y: -underOffset.y, width: mapUnder.width, height: mapUnder.height },
+      plan.view, DPR);
+    for (const strip of plan.strips) {
+      const r = under && intersectRect(strip, under);
+      if (r) drawPixels(g, mapUnder, underOffset, plan.view, r);
+    }
+    if (plan.bake) drawPixels(g, mapLayer, { x: ox, y: oy }, view, plan.bake, mapLayerDensity);
+    return;
+  }
+  const sharp = mapLayerDensity === DPR;
+  const exact = sharp && exactOffset(view, DPR);
+  // On its pixel grid a plain copy; otherwise resampled, in a gesture only (rules 4 and 8).
   if (exact) g.drawImage(mapLayer, exact.x - ox, exact.y - oy);
-  else
-    g.drawImage(mapLayer, view.tx * DPR - view.k * ox, view.ty * DPR - view.k * oy,
-      view.k * mapLayer.width, view.k * mapLayer.height);
+  else {
+    const k = (view.k * DPR) / mapLayerDensity;
+    g.drawImage(mapLayer, view.tx * DPR - k * ox, view.ty * DPR - k * oy, k * mapLayer.width, k * mapLayer.height);
+  }
+}
+
+/**
+ * Rule 8: the overview's node rings that the bake shown under `view` does not carry, drawn into
+ * `g` at the current camera's size, so a stretched bake does not swell them. A sprite a ring on
+ * whole device pixels: a copy, not a resample. In motion only while few are on the screen
+ * ({@link liveRingsShown}).
+ */
+function drawLiveRings(g: CanvasRenderingContext2D, geo: MapLayerGeometry, view: LayerTransform,
+  settled: boolean): void {
+  if (geo.rings) return;
+  const lod = currentMapLod();
+  if (!(lod.art < 1)) return;
+  const VW = game.vw();
+  const VH = game.vh();
+  const DPR = game.dpr();
+  // A ring's size goes in tenths of a pixel: a zoom makes a few sprites, not one a frame.
+  const radius = Math.round(lod.markerRadius * 10) / 10;
+  const reach = radius + 1;
+  // Map point `p` lies on the screen at `a·p + (x0, y0)`: the bake's projection, then `view`.
+  const a = view.k * geo.at.a;
+  const x0 = view.k * geo.at.x + view.tx;
+  const y0 = view.k * geo.at.y + view.ty;
+  const shown = (x: number, y: number): boolean => x >= -reach && x <= VW + reach && y >= -reach && y <= VH + reach;
+  let onScreen = 0;
+  if (!settled)
+    for (const n of geo.nodes) if (shown(a * n.x + x0, a * n.y + y0) && ++onScreen > LIVE_RING_BUDGET) break;
+  if (!liveRingsShown(geo.rings, settled, onScreen)) return;
+  const sprite = ringSprites.get(radius, DPR);
+  const half = sprite ? sprite.width / 2 : 0;
+  const scale = sprite ? 1 : DPR;
+  g.save();
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  g.globalAlpha = 1 - lod.art;
+  g.globalCompositeOperation = 'source-over';
+  for (const n of geo.nodes) {
+    const x = a * n.x + x0;
+    const y = a * n.y + y0;
+    if (!shown(x, y)) continue;
+    if (sprite) g.drawImage(sprite, Math.round(x * DPR - half), Math.round(y * DPR - half));
+    else drawSchematicNode(g, { x, y }, radius);
+  }
+  g.restore();
 }
 
 /** Province geometry for input and the transform from the screen into it. Bakes the map
@@ -1116,22 +1381,34 @@ export function blitStaticLayer(now: number): void {
     camMovedAt = now;
   }
   // A pinch stays open while its fingers pause: no bake at each intermediate scale.
-  const settled = pinchStart === null && now - camMovedAt >= SETTLE_MS;
+  const settled = !mapMoving(now);
   mapSettled = settled;
+  mapLayerIdle = false;
+  const costly = bakeCostMs > GESTURE_BAKE_MS;
+  mapCostly = costly;
   const content = mapLayerSignature();
+  // Rule 9: the underlay shows the map only as it is now.
+  const underlay = underContent === content && !mapUnderX.isContextLost?.();
   if (mapLayerX.isContextLost?.()) {
-    // No offscreen map to reuse: paint it straight into the frame.
-    mapSettled = false;
     cancelBakeJob();
-    cx.save();
-    paintSky(cx);
-    const geo = measureMapLayer();
-    publishMapGeometry(geo);
-    terrainFields = paintMapLayer(cx, { x0: 0, y0: 0, x1: VW, y1: VH }, !settled, false, geo);
-    cx.restore();
-    mapLayerAt = here;
-    mapView = { k: 1, tx: 0, ty: 0 };
-    return;
+    mapLayerContent = '';
+    bgComposite = '';
+    if (mapSpareX.isContextLost?.()) {
+      // Neither offscreen context is available: paint straight into the frame.
+      mapSettled = false;
+      cx.save();
+      paintSky(cx);
+      const geo = measureMapLayer();
+      publishMapGeometry(geo);
+      terrainFields = paintMapLayer(cx, { x0: 0, y0: 0, x1: VW, y1: VH }, !settled, false, geo);
+      drawLiveRings(cx, geo, { k: 1, tx: 0, ty: 0 }, true);
+      cx.restore();
+      mapLayerAt = here;
+      mapView = { k: 1, tx: 0, ty: 0 };
+      return;
+    }
+    // The spare may hold unfinished bands. Rebuild it before using it as the active layer.
+    swapMapCanvases();
   }
   let view = layerTransform(mapLayerAt, here);
   const frameNow = (): MapLayerFrame => ({
@@ -1143,6 +1420,10 @@ export function blitStaticLayer(now: number): void {
     margin: mapLayerMargin,
     scroll: mapLayerScroll,
     settled,
+    costly,
+    underlay,
+    density: mapLayerDensity,
+    draft: mapLayerDraft,
   });
   const decide = (): MapLayerAction => mapLayerAction(frameNow());
   let action = decide();
@@ -1170,8 +1451,9 @@ export function blitStaticLayer(now: number): void {
     });
     if (fate === 'drop') cancelBakeJob();
     else if (fate === 'finish') {
-      // The screen cannot wait for it, and its rows left cost less than a whole bake.
-      paintBakeBand(job, job.height - job.done, false);
+      // The screen cannot wait for it, and its rows left cost less than a whole bake. Their
+      // raster lands in this frame anyway: made here, the bake's cost counts it (rule 8).
+      paintBakeBand(job, job.height - job.done, true);
       swapBakeJob(job);
       view = layerTransform(mapLayerAt, here);
       action = decide();
@@ -1181,24 +1463,23 @@ export function blitStaticLayer(now: number): void {
   }
   if (action === 'rebake') {
     // A bake inside a gesture reuses terrain art at its last scale; a settled one
-    // sharpens it.
-    bakeMapLayer(content, !settled);
+    // sharpens it. A slow device bakes a draft mid-gesture (rule 8).
+    bakeMapLayer(content, !settled, false, costly && !settled);
     view = { k: 1, tx: 0, ty: 0 };
   } else {
     let refineMs = 0;
-    if (action === 'scroll') scrollMapLayer(recentredScroll(view, DPR), !settled);
+    if (action === 'scroll') scrollMapLayer(recentredScroll(view, mapLayerDensity), !settled);
     // Rule 7: a bake for sharpness alone goes to the background; without a spare, at once.
     if (action === 'refresh' && !bakeJob && !startBakeJob(content, !settled, false)) {
       bakeMapLayer(content, !settled);
       view = { k: 1, tx: 0, ty: 0 };
     }
     if (terrainRefine >= 0 && view.k === 1 && !bakeJob) {
-      // Sharpen the terrain the last bake or move could not afford, without repainting the
-      // map: at rest in the share of the frame a bake in the background gets, in motion one
-      // raster a frame, since the frames of a gesture are the player's. Once all are sharp,
-      // paint what owes it one last time: the strips a move left without it, or the whole
-      // bake, in the background. Each raster is made here to the last pixel (`flushRaster`),
-      // not by the band that first draws it.
+      // Sharpen the terrain the last bake or move could not afford, without repainting the map:
+      // at rest in a background bake's share of the frame, in motion one raster a frame (a
+      // gesture's frames are the player's). Once all are sharp, paint what owes it one last
+      // time (a move's strips, or the whole bake in the background). Each raster is made here
+      // to the last pixel (`flushRaster`), not by the band that first draws it.
       const at = performance.now();
       const budget = settled ? bakeBudgetMs(game.fps()) : 0;
       let pixels = 0;
@@ -1233,7 +1514,8 @@ export function blitStaticLayer(now: number): void {
       }
     }
     const next = bakeJob;
-    if (next) {
+    // Rule 8: on a slow device the bands wait for the camera to rest.
+    if (next && (settled || !costly)) {
       // One band a frame; a bake started in this frame has already spent its start, and the
       // refinement that started it its rasters.
       const rows = bandRows({ work: next.work, done: next.done, paintedMs: next.paintedMs,
@@ -1246,16 +1528,19 @@ export function blitStaticLayer(now: number): void {
       }
     }
   }
-  if (settled && !bakeJob && terrainRefine < 0) prepareFloors();
+  // Rule 9: a slow device paints its underlay at rest, after the floors its far terrain is made of.
+  if (settled && !bakeJob && terrainRefine < 0 && prepareFloors() && costly) paintUnderlay(content);
   if (!bakeJob && terrainRefine < 0 && now - camMovedAt >= SPARE_KEEP_MS) releaseMapSpare();
   // In motion a pan moves the layer by whole device pixels — a copy, not a resample;
   // what is drawn from bake geometry follows the same rounded transform.
   mapView = onPixelGrid(view, DPR);
+  const plan = underlay ? underlayPlan(mapView, here) : null;
   if (settled && !bgx.isContextLost?.()) {
     // Settled: compose sky + map once, then every idle frame is one 1:1 blit — also while
     // the sharp bake paints in the background under the stretched one (rule 7).
     const key = `${mapLayerBakes}|${mapView.k},${mapView.tx},${mapView.ty}|${VW}x${VH}:${DPR}|` +
-      `${starfieldOn()}:${spaceBackdropReady(holographicMapOn())}:${holographicMapOn()}|${cam.x},${cam.y},${cam.scale}`;
+      `${starfieldOn()}:${spaceBackdropReady(holographicMapOn())}:${holographicMapOn()}|${cam.x},${cam.y},${cam.scale}|` +
+      `${plan ? underBakes : '-'}`;
     if (bgComposite !== key) {
       bgComposite = '';
       const width = Math.round(VW * DPR);
@@ -1263,9 +1548,12 @@ export function blitStaticLayer(now: number): void {
       if (bg.width !== width) bg.width = width;
       if (bg.height !== height) bg.height = height;
       paintSky(bgx);
-      showMapLayer(bgx, mapView);
+      showMapLayer(bgx, mapView, plan);
+      if (mapLayerGeometry) drawLiveRings(bgx, mapLayerGeometry, mapView, true);
       if (!bgx.isContextLost?.()) bgComposite = key;
     }
+    mapLayerIdle = !bakeJob && !(costly && underJob) && terrainRefine < 0 && !mapLayerDraft &&
+      !(floorScene && floorNext < floorScene.tiles.length);
     cx.save();
     cx.setTransform(1, 0, 0, 1, 0, 0);
     // Replace the entire frame even if a backing store disappears between the
@@ -1278,7 +1566,8 @@ export function blitStaticLayer(now: number): void {
   // In motion (or settling): the sky live, the baked map under the camera's transform.
   cx.save();
   paintSky(cx);
-  showMapLayer(cx, mapView);
+  showMapLayer(cx, mapView, plan);
+  if (mapLayerGeometry) drawLiveRings(cx, mapLayerGeometry, mapView, false);
   cx.restore();
 }
 

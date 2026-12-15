@@ -15,12 +15,12 @@ import type { BorderSegment, ClassifiedBorders, TerritoryPalette } from '../../p
 import { layerTransform, type LayerTransform, type MapProjection, type PixelRect } from '../../decisions/mapLayerView';
 import {
   LIVING_BANDS,
-  MIN_LAYER_SEGMENTS,
   bandEdges,
   borderLayerAction,
   framedRect,
   glassPixels,
   intersectRect,
+  layerHolds,
   layerShift,
   staleBand,
   uncoveredRects,
@@ -51,6 +51,8 @@ export interface BorderLayerHost {
   dpr(): number;
   /** Часы голограммы: на них дышат границы; стоят при выключенном движении. */
   clock(): number;
+  /** Часы голограммы стоят по выбору игрока — выключено движение — и сами не пойдут. */
+  still(): boolean;
 }
 
 let game: BorderLayerHost;
@@ -71,7 +73,7 @@ const mapContextOptions = canvasCompatibilityOptions();
  *  match, so neither a stop of the camera nor a gesture costs a new backing store. */
 const borderLayer = document.createElement('canvas');
 const borderLayerX = (mapContextOptions ? borderLayer.getContext('2d', mapContextOptions) : borderLayer.getContext('2d')) as CanvasRenderingContext2D;
-let borderHeld = ''; // what the layer holds but the camera and detail ('' — nothing): screen, glass, colours
+let borderHeld = ''; // what the layer holds but the camera and detail ('' — nothing): screen, glass, colours, still clock
 let borderAt: MapProjection = { a: 1, x: 0, y: 0 }; // the projection of the map its pixels stand at
 let borderDetail = 0; // the province detail it was drawn at (`mapLod.ts`)
 let borderLevel = 0; // the points of the borders it was drawn with (`territoryLod.ts`)
@@ -121,12 +123,15 @@ export function blitBorderLayer(detail: number, borders: ClassifiedBorders): boo
   // Rule 1: the layer stands at a projection of the map, not at a bake: the glass is held in
   // the map's own units, and a new bake under the same camera keeps the layer.
   const glass = [(f.x - at.x) / at.a, (f.y - at.y) / at.a, f.width / at.a, f.height / at.a];
-  const held = `${VW}x${VH}:${DPR}|${glass.map((v) => v.toPrecision(9)).join(',')}|${tints}`;
+  // A still clock lets the layer hold the few borders the frame strokes otherwise (rule 5).
+  const held = `${VW}x${VH}:${DPR}|${glass.map((v) => v.toPrecision(9)).join(',')}|${tints}|${game.still()}`;
   const framed: MapProjection = { a: at.a * mapView.k, x: at.x * mapView.k + mapView.tx, y: at.y * mapView.k + mapView.ty };
   const level = livingLevel(geo);
   const rest = mapSettled && mapView.k === 1;
-  // Rule 4: in motion the layer keeps its own province detail; at rest it takes the frame's.
-  const fresh = held === borderHeld && borderSource !== null && (detail === borderDetail || !rest) &&
+  // Rule 4: in motion the layer keeps its own province detail and border points; at rest it takes
+  // the frame's.
+  const fresh = held === borderHeld && borderSource !== null &&
+    ((detail === borderDetail && level === borderLevel) || !rest) &&
     (level === borderLevel ? borders : territoryGeometry.borders(geo.shape, geo.seeds, borderLevel)) === borderSource;
   const rel = layerTransform(borderAt, framed);
   // Rule 4: not in the frame that baked the map anew, unless it waited one already.
@@ -207,7 +212,8 @@ export function blitBorderLayer(detail: number, borders: ClassifiedBorders): boo
     cx.restore();
   }
   const palette = { ownerColor, hideOwnedInner: true, provinceDetail: detail };
-  for (const strip of uncoveredRects(glassNow, inside)) strokeBordersIn(cx, borders, palette, geo, mapView, strip);
+  // As thick as the stretched layer they meet (rule 7).
+  for (const strip of uncoveredRects(glassNow, inside)) strokeBordersIn(cx, borders, palette, geo, mapView, strip, rel.k);
   return true;
 }
 
@@ -237,8 +243,8 @@ function scrollBorderLayer(shift: { x: number; y: number }, borders: ClassifiedB
 }
 
 /** Rule 2: the border layer's bands — rows of the canvas holding even shares of the segments
- *  the frame strokes inside `rect`, counted by the row of their middle; `[]` when they are few
- *  (rule 5). */
+ *  the frame strokes inside `rect`, counted by the row of their middle; `[]` when the layer
+ *  holds none of them (rule 5). */
 function borderBands(borders: ClassifiedBorders, detail: number, geo: MapLayerGeometry, rect: PixelRect): number[] {
   const DPR = game.dpr();
   const work = new Float64Array(canvas.height);
@@ -261,7 +267,7 @@ function borderBands(borders: ClassifiedBorders, detail: number, geo: MapLayerGe
   };
   for (const segs of borders.ownedFront.values()) count(segs);
   if (detail > 0) count(borders.neutralEdge);
-  return total < MIN_LAYER_SEGMENTS ? [] : bandEdges(work, LIVING_BANDS);
+  return layerHolds(total, game.still()) ? bandEdges(work, LIVING_BANDS) : [];
 }
 
 /** Repaint `rect` (device px) of {@link borderLayer} at the hologram's time now, in the
@@ -273,11 +279,21 @@ function paintBorderRect(borders: ClassifiedBorders, geo: MapLayerGeometry, rect
   g.clearRect(rect.x, rect.y, rect.width, rect.height);
   g.restore();
   const palette = { ownerColor, hideOwnedInner: true, provinceDetail: borderDetail };
-  strokeBordersIn(g, borders, palette, geo, layerTransform(geo.at, borderAt), rect);
+  strokeBordersIn(g, borders, palette, geo, layerTransform(geo.at, borderAt), rect, 1);
+}
+
+/** Rule 5: the living borders stroked straight into the frame, the layer holding none of them. */
+export function strokeLiveBorders(detail: number, borders: ClassifiedBorders): void {
+  const geo = provinceGeometry;
+  if (!geo) return;
+  const palette = { ownerColor, hideOwnedInner: true, provinceDetail: detail };
+  strokeBordersIn(game.ctx(), borders, palette, geo, mapView, { x: 0, y: 0, width: canvas.width, height: canvas.height }, 1);
 }
 
 /** Stroke the living borders inside `rect` (device px) of `g`, whose map stands at `tr` from the
- *  bake's space, at the hologram's time now: the same strokes, glass clip and cull as the frame. */
+ *  bake's space, at the hologram's time now: the same strokes, glass clip and cull as the frame.
+ *  Rule 7: their lines are as thick as on a screen `scale` times this one, however far `tr`
+ *  stretches the bake — 1 for a picture of its own, the layer's stretch for the strips around it. */
 function strokeBordersIn(
   g: CanvasRenderingContext2D,
   borders: ClassifiedBorders,
@@ -285,6 +301,7 @@ function strokeBordersIn(
   geo: MapLayerGeometry,
   tr: LayerTransform,
   rect: PixelRect,
+  scale: number,
 ): void {
   const DPR = game.dpr();
   const hologramTime = game.clock();
@@ -295,9 +312,16 @@ function strokeBordersIn(
   g.clip();
   g.setTransform(DPR * tr.k, 0, 0, DPR * tr.k, DPR * tr.tx, DPR * tr.ty);
   clipGlassSurface(g, holographicFrame);
-  // The rect in the bake's space: what the strokes are culled by.
-  const s = DPR * tr.k;
-  const box = { x: rect.x / s - tr.tx / tr.k, y: rect.y / s - tr.ty / tr.k, width: rect.width / s, height: rect.height / s };
-  drawLivingBorders(g, borders, palette, holographicFrame, hologramTime, box, geo.place);
+  // The strokes go in the space `scale` times the screen's: the borders, the glass that carries
+  // their wave and the rect that culls them are placed there, not drawn under the bake's stretch.
+  const s = DPR * scale;
+  const k = tr.k / scale;
+  g.setTransform(s, 0, 0, s, 0, 0);
+  const f = holographicFrame;
+  const frame = { x: (f.x * tr.k + tr.tx) / scale, y: (f.y * tr.k + tr.ty) / scale, width: f.width * k, height: f.height * k };
+  const p = geo.place;
+  const place = { scale: p.scale * k, x: (p.x * tr.k + tr.tx) / scale, y: (p.y * tr.k + tr.ty) / scale };
+  const box = { x: rect.x / s, y: rect.y / s, width: rect.width / s, height: rect.height / s };
+  drawLivingBorders(g, borders, palette, frame, hologramTime, box, place);
   g.restore();
 }

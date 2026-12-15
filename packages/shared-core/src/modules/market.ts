@@ -1,3 +1,6 @@
+import { isTradable } from '../data/marketGoods';
+export { isTradable } from '../data/marketGoods';
+import { goodsBlocked } from '../state/treaties';
 import type { GameModule, HandlerContext } from '../kernel/module';
 import type { GameData } from '../data/schemas';
 import type { GameState, MarketOrder, MarketSide } from '../state/gameState';
@@ -31,10 +34,8 @@ import { canAfford, payCost } from '../util/treasury';
  *    tradable, which is what this module did before the merge. The prototype's copy
  *    hard-coded four goods, which made adding a tradable resource a code change and
  *    left the currency tradable-for-itself here.
- * 3. **Price must be ≥ 1.** A zero price is a free transfer — the documented wash-
- *    trade vehicle once alt accounts exist (SEC-A06-5). The gate schema says the
- *    same, and this handler re-checks: it does not assume the gate ran. The copy
- *    accepted `price >= 0`, so on the ungated prototype host the hole was open.
+ * 3. Both sides must meet the catalog minimum per unit before anything enters escrow.
+ *    Catalogs predating per-good minimums use their original one-credit floor.
  * 4. **An embargo blocks the fill, not the listing.** Asked through the
  *    `market.embargo` capability, with the base default "nobody embargoes anybody" —
  *    a host with no provider degrades gracefully (invariant #3). The copy called the
@@ -54,10 +55,8 @@ export const MARKET_COMMISSION = 0.15;
  *  stockpile into many tiny listings (A06 — resource-consumption by design). */
 const MAX_OPEN_ORDERS = 20;
 
-/** May `resource` be listed at all (rule 2)? Empty whitelist = everything declared. */
-export function isTradable(data: GameData, resource: string): boolean {
-  const goods = data.market.goods;
-  return goods.length > 0 ? goods.includes(resource) : data.resources.includes(resource);
+export function marketMinUnitPrice(data: GameData, resource: string): number {
+  return data.market.minUnitPrices?.[resource] ?? 1;
 }
 
 function findOrder(state: GameState, id: string): MarketOrder | undefined {
@@ -89,7 +88,7 @@ function embargoed(h: HandlerContext, a: string, b: string): boolean {
 
 export const marketModule: GameModule = {
   id: 'market',
-  version: '2.0.0',
+  version: '2.3.0',
   setup(api) {
     api.onAction('market.list', (action, h) => {
       const p = action.payload as {
@@ -106,8 +105,11 @@ export const marketModule: GameModule = {
       }
       if (typeof p.price !== 'number') return h.reject('E_BAD_PAYLOAD');
       const amount = Math.floor(p.amount);
+      // Finite first: Infinity passes `>= 1` and does not survive the JSON state (it becomes null).
+      if (!Number.isFinite(amount) || !Number.isFinite(p.price)) return h.reject('E_BAD_PAYLOAD');
       if (!(amount > 0) || !(p.price >= 1)) return h.reject('E_BAD_PAYLOAD'); // rule 3
       if (!isTradable(h.ctx.data, p.resource)) return h.reject('E_UNKNOWN_RESOURCE'); // rule 2
+      if (p.price < marketMinUnitPrice(h.ctx.data, p.resource)) return h.reject('E_MARKET_PRICE_TOO_LOW');
 
       const owner = h.state.players[action.playerId];
       if (!owner) return h.reject('E_FORBIDDEN');
@@ -148,6 +150,8 @@ export const marketModule: GameModule = {
       const o = findOrder(h.state, p.id);
       if (!o) return h.reject('E_NO_ORDER');
       if (o.owner === action.playerId) return h.reject('E_OWN_ORDER'); // can't fill your own
+      const [seller, buyer] = o.side === 'sell' ? [o.owner, action.playerId] : [action.playerId, o.owner];
+      if (goodsBlocked(h.state, seller, buyer, o.resource)) return h.reject('E_EMBARGO');
       if (embargoed(h, o.owner, action.playerId)) return h.reject('E_EMBARGO'); // rule 4
       const taker = h.state.players[action.playerId];
       if (!taker || !h.state.players[o.owner]) return h.reject('E_FORBIDDEN');
@@ -171,6 +175,7 @@ export const marketModule: GameModule = {
       }
       o.amount -= qty;
       if (o.amount <= 0) h.state.market = (h.state.market ?? []).filter((x) => x.id !== o.id);
+      (h.state.marketHistory ??= []).push({ at: h.ctx.now, buyer, seller, resource: o.resource, amount: qty, price: o.price, fee: credits - net });
       h.emit('market.traded', {
         id: o.id,
         taker: action.playerId,

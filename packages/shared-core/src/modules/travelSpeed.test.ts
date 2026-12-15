@@ -16,6 +16,10 @@
 import { describe, expect, it } from 'vitest';
 import { createKernel } from '../kernel/kernel';
 import { movementModule } from './movement';
+import { interceptModule } from './intercept';
+import { legT } from '../state/fleetPosition';
+import { fleetProvincePace } from '../state/territoryTravel';
+import { pairKey } from '../state/diplomacy';
 import { shuttleModule } from './shuttle';
 import {
   createInitialState,
@@ -53,8 +57,6 @@ const data: GameData = parseGameData({
         hp: 10,
         strikeRange: 180,
         chaseRadius: 20,
-        fuel: 3,
-        rearmRounds: 2,
       },
     },
   },
@@ -147,6 +149,20 @@ describe('флот (правила 1–2)', () => {
     issuedAt: 0,
   });
 
+  it.each([10, 11, 20])('formation of %i ships gives the same ETA in the preview and on both actual legs', count => {
+    const s = world();
+    const f = s.fleets.f1!;
+    f.units[0]!.count = count;
+    f.landing = [{ unit: 'scout', count: 30 }];
+    const hours = 30 * Math.max(1, count / 10);
+    expect(estimateTravelHours(s, at(0), 'A', 'C', f)).toBeCloseTo(hours);
+    const started = ok(kernel.applyAction(s, move('C'), at(0))).state;
+    const firstArrival = started.fleets.f1!.movement!.arrivesAt;
+    expect(firstArrival).toBeCloseTo(hours * HOUR / 3);
+    const next = ok(kernel.advanceTo(started, at(firstArrival))).state;
+    expect(next.fleets.f1!.movement!.arrivesAt).toBeCloseTo(hours * HOUR);
+  });
+
   it('скорость флота в матче — самый медленный корабль × множитель', () => {
     expect(fleetTravelSpeed(world().fleets.f1!, at(0))).toBe(10);
     expect(fleetTravelSpeed(world().fleets.f1!, at(0, 5))).toBe(50);
@@ -168,6 +184,51 @@ describe('флот (правила 1–2)', () => {
     const sent = ok(kernel.applyAction(world(), move('C'), at(0, 5)));
     const done = ok(kernel.advanceTo(sent.state, at(6 * HOUR, 5)));
     expect(done.state.fleets.f1!.location).toBe('C');
+  });
+
+  it('changes pace at the province border and keeps the preview aligned with arrival', () => {
+    const s = world();
+    s.planets.B!.owner = 'p2';
+    const ctx = { ...at(0), config: { timeScale: 1, territoryMovementSpeed: true } };
+    const f = ok(kernel.applyAction(s, move('B'), ctx)).state.fleets.f1!;
+    const mv = f.movement!;
+    const before = (5 / 1.2) * HOUR;
+    const after = (5 / 0.8) * HOUR;
+    expect(mv.border).toEqual({ t: 0.5, at: before });
+    expect(mv.arrivesAt).toBeCloseTo(before + after);
+    expect(legT(mv, before / 2)).toBeCloseTo(0.25);
+    expect(legT(mv, before + after / 2)).toBeCloseTo(0.75);
+    expect(estimateTravelHours(s, ctx, 'A', 'B', f)).toBeCloseTo(5 / 1.2 + 5 / 0.8);
+    expect(ok(kernel.applyAction(s, move('B'), at(0))).state.fleets.f1!.movement!.arrivesAt).toBe(10 * HOUR);
+  });
+
+  it('uses the ordinary pace in neutral, allied and unrevealed enemy provinces', () => {
+    const s = world();
+    s.planets.B!.owner = 'p2';
+    const config = { timeScale: 1, territoryMovementSpeed: true };
+    const pace = fleetProvincePace(s, 'p1', config)!;
+    expect(pace('A')).toBe(1.2);
+    expect(pace('B')).toBe(0.8);
+    expect(pace('C')).toBe(1);
+    s.diplomacy = { [pairKey('p1', 'p2')]: 'alliance' };
+    expect(pace('B')).toBe(1);
+    s.diplomacy = {};
+    s.fog = { p1: {} };
+    expect(pace('B')).toBe(1);
+  });
+
+  it('schedules opposing fleets to intercept where their piecewise routes actually meet', () => {
+    const s = world();
+    s.planets.B!.owner = 'p2';
+    s.fleets.f2 = { ...s.fleets.f1!, id: 'f2', owner: 'p2', location: 'B' };
+    const ctx = { ...at(0), config: { timeScale: 1, territoryMovementSpeed: true } };
+    const interception = createKernel([movementModule, interceptModule]);
+    const first = ok(interception.applyAction(s, move('B'), ctx)).state;
+    const second = ok(interception.applyAction(first, {
+      ...move('A'), id: 's:p2:1', playerId: 'p2', payload: { fleetId: 'f2', to: 'A' },
+    }, ctx)).state;
+    const hit = second.scheduled.find(event => event.type === 'fleet.intercept');
+    expect(hit?.at).toBeCloseTo((5 / 1.2) * HOUR);
   });
 
   it('срок прибытия идущего флота считает остаток пути на той же скорости', () => {

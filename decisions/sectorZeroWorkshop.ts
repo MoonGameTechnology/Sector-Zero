@@ -19,8 +19,7 @@
  * иначе игрок не узнает, на что копить.
  */
 import {
-  moduleRarityBonus,
-  moduleStarMultiplier,
+  moduleContribution as contribution,
   type GameData,
   type Rarity,
 } from '../packages/shared-core/src/index';
@@ -28,7 +27,7 @@ import { moduleLadder, profileRarity } from './moduleRarity';
 import { forgeOutcome, type ForgeRefusal } from './sectorZeroForge';
 import { forgeLadderOf, type SectorZeroProgress } from './sectorZeroProgress';
 
-export { forgeLadderOf as forgeLadder };
+export { forgeLadderOf as forgeLadder, contribution };
 
 /** Одна строка витрины: предмет, его звёздность и цена СЛЕДУЮЩЕЙ ступени. */
 export interface WorkshopRow {
@@ -57,24 +56,6 @@ export interface WorkshopRow {
   /** Потолок попыток ступени: на этой по счёту попытке звезда даётся без броска.
    *  Ноль = гарантии у ступени нет, и показывать накопление незачем. */
   pity: number;
-}
-
-/** Вклад модуля на звезде `star` и ступени `rarity` — базовые дельты и параметры
- *  редкости (SZE-5.1), помноженные на множитель звезды: тот же счёт, что в `effectiveStats`. */
-export function contribution(
-  id: string,
-  star: number,
-  data: GameData,
-  rarity?: Rarity,
-): Record<string, number> {
-  const mult = moduleStarMultiplier(star, data);
-  const def = data.modules[id];
-  const out: Record<string, number> = {};
-  for (const [key, value] of Object.entries(def?.effects.stats ?? {})) out[key] = value * mult;
-  if (def && rarity)
-    for (const [key, value] of Object.entries(moduleRarityBonus(def, rarity)))
-      out[key] = (out[key] ?? 0) + value * mult;
-  return out;
 }
 
 /**

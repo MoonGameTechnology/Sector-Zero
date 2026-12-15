@@ -50,8 +50,6 @@ const data: GameData = parseGameData({
         speed: 100,
         hp: 16,
         strikeRange: 180,
-        fuel: 2,
-        rearmRounds: 3,
         siegeDamage: 8,
       },
     },
@@ -178,6 +176,31 @@ describe('обстрел с орбиты бьёт войска мира (ROS-1.6
     expect(r.state.planets.P?.owner).toBe('p2');
   });
 
+  it('урон тика ложится на каждого юнита, а не фокусом на один род (ROS-1.6a)', () => {
+    // По пехоте флот бьёт 10 в час, по технике 5; на 4 юнита — 2,5 каждому ополченцу и 1,25
+    // танку. По правилу боя всё забрало бы ополчение (`militia` < `tank` по id).
+    const r = okAdvance(
+      orbitKernel().advanceTo(
+        siege(cruisers(10, true), [
+          ['militia', 3],
+          ['tank', 1],
+        ]),
+        ctx(HOUR),
+      ),
+    );
+    const [militia, tank] = r.state.planets.P?.garrison ?? [];
+    expect(militia?.hp).toBeCloseTo(34.5); // 42 − 7,5
+    expect(tank?.hp).toBeCloseTo(44.75); // 46 − 1,25
+  });
+
+  it('технику корабль бьёт вдвое слабее пехоты (ROS-1.6b)', () => {
+    // 10 крейсеров × атака 10 × 0,05 = 5 в час по двум танкам (92).
+    const r = okAdvance(
+      orbitKernel().advanceTo(siege(cruisers(10, true), [['tank', 2]]), ctx(HOUR)),
+    );
+    expect(garrisonHp(r.state)).toBeCloseTo(87);
+  });
+
   it('урон идёт через хук своего канала (фаза bombard)', () => {
     const double: GameModule = {
       id: 'probe',
@@ -231,18 +254,38 @@ function struck(s: GameState): GameState {
 }
 
 describe('удар шаттлов по миру бьёт его войска (ROS-1.6)', () => {
-  it('за удар ложится четверть атаки каждой машины — больше, чем корабль за час', () => {
-    // 2 бомбардировщика × атака 20 × 0,25 = 10 за удар.
-    expect(garrisonHp(struck(raid([['militia', 3]])), 'B')).toBeCloseTo(32);
+  it('за удар по технике ложится четверть атаки каждой машины, по пехоте — восьмая', () => {
+    // 2 бомбардировщика × атака 20: по технике × 0,25 = 10, по пехоте × 0,125 = 5.
+    expect(garrisonHp(struck(raid([['tank', 2]])), 'B')).toBeCloseTo(82);
+    expect(garrisonHp(struck(raid([['militia', 3]])), 'B')).toBeCloseTo(37);
+  });
+
+  it('урон удара тоже делится на каждого юнита, по весу его рода (ROS-1.6a/b)', () => {
+    // По пехоте эскадра бьёт 5, по технике 10; на 4 юнита — 1,25 каждому ополченцу, 2,5 танку.
+    const after = struck(
+      raid([
+        ['militia', 3],
+        ['tank', 1],
+      ]),
+    );
+    const [militia, tank] = after.planets.B?.garrison ?? [];
+    expect(militia?.hp).toBeCloseTo(38.25); // 42 − 3,75
+    expect(tank?.hp).toBeCloseTo(43.5); // 46 − 2,5
   });
 
   it('по войскам не враждебного мира огонь не идёт', () => {
     const s = raid([['militia', 3]]);
-    expect(garrisonHp(struck({ ...s, diplomacy: { 'p1|p2': 'peace' } }), 'B')).toBe(42);
+    const diplomacy = { 'p1|p2': 'peace' } as const;
+    expect(shuttleKernel.applyAction({ ...s, diplomacy }, strikeB, ctx(0))).toMatchObject({ok:false,code:'E_NOT_HOSTILE'});
+    const flight = shuttleKernel.applyAction(s, strikeB, ctx(0));
+    if (!flight.ok) throw new Error(flight.code);
+    const arrival = okAdvance(shuttleKernel.advanceTo({ ...flight.state, diplomacy }, ctx(HOUR)));
+    expect(garrisonHp(arrival.state, 'B')).toBe(42);
+    expect(arrival.events.some(e => e.type === 'planet.bombarded')).toBe(false);
   });
 
   it('последнего бойца с воздуха не добить', () => {
-    // 6 машин × 5 = 30 за удар против одного ополченца на 14.
+    // 6 машин × 2,5 по пехоте = 15 за удар против одного ополченца на 14.
     const after = struck(raid([['militia', 1]], 6));
     expect(after.planets.B?.garrison[0]?.count).toBe(1);
     expect(garrisonHp(after, 'B')).toBeCloseTo(1);

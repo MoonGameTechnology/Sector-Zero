@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ResourceBagSchema, TechnologyRulesSchema } from './schemas';
+import { MatchPricingSchema, ResourceBagSchema, TechnologyRulesSchema } from './schemas';
 
 /**
  * Map-as-content (map-roadmap.md M1.1). A **map** is a data-driven match setup:
@@ -206,6 +206,9 @@ export type MapOperation = z.infer<typeof MapOperationSchema>;
 export const MatchMapSchema = z.object({
   /** Research progression owned by this map, frozen into its initial state. */
   techRules: TechnologyRulesSchema.optional(),
+  /** Цены партии на этой карте, закрепляются в состоянии при создании. Нет поля ⇒ цены
+   *  каталога (главы Sector Zero). */
+  pricing: MatchPricingSchema.optional(),
   id: z.string(),
   seed: z.string(),
   /** Opts this map into the AvA pool (AVA-5, `corporation-wars.md` S4). The map's
@@ -223,6 +226,14 @@ export const MatchMapSchema = z.object({
    *  map want" is DATA rather than a branch at every call site — a PvE map and the
    *  `pve_waves` mode used to both exist and never be introduced to each other. */
   mode: z.string().optional(),
+  /** How the province mosaic ends (`mosaicClip`): absent — the padded bounding rectangle;
+   *  `'hull'` — the padded convex hull of the centres, so a rim province ends about as far
+   *  out as an inland one instead of stretching to the rectangle (every map but four
+   *  story chapters, owner 2026-11-17); `'frame'` — the bounding rectangle padded like the
+   *  hull, for generated maps whose provinces fill the whole frame (owner 2026-12-02). It
+   *  decides which rim worlds border each other, so it is pinned into the state
+   *  (`GameState.mapEdge`). */
+  edge: z.enum(['hull', 'frame']).optional(),
   sectors: z.record(z.string(), MapSectorSchema),
   /** Дополнительные задачи забега на этой карте. Пусто — карта без задач, и это
    *  нормальный случай: задачи ДОПОЛНИТЕЛЬНЫЕ, победа от них не зависит. */
@@ -265,7 +276,7 @@ export const MatchMapSchema = z.object({
    *  нет: текст живёт в `/localization` по ключу из id карты и области
    *  (`decisions/regionName.ts`). */
   regions: z
-    .array(z.object({ id: z.string().min(1), sectors: z.array(z.string()).min(1) }))
+    .array(z.object({ id: z.string().min(1), sectors: z.array(z.string()).min(1), group: z.string().optional(), labelKey: z.string().optional() }))
     .default([]),
 });
 
@@ -289,6 +300,23 @@ export function avaShape(map: MatchMap): { sides: number; slotsPerSide: number }
   const per = sizes[0]!;
   if (sizes.some((n) => n !== per)) return null;
   return { sides: counts.size, slotsPerSide: per };
+}
+
+/** Militia holding each neutral planet at match start (BAL-10: two break the snowball's
+ *  free early grab, and more left ~half the planets neutral all match in self-play). */
+export const NEUTRAL_PLANET_MILITIA = 2;
+
+/** A start nobody plays, left on the map neutral: no owner, no buildings, a planet held by
+ *  {@link NEUTRAL_PLANET_MILITIA} militia and any other kind open. One rule for a game with
+ *  fewer players than starts and for the unused starts of a corporations battle (CORP-8).
+ *  Does not mutate the input. */
+export function neutralSector(sector: MapSector): MapSector {
+  return {
+    ...sector,
+    owner: null,
+    buildings: [],
+    garrison: sector.kind === 'planet' ? [{ unit: 'militia', count: NEUTRAL_PLANET_MILITIA }] : [],
+  };
 }
 
 /** Strict parse — throws on a malformed map (use at trusted boot). */

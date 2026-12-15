@@ -1,3 +1,4 @@
+import { legacyFortressDeploymentContext } from './fixtures/legacyFortress';
 /**
  * СЛОТЫ ПОСТРОЕК (FORT-5.3; решения владельца 10 и 11 — §0.7 роадмапа).
  *
@@ -41,14 +42,14 @@ const act = (type: string, payload: Record<string, unknown>): Action => ({
 });
 /** Поднять крепость и вернуть состояние. */
 function fortress(): GameState {
-  const r = kernel.applyAction(world('asteroid'), act('station.deploy', { planetId: 'A' }), ctx());
+  const r = kernel.applyAction(world('asteroid'), act('station.deploy', { planetId: 'A' }), legacyFortressDeploymentContext(0, data));
   if (!r.ok) throw new Error(`отказ ${r.code}`);
   return r.state;
 }
 const order = (st: GameState, building: string, now = 0): ReturnType<typeof kernel.applyAction> =>
   kernel.applyAction(st, act('building.construct', { planetId: 'A', building }), ctx(now));
 
-describe('слоты построек — решения владельца 10 и 11', () => {
+describe('legacy save compatibility — слоты построек — решения владельца 10 и 11', () => {
   it('крепость 1 уровня вмещает РОВНО ОДНУ постройку, вторая отбивается своим кодом', () => {
     // Второй пункт из шапки: если бы корпус занимал место, эта первая постройка уже не
     // прошла бы, и тест упал бы здесь.
@@ -84,6 +85,27 @@ describe('слоты построек — решения владельца 10 �
     expect(first.state.planets.A?.buildings.some((b) => b.type === 'radar')).toBe(false);
     const second = order(first.state, 'fort');
     expect(second.ok ? '' : second.code).toBe('E_NO_BUILD_SLOTS');
+  });
+
+  it('ПРИОСТАНОВЛЕННАЯ стройка держит своё место — лимит не обойти паузой (ponytail-аудит 2026-11-09)', () => {
+    // Без этого: начать постройку, приостановить (деньги почти все вернулись), заказать
+    // вторую в то же место, а потом возобновить первую — две постройки на одно место.
+    const st = fortress();
+    const first = order(st, 'radar');
+    if (!first.ok) throw new Error('первая постройка не прошла');
+    const seq = first.state.scheduled.find((e) => e.type === 'construction.complete')?.seq;
+    const paused = kernel.applyAction(first.state, act('construction.cancel', { planetId: 'A', seq }), ctx(1));
+    if (!paused.ok) throw new Error(`пауза: отказ ${paused.code}`);
+    expect(paused.state.planets.A?.pausedConstruction?.length).toBe(1);
+    const second = order(paused.state, 'fort', 1);
+    expect(second.ok ? '' : second.code).toBe('E_NO_BUILD_SLOTS');
+    // А возобновить свою же приостановленную можно: место за ней и числится.
+    const resumed = kernel.applyAction(
+      paused.state,
+      act('construction.resume', { planetId: 'A', id: paused.state.planets.A!.pausedConstruction![0]!.id }),
+      ctx(2),
+    );
+    expect(resumed.ok ? '' : resumed.code).toBe('');
   });
 
   it('НА ПЛАНЕТЕ лимита нет — слоты только у крепости (решение 11)', () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { splitDialogLives, splitRows, splitDialogHtml } from './splitDialog';
 import { cargoSplit, splitSlots } from '../../decisions/splitPlan';
+import { t } from '../../localization/runtime';
 
 /** Флот без трюма и без десанта — фон для проверок, где важны только корабли. */
 const пусто = cargoSplit([], {}, () => 0, () => 1);
@@ -100,10 +101,11 @@ describe('окно деления — разметка', () => {
     moduleName: (m: string) => `мод:${m}`,
   };
 
-  it('у каждой строки все четыре шага увода', () => {
+  it('у каждой строки шаги ±1, «Все» и ползунок от 0 до всех кораблей строки', () => {
     const html = splitDialogHtml(модель('f1', [{ unit: 'fighter', count: 5 }]), hooks);
-    for (const n of ['dec', 'inc', 'all']) expect(html).toContain(`data-sx="${n}"`);
-    expect(html).toContain('data-n="10"');
+    for (const n of ['dec', 'inc', 'all', 'set']) expect(html).toContain(`data-sx="${n}"`);
+    expect(html).toMatch(/type="range" data-sx="set" data-key="[^"]+" min="0" max="5" step="1" value="0"/);
+    expect(html).not.toContain('data-n="10"');
   });
 
   it('НАЧИНКА ВИДНА В СТРОКЕ: иначе два одинаковых имени неразличимы', () => {
@@ -151,6 +153,22 @@ describe('окно деления — разметка', () => {
       hooks,
     );
     expect(html).toMatch(/data-sx="confirm"[^>]*disabled/);
+  });
+
+  it('ШАТТЛЫ БЕЗ ДЕСАНТА: трюм виден, и перегруз назван местом, а не десантом', () => {
+    // Носитель уходит, а ангар остаётся на корабле без трюма: сервер такое отклонит.
+    const slots = splitSlots([
+      { unit: 'carrier', count: 1 },
+      { unit: 'scout', count: 1 },
+    ]);
+    const take = { [slots[0]!.key]: 1 };
+    const cargo = cargoSplit(slots, take, (u) => (u === 'carrier' ? 4 : 0), () => 1, 3);
+    const html = splitDialogHtml({ fleetId: 'f1', rows: splitRows(slots, take), cargo }, hooks);
+    expect(html).toMatch(/data-sx="confirm"[^>]*disabled/);
+    expect(html).toContain(t('split.hold.full'));
+    expect(html).not.toContain(t('split.hold.over'));
+    // Без шаттлов и без десанта строки трюма нет вовсе.
+    expect(splitDialogHtml(модель('f1', [{ unit: 'scout', count: 2 }]), hooks)).not.toContain('scargo');
   });
 
   it('имя флота и имена юнитов экранируются — они попадают в разметку', () => {

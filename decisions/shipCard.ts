@@ -36,6 +36,8 @@ import {
   type SlotCounts,
   type UnitStack,
 } from '../packages/shared-core/src/index';
+import { DIRECT_AIR_RETURN_SHARE } from '../packages/shared-core/src/util/pointDefense';
+import { fittedCycleSeconds, MODULE_CYCLE_MINUTES } from '../packages/shared-core/src/util/moduleCycles';
 import { unitDamageProfile, type UnitDamageRow } from './unitDamage';
 
 /** Один отсек корпуса и то, что в нём стоит. */
@@ -84,13 +86,18 @@ export const SHIP_CARD_STATS = [
   'fleetHullRepair',
   'speed',
   'radarRange',
+  'sightRange',
   'cargoCapacity',
   'pointDefense',
+  'missileDefense',
+  'radarPulseRange',
   'siegeDamage',
   'retreatPull',
   'salvageBonus',
   'mineCharge',
   'mineHit',
+  'cloak',
+  'heroRespawnCut',
 ] as const;
 
 const ALWAYS = new Set<string>(['attack', 'defense', 'hp', 'speed']);
@@ -139,6 +146,7 @@ export function shipCardModel(
   const def = data.units[stack.unit];
   if (!def) return null;
   const base = effectiveStats(def, {}, data);
+  const shownStats = def.domain === 'ground' ? SHIP_CARD_STATS.filter(stat => stat !== 'speed') : SHIP_CARD_STATS;
   const effectOf = (id: string): Record<string, number> => {
     const star = stack.moduleStars?.[id];
     const rarity = stack.moduleRarity?.[id];
@@ -152,7 +160,7 @@ export function shipCardModel(
       data,
     );
     const out: Record<string, number> = {};
-    for (const stat of SHIP_CARD_STATS) {
+    for (const stat of shownStats) {
       const diff = (alone[stat] ?? 0) - (base[stat] ?? 0);
       if (Math.abs(diff) > EPS) out[stat] = diff;
     }
@@ -178,12 +186,22 @@ export function shipCardModel(
   });
   const eff = effectiveStats(def, stack, data);
   const stats: ShipCardStat[] = [];
-  for (const stat of SHIP_CARD_STATS) {
+  for (const stat of shownStats) {
     const b = base[stat] ?? 0;
     const e = eff[stat] ?? 0;
     if (ALWAYS.has(stat) || b !== 0 || Math.abs(e - b) > EPS) {
       stats.push({ stat, base: b, effective: e, delta: e - b });
     }
+  }
+  if (def.domain === 'space' && !def.traits?.includes('shuttle')) {
+    const direct = (eff.attack ?? 0) * DIRECT_AIR_RETURN_SHARE;
+    const bare = (base.attack ?? 0) * DIRECT_AIR_RETURN_SHARE;
+    if (direct > 0) stats.push({ stat: 'airReturn', base: bare, effective: direct, delta: direct - bare });
+  }
+  for (const stat of Object.keys(MODULE_CYCLE_MINUTES) as (keyof typeof MODULE_CYCLE_MINUTES)[]) {
+    if (!stack.modules?.some((id) => (data.modules[id]?.effects.stats[stat] ?? 0) > 0)) continue;
+    const minutes = fittedCycleSeconds([stack], stat, data) / 60;
+    stats.push({ stat: stat + 'Cycle', base: minutes, effective: minutes, delta: 0 });
   }
   return { unit: stack.unit, count: stack.count, bays, stats, damage: unitDamageProfile(def, eff) };
 }

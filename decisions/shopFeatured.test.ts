@@ -37,13 +37,7 @@ describe('featuredOffer — главное предложение витрины
     expect(featuredOffer(rows, data)).toBe('b');
   });
 
-  it('узел навыка — выше простого модуля, ресурс — ниже всех', () => {
-    expect(
-      featuredOffer(
-        [row('r', 'resource', 'research'), row('m', 'module', 'cargo_bay'), row('s', 'skill', 'x')],
-        data,
-      ),
-    ).toBe('s');
+  it('ресурс — ниже простого модуля', () => {
     expect(
       featuredOffer([row('r', 'resource', 'research'), row('m', 'module', 'cargo_bay')], data),
     ).toBe('m');

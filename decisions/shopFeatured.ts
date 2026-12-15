@@ -18,11 +18,7 @@ export function featuredOffer(rows: readonly ShopRow[], data: GameData): string 
   for (const row of rows) {
     if (row.owned || !row.prices.some((price) => price.available)) continue;
     const rank =
-      row.kind === 'module'
-        ? RARITIES.indexOf(moduleRarity(data.modules[row.grants]))
-        : row.kind === 'skill'
-          ? RARITIES.indexOf('unique')
-          : -1;
+      row.kind === 'module' ? RARITIES.indexOf(moduleRarity(data.modules[row.grants])) : -1;
     if (!best || rank > best.rank) best = { id: row.id, rank };
   }
   return best?.id ?? null;

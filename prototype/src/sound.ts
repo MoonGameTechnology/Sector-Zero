@@ -1,7 +1,7 @@
 /**
  * SND-1 — синтезированные звуки интерфейса: «тёмный космос + космическая опера».
  *
- * Ни одного аудиофайла: каждый звук — ПАТЧ, данные для крошечного WebAudio-синта
+ * Залпы обороны используют записи в общем микшере. Звуки интерфейса — патчи для WebAudio-синта
  * (осцилляторы + шум → ловпасс → огибающая → общее «космическое» эхо). Патчи —
  * чистые данные, и именно их держат тесты: «ненавязчивость» здесь не вкус, а
  * инварианты (короткие длительности, потолок громкости, мягкие атаки без щелчков).
@@ -25,7 +25,15 @@
 // молчаливый провал записи) живут в одном месте — здесь только СВОИ ключи и умолчания.
 import { readBool, readNum, writeBool, writeRaw, type PrefStore } from './prefs';
 
-export type SoundId = 'tap' | 'close' | 'error' | 'send' | 'radar' | 'start';
+import { bindAudioLoop, bindHubPlaylist } from './hubMusic';
+import defenseClips from '../assets/defense-audio.json';
+export type DefenseSound = keyof typeof defenseClips;
+type UiSound = 'tap' | 'close' | 'error' | 'send' | 'radar' | 'start';
+export type SoundId = DefenseSound | UiSound;
+
+function isDefenseSound(id: SoundId): id is DefenseSound {
+  return Object.prototype.hasOwnProperty.call(defenseClips, id);
+}
 
 export interface SoundVoice {
   /** Форма волны; 'noise' — белый шум (шорох/выдох консоли). */
@@ -67,9 +75,12 @@ export const SOUND_MIN_GAP: Record<SoundId, number> = {
   // трель — и он ЕДИНСТВЕННОЕ, что стоит между «радар работает» и «радар бесит».
   radar: 0.5,
   start: 1.0,
+  flakBurst: 0.30,
+  interceptorLaunch: 0.36,
+  interceptorHit: 0.42,
 };
 
-export const SOUND_PATCHES: Record<SoundId, SoundPatch> = {
+export const SOUND_PATCHES: Record<UiSound, SoundPatch> = {
   // Консольный блип: короткое глиссандо вниз + суб-тень октавами ниже.
   tap: {
     echo: 0.16,
@@ -149,12 +160,21 @@ export function patchPeakBudget(p: SoundPatch): number {
 // ---------------------------------------------------------------------------
 
 export interface SoundApi {
+  lessonAmbience?(active: boolean): void;
+  showHubMusic?(visible: boolean): void;
+  setBlackHoleFocus(focus: number): void;
   play(id: SoundId): void;
+  musicEnabled(): boolean;
+  setMusicEnabled(on: boolean): void;
+  effectsEnabled(): boolean;
+  setEffectsEnabled(on: boolean): void;
   enabled(): boolean;
   setEnabled(on: boolean): void;
   /** Громкость 0..1 (поверх встроенного трима −8 дБ). */
   volume(): number;
   setVolume(v: number): void;
+  musicVolume(): number;
+  setMusicVolume(v: number): void;
   /**
    * Пауза ПЛОЩАДКИ — не то же, что выключенный звук (требование Яндекс Игр 1.3: при
    * потере фокуса звук обязан замолкнуть, допустимы две секунды).
@@ -170,7 +190,8 @@ export interface SoundApi {
 
 // Префикс проекта для настроек — void.* (vd.* носит только dev-флаг).
 const STORE_ON = 'void.snd';
-const STORE_VOL = 'void.sndVol';
+const EFFECTS_VOL = 'void.sfxVol';
+const MUSIC_VOL = 'void.musicVol';
 /** Общий трим: даже на полной громкости звуки сидят под интерфейсом, не поверх. */
 const MASTER_TRIM = 0.4;
 
@@ -178,18 +199,41 @@ type Store = PrefStore;
 
 /** Собрать синт. `store` инжектится ради тестов (в Node нет ни localStorage, ни
  *  AudioContext — сам синт при их отсутствии молча выключен, настройки работают). */
-export function initSound(store: Store | null): SoundApi {
+export function initSound(
+  store: Store | null,
+  audio: HTMLAudioElement | null = null,
+  holeAudio: HTMLAudioElement | null = null,
+  starMedia: readonly HTMLAudioElement[] = [],
+): SoundApi & { setStarFocus(type: string, level: number): void } {
   let on = readBool(STORE_ON, true, store); // по умолчанию ВКЛ — но тихо
-  let vol = readNum(STORE_VOL, 0.7, 0, 1, store);
+  let musicOn = readBool('void.musicOn', true, store);
+  let effectsOn = readBool('void.effectsOn', true, store);
+  const previousVolume = readNum('void.sndVol', 0.7, 0, 1, store);
+  let vol = readNum(EFFECTS_VOL, previousVolume, 0, 1, store);
+  let musicVol = readNum(MUSIC_VOL, previousVolume, 0, 1, store);
+  let holeFocus = 0;
 
   /** Пауза площадки: живёт ТОЛЬКО в памяти — в стор не пишется (см. `setPaused`). */
   let paused = false;
+  const music = typeof audio?.play === 'function'
+    ? bindHubPlaylist(audio, () => on && musicOn && !paused ? musicVol * MASTER_TRIM : 0, store) : undefined;
+  const hole = typeof holeAudio?.play === 'function'
+    ? bindAudioLoop(holeAudio, () => on && effectsOn && !paused ? holeFocus * vol * MASTER_TRIM : 0) : undefined;
+  const stars = new Map(starMedia.map(media => {
+    const channel = { level: 0, loop: bindAudioLoop(media, (): number => on && effectsOn && !paused ? channel.level * vol * MASTER_TRIM : 0) };
+    return [media.dataset.star!, channel] as const;
+  }));
+  function syncAmbience(): void {
+    hole?.sync();
+    for (const channel of stars.values()) channel.loop.sync();
+  }
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
   let echoIn: GainNode | null = null;
   let noiseBuf: AudioBuffer | null = null;
   let dead = false; // среда без WebAudio — навсегда молчим, не пробуя снова
   const lastAt = new Map<SoundId, number>();
+  const recordings = new Map<DefenseSound, AudioBuffer>();
 
   function ensure(): boolean {
     // `paused` здесь наравне с `dead` и `!on`, и это не перестраховка: ниже стоит
@@ -204,7 +248,7 @@ export function initSound(store: Store | null): SoundApi {
     try {
       ctx = new AudioContext();
       master = ctx.createGain();
-      master.gain.value = vol * MASTER_TRIM;
+      master.gain.value = effectsOn ? vol * MASTER_TRIM : 0;
       master.connect(ctx.destination);
       // «Космос»: две ленты задержки с обратной связью, каждая через тёмный
       // ловпасс — длинный неровный хвост без импульсного отклика.
@@ -236,6 +280,26 @@ export function initSound(store: Store | null): SoundApi {
       ctx = null;
       return false;
     }
+  }
+
+  // Short PCM recordings are decoded on first use. No network or asynchronous
+  // decoder sits between the map event and its transient.
+  function playRecording(id: DefenseSound, context: AudioContext, output: GainNode): void {
+    let buffer = recordings.get(id);
+    if (!buffer) {
+      const pcm = atob(defenseClips[id]);
+      buffer = context.createBuffer(1, pcm.length / 2, 24000);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < channel.length; i++) {
+        const word = pcm.charCodeAt(2 * i) | (pcm.charCodeAt(2 * i + 1) << 8);
+        channel[i] = (word >= 32768 ? word - 65536 : word) / 32768;
+      }
+      recordings.set(id, buffer);
+    }
+    const shot = context.createBufferSource();
+    shot.buffer = buffer;
+    shot.connect(output);
+    shot.start(context.currentTime);
   }
 
   function voiceSource(v: SoundVoice, t0: number, cents: number): AudioScheduledSourceNode {
@@ -284,35 +348,103 @@ export function initSound(store: Store | null): SoundApi {
     }
   }
 
+  let inLesson = false;
+  let bed: { gain: GainNode; voices: OscillatorNode[] } | null = null;
   return {
+    showHubMusic: music?.show,
+    setStarFocus(type, level) {
+      const channel = stars.get(type);
+      if (!channel || channel.level === level) return;
+      channel.level = level;
+      channel.loop.show(level > 0);
+    },
+    setBlackHoleFocus(value) {
+      if (value === holeFocus) return;
+      holeFocus = value;
+      hole?.show(value > 0);
+    },
+    lessonAmbience(active) {
+      inLesson = active;
+      if (!active) {
+        if (!bed || !ctx) return;
+        const { gain, voices } = bed;
+        bed = null;
+        gain.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+        for (const voice of voices) voice.stop(ctx.currentTime + 0.4);
+        voices[0]!.onended = () => gain.disconnect();
+        return;
+      }
+      if (bed || !ensure() || !ctx || !master) return;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(master);
+      const voices = [73.42, 110, 146.96].map(frequency => {
+        const oscillator = ctx!.createOscillator();
+        oscillator.frequency.value = frequency;
+        oscillator.connect(gain);
+        oscillator.start();
+        return oscillator;
+      });
+      gain.gain.setTargetAtTime(0.04 * readNum('void.lessonAmbience', 45, 0, 100, store) / 100, ctx.currentTime, 1.2);
+      bed = { gain, voices };
+    },
     play(id) {
+      if (inLesson && id === 'tap') return;
       try {
+        // Combat is automatic. A locked context could queue a whole battle for the next tap.
+        const recorded = isDefenseSound(id);
+        if (recorded && ctx?.state !== 'running') return;
         if (!ensure()) return;
         const now = ctx!.currentTime;
         const prev = lastAt.get(id) ?? -1;
         if (now - prev < SOUND_MIN_GAP[id]) return;
         lastAt.set(id, now);
+        if (recorded) return playRecording(id, ctx!, master!);
         const p = SOUND_PATCHES[id];
         for (const v of p.voices) spawn(v, now, p.echo);
       } catch {
         /* звук — украшение: любой сбой синта молча игнорируется */
       }
     },
+    musicEnabled: () => musicOn,
+    setMusicEnabled(next) {
+      musicOn = next;
+      writeBool('void.musicOn', next, store);
+      music?.sync();
+    },
+    effectsEnabled: () => effectsOn,
+    setEffectsEnabled(next) {
+      effectsOn = next;
+      writeBool('void.effectsOn', next, store);
+      syncAmbience();
+      if (master) master.gain.value = effectsOn ? vol * MASTER_TRIM : 0;
+    },
     enabled: () => on,
     setEnabled(next) {
       on = next;
+      music?.sync();
+      syncAmbience();
       writeBool(STORE_ON, next, store);
       if (!next && ctx) void ctx.suspend().catch(() => {});
     },
     volume: () => vol,
     setVolume(v) {
       vol = Math.max(0, Math.min(1, v));
-      writeRaw(STORE_VOL, String(vol), store);
-      if (master) master.gain.value = vol * MASTER_TRIM;
+      syncAmbience();
+      writeRaw(EFFECTS_VOL, String(vol), store);
+      if (master) master.gain.value = effectsOn ? vol * MASTER_TRIM : 0;
+    },
+    musicVolume: () => musicVol,
+    setMusicVolume(v) {
+      musicVol = Math.max(0, Math.min(1, v));
+      music?.sync();
+      writeRaw(MUSIC_VOL, String(musicVol), store);
     },
     setPaused(next) {
       if (next === paused) return;
       paused = next;
+      music?.sync();
+      syncAmbience();
       // Контекст трогаем, только если он уже есть: синт создаётся лениво при первом
       // play(), и поднимать его РАДИ ПАУЗЫ было бы ровно наоборот.
       if (!ctx) return;

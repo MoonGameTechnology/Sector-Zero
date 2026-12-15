@@ -1,5 +1,6 @@
 {
   "scout_drone": {
+    "orbitalBombardment": false,
     "radarLevel": 3,
     "faction": "vanguard",
     "stats": {
@@ -9,14 +10,17 @@
       "hp": 6
     },
     "line": "mid",
-    "traits": [],
+    "traits": [
+      "recon"
+    ],
     "abilities": [
       "long_range_scan"
     ],
     "radarRange": 150,
     "signature": 1,
     "cost": {
-      "metal": 40
+      "metal": 40,
+      "energy": 10
     },
     "buildTimeHours": 1,
     "upkeep": {
@@ -39,7 +43,8 @@
     "radarRange": 60,
     "cost": {
       "metal": 55,
-      "microelectronics": 2
+      "microelectronics": 2,
+      "energy": 15
     },
     "buildTimeHours": 2,
     "upkeep": {
@@ -62,7 +67,8 @@
     },
     "line": "rear",
     "cost": {
-      "metal": 40
+      "metal": 40,
+      "energy": 10
     },
     "buildTimeHours": 1,
     "upkeep": {},
@@ -86,7 +92,8 @@
     "cost": {
       "metal": 60,
       "credits": 20,
-      "microelectronics": 3
+      "microelectronics": 3,
+      "energy": 15
     },
     "buildTimeHours": 3,
     "upkeep": {
@@ -102,7 +109,7 @@
   "heavy_cruiser": {
     "faction": "vanguard",
     "stats": {
-      "attack": 24,
+      "attack": 32,
       "defense": 21,
       "speed": 34,
       "hp": 90,
@@ -113,7 +120,8 @@
     "cost": {
       "metal": 120,
       "credits": 40,
-      "microelectronics": 6
+      "microelectronics": 6,
+      "energy": 30
     },
     "buildTimeHours": 5,
     "upkeep": {
@@ -124,31 +132,10 @@
     },
     "hullClass": "heavy"
   },
-  "siege_lance": {
-    "faction": "vanguard",
-    "stats": {
-      "attack": 18,
-      "defense": 2,
-      "speed": 5,
-      "hp": 14
-    },
-    "line": "rear",
-    "traits": [],
-    "abilities": [],
-    "signature": 5,
-    "cost": {
-      "metal": 260,
-      "credits": 140
-    },
-    "buildTimeHours": 5,
-    "upkeep": {
-      "credits": 96
-    },
-    "hullClass": "medium"
-  },
   "militia": {
     "faction": "vanguard",
     "domain": "ground",
+    "line": "mid",
     "kind": "infantry",
     "stats": {
       "attack": 4,
@@ -165,7 +152,8 @@
       "ground"
     ],
     "cost": {
-      "metal": 15
+      "metal": 15,
+      "food": 5
     },
     "buildTimeHours": 1,
     "upkeep": {
@@ -195,7 +183,8 @@
     "signature": 1,
     "cost": {
       "metal": 60,
-      "credits": 20
+      "credits": 20,
+      "food": 20
     },
     "buildTimeHours": 2,
     "upkeep": {
@@ -205,6 +194,7 @@
   "tank": {
     "faction": "vanguard",
     "domain": "ground",
+    "line": "front",
     "kind": "vehicle",
     "stats": {
       "attack": 22,
@@ -224,7 +214,40 @@
     "signature": 2,
     "cost": {
       "metal": 120,
-      "credits": 30
+      "credits": 30,
+      "food": 40
+    },
+    "buildTimeHours": 4,
+    "upkeep": {
+      "credits": 32,
+      "food": 10
+    }
+  },
+  "airborne_ifv": {
+    "faction": "vanguard",
+    "domain": "ground",
+    "line": "front",
+    "kind": "vehicle",
+    "stats": {
+      "attack": 15.4,
+      "defense": 9.8,
+      "attackVsInfantry": 15.4,
+      "attackVsVehicle": 9.1,
+      "defenseVsInfantry": 9.8,
+      "defenseVsVehicle": 6.3,
+      "speed": 28,
+      "hp": 32.2,
+      "buildingDamage": 2.1,
+      "cargoSize": 2
+    },
+    "traits": [
+      "ground"
+    ],
+    "signature": 2,
+    "cost": {
+      "metal": 120,
+      "credits": 30,
+      "food": 40
     },
     "buildTimeHours": 4,
     "upkeep": {
@@ -235,6 +258,7 @@
   "heavy_infantry": {
     "faction": "vanguard",
     "domain": "ground",
+    "line": "front",
     "kind": "infantry",
     "stats": {
       "attack": 8,
@@ -252,7 +276,8 @@
     ],
     "cost": {
       "metal": 40,
-      "credits": 10
+      "credits": 10,
+      "food": 15
     },
     "buildTimeHours": 2,
     "upkeep": {
@@ -263,6 +288,7 @@
   "special_forces": {
     "faction": "vanguard",
     "domain": "ground",
+    "line": "rear",
     "kind": "infantry",
     "stats": {
       "attack": 18,
@@ -281,7 +307,8 @@
     "cost": {
       "metal": 60,
       "credits": 45,
-      "microelectronics": 5
+      "microelectronics": 5,
+      "food": 20
     },
     "buildTimeHours": 3,
     "upkeep": {
@@ -317,19 +344,108 @@
     },
     "hullClass": "heavy"
   },
+  "hero_assault": {
+    "faction": "vanguard",
+    "stats": {
+      "attack": 22,
+      "defense": 12,
+      "speed": 40,
+      "hp": 160
+    },
+    "line": "front",
+    "traits": [
+      "hero",
+      "flagship"
+    ],
+    "signature": 13,
+    "cost": {
+      "metal": 400,
+      "credits": 200
+    },
+    "flagshipShards": 100,
+    "buildTimeHours": 10,
+    "upkeep": {
+      "credits": 64
+    },
+    "slots": {
+      "weapon": 2,
+      "defense": 1,
+      "utility": 0
+    },
+    "hullClass": "heavy"
+  },
+  "hero_bastion": {
+    "faction": "vanguard",
+    "stats": {
+      "attack": 12,
+      "defense": 20,
+      "speed": 36,
+      "hp": 220
+    },
+    "line": "front",
+    "traits": [
+      "hero",
+      "flagship"
+    ],
+    "signature": 13,
+    "cost": {
+      "metal": 400,
+      "credits": 200
+    },
+    "flagshipShards": 200,
+    "buildTimeHours": 10,
+    "upkeep": {
+      "credits": 64
+    },
+    "slots": {
+      "weapon": 1,
+      "defense": 2,
+      "utility": 0
+    },
+    "hullClass": "heavy"
+  },
+  "hero_raider": {
+    "faction": "vanguard",
+    "stats": {
+      "attack": 14,
+      "defense": 10,
+      "speed": 52,
+      "hp": 150
+    },
+    "line": "front",
+    "traits": [
+      "hero",
+      "flagship"
+    ],
+    "signature": 13,
+    "cost": {
+      "metal": 400,
+      "credits": 200
+    },
+    "flagshipShards": 300,
+    "buildTimeHours": 10,
+    "upkeep": {
+      "credits": 64
+    },
+    "slots": {
+      "weapon": 1,
+      "defense": 0,
+      "utility": 2
+    },
+    "hullClass": "heavy"
+  },
   "interceptor": {
     "faction": "vanguard",
     "stats": {
       "attack": 4,
       "defense": 3,
-      "speed": 92,
+      "speed": 46,
       "hp": 10,
       "strikeRange": 180,
       "chaseRadius": 20,
-      "fuel": 3,
-      "rearmRounds": 2,
+      "refuelMinutes": 30,
       "patrolHours": 4,
-      "patrolRadius": 90,
+      "patrolRadius": 40,
       "siegeDamage": 1,
       "shuttleDamage": 22,
       "cargoSize": 1
@@ -342,7 +458,8 @@
     "cost": {
       "metal": 90,
       "credits": 40,
-      "microelectronics": 10
+      "microelectronics": 10,
+      "energy": 20
     },
     "buildTimeHours": 2,
     "upkeep": {
@@ -357,14 +474,13 @@
     "stats": {
       "attack": 20,
       "defense": 4,
-      "speed": 62,
+      "speed": 31,
       "hp": 16,
       "strikeRange": 150,
       "chaseRadius": 12,
-      "fuel": 2,
-      "rearmRounds": 3,
+      "refuelMinutes": 30,
       "patrolHours": 3,
-      "patrolRadius": 90,
+      "patrolRadius": 40,
       "siegeDamage": 18,
       "shuttleDamage": 2,
       "cargoSize": 1
@@ -377,7 +493,8 @@
     "cost": {
       "metal": 120,
       "credits": 60,
-      "microelectronics": 12
+      "microelectronics": 12,
+      "energy": 30
     },
     "buildTimeHours": 3,
     "upkeep": {
@@ -392,14 +509,13 @@
     "stats": {
       "attack": 34,
       "defense": 6,
-      "speed": 44,
+      "speed": 22,
       "hp": 30,
       "strikeRange": 260,
       "chaseRadius": 10,
-      "fuel": 2,
-      "rearmRounds": 4,
+      "refuelMinutes": 30,
       "patrolHours": 2,
-      "patrolRadius": 90,
+      "patrolRadius": 40,
       "siegeDamage": 30,
       "shuttleDamage": 3,
       "cargoSize": 2
@@ -412,7 +528,8 @@
     "cost": {
       "metal": 200,
       "credits": 100,
-      "microelectronics": 24
+      "microelectronics": 24,
+      "energy": 50
     },
     "buildTimeHours": 5,
     "upkeep": {
@@ -423,15 +540,15 @@
     }
   },
   "landing_shuttle": {
+    "landingPayloads": ["drop_infantry", "airborne_ifv"],
     "faction": "blue",
     "stats": {
       "attack": 0,
       "defense": 2,
-      "speed": 54,
+      "speed": 27,
       "hp": 24,
       "strikeRange": 120,
-      "fuel": 2,
-      "rearmRounds": 2,
+      "refuelMinutes": 30,
       "cargoSize": 2
     },
     "line": "front",
@@ -442,7 +559,8 @@
     "signature": 2,
     "cost": {
       "metal": 70,
-      "credits": 20
+      "credits": 20,
+      "energy": 20
     },
     "buildTimeHours": 2,
     "upkeep": {
@@ -450,6 +568,7 @@
     }
   },
   "scout": {
+    "orbitalBombardment": false,
     "signature": 1,
     "radarLevel": 3,
     "faction": "blue",
@@ -457,12 +576,12 @@
       "attack": 5,
       "defense": 4,
       "speed": 64,
-      "hp": 12,
-      "cargoCapacity": 1
+      "hp": 12
     },
     "line": "mid",
     "cost": {
-      "metal": 20
+      "metal": 20,
+      "energy": 5
     },
     "buildTimeHours": 1,
     "upkeep": {
@@ -474,7 +593,8 @@
     },
     "hullClass": "light",
     "traits": [
-      "support"
+      "support",
+      "recon"
     ]
   },
   "picket_frigate": {
@@ -490,7 +610,8 @@
     "line": "rear",
     "cost": {
       "metal": 70,
-      "microelectronics": 4
+      "microelectronics": 4,
+      "energy": 20
     },
     "buildTimeHours": 3,
     "upkeep": {
@@ -524,7 +645,8 @@
     "cost": {
       "metal": 260,
       "credits": 130,
-      "microelectronics": 6
+      "microelectronics": 6,
+      "energy": 65
     },
     "buildTimeHours": 7,
     "upkeep": {
@@ -537,7 +659,7 @@
     "hullClass": "heavy"
   },
   "fortress_guns": {
-    "name": "Fortress Guns",
+    "name": "Space Fortress",
     "faction": "neutral",
     "domain": "space",
     "stats": {
@@ -557,9 +679,9 @@
       "issued"
     ],
     "slots": {
-      "weapon": 0,
-      "defense": 1,
-      "utility": 0
+      "weapon": 2,
+      "defense": 2,
+      "utility": 1
     }
   },
   "mine": {
@@ -644,10 +766,123 @@
       "utility": 0
     }
   },
+  "cruise_missile": {
+    "name": "Cruise Missile",
+    "faction": "neutral",
+    "domain": "space",
+    "stats": {
+      "attack": 0,
+      "defense": 0,
+      "speed": 240,
+      "hp": 12,
+      "strikeRange": 240,
+      "cargoSize": 1
+    },
+    "line": "front",
+    "traits": [
+      "shuttle",
+      "missile"
+    ],
+    "signature": 13,
+    "cost": {
+      "metal": 60,
+      "credits": 40,
+      "microelectronics": 20,
+      "energy": 15
+    },
+    "buildTimeHours": 2,
+    "upkeep": {},
+    "warhead": {
+      "damage": 30,
+      "blastRadius": 12,
+      "productionBuilding": "missile_silos"
+    },
+    "slots": {
+      "weapon": 0,
+      "defense": 0,
+      "utility": 0
+    }
+  },
+  "shard_missile": {
+    "name": "Shard Missile",
+    "faction": "neutral",
+    "domain": "space",
+    "stats": {
+      "attack": 0,
+      "defense": 0,
+      "speed": 230,
+      "hp": 10,
+      "strikeRange": 240,
+      "cargoSize": 1
+    },
+    "line": "front",
+    "traits": [
+      "shuttle",
+      "missile"
+    ],
+    "signature": 13,
+    "cost": {
+      "metal": 80,
+      "credits": 60,
+      "microelectronics": 25,
+      "energy": 20
+    },
+    "buildTimeHours": 3,
+    "upkeep": {},
+    "warhead": {
+      "damage": 75,
+      "blastRadius": 42,
+      "productionBuilding": "missile_silos"
+    },
+    "slots": {
+      "weapon": 0,
+      "defense": 0,
+      "utility": 0
+    }
+  },
+  "nuclear_missile": {
+    "name": "Nuclear Missile",
+    "faction": "neutral",
+    "domain": "space",
+    "stats": {
+      "attack": 0,
+      "defense": 0,
+      "speed": 160,
+      "hp": 16,
+      "strikeRange": 220,
+      "cargoSize": 1
+    },
+    "line": "front",
+    "traits": [
+      "shuttle",
+      "missile"
+    ],
+    "signature": 13,
+    "cost": {
+      "metal": 160,
+      "credits": 120,
+      "microelectronics": 65,
+      "energy": 40
+    },
+    "buildTimeHours": 5,
+    "upkeep": {},
+    "warhead": {
+      "damage": 110,
+      "blastRadius": 20,
+      "structureMultiplier": 3,
+      "productionBuilding": "missile_silos"
+    },
+    "slots": {
+      "weapon": 0,
+      "defense": 0,
+      "utility": 0
+    }
+  },
   "garrison": {
     "name": "Garrison",
     "faction": "neutral",
     "domain": "ground",
+    "line": "mid",
     "kind": "infantry",
     "stats": {
       "attack": 3,
@@ -891,6 +1126,7 @@
   "pirate_boarder": {
     "faction": "pirates",
     "domain": "ground",
+    "line": "mid",
     "kind": "infantry",
     "stats": {
       "attack": 4,
@@ -918,6 +1154,7 @@
   "pirate_marauder": {
     "faction": "pirates",
     "domain": "ground",
+    "line": "front",
     "kind": "infantry",
     "stats": {
       "attack": 8,
@@ -946,6 +1183,7 @@
   "pirate_tank": {
     "faction": "pirates",
     "domain": "ground",
+    "line": "front",
     "kind": "vehicle",
     "stats": {
       "attack": 22,

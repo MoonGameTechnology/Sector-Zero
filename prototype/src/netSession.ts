@@ -1,3 +1,5 @@
+import { useMatchCatalog } from './gameData';
+import { useNetworkRules } from './matchRulesCatalog';
 /**
  * Сетевой жизненный цикл — у одного владельца (REFM-216): дозвон {@link connect},
  * транспортный клиент места с его обработчиками, переподключение после обрыва, пинг и
@@ -21,7 +23,7 @@ import {
   type MultiplayerPing,
   type MultiplayerSnapshot,
 } from '../../packages/client/src/index';
-import type { DomainEvent } from '../../packages/shared-core/src/index';
+import { coalitionOf, type DomainEvent } from '../../packages/shared-core/src/index';
 import { errorTarget, refusalKey } from '../../decisions/errorRoute';
 import {
   FRAME_WINDOW_EMPTY,
@@ -35,7 +37,7 @@ import { clientPlan, liveSocket, seatKey } from '../../decisions/netClientReuse'
 import { dialIdentity, dialUrl, seatTicketKey } from '../../decisions/netDial';
 import { NET_VIEW_IDLE, netViewSnapshot } from '../../decisions/netViewClock';
 import { isReconnectBanner, welcomePlan, type WelcomePlan } from '../../decisions/netWelcome';
-import { nextCycleStep, redialPlan } from '../../decisions/reconnectCycle';
+import { nextCycleStep, reconnectBannerShown, redialPlan } from '../../decisions/reconnectCycle';
 import { refusalText as errText } from '../../decisions/refusalText';
 import { closeAction, isCurrentSocket } from '../../decisions/socketFate';
 import {
@@ -47,12 +49,17 @@ import {
   takeJoinToken,
 } from './accountSession';
 import { detach } from './detach';
+import { matchJournal, journalStore } from './matchJournal';
+import { resetFogMemory } from './mapFog';
 import { getPlatform } from './platform/host';
 import { admittedEvents, wsClosedProps } from '../../decisions/sessionAnalytics';
-import { dropPing, takeChat, takePing } from './messageLog';
+import { renderDiploFeed, takeChatPage } from './diploWindow';
+import { resetChatLog, setChatCoalition, scrollback, dropPing, takeChat, takePing } from './messageLog';
 import { showStage } from './signInPages';
+import { preparationCountdown } from './preparationCountdown';
 import { WAIT_MARK, waitingBanner } from './snapshotIngest';
 import type { SoundId } from './sound';
+import { readLocal, writeLocal } from './localStore';
 
 /** Что сетевому циклу нужно от игры. Всё перечисленное живёт в `main.ts`. */
 export interface NetSessionHost {
@@ -88,6 +95,7 @@ export interface NetSessionHost {
 }
 
 let game: NetSessionHost;
+let stopPreparation: (() => void) | undefined;
 
 // When connected, the server is authoritative: snapshots replace `s`, orders are
 // sent (not applied locally), and the local sim/AI is suspended (see frame()).
@@ -96,6 +104,13 @@ export let NET = false;
 // the correct playerId. Until then, the map must NOT render — the default `ME = 'p1'`
 // would paint a spawn at p1's start before the server assigns the real seat.
 export let netAdmitted = false;
+/** Мир на экране пришёл с сервера: держится от впуска до выхода из партии, ПЕРЕЖИВАЯ обрыв.
+ *  `NET` на обрыве гаснет, а мир остаётся серверным — и это снимок под туманом войны:
+ *  чужие миры за пределами зрения в нём ничьи. Пусти по такому миру локальные часы, и модуль
+ *  победы увидит соперников без земли, выбьет их и объявит игроку победу, которой нет (плейтест
+ *  2026-10-17). Поэтому локальный ход, локальный редьюсер и часы соло смотрят на этот признак, а
+ *  не на `NET`. Гасит его только {@link leaveNetwork}. */
+export let netWorld = false;
 /** The match this client is in / will (re)connect to. Set when joining from the menu
  *  ({@link targetMatch}); `connect()` (and auto-reconnect) dial `/matches/<currentMatchId>`. */
 let currentMatchId = 'proto';
@@ -153,6 +168,11 @@ export let reconnecting = false;
 let reconnectAttempts = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** Android can leave the socket connected when its Activity is backgrounded. */
+export function pingVisibility(): void {
+  if (socketAdmitted && netSock?.readyState === WebSocket.OPEN) netClient?.ping(performance.now(), !document.hidden);
+}
+
 export function initNetSession(host: NetSessionHost): void {
   game = host;
   // Long Animation Frames есть только в Chromium; где его нет, полей о блокировке в сэмпле нет.
@@ -186,6 +206,11 @@ export function targetMatch(id: string): void {
   }
 }
 
+/** Партия, в которую звонит (или уже вошла) сеть. */
+export function netMatchId(): string {
+  return currentMatchId;
+}
+
 /** Кадр в окно замера: интервалы копит `frame()`, сэмпл забирает окно целиком. */
 export function countNetFrame(dt: number): void {
   frameWin = countFrame(frameWin, dt);
@@ -195,12 +220,18 @@ export function countNetFrame(dt: number): void {
  *  становится недоставимой по существу: игрок вышел сам или цикл переподключения
  *  сдался. Копить приказы дальше значило бы доставить их в чужую партию. */
 function dropNetClient(): void {
+  if (netClient) resetChatLog();
   netClient = null;
   netSeat = null;
 }
 
 /** Погасить телеметрию соединения: пинг и замер производительности живут, пока жив сокет. */
 function stopNetTimers(): void {
+  if (stopPreparation) {
+    stopPreparation();
+    stopPreparation = undefined;
+    if (game.banner()?.startsWith(WAIT_MARK)) game.setBanner(null);
+  }
   if (pingTimer) {
     clearInterval(pingTimer);
     pingTimer = null;
@@ -229,9 +260,13 @@ function stopNetTimers(): void {
  *    не должен догнать игрока, когда тот снова сядет на это место.
  */
 export function leaveNetwork(): void {
+  useMatchCatalog();
+  useNetworkRules();
+  matchJournal.close();
   userClosed = true;
   NET = false;
   netAdmitted = false;
+  netWorld = false;
   reconnecting = false;
   reconnectAttempts = 0;
   if (reconnectTimer) {
@@ -270,7 +305,7 @@ function netClientFor(seat: string): MultiplayerClient {
       onSeatTicket: (ticket) => {
         // The server minted our seat ticket (first join of this nick) — persist it;
         // every later join must present it, and the server can't re-issue (hash-only).
-        localStorage.setItem(netTicketKey, ticket);
+        writeLocal(netTicketKey, ticket);
       },
       onPong: (_serverTime, clientTime) => {
         if (clientTime === undefined) return;
@@ -286,6 +321,10 @@ function netClientFor(seat: string): MultiplayerClient {
         netDesync = !match;
         if (netDesync) netDesyncCount++;
       },
+      onRuleset: (rules) => {
+        useMatchCatalog(rules);
+        useNetworkRules(rules);
+      },
       onSnapshot: (snap) => {
         // Что значит этот снимок — `netWelcome.ts` (REFM-144): вход подтверждает первый
         // снимок и ровно один раз на сокет, переподключение входит молча (это не новый
@@ -293,18 +332,27 @@ function netClientFor(seat: string): MultiplayerClient {
         const plan = welcomePlan({ admitted: socketAdmitted, reconnecting, banner: game.banner() });
         game.setBanner(plan.banner);
         if (plan.admit) {
+          resetChatLog();
           reportAdmitted(reconnecting);
           // Server accepted us — NOW we're really in the match.
           socketAdmitted = true;
           netAdmitted = true; // BF-30: ME is now the server-assigned seat — safe to render
+          netWorld = true;
           reconnecting = false; // a fresh welcome ends any reconnect cycle
           reconnectAttempts = 0;
           NET = true;
+          // Authored maps reuse node IDs; intel belongs to this match, not the previous one.
+          if (plan.fanfare) resetFogMemory();
           game.enter(snap.playerId, plan.fanfare);
+          const player = snap.playerId && snap.state.players[snap.playerId];
+          if (player) {
+            const key = JSON.stringify([seat, snap.playerId, player.claimedAt ?? null, player.freedAt ?? null]);
+            detach('restore match journal', matchJournal.open(key, journalStore));
+          }
           // Latency probe: ping every 2s with a client timestamp the pong echoes.
           if (pingTimer) clearInterval(pingTimer);
-          pingTimer = setInterval(() => netClient?.ping(performance.now()), 2000);
-          netClient?.ping(performance.now()); // seed an RTT reading immediately
+          pingTimer = setInterval(pingVisibility, 2000);
+          pingVisibility(); // seed an RTT reading immediately
           // Perf sample (M2): smoothed fps + rtt + JS-heap (Chrome-only field) + the
           // window's long frames, every 30s — cheap enough to never matter, useful on
           // every playtest. The window starts with the match, not with the hub before it.
@@ -322,18 +370,28 @@ function netClientFor(seat: string): MultiplayerClient {
             frameWin = FRAME_WINDOW_EMPTY;
           }, PERF_SAMPLE_MS);
         }
+        // Часы картинки начинают с нуля только на НОВОМ входе. Переподключение к той же
+        // партии продолжает их со старой скоростью: иначе флоты после обрыва стояли бы, пока
+        // скорость меряется заново, и трогались рывком (`netViewClock.ts`, правила 5–6).
         netView = netViewSnapshot(
-          plan.admit ? NET_VIEW_IDLE : netView,
+          plan.fanfare ? NET_VIEW_IDLE : netView,
           snap.state.time,
           performance.now(),
         );
+        setChatCoalition(coalitionOf(snap.state, snap.playerId ?? seat)?.id);
         game.takeSnapshot(snap, plan);
-        // No lobby (SES-2.1): sessions run from creation, a join lands in a live
-        // world. `waiting` survives only for the transport's waitForPlayers mode
-        // (unused by our hosts) — show the banner, clear it once the clock runs.
-        const wait = waitingBanner(!!snap.waiting, game.banner());
-        if (wait === 'show') game.setBanner(WAIT_MARK + ' ' + t('net.waiting-host'));
-        else if (wait === 'clear') game.setBanner(null);
+        stopPreparation?.();
+        stopPreparation = undefined;
+        if (snap.preparationRemainingMs && snap.preparationRemainingMs > 0) {
+          stopPreparation = preparationCountdown(snap.preparationRemainingMs, label => {
+            if (label) game.setBanner(WAIT_MARK + ' ' + label);
+            else if (game.banner()?.startsWith(WAIT_MARK)) game.setBanner(null);
+          });
+        } else {
+          const wait = waitingBanner(!!snap.waiting, game.banner());
+          if (wait === 'show') game.setBanner(WAIT_MARK + ' ' + t('net.waiting-host'));
+          else if (wait === 'clear') game.setBanner(null);
+        }
       },
       onRejection: (_id, code) => {
         game.sound('error');
@@ -357,10 +415,10 @@ function netClientFor(seat: string): MultiplayerClient {
         dropPing(pingId);
         game.closePingPop();
       },
-      onChatMessage: (m: MultiplayerChatMessage) => {
-        takeChat(m);
-      },
+      onChatPage: takeChatPage,
+      onChatMessage: (m: MultiplayerChatMessage, history) => takeChat(m, history),
       onError: (code) => {
+        if (code === 'E_UNAVAILABLE' || code === 'E_RATE_LIMIT') { scrollback.retry(); renderDiploFeed(); }
         // Где игрок увидит отказ — `errorRoute.ts` (REFM-149): отказ устаревшего сокета
         // не наш, отказ после входа идёт тостом (экран подключения уже скрыт), отказ до
         // входа — в строку этого экрана, и причина называется словами, а не кодом.
@@ -379,6 +437,7 @@ function netClientFor(seat: string): MultiplayerClient {
         game.status(key ? t(key) : t('net.error', { code }));
       },
     },
+    currentMatchId,
   );
   netClient = client;
   return client;
@@ -393,7 +452,7 @@ export function connect(): void {
   // presented back on every reconnect so nobody else can take the seat by typing
   // our nick. Keyed per server+match+nick (the ticket is seat-scoped).
   const ticketKey = seatTicketKey(base, currentMatchId, nick);
-  const seatTicket = localStorage.getItem(ticketKey);
+  const seatTicket = readLocal(ticketKey);
   // Чем представляемся и как это ложится в адрес — `netDial.ts` (REFM-142). Там же
   // причины: два способа не смешиваются (в режиме аккаунтов ник и билет сервер
   // отвергнет), билет привязан к тройке «сервер + матч + позывной», а всё уходящее в
@@ -404,8 +463,8 @@ export function connect(): void {
     dialIdentity(authMode === 'accounts', takeJoinToken(), nick, seatTicket),
   );
   game.status(t('net.connecting', { nick }));
-  localStorage.setItem('void.server', base);
-  localStorage.setItem('void.nick', nick); // resume this seat next visit
+  writeLocal('void.server', base);
+  writeLocal('void.nick', nick); // resume this seat next visit
 
   // WS "open" only means the socket connected, not that the server admitted us — it
   // may still reject (slot taken / unknown player). Flip to "in the match" only on
@@ -448,8 +507,9 @@ export function connect(): void {
     if (fate === 'reconnect') {
       NET = false;
       netAdmitted = false;
-      // unexpected drop → auto-rejoin our seat (the match keeps running server-side)
-      game.note(t('net.reconnecting'));
+      // unexpected drop → auto-rejoin our seat (the match keeps running server-side).
+      // Молча: тоста об обрыве нет, а баннер встаёт, только если первая попытка не помогла
+      // (`reconnectCycle.ts`, правило 4).
       // Клиент переживает обрыв (NETA2-5): с этой секунды приказы копятся у него в
       // очереди и уйдут сами на реконнектном `welcome` — под свежей сессией и свежим
       // `clientSeq`, поэтому подделать их обрывом нельзя.
@@ -519,7 +579,7 @@ function scheduleReconnect(): void {
     game.showConnect(true);
     return;
   }
-  game.setBanner(t('acc.reconnecting'));
+  if (reconnectBannerShown(reconnectAttempts)) game.setBanner(t('acc.reconnecting'));
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     // Accounts mode (SES-2.5): the join token is short-lived (15 min), so a redial

@@ -6,11 +6,12 @@
  * журнала — не видя ни пути, ни того, что машины ещё в воздухе. Здесь живут решения
  * трассы; рисование (канва) — у наложений карты `mapOverlays.ts`, как у маршрутов флотов.
  *
- * 1. **Своё видно, чужого на карте не бывает.** `visibleState` снимает чужие `strikes`
- *    целиком, а соло гоняет ПОЛНОЕ состояние и обязано повторить серверный фильтр сам —
- *    правило 5 `eventVisibility.ts`. Покажи соло больше, чем сеть, и игрок выучит
- *    неверную картину мира. Чужой ВИСЯЩИЙ патруль в обзоре виден, но не трассой, а
- *    кругом и составом из `patrolsSeenBy` ядра (SHU-6.10, `drawSeenPatrols`).
+ * 1. **Трасса только у своего.** `visibleState` снимает чужие `strikes` целиком, а соло
+ *    гоняет ПОЛНОЕ состояние и обязано повторить серверный фильтр сам — правило 5
+ *    `eventVisibility.ts`. Покажи соло больше, чем сеть, и игрок выучит неверную картину
+ *    мира. Чужая эскадра в обзоре видна, но не трассой: в полёте — значком по курсу из
+ *    `sortiesSeenBy` ядра (`drawSeenSorties`), висящий патруль — кругом и составом из
+ *    `patrolsSeenBy` (SHU-6.10, `drawSeenPatrols`). Под одним радаром — отметкой `air`.
  * 2. **Концы берутся ЖИВЫЕ, а не из снимка.** База — её нынешняя точка: носитель волен
  *    уйти, пока челноки летят, и ядро на обратной ноге меряет путь ровно так же
  *    (`basePosition` в момент разворота). Дальний конец — `strike.to`: у удара по МИРУ
@@ -36,6 +37,11 @@
  */
 import type { ShuttleStrike, StrikeBase, UnitStack } from '../../packages/shared-core/src/index';
 
+/** База вылета размеченным адресом — как у прицела из ангара. */
+export function strikeFrom(st: ShuttleStrike): { planetId: string } | { fleetId: string } {
+  return st.base.kind === 'planet' ? { planetId: st.base.id } : { fleetId: st.base.id };
+}
+
 /** Точка на карте (мировые координаты). */
 export interface XY {
   x: number;
@@ -56,6 +62,9 @@ export interface StrikeTrail {
   /** Где эскадра в эту секунду. */
   at: XY;
   leg: ShuttleStrike['leg'];
+  arrivesAt: number;
+  attack?: true;
+  patrolRadius?: number;
   /** Сколько бортов идёт — подпись значка. */
   machines: number;
   /** Own, already visibility-filtered hulls for the shared map silhouette resolver. */
@@ -107,7 +116,7 @@ function lerp(a: XY, b: XY, k: number): XY {
 /** Трассы, которые карта имеет право показать этому игроку. */
 export function strikeTrails(
   strikes: readonly ShuttleStrike[] | undefined,
-  opts: { me: string; now: number; basePos: BasePos },
+  opts: { me: string; now: number; basePos: BasePos; hostileLanding?: (id: string) => boolean },
 ): StrikeTrail[] {
   const out: StrikeTrail[] = [];
   for (const st of strikes ?? []) {
@@ -116,12 +125,17 @@ export function strikeTrails(
     if (!home) continue; // правило 6
     const [from, to] = strikeLeg(st, home); // правила 5 и 2а
     const k = strikeProgress(st, opts.now);
+    const attack = st.leg === 'out' && (st.target.kind === 'fleet' ||
+      (st.target.kind === 'planet' && (!st.cargo?.length || opts.hostileLanding?.(st.target.id))));
     out.push({
       id: st.id,
       from,
       to,
       at: lerp(from, to, k),
       leg: st.leg,
+      ...(attack ? { attack: true as const } : {}),
+      arrivesAt: st.arrivesAt,
+      ...(st.leg === 'patrol' && st.patrol ? { patrolRadius: st.patrol.radius } : {}),
       machines: st.units.reduce((n: number, u) => n + Math.max(0, u.count), 0),
       units: st.units,
       squadronId: st.squadronId,

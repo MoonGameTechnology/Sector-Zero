@@ -22,6 +22,12 @@ describe('кнопка скорости телефона (UIX-3.2)', () => {
     expect(speedFace('pause', null)).toEqual({ glyph: '‖', mult: '', paused: true });
   });
 
+  it('пауза одиночной партии — сама кнопка «▶ Продолжить» (правило 4)', () => {
+    expect(speedFace('pause', 10, true)).toEqual({ glyph: '▶', mult: '', paused: false, resume: true });
+    expect(speedFace('pause', null, false)).toEqual({ glyph: '‖', mult: '', paused: true });
+    expect(speedFace('play', 10, true), 'мир идёт — продолжать нечего').toEqual({ glyph: '▶', mult: '×10', paused: false });
+  });
+
   it('темп — по скорости мира: ноль и мусор — пауза, чужая скорость — вне ряда (правило 3)', () => {
     const rates = { play: 10, fast: 30 };
     expect(tempoOf(10, rates)).toBe('play');

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { gameCss } from '../gameSheets.mjs';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { setLocale } from '../../localization/runtime';
 import { newGame } from './game';
@@ -6,18 +7,20 @@ import { data } from './gameData';
 import type { Action, GameState } from '../../packages/shared-core/src/index';
 import { t, tData } from '../../localization/runtime';
 import { HERO_GRADE_COLORS } from '../../decisions/heroIdentity';
+import { countdownHMS, fmtHrs } from './format';
+import { liveText } from './liveTimers.fixture';
+import { HOUR } from './time';
 import {
-  HERO_TABS,
   ownHeroes,
   normalizeHeroView,
   initHeroStaff,
   heroDisplayName,
   HERO_CASTABLE,
   heroCdKey,
-  nodeDepth,
   type HeroView,
   type HeroStaffHost,
 } from './heroStaff';
+import { heroDeployHours, heroWorlds } from './heroDeployTargets';
 
 // REFM-14: locale pinned RU (see format.test.ts — Node has no browser language, so the
 // runtime would fall back to EN and the label assertions would drift).
@@ -39,8 +42,7 @@ function staffed(): GameState {
 
 const viewOf = (over: Partial<HeroView> = {}): HeroView => ({
   sel: null,
-  tab: 'tree',
-  dossier: null,
+  tab: 'overview',
   ...over,
 });
 
@@ -112,11 +114,9 @@ describe('штаб героев — нормализация вида', () => {
     expect(src).toEqual(viewOf());
   });
 
-  it('вкладка и досье нормализацию переживают', () => {
+  it('вкладка нормализацию переживает', () => {
     const s = staffed();
-    const v = normalizeHeroView(s, 'p1', viewOf({ tab: 'ship', dossier: 'node:x' }));
-    expect(v.tab).toBe('ship');
-    expect(v.dossier).toBe('node:x');
+    expect(normalizeHeroView(s, 'p1', viewOf({ tab: 'ship' })).tab).toBe('ship');
   });
 });
 
@@ -177,7 +177,8 @@ describe('штаб героев — разметка панели', () => {
     expect(html).toContain('Личное досье');
     expect(html).toContain('исследовательской станции');
     expect(html).toContain('hero-portrait');
-    expect(html).toContain('data-hcast=');
+    expect(html).not.toContain('data-hcast=');
+    expect(html).toContain(t('production.after-mobilization'));
     expect(staff.focus('hero:p2:1')).toBe(false);
     expect(staff.paneHtml()).toContain('Лира Сейн');
   });
@@ -196,11 +197,30 @@ describe('штаб героев — разметка панели', () => {
     expect(staff.paneHtml()).not.toContain('Марк Вейр');
   });
 
-  it('панель несёт свой контейнер, чипы ростера и вкладки', () => {
+  it('панель несёт свой контейнер, ростер и корабль рядом с навыками (HPR-1.8.3)', () => {
     const html = initHeroStaff(hostOf()).paneHtml();
     expect(html).toContain('id="herobody"');
+    expect(html).toContain('class="hw-roster"');
     expect(html).toContain('data-hsel=');
-    expect(html).toContain('data-htab=');
+    expect(html).toContain('class="hw-ship"');
+    expect(html).toContain('class="hw-skills"');
+  });
+
+  it('павший герой: крупный срок возвращения и погашенная мобилизация (макет HPR-1.8.3)', () => {
+    const s = staffed();
+    const hero = Object.values(s.heroes!).find((h) => h.owner === 'p1')!;
+    hero.alive = false;
+    delete hero.fleetId;
+    hero.cooldowns.respawn = s.time + 5 * HOUR;
+    const html = initHeroStaff(hostOf({ state: () => s })).paneHtml();
+    const fallen = html.match(/<div class="hw-fallen">[\s\S]*?<\/button><\/div>/)?.[0] ?? '';
+    expect(fallen).toContain(t('hero.win.fallen-back'));
+    expect(fallen).toContain('class="hw-fallen-time"');
+    expect(fallen).toMatch(/<button class="hx-btn btn-main" data-hfallen disabled>[^<]*<\/button>/);
+    expect(fallen).toContain(t('hero.win.go-after-return'));
+    expect(html).not.toContain('data-hspawn=');
+    // строка статуса окрашена тоном кольца, а не общим зелёным
+    expect(html).toContain('class="pw-hero-status t-dead"');
   });
 
   it('без героев панель честно говорит, что ростер пуст', () => {
@@ -221,7 +241,7 @@ describe('штаб героев — разметка панели', () => {
 
   /** Текст внутри `.hx-name` — шапка досье, единственное место, где героя НАЗЫВАЮТ. */
   const identName = (html: string): string =>
-    html.match(/<span class="hx-name">♔ ([^<]*)<\/span>/)?.[1] ?? '';
+    html.match(/<span class="hx-name">([^<]*)<\/span>/)?.[1] ?? '';
 
   it('ШАПКА досье называет роту переводом, а не ключом локали', () => {
     // `hero:p1:2` носит в состоянии `HeroLoadout.name` — то есть КЛЮЧ
@@ -245,100 +265,23 @@ describe('штаб героев — разметка панели', () => {
     expect(identName(initHeroStaff(hostOf({ state: () => s })).paneHtml())).toBe('Вульфакс');
   });
 
-  it('вкладка «Дерево» открыта по умолчанию и показывает узлы', () => {
+  it('в новой партии видны выбор флагмана и навыки, без модульных отсеков', () => {
     const html = initHeroStaff(hostOf()).paneHtml();
-    expect(html).toContain('hx-tree');
-  });
-
-  /** Подпись узла дерева — СПРОШЕННАЯ ТАК ЖЕ, КАК ЕЁ БЕРЁТ РЕНДЕР (CONV-12c).
-   *  Раньше тесты искали в разметке `t('hero.tree.<id>.name')`: каталог прототипа хранил
-   *  в `name` сам ключ локали. Каталог теперь один, шипнутый, и в `name` лежит английское
-   *  имя, которое рендер переводит через `tData()`. Тест, знающий ключ наизусть, сломался
-   *  бы и на любом будущем переименовании; спрашивая каталог, он остаётся верным. */
-  const treeName = (id: string): string => tData(data.heroSkillTrees[id]!.name);
-
-  it('в дереве трансгуманиста видны ВСЕ ЧЕТЫРЕ узла ветки, включая запертые', () => {
-    // Жалоба владельца с живой игры: «не наблюдаю 3 и 4 узлов». Рейка ветки рисует
-    // весь каталог, а не только доступное — запертый узел показывается с замком и
-    // рассказывает в досье, чего ему не хватает. Сторож держит именно это: добавили
-    // узел в данные — он обязан появиться игроку, а не потеряться в UI.
-    const html = initHeroStaff(hostOf()).paneHtml();
-    for (const node of ['neural_lace', 'overclocked_helm', 'corridor_sustained', 'corridor_open']) {
-      expect(html, node).toContain(treeName(node));
-    }
-    expect(html).toContain('🔒'); // ступени заперты, пока не взят родитель
-  });
-
-  it('в дереве психионика видны ВСЕ ЧЕТЫРЕ узла ветки — и в порядке прокачки', () => {
-    // Психионная лестница — близнец коридорной (PSI-ЛЕСТНИЦА): «Разведка» растёт до
-    // «Слабых мест», затем до «Манёвренности». Чужая ветка рисуется приглушённой рейкой,
-    // поэтому все её узлы обязаны быть на экране у ЛЮБОГО героя, а не только у психионика.
-    const html = initHeroStaff(hostOf()).paneHtml();
-    const order = ['void_attunement', 'psi_veil', 'psi_weak_points', 'psi_evasion'].map((k) =>
-      html.indexOf(treeName(k)),
-    );
-    expect(order.every((i) => i >= 0)).toBe(true); // все четыре на экране
-    expect(order).toEqual([...order].sort((a, b) => a - b)); // и сверху вниз по прокачке
-  });
-
-  it('ветка читается сверху вниз В ПОРЯДКЕ ПРОКАЧКИ, а не по алфавиту', () => {
-    // Жалоба владельца: «Общий коридор» стоял выше «Разогнанного шлема», хотя качается
-    // последним. Причина — сортировка по ЧИСЛУ родителей: у всей цепочки коридора его
-    // по одному, дальше вступал алфавит (`corridor_open` < `corridor_sustained` <
-    // `overclocked_helm`). Теперь порядок задаёт ГЛУБИНА цепочки.
-    const html = initHeroStaff(hostOf()).paneHtml();
-    const order = ['neural_lace', 'overclocked_helm', 'corridor_sustained', 'corridor_open'].map(
-      (k) => html.indexOf(treeName(k)),
-    );
-    expect(order.every((i) => i >= 0)).toBe(true); // все четыре на экране
-    expect(order).toEqual([...order].sort((a, b) => a - b)); // и именно в этом порядке
-  });
-
-  it('глубина узла — длина самого длинного пути до корня, цикл в данных не вешает UI', () => {
-    const trees = {
-      root: { requires: [] },
-      mid: { requires: ['root'] },
-      leaf: { requires: ['mid'] },
-      // Две дороги до корня: считается ДЛИННАЯ, иначе узел встанет выше своего же деда.
-      forked: { requires: ['root', 'leaf'] },
-      loopA: { requires: ['loopB'] },
-      loopB: { requires: ['loopA'] },
-    };
-    expect(nodeDepth('root', trees)).toBe(0);
-    expect(nodeDepth('mid', trees)).toBe(1);
-    expect(nodeDepth('leaf', trees)).toBe(2);
-    expect(nodeDepth('forked', trees)).toBe(3);
-    // Цикл обрывается на повторе узла В ТЕКУЩЕМ пути, а не рекурсирует вечно: обход
-    // проходит loopA → loopB и упирается в loopA, то есть длину самого цикла. Важно не
-    // конкретное число, а что оно конечно и рендер не виснет.
-    expect(nodeDepth('loopA', trees)).toBe(2);
-    expect(nodeDepth('unknown', trees)).toBe(0); // нет в каталоге — корень (fail-secure)
-  });
-
-  it('переключение вкладки меняет тело панели', () => {
-    const staff = initHeroStaff(hostOf());
-    const tree = staff.paneHtml();
-    staff.click(click('[data-htab]', { htab: 'ship' }));
-    const ship = staff.paneHtml();
-    expect(ship).not.toBe(tree);
-    expect(ship).toContain('hx-tab on');
-  });
-
-  it('у каждой вкладки штаба своя иконка и локализованная подпись', () => {
-    for (const tab of HERO_TABS) {
-      expect(tab.label, tab.key).toMatch(/^hero\.hq\.tab\./);
-      expect(t(tab.label), tab.key).not.toContain('hero.hq.tab');
-      expect(tab.icon, tab.key).not.toBe('');
-    }
-    expect(new Set(HERO_TABS.map((x) => x.icon)).size).toBe(HERO_TABS.length);
-    expect(initHeroStaff(hostOf()).paneHtml()).toContain('<i>\u22d4</i>'); // «Дерево»
+    expect(html).toContain('pw-flagship-picker');
+    expect(html).toContain('hw-skills');
+    expect(html).not.toContain('pw-hero-equipment');
+    expect(html).not.toContain('data-hinstall');
+    expect(html).not.toContain(t('hero.stat.modules'));
+    expect(html).not.toContain('data-htab="tree"');
+    expect(html).not.toContain('data-htab="ship"');
+    expect(html).not.toContain('class="hx-tabs"');
   });
 
   it('палитра редкости в CSS — ПОСИМВОЛЬНАЯ копия `HERO_GRADE_COLORS`', () => {
-    // HERO-12. `build.mjs` не тянет TS, поэтому переменные `--hx-g-*` — копия таблицы
+    // HERO-12. Лист CSS не тянет TS, поэтому переменные `--hx-g-*` — копия таблицы
     // из `decisions/heroIdentity.ts`. Копия без сторожа расходится молча: карту рисует
     // канвас по таблице, штаб — по CSS, и «золотой» стал бы двумя разными золотыми.
-    const css = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
+    const css = gameCss();
     for (const [grade, color] of Object.entries(HERO_GRADE_COLORS)) {
       expect(css, grade).toContain(`--hx-g-${grade}:${color};`);
     }
@@ -364,99 +307,18 @@ describe('штаб героев — разметка панели', () => {
 
   it('вкладки идут СЕТКОЙ 2\u00d72, а не четырьмя ячейками в строку', () => {
     // Сторож над CSS: на четверти ширины телефона «Способности» не помещались.
-    const rule = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8').match(
-      /#herobody \.hx-tabs\{([^}]*)\}/,
-    );
+    const rule = gameCss().match(/#herobody \.hx-tabs\{([^}]*)\}/);
     expect(rule).not.toBeNull();
     expect(rule![1]).toContain('grid-template-columns:repeat(2,1fr)');
   });
 });
 
-describe('штаб героев — врождённый узел (AUD-22)', () => {
-  // Решение владельца 2026-09-24: узел, чья награда у героя со старта, уже изучен. Ядро
-  // отбивает его покупку `E_ALREADY_UNLOCKED`, и экран обязан говорить то же самое, а не
-  // вешать цену и кнопку, которая всегда кончится отказом.
-  const treeName = (id: string): string => tData(data.heroSkillTrees[id]!.name);
-  /** Начало разметки узла — от его `<div class="hx-node…">` до имени. */
-  const nodeHead = (html: string, id: string): string => {
-    const at = html.indexOf(treeName(id));
-    return html.slice(html.lastIndexOf('<div class="hx-node', at), at);
-  };
-
-  it('у Командира «Сонастройка» и «Пси-вуаль» изучены, а узел за ними открыт', () => {
-    const html = initHeroStaff(hostOf()).paneHtml(); // главный герой места — Командир
-    for (const id of ['void_attunement', 'psi_veil']) {
-      expect(nodeHead(html, id), id).toContain('hx-node owned');
-      expect(nodeHead(html, id), id).not.toContain('data-hnode');
-    }
-    expect(nodeHead(html, 'psi_weak_points')).toContain('hx-node avail');
-  });
-
-  it('в досье врождённого узла нет кнопки покупки, а у его ребёнка требование выполнено', () => {
-    const staff = initHeroStaff(hostOf());
-    staff.click(click('[data-hnode]', { hnode: 'void_attunement' }));
-    expect(staff.paneHtml()).toContain('hx-dossier');
-    expect(staff.paneHtml()).not.toContain('data-hskill=');
-    staff.click(click('[data-hnode]', { hnode: 'psi_weak_points' }));
-    expect(staff.paneHtml()).toContain(`<span class="hx-ok">✓ ${treeName('psi_veil')}</span>`);
-  });
-});
-
-describe('штаб героев — имена узлов в списке требований (HERO-REQ-T)', () => {
-  /** Имя узла — это имя игровых ДАННЫХ (`data/heroSkillTrees.json` держит их
-   *  по-английски), значит спрашивать его надо через `tData()`: слаг `data.neural-lace`
-   *  и лежит в локали. Оба списка `requires` звали `t()`, для которого «Neural Lace» —
-   *  ключ; ключа такого нет, и `t()` честно возвращал саму строку. Итог: заголовок узла
-   *  по-русски, а его же имя строкой ниже — по-английски. */
-  const treeName = (id: string): string => tData(data.heroSkillTrees[id]!.name);
-
-  it('под запертым узлом требование названо по-русски', () => {
-    const html = initHeroStaff(hostOf()).paneHtml();
-    // `overclocked_helm` заперт на старте и требует ровно `neural_lace`.
-    const needs = [...html.matchAll(/<span class="hx-st">([^<]*)<\/span>/g)]
-      .map((m) => m[1]!)
-      .filter((x) => x.startsWith(t('hero.tree.needs', { n: '' }).trim()));
-    expect(needs.length).toBeGreaterThan(0);
-    expect(needs.some((x) => x.includes(treeName('neural_lace')))).toBe(true); // «Нейрокружево»
-    expect(needs.some((x) => x.includes(data.heroSkillTrees.neural_lace!.name))).toBe(false);
-  });
-
-  it('в досье узла список требований тоже переведён', () => {
-    const staff = initHeroStaff(hostOf());
-    staff.click(click('[data-hnode]', { hnode: 'overclocked_helm' }));
-    const html = staff.paneHtml();
-    expect(html).toContain('hx-dossier');
-    const req = html.match(/<span class="hx-(?:ok|no)">[✓✗] ([^<]*)<\/span>/);
-    expect(req).not.toBeNull();
-    expect(req![1]).toBe(treeName('neural_lace'));
-  });
-
-  it('НИ ОДНО английское имя узла не доезжает до игрока на русской локали', () => {
-    // Сторож шире двух починенных мест: ловит любой будущий вызов `t()` там, где
-    // нужен `tData()`, включая узлы, которых сегодня в каталоге ещё нет.
-    const staff = initHeroStaff(hostOf());
-    staff.click(click('[data-hnode]', { hnode: 'corridor_open' })); // досье с двумя рейками
-    const html = staff.paneHtml();
-    for (const [id, nd] of Object.entries(data.heroSkillTrees)) {
-      if (tData(nd.name) === nd.name) continue; // имя без перевода сторожить нечем
-      expect(html, id).not.toContain(nd.name);
-    }
-  });
-});
-
 describe('штаб героев — клики', () => {
-  it('выбор героя перекрашивает панель и сбрасывает досье', () => {
+  it('выбор героя перекрашивает панель', () => {
     const s = staffed();
     const staff = initHeroStaff(hostOf({ state: () => s }));
-    staff.click(click('[data-hnode]', { hnode: 'n1' }));
     const other = ownHeroes(s, 'p1')[1] ?? ownHeroes(s, 'p1')[0]!;
     expect(staff.click(click('[data-hsel]', { hsel: other.id }))).toBe('repaint');
-    expect(staff.paneHtml()).not.toContain('hx-dossier');
-  });
-
-  it('крестик досье закрывает его', () => {
-    const staff = initHeroStaff(hostOf());
-    expect(staff.click(click('[data-hdclose]'))).toBe('repaint');
   });
 
   it('чужой клик не трогает панель — «нечего делать» возвращает null', () => {
@@ -500,35 +362,32 @@ describe('штаб героев — клики', () => {
     expect(sent[0]!.type).toBe('hero.ability');
   });
 
-  it('развёртывание взводит карту, закрывает окно и объясняет, куда тапать', () => {
+  it('«Мобилизовать» открывает карту: мир выбирается тапом, подсказка называет часы (HPR-1.8.3)', () => {
+    const s = staffed();
+    const armed: string[] = [];
+    const notes: string[] = [];
+    const sent: Action[] = [];
+    const staff = initHeroStaff(hostOf({ state: () => s, armSpawn: (h) => armed.push(h), note: (m) => notes.push(m), order: (a) => sent.push(a) }));
+    expect(staff.click(click('[data-hspawn]', { hspawn: 'hero:p1' }))).toBe('close');
+    expect(armed).toEqual(['hero:p1']);
+    expect(sent).toEqual([]);
+    const hours = heroDeployHours(s, s.heroes!['hero:p1']!);
+    expect(notes[0]).toBe(hours === null ? t('hero.win.pick-world-now') : t('hero.win.pick-world', { time: fmtHrs(hours) }));
+    expect(heroWorlds(s, 'p1').length).toBeGreaterThan(0);
+  });
+
+  it('кнопка навыка высадки (союзник / свой флот) взводит выбор места на карте', () => {
     const s = staffed();
     const hero = ownHeroes(s, 'p1')[0]!;
     const armed: string[] = [];
-    const notes: string[] = [];
-    const staff = initHeroStaff(
-      hostOf({ state: () => s, armSpawn: (h) => armed.push(h), note: (m) => notes.push(m) }),
-    );
-    expect(staff.click(click('[data-hspawn]', { hspawn: hero.id }))).toBe('close');
+    const staff = initHeroStaff(hostOf({ state: () => s, armSpawn: (h) => armed.push(h) }));
+    expect(staff.click(click('[data-hspawn-map]', { hspawnMap: hero.id }))).toBe('close');
     expect(armed).toEqual([hero.id]);
-    expect(notes.length).toBe(1);
   });
 
-  it('покупка узла уходит приказом в ядро и гасит досье', () => {
+  it('в старой партии установка и снятие модуля уходят приказами в ядро', () => {
     const s = staffed();
-    const hero = ownHeroes(s, 'p1')[0]!;
-    const sent: Action[] = [];
-    const staff = initHeroStaff(hostOf({ state: () => s, order: (a) => sent.push(a) }));
-    staff.click(click('[data-hnode]', { hnode: 'node-x' }));
-    expect(staff.click(click('[data-hskill]', { hskill: hero.id, node: 'node-x' }))).toBe(
-      'repaint',
-    );
-    expect(sent.length).toBe(1);
-    expect(sent[0]!.type).toBe('hero.skill.unlock');
-    expect(staff.paneHtml()).not.toContain('hx-dossier');
-  });
-
-  it('установка и снятие модуля уходят приказами в ядро', () => {
-    const s = staffed();
+    delete s.match.flagshipModules;
     const hero = ownHeroes(s, 'p1')[0]!;
     const sent: Action[] = [];
     const staff = initHeroStaff(hostOf({ state: () => s, order: (a) => sent.push(a) }));
@@ -554,7 +413,10 @@ describe('штаб героев — слоты под скиллы (HPR-1.2)', (
   }
 
   it('бюджет показан ЧИСЛОМ, а свободный слот — приглашением, а не дырой', () => {
-    const { html } = slotsPane();
+    const state = staffed();
+    const commander = Object.values(state.heroes!).find(h => h.owner === 'p1' && h.grade === 'main')!;
+    commander.equipped = ['rally_beacon', 'scan', 'rally'];
+    const { html } = slotsPane({ state: () => state });
     // «Слоты · 3/4» — пипсы перестают читаться после четырёх и не говорят, сколько осталось.
     expect(html).toMatch(/Слоты · \d+\/\d+/);
     expect(html).toContain('hx-bay');
@@ -668,6 +530,7 @@ describe('штаб героев — корабль: модули в той же 
   /** Герой ВНЕ поля — переоснащать можно только такого. */
   function dockedState(): { s: GameState; hero: NonNullable<GameState['heroes']>[string] } {
     const s = staffed();
+    delete s.match.flagshipModules;
     const hero = Object.values(s.heroes!).find((h) => h.owner === 'p1')!;
     delete hero.fleetId;
     return { s, hero };
@@ -694,14 +557,26 @@ describe('штаб героев — корабль: модули в той же 
     // `radar_module` разрешён только `picket_frigate` — на корпусе героя он должен
     // быть ВИДЕН и погашен: экран не врёт о том, что вообще существует.
     expect(html).toContain(t('hero.ship.wrong-hull'));
-    expect(html).toContain('hx-row dim');
+    expect(html).toMatch(/class="hx-row pw-hardware-option r-[a-z]+ dim"/);
   });
 
-  it('герой в поле переоснащение не предлагает, и говорит почему', () => {
+  // HPR-1.6.1: живой корабль героя переоснащается только в столице, за цену и время.
+  const fielded = (s: GameState) => Object.values(s.heroes!).find((h) => h.owner === 'p1' && h.fleetId)!;
+
+  it('герой в поле вне столицы переоснащение не предлагает, и говорит почему', () => {
     const s = staffed();
-    const html = shipPane({ state: () => s }); // главный герой развёрнут
-    expect(html).toContain(t('hero.ship.refit-docked'));
+    const ship = s.fleets[fielded(s).fleetId!]!;
+    ship.location = Object.keys(s.planets).find((id) => id !== ship.location)!;
+    const html = shipPane({ state: () => s });
+    expect(html).toContain(t('hero.refit.not-at-capital'));
     expect(html).not.toContain('data-hinstall');
+  });
+
+  it('в столице — переоснащение открыто, цена и срок сказаны до нажатия', () => {
+    const s = staffed();
+    const html = shipPane({ state: () => s }); // главный герой развёрнут в столице
+    expect(html).toContain('pw-hero-refit');
+    expect(html).not.toContain(t('hero.refit.not-at-capital'));
   });
 });
 
@@ -716,5 +591,29 @@ describe('штаб героев — Учёный', () => {
     });
     expect(name).toBe(tData(data.heroes.scientist!.name));
     expect(name).not.toContain('hero.person');
+  });
+});
+
+// Цифры отсчёта в разметке меняли её с каждым шагом часов: окно «Производство → Герои»
+// пересобиралось, и кнопки под курсором мигали (как «Штурм» на высадке, #1801).
+describe('штаб героев — живые сроки', () => {
+  const seen = (html: string, now: number): string => liveText(html, now);
+
+  it('кулдаун способности и мобилизация — сроком в разметке, цифры ставит живой патч', () => {
+    const s = staffed();
+    const staff = initHeroStaff(hostOf({ state: () => s }));
+    staff.focus('hero:p1:2');
+    const ab = /data-hunequip="hero:p1:2" data-ab="([^"]+)"/.exec(staff.paneHtml())![1]!;
+    const hero = s.heroes!['hero:p1:2']!;
+    hero.cooldowns = { ...hero.cooldowns, [heroCdKey(data.heroAbilities[ab]!.type)]: s.time + 5 * HOUR };
+    s.heroes!['hero:p1:1']!.mobilization = { target: 'x', startedAt: s.time, readyAt: s.time + 2 * HOUR };
+    const html = staff.paneHtml();
+    const t0 = s.time;
+    expect(seen(html, t0)).toContain(t('hero.abil.cooldown', { h: fmtHrs(5) }));
+    expect(seen(html, t0)).toContain(t('hero.win.out-in', { time: countdownHMS(2 * HOUR) }));
+    s.time = t0 + HOUR;
+    expect(staff.paneHtml()).toBe(html);
+    expect(seen(html, s.time)).toContain(t('hero.abil.cooldown', { h: fmtHrs(4) }));
+    expect(seen(html, s.time)).toContain(t('hero.win.out-in', { time: countdownHMS(HOUR) }));
   });
 });

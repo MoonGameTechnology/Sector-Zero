@@ -24,4 +24,10 @@ describe('главная дверь хаба (UIX-10.1)', () => {
   it('прошедшему обучение без сохранения двери нет (правило 4)', () => {
     expect(hubDoor('empty', false)).toEqual({ kind: 'none' });
   });
+
+  it('без одиночной схватки сохранение не дверь — только обучение новичку (правило 5)', () => {
+    expect(hubDoor(save, false, false)).toEqual({ kind: 'none' });
+    expect(hubDoor('unreadable', false, false)).toEqual({ kind: 'none' });
+    expect(hubDoor(save, true, false)).toEqual({ kind: 'tutorial' });
+  });
 });

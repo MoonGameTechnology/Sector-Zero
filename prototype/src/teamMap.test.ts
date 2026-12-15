@@ -8,16 +8,21 @@ import { aiOrders } from './ai';
 import { advance, order, setMatchMode } from './protoKernel';
 import { HOUR } from './time';
 import { regionKey } from '../../decisions/regionName';
+import { isCelestialRing, ringKindOf } from '../../decisions/celestialRing';
 import { ru } from '../../localization/ru';
 import { en } from '../../localization/en';
 
-/** The authored team maps: same contracts, their own size and spacing. */
+/** The authored team maps: same contracts, their own size and spacing. The 2v2 is two star
+ *  systems like the duel (owner 2026-11-19, «По типу карты 1 на 1»): no black hole between the
+ *  teams (`hole`), and open space where plain dead worlds stood (`openSpace`). */
 const TEAM_MAPS = [
-  { title: 'Broken Reach — main-game 2v2', id: 'team-2v2', mode: 'team_2v2', provinces: 85, side: 2, allyHops: 4, enemyHops: 8 },
-  { title: 'Shattered Crown — main-game 3v3', id: 'team-3v3', mode: 'team_3v3', provinces: 121, side: 3, allyHops: 4, enemyHops: 8 },
+  { title: 'Broken Reach — main-game 2v2', id: 'team-2v2', mode: 'capital_2v2', provinces: 97, side: 2, allyHops: 4, enemyHops: 8,
+    barriers: ['rift', 'rift', 'star', 'star'], hole: null, openSpace: true },
+  { title: 'Shattered Crown — main-game 3v3', id: 'team-3v3', mode: 'team_3v3', provinces: 121, side: 3, allyHops: 4, enemyHops: 8,
+    barriers: ['black_hole', 'rift', 'rift', 'star', 'star'], hole: 'remnant', openSpace: false },
 ] as const;
 
-describe.each(TEAM_MAPS)('$title', ({ id, mode, provinces, side, allyHops, enemyHops }) => {
+describe.each(TEAM_MAPS)('$title', ({ id, mode, provinces, side, allyHops, enemyHops, barriers: walls, hole, openSpace }) => {
   const preset = mapPreset(id);
   const seats = networkSeats('ffa', id as MapId);
   const fresh = () => newGame({ mapId: id, seats });
@@ -36,7 +41,8 @@ describe.each(TEAM_MAPS)('$title', ({ id, mode, provinces, side, allyHops, enemy
   afterEach(() => setMatchMode(undefined));
   it('loads the authored mosaic and all inhabitants through the core', () => {
     expect(validateMatchMap(preset.map!, data)).toEqual([]);
-    expect(preset.nodes).toHaveLength(provinces);
+    // The ring round each body (owner 2026-11-18/19) is a wall of provinces, not a place.
+    expect(preset.nodes.filter((n) => !isCelestialRing(n.sector))).toHaveLength(provinces);
     expect(preset.map!.paths).toBeUndefined();
     const raw = buildStateFromMap(preset.map!, data, {
       slots: Object.fromEntries(seats.map((seat, i) => [`slot_${i + 1}`, { playerId: seat.id }])),
@@ -60,16 +66,18 @@ describe.each(TEAM_MAPS)('$title', ({ id, mode, provinces, side, allyHops, enemy
         expect(networkStartsOf(s, '5v5')[p.id]).toBeNull();
       }
     }
-    expect(mapNodesFromState(JSON.parse(JSON.stringify(s)))).toHaveLength(provinces);
+    expect(mapNodesFromState(JSON.parse(JSON.stringify(s)))).toHaveLength(preset.nodes.length);
   });
 
   it('keeps every route reachable, with alternative crossings away from occupied bases', () => {
-    // The black hole and the two rifts are deliberately impassable; everything else is reachable.
+    // The black hole (3v3), the two rifts and the pair of stars (owner 2026-11-17) are
+    // deliberately impassable, and so is the ring round each body (owner 2026-11-18/19);
+    // everything else is reachable.
     const barriers = preset.nodes.filter((n) => data.sectorKinds[n.sector]?.traversable === false);
-    expect(barriers.map((n) => n.sector).sort()).toEqual(['black_hole', 'rift', 'rift']);
+    expect(barriers.filter((n) => !isCelestialRing(n.sector)).map((n) => n.sector).sort()).toEqual(walls);
     for (const n of barriers) expect(n.links).toEqual([]);
     expect(distances('home_1').size).toBe(preset.nodes.length - barriers.length);
-    expect(nodes.get('remnant')!.links).toEqual([]);
+    if (hole) expect(nodes.get(hole)!.links).toEqual([]);
     const inhabited = Object.keys(preset.map!.sectors).filter((id) => preset.map!.sectors[id]!.owner?.startsWith('npc-'));
     for (const start of preset.starts) {
       const d = distances(start);
@@ -113,11 +121,24 @@ describe.each(TEAM_MAPS)('$title', ({ id, mode, provinces, side, allyHops, enemy
     const sectors = Object.values(preset.map!.sectors);
     const has = (pick: (s: (typeof sectors)[number]) => string | undefined): string[] =>
       [...new Set(sectors.map(pick).filter((v): v is string => v !== undefined))].sort();
-    // A fork fortress is never authored: it appears when a fortress is set on a road fork.
-    // `empty` stays off combat maps by the owner's ruling (see mapSchema.test.ts).
-    const kinds = Object.keys(data.sectorKinds).filter((k) => k !== 'fork_station' && k !== 'empty').sort();
+    // Fortresses are never authored: a player raises `void_station` on a held province and
+    // `fork_station` on a road fork (see data/seededFortress.test.ts).
+    // `empty` stays off combat maps by the owner's ruling (see mapSchema.test.ts), but for the
+    // open space of the 2v2's star systems; a map without a black hole between its sides has none.
+    const kinds = Object.keys(data.sectorKinds)
+      .filter((k) => k !== 'station_site' && k !== 'fork_station' && k !== 'void_station')
+      .filter((k) => (k !== 'empty' || openSpace) && (k !== 'black_hole' || hole))
+      // A ring is its body's kind: the map shows the rings of the bodies on it, and the big
+      // maps carry the other classes with their rings.
+      .filter((k) => !isCelestialRing(k) || sectors.some((s) => ringKindOf(s) === k))
+      .sort();
     expect(has((s) => s.kind)).toEqual(kinds);
-    expect(has((s) => s.terrain)).toEqual(Object.keys(data.sectors).sort());
+    // Star classes are one family (`data/sectors.json`): a map shows some, never all six.
+    const star = (t: string) => data.sectors[t]!.family === 'star';
+    expect(has((s) => s.terrain).filter((t) => !star(t))).toEqual(
+      Object.keys(data.sectors).filter((t) => !star(t)).sort(),
+    );
+    expect(has((s) => s.terrain).filter(star).length).toBeGreaterThan(0);
     expect(has((s) => s.planetType)).toEqual(Object.keys(data.planetTypes).sort());
     // One graveyard and one debris field beside it, nothing more (owner, 2026-10-14).
     expect(sectors.filter((s) => s.kind === 'graveyard')).toHaveLength(1);
@@ -188,17 +209,30 @@ describe.each(TEAM_MAPS)('$title', ({ id, mode, provinces, side, allyHops, enemy
     const [first, ...rest] = teamB;
     for (const planet of Object.values(s.planets))
       if (planet.owner === first) planet.owner = null;
+    if (mode === 'capital_2v2') s.planets[s.capital![first!]!]!.owner = teamA[0]!;
     expect(advance(s, HOUR).state.match.status).toBe('ongoing');
     for (const planet of Object.values(s.planets))
       if (rest.includes(planet.owner ?? '')) planet.owner = null;
+    if (mode === 'capital_2v2') s.planets[s.capital![rest[0]!]!]!.owner = teamA[1]!;
     // Ordinary FFA diplomacy keeps its existing score/domination conditions.
     setMatchMode('standard');
-    expect(advance(s, HOUR).state.match.status).toBe('ongoing');
+    expect(advance({ ...s, modeId: 'standard' }, HOUR).state.match.status).toBe('ongoing');
     setMatchMode(mode);
     const result = advance(s, HOUR);
     expect(result.error).toBeUndefined();
     expect(result.state.match.status).toBe('ended');
     expect(result.state.match.winners).toEqual([...teamA].sort());
+  });
+
+  it('seats each team in one coalition it cannot leave (owner 2026-11-21)', () => {
+    const s = fresh();
+    expect(Object.values(s.coalitions!).map((c) => c.members)).toEqual([[...teamA].sort(), [...teamB].sort()]);
+    const raw = buildStateFromMap({ ...preset.map!, mode }, data, {
+      slots: Object.fromEntries(seats.map((seat, i) => [`slot_${i + 1}`, { playerId: seat.id }])),
+    });
+    expect(Object.keys(raw.coalitions ?? {})).toHaveLength(2);
+    const leave = { id: 'leave-team', type: 'coalition.leave', playerId: teamA[0]!, issuedAt: 0, payload: {} };
+    expect(order(s, leave, 0).error).toBe('E_FORBIDDEN');
   });
 
   it('keeps human and AI teammates allied through declarations and low bot favour', () => {

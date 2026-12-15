@@ -65,7 +65,7 @@ describe('где ставится космическая крепость — р
   // — одна буква в json, и никакой другой тест этого не заметит.
   // `fork_station` — площадка крепости на развилке (FORT-6.1): на ней уже стоит крепость, и
   // обычную крепость поверх не ставят, ровно как на `void_station`.
-  const NOT_STATIONABLE = ['planet', 'void_station', 'fork_station', 'pirate_base', 'neutral_base'];
+  const NOT_STATIONABLE = ['planet', 'void_station', 'fork_station', 'station_site', 'pirate_base', 'neutral_base'];
 
   it('крепость НЕЛЬЗЯ ставить ровно там, где решил владелец', () => {
     for (const kind of NOT_STATIONABLE) {
@@ -92,7 +92,26 @@ describe('где ставится космическая крепость — р
     // `fork_station` — единственное исключение из рассуждения, и флаг у неё стоит: площадку
     // развилки не захватывают, но хозяин у неё ЕСТЬ — строитель крепости (FORT-6.1).
     // Своим незахватываемое тут становится, поэтому закрыта она флагом, а не владением.
-    expect(uncapturable.sort()).toEqual(['black_hole', 'debris_field', 'empty', 'fork_station', 'rift']);
+    // `accretion_disk` (плазменное кольцо вокруг чёрной дыры «Бездны») — та же дыра, что разлом.
+    // `star` (звезда как своя провинция, 2026-11-17) — туда не летают, как в чёрную дыру.
+    // Кольцо звезды (корона, пылевая оболочка, звёздный и пульсарный ветер, планетарная
+    // туманность, околодвойной диск; владелец 2026-11-18/19) — та же стена, что диск.
+    expect(uncapturable.sort()).toEqual([
+      'accretion_disk',
+      'black_hole',
+      'circumbinary_disk',
+      'corona',
+      'debris_field',
+      'dust_shell',
+      'empty',
+      'fork_station',
+      'planetary_nebula',
+      'pulsar_wind',
+      'rift',
+      'star',
+      'station_site',
+      'stellar_wind',
+    ]);
     expect(isStationable(data, { kind: 'fork_station' })).toBe(false);
   });
 

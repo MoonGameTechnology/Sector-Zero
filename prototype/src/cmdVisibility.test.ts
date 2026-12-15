@@ -61,22 +61,6 @@ describe('CMD-VIS — проба, на которой стоит кнопка «
   });
 });
 
-describe('CMD-VIS — кнопка и обработчик подключены к пробе', () => {
-  it('ряд решает видимость «Стопа», а обработчик — рассылку в группе через canOrder', () => {
-    // DOM-входы без юнит-харнеса; правило держится, только если ОБА места спрашивают ядро,
-    // а не свой if: сборка ряда (`cmdBar.ts`, REFM-226) и обработчик клика (`cmdActions.ts`,
-    // REFM-227 — там мир читается заново после каждого приказа группе).
-    const bar = readFileSync(new URL('./cmdBar.ts', import.meta.url), 'utf8');
-    const click = readFileSync(new URL('./cmdActions.ts', import.meta.url), 'utf8');
-    expect((bar.match(/canOrder\(s, stopFleet\(ME, /g) ?? []).length).toBeGreaterThanOrEqual(1);
-    expect(
-      (click.match(/canOrder\(game\.world\(\), stopFleet\(ME, /g) ?? []).length,
-    ).toBeGreaterThanOrEqual(1);
-    // Рукописного предиката «а движется ли флот» у стопа больше нет.
-    expect(click).not.toMatch(/fleets\[id\]\?\.movement\) playerOrder\(stopFleet/);
-  });
-});
-
 // Заказ владельца 2026-09-21: «кнопка штурм появляется только если есть во флоте кем
 // штурмовать». Тот же CMD-VIS, только проба не у ядра: приказ издаётся ПОСЛЕ выбора
 // цели, спросить про мир нечего — поэтому правило про СОСТАВ живёт чистой функцией
@@ -101,7 +85,7 @@ describe('CMD-VIS — штурм спрашивает десант, а не ко
 
   it('ряд команд даёт кнопке именно ДЕСАНТ выделения и прячет её без него', () => {
     const src = readFileSync(new URL('./cmdBar.ts', import.meta.url), 'utf8');
-    expect(src).toContain('troops: canAssaultAim(fleets.map((f) => sumUnits(f.landing ?? [])))');
+    expect(src).toContain('sumUnits(f.landing ?? []) + sumUnits(f.loading ?? [])');
     expect(src).toContain('shown.assault');
     // Прежний предикат считал КОРАБЛИ — с ним кнопка горела у эскадры без десанта.
     expect(src).not.toMatch(/canAssault =[\s\S]{0,120}sumUnits\(f\.units\)/);

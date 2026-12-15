@@ -1,6 +1,6 @@
 /**
  * Верхняя полоса матча (REFM-222): то, что игрок читает над картой и у её края. Строка статуса
- * с часами, волнами, осадами и чипами задач, союзника, сохранения и Суверенов; ряд 1 шапки
+ * с часами, волнами, осадами и чипами задач, союзника и сохранения; ряд 1 шапки
  * (позывной, место, ✦-чип очков, день с отсчётом); плашки ресурсов с «+N» под ними; значки
  * внимания (бои, письма, зеркало на гамбургере) и тревога «враг у ваших рубежей»; полоса
  * скорости с парой «играть / ускорить», множителями и перезапуском; досье Роя. Кеши шапки, по
@@ -12,14 +12,21 @@
  * экране, своё место, имена, пульс чипа союзника, окна, пауза забега и кнопка скорости телефона
  * живут в `main.ts`; модуль получает их хуками {@link initTopBar}: импорт оттуда был бы циклом.
  */
+import { LESSON_WAIT_SPEED } from '../../decisions/lessonPace';
 import type { GameState } from '../../packages/shared-core/src/index';
-import { identifiedNodes, scanNodeThreats } from '../../packages/shared-core/src/index';
+import {
+  identifiedNodes,
+  scanNodeThreats,
+  UNCONTROLLED_OUTPUT,
+} from '../../packages/shared-core/src/index';
 import { t } from '../../localization/runtime';
+import { capitalProgress, provinceShare } from '../../decisions/capitalProgress';
+import type { ControlCounterView } from '../../decisions/controlCounter';
+import { controlRoster } from '../../decisions/controlRoster';
 import { allyPanelView } from '../../decisions/allyPanel';
 import { devourSieges } from '../../decisions/devourSiege';
 import type { MissionRow } from '../../decisions/missionView';
 import { tempoOf } from '../../decisions/phoneSpeed';
-import type { PurseReading } from '../../decisions/purseDelta';
 import { refugeThreats } from '../../decisions/refugeThreat';
 import { runClockText } from '../../decisions/runClock';
 import type { RunPauseEvent } from '../../decisions/runPause';
@@ -31,19 +38,20 @@ import { waveReadout } from '../../decisions/waveReadout';
 import { hourBucket } from './alerts';
 import { ALLY_EMBLEM } from './allyScreen';
 import { attentionTotal, countShown, myBattleCount, railBadge } from './attentionBadges';
-import { note, toast } from './eventFeed';
-import { clockHM, countdownHMS, esc, flowPer, flowRate, kfmt } from './format';
+import { note } from './eventFeed';
+import { countdownHMS, esc, flowPer, flowRate, kfmt } from './format';
 import { data } from './gameData';
 import { motionOn, pcUi } from './graphicsPrefs';
-import { RES_SVG, SOV_SVG } from './icons';
-import { jumpToPing } from './mapCamera';
+import { LIVE_SLOT, liveTimerHtml, liveTipAttrs, patchLiveTimers } from './liveTimers';
+import { RES_SVG } from './icons';
+import { initControlPanel, type ControlPanel } from './controlPanel';
+import { jumpTo, jumpToPing } from './mapCamera';
 import { fleetSeen, known, vision } from './mapFog';
 import { displayOf, speedbarRestartShown, speedbarShown, timeControlsShown } from './matchExits';
 import { unreadMsgs } from './messageLog';
-import { NET, netAdmitted } from './netSession';
+import { NET, netWorld } from './netSession';
 import type { initPhoneSpeed } from './phoneSpeed';
 import { ctx } from './protoKernel';
-import { initPurseFloats } from './purseFloats';
 import {
   chipDead,
   chipShort,
@@ -96,14 +104,17 @@ export interface TopBarHost {
   nick(): string;
   /** Приток и расход ресурсов в час — памятка кадра. */
   income(): Record<string, number>;
+  /** Планеты места и лимит управления (`decisions/controlCounter.ts`) — памятка кадра;
+   *  `null`, где лимит не действует. */
+  control(): ControlCounterView | null;
   /** Телефонная раскладка. */
   mobile(): boolean;
   /** Сколько мест ведёт локальный ИИ. */
   aiSeats(): number;
   /** Разработчик включил управление временем. */
   speedControl(): boolean;
-  /** Голографический интерфейс ПК включён. */
-  holographic(): boolean;
+  /** Идёт обучение первого матча: полоса несёт его ×300 (`matchExits.ts`, правило 7). */
+  lessonSpeed(): boolean;
   /** Кнопка скорости телефона. */
   phoneSpeed(): Pick<ReturnType<typeof initPhoneSpeed>, 'sync'>;
   /** Значки «Событий» и «Ещё» телефона. */
@@ -133,7 +144,14 @@ let lastClockHead = '';
 let lastTopText = ''; // row-1 dirty check (nick / standing / score / day / countdown)
 let lastHudHtml = '';
 let lastAlertText = '';
+let lastMsgText = '';
 let lastRailAlert = '';
+
+/** Список планет чипа «⊙ Планеты N/M» (`controlPanel.ts`). */
+let controlPanel: ControlPanel;
+/** Открыт ли список планет — ступень лестницы «назад» в `main.ts`. */
+export const controlListOpen = (): boolean => controlPanel.isOpen();
+export const closeControlList = (): void => controlPanel.toggle(false);
 
 /** Строка статуса забыла себя: следующий кадр перерисует её целиком. */
 export function forgetStatusLine(): void {
@@ -260,8 +278,6 @@ export function renderSwarmDossier(now = performance.now()): void {
 let devlineHead: HTMLElement;
 let devlineTail: HTMLElement;
 let purse: HTMLElement;
-// UIX-4.1: «+N» под плашками — что и когда решает `decisions/purseDelta.ts`.
-let purseFloats: ReturnType<typeof initPurseFloats>;
 let tbName: HTMLElement;
 let tbPlace: HTMLElement;
 let tbScore: HTMLElement;
@@ -300,20 +316,27 @@ function patchPurse(html: string): void {
   });
 }
 
+/** Текст узла шапки — только сменившийся: тот же текст, записанный заново, заменяет
+ *  текстовый узел, и браузер заново стилизует и перекладывает его. Ряд 1 переписывается
+ *  каждую игровую секунду ради отсчёта дня, а сменился в нём обычно только отсчёт. */
+function patchText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 /**
  * Кадр шапки: строка статуса и входы в досье Роя, ряд 1, плашки ресурсов и значки внимания.
  * `missions` — строки задач забега этого кадра: их же получают панель задач и комиксы.
  */
-export function renderTopBar(nowReal: number, preparingMap: boolean, missions: MissionRow[]): void {
+export function renderTopBar(missions: MissionRow[]): void {
   const s = game.world();
   const ME = game.me();
-  // Status strip below the top bar: the in-game clock plus the donate currency
-  // (Суверены ◆) pushed to the right end — one level down from the resource row.
   // Day + countdown live in the #daycard, victory progress in the #tbscore chip
   // (row 1 of the bar, below). (World/fleet counts stay on the player card.)
   // PVR-1.2: строка волн стоит рядом с часами, потому что это то же самое измерение —
   // сколько осталось до следующего события мира. В обычной партии `waveReadout` отвечает
-  // «нечего», и полоса выглядит ровно как до этого кирпича.
+  // «нечего», и полоса выглядит ровно как до этого кирпича. Отсчёты — живые узлы
+  // (`liveTimers.ts`): с цифрами в разметке полоса пересобиралась бы каждую игровую секунду
+  // вместе с кнопками «Сохранить» и задачами под курсором.
   const wave = waveReadout(s.pve, s.time);
   const waveHtml =
     wave.kind === 'none'
@@ -328,11 +351,11 @@ export function renderTopBar(nowReal: number, preparingMap: boolean, missions: M
                 // кончились, исход решает накопитель или операция.
                 s.extraction || s.operation
                 ? t('hud.wave.done')
-                : t('hud.wave.hold', { in: countdownHMS(wave.holdInMs) })
+                : t('hud.wave.hold', { in: liveTimerHtml(wave.holdUntil, 'hms') })
               : // На телефоне строка статуса уже экрана: слова «следующая через» уходят, остаётся
                 // отсчёт (прогон кнопок на телефоне, 2026-09-25 — хвост обрезался маской).
-                `<span class="dl-full">${t('hud.wave.next', { in: countdownHMS(wave.nextInMs) })}</span>` +
-                `<span class="dl-short">${countdownHMS(wave.nextInMs)}</span>`
+                `<span class="dl-full">${t('hud.wave.next', { in: liveTimerHtml(wave.nextAt, 'hms') })}</span>` +
+                `<span class="dl-short">${liveTimerHtml(wave.nextAt, 'hms')}</span>`
         }</span>`;
   // ЗАДАЧИ ЗАБЕГА (решение владельца 2026-09-22). Прогресс считается ЧИСТЫМ предикатом по
   // текущему состоянию, поэтому живая строка не стоит ни нового поля в состоянии, ни
@@ -345,11 +368,10 @@ export function renderTopBar(nowReal: number, preparingMap: boolean, missions: M
   const siegeHtml = devourSieges(s, ME)
     .map((m) => {
       const place = game.placeName(m.target);
-      const left = countdownHMS(m.leftMs);
       const tip = m.archetype
-        ? ` title="${esc(t(`boss.${m.archetype}.siege`, { world: place, in: left }))}"`
+        ? liveTipAttrs(m.until, 'hms', t(`boss.${m.archetype}.siege`, { world: place, in: LIVE_SLOT }))
         : '';
-      return `<span class="dl-siege"${tip}>☠ <span>${esc(place)} </span>${left}</span>`;
+      return `<span class="dl-siege${tip ? ' pn-tip' : ''}"${tip}>☠ <span>${esc(place)} </span>${liveTimerHtml(m.until, 'hms')}</span>`;
     })
     .join('');
   const missionsDone = missions.filter((m) => m.complete).length;
@@ -364,36 +386,40 @@ export function renderTopBar(nowReal: number, preparingMap: boolean, missions: M
     ? `<button type="button" class="dl-ally${game.allyPulsing() ? ' pulse' : ''}" data-ally-open="1" title="${esc(t('ally.title'))}">` +
       `<i aria-hidden="true">${ALLY_EMBLEM}</i><span>${esc(t('ally.label'))}</span><b>${esc(t(`ally.step.${allyView.step}`))}</b></button>`
     : '';
-  // В забеге время суток ничего не значит (дня в шапке нет) — часы показывают, сколько
-  // забег идёт, в тех же реальных минутах, что и все его таймеры.
-  const clockHtml = `<span id="clock">${isSectorZeroRun() ? runClockText(s.time) : clockHM(s.time)}</span>`;
+  // BAL-19: планеты места и лимит управления сразу за часами. Сверх лимита чип красный, как
+  // фишка «Вне управления» в окне мира; нажатие открывает список планет с правилом.
+  const control = game.control();
+  controlPanel.render();
+  const controlHtml = control
+    ? `<button type="button" class="dl-control${control.over > 0 ? ' over' : ''}" data-control="1" aria-expanded="${controlPanel.isOpen()}" title="${esc(t('hud.control.title'))}">` +
+      `<i aria-hidden="true">⊙</i><span>${esc(t('hud.control.label'))}</span><b>${control.planets}/${control.limit}</b></button>`
+    : '';
+  // Часы есть только в забеге: там они показывают, сколько забег идёт, в тех же реальных
+  // минутах, что и все его таймеры. В партии время суток уже читается с карточки дня (день и
+  // отсчёт до следующего), и вторые часы рядом дублировали её (аудит 2026-11-20, пункт 13).
+  const clockHtml = isSectorZeroRun() ? `<span id="clock">${runClockText(s.time)}</span>` : '';
   if (clockHtml !== lastClockHead) {
     devlineHead.innerHTML = clockHtml;
     lastClockHead = clockHtml;
   }
   const statusHtml =
+    controlHtml +
     missionHtml +
     allyHtml +
     siegeHtml +
     waveHtml +
     (!__PLAYER_BUILD__ && sectorDevActive ? `<span>${t('sandbox.dev.active')}</span>` : '') +
-    (soloSaveActive && !NET && game.speed() === 0
+    (soloResumable()
       ? `<button type="button" data-solo-play="1">${t('solo.save.play')}</button>`
       : '') +
     (soloSaveActive && !NET
       ? `<button type="button" data-solo-save="1">${t('solo.save.action')}</button>`
-      : '') +
-    // Суверены — приманка (заказ владельца 2026-09-23): золото, блик и «+». Магазин живёт в
-    // «Снабжении» главного экрана (решение 2026-10-15: «магазин не скрывай»), и нажатие
-    // говорит, где он, не выводя из партии. Числа нет, пока у основной игры нет
-    // авторитетного кошелька; в забеге Sector Zero Суверены — в шапке забега (`runWallet`).
-    (game.toolsHidden()
-      ? ''
-      : `<button type="button" class="dl-donate" data-donate="1" title="${t('hub.sovereigns')}" aria-label="${t('donate.open')}"><i>${SOV_SVG}</i><em aria-hidden="true">+</em></button>`);
+      : '');
   if (statusHtml !== lastClockText) {
     devlineTail.innerHTML = statusHtml;
     lastClockText = statusHtml;
   }
+  patchLiveTimers(devlineTail, s.time);
   // Входы в досье Роя — пока оно не приколото справа (ПК держит его открытым всегда).
   // Язычок прячется и под открытой панелью: ручка того, что уже выдвинуто, не нужна.
   const dossierEntry = Boolean(s.pve) && !swarmDossierPinned;
@@ -406,6 +432,8 @@ export function renderTopBar(nowReal: number, preparingMap: boolean, missions: M
   // with a countdown to the next game day. Fixed nodes are patched by textContent
   // (no innerHTML rebuild — the crest/who/dstat click targets stay put).
   const SCORE_LIMIT = game.scoreLimit();
+  const capitalCapture = !!ctx(s.time, s).config?.victory?.capitalCapture;
+  const capitals = capitalProgress(s, ME);
   const d = Math.floor(s.time / DAY) + 1;
   // Живое положение в таблице — `standingLine.ts` (REFM-191): место берётся ТОЙ ЖЕ
   // формулой, что и на итоговом экране (`placementOf`), иначе две рукописные копии
@@ -423,21 +451,23 @@ export function renderTopBar(nowReal: number, preparingMap: boolean, missions: M
   // Шапка забега (решение владельца 2026-09-24): вместо эмблемы, очков и дня — кошелёк
   // профиля, живой: награда или ролик посреди забега видны сразу.
   runWallet.render();
-  const topText = topSignature(nick, myPlace, seats, score, d, eta);
+  const topText = topSignature(nick, myPlace, seats, score, d, eta) +
+    `|${capitalCapture}|${capitals.captured}/${capitals.total}`;
   if (topText !== lastTopText) {
-    tbName.textContent = nick;
-    tbPlace.textContent = standingShown(myPlace) ? t('hud.place', { p: myPlace, n: seats }) : '';
-    tbScore.textContent = `✦ ${score}/${SCORE_LIMIT}`;
-    tbScore.classList.toggle('win', atLimit(need));
-    tbDay.textContent = t('browser.day', { n: d });
+    patchText(tbName, nick);
+    patchText(tbPlace, standingShown(myPlace) ? t('hud.place', { p: myPlace, n: seats }) : '');
+    patchText(tbScore, capitalCapture
+      ? t('hud.capital.progress', { n: capitals.captured, total: capitals.total })
+      : `✦ ${score}/${SCORE_LIMIT}`);
+    tbScore.classList.toggle('win', capitalCapture
+      ? capitals.total > 0 && capitals.captured === capitals.total : atLimit(need));
+    patchText(tbDay, t('browser.day', { n: d }));
     // digits only: the «до след. дня» caption is a static sibling node (#tbetacap),
     // so a narrow phone can drop the caption and keep the countdown.
-    tbEta.textContent = eta;
+    patchText(tbEta, eta);
     lastTopText = topText;
   }
 
-  // Top bar = the five session resources (icon + amount). The donate currency (Суверены ◆)
-  // is rendered separately on the status line right under this bar (see statusHtml above).
   const r = s.players[ME]?.resources ?? {};
   // Inline-SVG line icons (RES_SVG) — pixel-true to the mock, tinted via
   // currentColor. Name in `title` for hover/long-press.
@@ -451,11 +481,8 @@ export function renderTopBar(nowReal: number, preparingMap: boolean, missions: M
   // единицы округляется до ДЕСЯТОЙ (содержание даёт доли за час, и целое врало бы «0»),
   // фишка гаснет только когда пусто И не течёт, долг вытесняет скорость (при долге она
   // считает производство, которое уже не доходит), а телефон печатает скорость, как ПК.
-  // Показания плашек идут и в «+N» под ними (UIX-4.1, `purseFloats.ts`).
-  const purseReadings: Record<string, PurseReading> = {};
   const chip = (icon: string, key: string) => {
     const stock = r[key] ?? 0;
-    purseReadings[key] = { stock, perHour: inc[key] ?? 0 };
     // Часы забега: в забеге приток — за минуту (решение владельца 2026-09-24).
     const flow = flowRounded(flowRate(inc[key] ?? 0));
     const flowTxt = flowShown(flow)
@@ -478,20 +505,15 @@ export function renderTopBar(nowReal: number, preparingMap: boolean, missions: M
     patchPurse(hudHtml);
     lastHudHtml = hudHtml;
   }
-  // Пока карта готовится или сеть ещё не впустила, мира на экране нет: не с чего и всплывать.
-  purseFloats.watch(
-    game.inMatch() && !(NET && !netAdmitted) && !preparingMap,
-    purseReadings,
-    s.time,
-    nowReal,
-  );
   // Кого зовут значки внимания и куда ложится цифра — `attentionBadges.ts` (REFM-189):
   // ноль ПРЯЧЕТ значок (значок с «0» гонит игрока в пустоту), бой считается моим и когда
   // я его лишь ВИЖУ, а зеркало на гамбургере молчит при открытой панели — там свои значки.
-  const msgBadge = document.getElementById('msgbadge');
+  const msgText = String(unreadMsgs);
+  const msgBadge = msgText !== lastMsgText ? document.getElementById('msgbadge') : null;
   if (msgBadge) {
     msgBadge.style.display = countShown(unreadMsgs) ? '' : 'none';
-    msgBadge.textContent = String(unreadMsgs);
+    msgBadge.textContent = msgText;
+    lastMsgText = msgText;
   }
   const battles = myBattleCount(
     Object.values(s.battles),
@@ -585,6 +607,8 @@ let speedbarEl: HTMLElement;
 let timeMult = 1;
 /** ▶▶▶ дев-забега; в игроцкой сборке кнопки нет. */
 let devFastBtn: HTMLElement | null = null;
+/** Фишка «×300» обучения первого матча (`matchExits.ts`, правило 7). */
+let lessonChip: HTMLElement | null = null;
 
 /** Подсветить кнопку полосы, темп которой идёт сейчас. */
 function markSpeed(): void {
@@ -617,23 +641,56 @@ export function applyTimeSpeed(mult: number, fastMult: number = mult * 3): void 
     x.classList.toggle('on', Number((x as HTMLElement).dataset.mult) === mult);
 }
 
+/** Темп урока до ожидания: пока ожидание идёт, тут прежний «×N», иначе null. */
+let lessonPaceBack: number | null = null;
+/**
+ * Ожидание урока на ×3600 (`decisions/lessonPace.ts`): шаг, где игрок только ждёт таймер,
+ * поднимает темп, следующий шаг возвращает прежний. Пауза и темп, выбранные игроком, его:
+ * на паузе ожидание не ускоряется, а свой «×N», выбранный во время ожидания, остаётся.
+ */
+export function paceLessonWait(waiting: boolean): void {
+  if (waiting === (lessonPaceBack !== null)) return;
+  if (waiting) {
+    if (game.speed() === 0 || timeMult >= LESSON_WAIT_SPEED) return;
+    lessonPaceBack = timeMult;
+    applyTimeSpeed(LESSON_WAIT_SPEED);
+    return;
+  }
+  const back = lessonPaceBack!;
+  lessonPaceBack = null;
+  if (timeMult !== LESSON_WAIT_SPEED) return;
+  const paused = game.speed() === 0;
+  applyTimeSpeed(back);
+  if (paused) {
+    game.setSpeed(0);
+    markSpeed();
+  }
+}
+
 /** Кадр полосы скорости: перезапуск, управление временем и кнопка скорости телефона. */
 export function renderSpeedbar(): void {
   // Player build: the button (and the skirmish it restarts into) doesn't exist.
+  const restartShown = !__PLAYER_BUILD__ && speedbarRestartShown(netWorld, game.aiSeats());
   if (!__PLAYER_BUILD__) {
-    const restart = displayOf(speedbarRestartShown(NET, game.aiSeats()));
+    const restart = displayOf(restartShown);
     restartBtn.style.display = restart;
     restartSep.style.display = restart;
   }
   // Правило 6 (`matchExits.ts`): в забеге полоса несёт только его темп — ▶ и ▶▶.
   const run = game.toolsHidden();
   speedbarEl.classList.toggle('spd-run', run);
-  if (devFastBtn) devFastBtn.hidden = !(run && sectorDevActive);
+  const devHidden = !(run && sectorDevActive);
+  if (devFastBtn && devFastBtn.hidden !== devHidden) devFastBtn.hidden = devHidden;
+  const lesson = game.lessonSpeed() && !netWorld;
+  if (lessonChip) {
+    const chip = displayOf(lesson);
+    if (lessonChip.style.display !== chip) lessonChip.style.display = chip;
+  }
   const showSpdCtl = displayOf(
-    timeControlsShown(pcUi(), game.speedControl(), NET, __PLAYER_BUILD__, run),
+    timeControlsShown(pcUi(), game.speedControl(), netWorld, run, lesson),
   );
   if (spdCtl && spdCtl.style.display !== showSpdCtl) spdCtl.style.display = showSpdCtl;
-  const showBar = displayOf(game.holographic() || speedbarShown(pcUi(), game.speedControl(), run));
+  const showBar = displayOf(speedbarShown(pcUi(), showSpdCtl === '', restartShown));
   if (speedbarEl && speedbarEl.style.display !== showBar) speedbarEl.style.display = showBar;
   // Телефон прячет полосу за кнопкой скорости (UIX-3.2): кнопка есть, пока есть управление
   // временем; на ней темп по скорости мира и множитель партии (в забеге множителей нет).
@@ -646,12 +703,35 @@ export function renderSpeedbar(): void {
       dev: devRate,
     }),
     run ? null : timeMult,
+    soloResumable() ? resumeSolo : null,
   );
+}
+
+/** «▶ Продолжить» одиночной партии на паузе: в строке статуса, а на телефоне — кнопка скорости. */
+function soloResumable(): boolean {
+  return soloSaveActive && !NET && game.speed() === 0;
+}
+
+/** Продолжить одиночную партию с темпом «▶», без нагона времени паузы. */
+function resumeSolo(): void {
+  if (!soloSaveActive || NET) return;
+  game.setSpeed(Number($('spd-play').dataset.speed));
+  game.restartRealClock();
+  markSpeed();
 }
 
 /** Поднять полосу: хуки игры, узлы шапки и обработчики. Зовётся из `main.ts` один раз. */
 export function initTopBar(host: TopBarHost): void {
   game = host;
+  controlPanel = initControlPanel({
+    root: $('controlpanel'),
+    view: () => game.control(),
+    rows: (limit) => controlRoster(game.world(), data, game.me(), limit),
+    placeName: (id) => game.placeName(id),
+    uncontrolledOutput: UNCONTROLLED_OUTPUT,
+    jump: (id) => jumpTo(id, 'goto'),
+    onToggle: forgetStatusLine,
+  });
   // Досье Роя.
   swarmDossierWin = $('swarm-dossier');
   swarmDossierDesktop = window.matchMedia?.(
@@ -690,26 +770,18 @@ export function initTopBar(host: TopBarHost): void {
     if (!swarmDossierPinned) closeSwarmDossier();
   });
 
-  // Строка статуса рисуется двумя частями — часы и остальное (`build.mjs`, обе части
+  // Строка статуса рисуется двумя частями — часы и остальное (`prototype/styles/`, обе части
   // `display: contents`). Между ними стояла пауза забега (`YAG-6.2`); по решению владельца
   // 2026-09-24 она живёт в полосе скорости рядом с ▶ и ▶▶ — «там ей логичнее находиться».
   devlineHead = $('devline-head');
   devlineTail = $('devline-status');
   $('devline').addEventListener('click', (event) => {
     if ((event.target as Element).closest('[data-solo-play]')) {
-      if (soloSaveActive && !NET) {
-        game.setSpeed(Number($('spd-play').dataset.speed));
-        game.restartRealClock();
-        markSpeed();
-      }
+      resumeSolo();
       return;
     }
     if ((event.target as Element).closest('[data-solo-save]')) {
       saveSolo(true);
-      return;
-    }
-    if ((event.target as Element).closest('[data-donate]')) {
-      toast(t('donate.where'));
       return;
     }
     if ((event.target as Element).closest('[data-missions]')) {
@@ -720,11 +792,14 @@ export function initTopBar(host: TopBarHost): void {
       game.openAlly();
       return;
     }
+    if ((event.target as Element).closest('[data-control]')) {
+      controlPanel.toggle();
+      return;
+    }
   });
 
   purse = $('purse');
   purseTpl = document.createElement('template');
-  purseFloats = initPurseFloats(purse);
   // Tap a resource chip → open the resource card (RC-1): stock, net flow, breakdown,
   // and a button to open the market on that resource.
   purse.addEventListener('click', (ev) => {
@@ -744,6 +819,21 @@ export function initTopBar(host: TopBarHost): void {
     if (!(ev.target as Element).closest('.dstat')) return;
     const s = game.world();
     const ME = game.me();
+    const victory = ctx(s.time, s).config?.victory;
+    if (victory?.capitalCapture) {
+      const capitals = capitalProgress(s, ME);
+      // Доля карты — вторая дорога к победе, если карта её называет (дуэль — 90%).
+      const share = victory.dominationPercent;
+      note(share === undefined
+        ? t('hud.capital.tip', { n: capitals.captured, total: capitals.total })
+        : t('hud.capital.tip-share', {
+          n: capitals.captured,
+          total: capitals.total,
+          p: Math.round(share * 100),
+          m: Math.floor(provinceShare(s, ME, data) * 100),
+        }));
+      return;
+    }
     const mine = Object.values(s.planets).filter((p) => p.owner === ME);
     const worlds = mine.filter((p) => (p.kind ?? 'planet') === 'planet').length;
     const score = Math.round(s.match?.scores?.[ME]?.total ?? 0);
@@ -785,6 +875,7 @@ export function initTopBar(host: TopBarHost): void {
   // ▶▶▶ дев-забега (заказ владельца 2026-09-24) — свой постоянный темп: пара «играть /
   // ускорить» его не трогает. В игроцкой сборке кнопки нет вовсе (`<!--dev-only-->`).
   devFastBtn = document.getElementById('spd-dev');
+  lessonChip = document.getElementById('spd-lesson');
   if (devFastBtn) devFastBtn.dataset.speed = String(PLAY_BASE * RUN_SPEED_DEV);
   // Restart → back to the skirmish setup (bot selection). The speedbar button serves the
   // no-bots sandbox; the end-banner button (delegated) serves a finished bot match.

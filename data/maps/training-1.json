@@ -1,6 +1,7 @@
 {
   "id": "training-1",
   "seed": "training-1",
+  "edge": "hull",
   "time": 0,
   "mode": "training",
   "sectors": {
@@ -15,7 +16,7 @@
       "owner": "p1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "barracks"
@@ -84,7 +85,7 @@
       "owner": "p2",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard"
@@ -199,31 +200,12 @@
       ]
     },
     "p1_2": {
+      "landing": [{ "unit": "militia", "count": 1 }],
       "owner": "p1",
       "location": "base",
       "units": [
         {
           "unit": "cruiser",
-          "count": 2
-        }
-      ]
-    },
-    "p2_patrol": {
-      "owner": "p2",
-      "location": "open_reach",
-      "units": [
-        {
-          "unit": "frigate",
-          "count": 1
-        }
-      ]
-    },
-    "p2_guard": {
-      "owner": "p2",
-      "location": "target",
-      "units": [
-        {
-          "unit": "frigate",
           "count": 2
         }
       ]

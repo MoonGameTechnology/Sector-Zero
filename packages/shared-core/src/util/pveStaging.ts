@@ -22,6 +22,12 @@ import type { GameData } from '../data/schemas';
 /** Признак флота сбора: сюда авто-сбор кладёт свежепостроенные корабли. */
 export const RALLY_TRAIT = 'rally';
 
+// Only the campaign scheduler assigns this namespace. Its persistent IDs identify waves
+// in existing saves as well as new runs; fleets launched or split by players get other IDs.
+const wavePrefix = 'pve:wave:';
+export const campaignWaveId = (wave: number): string => wavePrefix + wave;
+export const isCampaignWave = (id: string): boolean => typeof id === 'string' && id.startsWith(wavePrefix) && /^[1-9]\d*$/.test(id.slice(wavePrefix.length));
+
 const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Где рождается следующая волна (правила 1–2). */

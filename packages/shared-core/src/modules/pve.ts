@@ -38,7 +38,7 @@ import type { ModePve } from '../data/schemas';
 import { hoursToMs } from '../action/types';
 import { setStance } from '../state/diplomacy';
 import { mergeStacks } from '../util/stacks';
-import { producedForcesAt, waveStagingWorld } from '../util/pveStaging';
+import { campaignWaveId, producedForcesAt, waveStagingWorld } from '../util/pveStaging';
 import { isForkSite } from '../state/forkSite';
 
 /** The scheduled event a due wave fires. Internal: it has no payload schema, so the
@@ -330,7 +330,7 @@ export const pveModule: GameModule = {
       const at = waveStagingWorld(h.state);
       const loadout = cfg.waveFleet ?? h.ctx.data.factions[cfg.npcFaction]?.startingLoadout.fleet;
       if (at !== undefined && loadout && loadout.length > 0) {
-        const fleetId = `pve:wave:${pve.waveNumber}`;
+        const fleetId = campaignWaveId(pve.waveNumber);
         // Wave N fields N times the declared force — the crudest ramp that is
         // deterministic and lives entirely in content.
         const scaled = (

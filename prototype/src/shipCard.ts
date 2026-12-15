@@ -17,9 +17,11 @@ import { t } from '../../localization/runtime';
 import { esc } from './format';
 import { moduleIcon, SLOT_ICON, SLOT_KEY } from './moduleIcons';
 import type { ShipCardModel, ShipCardStat } from '../../decisions/shipCard';
-import { isPercentStat, isPerHourShare, perHourPercent } from '../../decisions/perHourShare';
+import { isPercentStat, isPerHourShare, perHourPercent, roundedModuleStat } from '../../decisions/perHourShare';
 import { unitDamageHtml } from './unitDamageView';
 import { chevronsSvg } from './veteranChevrons';
+
+import { CYCLE_LABEL, formatCycleSeconds } from './moduleEffect';
 
 /** Чем карточка рисует корпус и модуль. */
 export interface ShipCardHooks {
@@ -41,9 +43,17 @@ const STAT_LABEL: Record<string, string> = {
   hullRepair: 'loadout.stat.hull-repair',
   speed: 'loadout.stat.speed',
   radarRange: 'loadout.stat.radar',
+  sightRange: 'loadout.stat.sight',
   cargoCapacity: 'loadout.stat.cargo',
   pointDefense: 'shipcard.stat.pd',
+  missileDefense: 'module-cycle.missile',
+  airReturn: 'module-cycle.return',
+  radarPulseRange: 'module-cycle.range',
+  ...Object.fromEntries(Object.entries(CYCLE_LABEL).map(([key, label]) => [key + 'Cycle', label])),
   siegeDamage: 'loadout.stat.siege',
+  shuttleDamage: 'loadout.stat.air-damage',
+  cloak: 'loadout.stat.cloak',
+  heroRespawnCut: 'loadout.stat.respawn-cut',
   retreatPull: 'loadout.stat.retreat-pull',
   salvageBonus: 'loadout.stat.salvage',
   fleetHullRepair: 'loadout.stat.fleet-repair',
@@ -51,11 +61,12 @@ const STAT_LABEL: Record<string, string> = {
   mineHit: 'loadout.stat.mine-hit',
 };
 
-/** Значение для глаза: доли в час (щит, ремонт корпуса) — процентом в час, прочее — до десятых. */
+/** Значение для глаза: доли в час (щит, ремонт корпуса) — процентом в час, прочее — до сотых. */
 function value(stat: string, v: number): string {
+  if (stat.endsWith('Cycle')) return formatCycleSeconds(Math.round(v * 60));
   if (isPerHourShare(stat)) return t('loadout.stat.share-per-hour', { n: perHourPercent(v) });
   if (isPercentStat(stat)) return t('loadout.stat.percent', { n: perHourPercent(v) });
-  return String(Math.round(v * 10) / 10);
+  return String(roundedModuleStat(v));
 }
 
 function signed(stat: string, v: number): string {

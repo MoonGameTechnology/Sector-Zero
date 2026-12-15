@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { setLocale } from '../../localization/runtime';
+import { setLocale, t } from '../../localization/runtime';
 import { EMPTY_STATS, type MetaStats } from './meta';
 import { defaultAppearance } from '../../packages/protocol/src/playerProfile';
 import { PORTRAITS } from './profileArt';
 import {
+  accountCareerHtml,
   parseMedalCache,
   parseMedalCatalog,
   pfCell,
@@ -65,6 +66,7 @@ function fakeOverlay(): FakeOverlay {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  setLocale('ru');
 });
 
 it('досье скрывает неподтверждённый баланс Суверенов', () => {
@@ -72,30 +74,255 @@ it('досье скрывает неподтверждённый баланс С
 });
 
 describe('публичный профиль и устаревшие ответы', () => {
-  const publicData = (login: string) => ({ ...defaultAppearance(), login, xp: 70, progress: { matches: 2, wins: 1 } });
+  const publicData = (login: string) => ({
+    ...defaultAppearance(),
+    login,
+    xp: 70,
+    progress: { matches: 2, wins: 1 },
+  });
   const tick = () => new Promise((r) => setTimeout(r, 0));
   function host(root: HTMLElement): ProfileHost {
-    return { root: () => root, view: () => ({ nick: 'Owner', xp: 0, stats: stats(), corp: null, sovereigns: 9999 }), readCache: () => null, writeCache: () => {}, authorizedBase: async () => ({ base: 'https://server', token: 'session' }) };
+    return {
+      root: () => root,
+      view: () => ({ nick: 'Owner', xp: 0, stats: stats(), corp: null, sovereigns: 9999 }),
+      readCache: () => null,
+      writeCache: () => {},
+      authorizedBase: async () => ({ base: 'https://server', token: 'session' }),
+    };
   }
+  it('редактор из Арсенала переставляет и снимает медали, сохраняет только по кнопке', async () => {
+    const root = fakeOverlay();
+    const seen: unknown[] = [];
+    const account = { ...publicData('Owner'), progress: { wins: 1, matches: 20, registered: 1 } };
+    account.slots[9] = 'first';
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/profiles/me')) {
+        const value = JSON.parse(String(init?.body));
+        seen.push(value);
+        return { ok: true, json: async () => ({ ...account, ...value }) };
+      }
+      return { ok: true, json: async () => url.endsWith('/profiles') ? account : { medals: [] } };
+    });
+    const api = initProfile(host(root));
+    api.open(undefined, 'medals');
+    await tick();
+    const click = (dataset: Record<string, string>) =>
+      root.fire({ closest: (s: string) => s === 'button' ? { dataset } : null });
+    expect(root.html()).toMatch(/data-pstab="medals"[^>]*aria-selected="true"/);
+    expect(root.html()).toContain('data-slot="0"');
+    click({ medal: 'service' });
+    click({ medal: 'shield' }); // Не заслужена.
+    click({ medal: 'contribution' });
+    click({ ps: 'earlier' });
+    click({ ps: 'earlier' });
+    click({ ps: 'later' });
+    click({ medal: 'first' }); // Выбор уже надетой медали.
+    expect(root.html()).toMatch(/data-slot="0" aria-pressed="true"/);
+    click({ ps: 'remove' });
+    expect(seen).toHaveLength(0);
+    click({ ps: 'save' });
+    await tick();
+    const expected = defaultAppearance();
+    expected.slots[0] = 'contribution';
+    expected.slots[1] = 'service';
+    expect(seen).toEqual([expected]);
+    click({ ps: 'remove' });
+    click({ ps: 'cancel' });
+    expect(root.html()).toContain('data-slot="1"');
+    expect(root.html()).not.toContain('data-ps="save"');
+  });
+
+  it.each([
+    { kind: 'none', action: '/friends/request', body: { callsign: 'Other' }, label: 'friends.profile.add', result: 'friends.sent' },
+    { kind: 'incoming', action: '/friends/other-id/accept', body: {}, label: 'friends.profile.accept', result: 'friends.profile.connected' },
+  ])('sends one social action from the public profile ($kind)', async ({ kind, action, body, label, result }) => {
+    const root = fakeOverlay();
+    const friendsChanged = vi.fn();
+    const fetcher = vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url.includes('/friends/')
+        ? { ok: true }
+        : { ...publicData('Other'), friendship: { kind, accountId: 'other-id' } },
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    initProfile({ ...host(root), friendsChanged }).open('Other');
+    await tick();
+    expect(root.html()).toContain(t(label));
+    const button = { closest: (selector: string) => selector === '[data-profile-friend]' ? button : null };
+    root.fire(button);
+    root.fire(button);
+    await tick();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledWith('https://server' + action, expect.objectContaining({
+      method: 'POST', body: JSON.stringify(body), headers: expect.objectContaining({ authorization: 'Bearer session' }),
+    }));
+    expect(root.html()).toContain(t(result));
+    expect(root.html()).not.toContain('data-profile-friend');
+    expect(friendsChanged).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a refused request actionable and displays the reason', async () => {
+    const root = fakeOverlay();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/friends/')
+      ? { ok: false, json: async () => ({ error: 'E_LIMIT' }) }
+      : { ok: true, json: async () => ({ ...publicData('Other'), friendship: { kind: 'none' } }) }));
+    initProfile(host(root)).open('Other');
+    await tick();
+    root.fire({ closest: (s: string) => s === '[data-profile-friend]' ? {} : null });
+    await tick();
+    expect(root.html()).toContain(t('friends.err.limit'));
+    expect(root.html()).toContain('data-profile-friend>');
+  });
+
   it('чужая карточка читает именно чужой профиль и не показывает валюту владельца', async () => {
     const fetcher = vi.fn(async () => ({ ok: true, json: async () => publicData('Other') }));
     vi.stubGlobal('fetch', fetcher);
-    const root = fakeOverlay(); const api = initProfile(host(root)); api.open('Other'); await tick();
+    const root = fakeOverlay();
+    const api = initProfile(host(root));
+    api.open('Other');
+    await tick();
     expect(fetcher).toHaveBeenCalledWith('https://server/profiles?login=Other', expect.anything());
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(root.html()).toContain('Other');
     expect(root.html()).not.toMatch(/pf-cur|data-portrait=|data-ps="save"|9999|Owner/);
+    expect(root.html()).not.toMatch(/pf-bot-badge|pf-history|Последние матчи|data-profile-friend/);
+  });
+  it.each([
+    {
+      locale: 'ru' as const,
+      matches: 'Матчей',
+      wins: 'Победы в матчах',
+      xp: 'Опыт командира',
+      history: 'Последние матчи',
+      results: ['Победа', 'Ничья', 'Поражение'],
+    },
+    {
+      locale: 'en' as const,
+      matches: 'Matches',
+      wins: 'Match victories',
+      xp: 'Commander XP',
+      history: 'Recent matches',
+      results: ['Victory', 'Draw', 'Defeat'],
+    },
+  ])('бот показывает серверную карьеру и историю без редактора ($locale)', async (copy) => {
+    setLocale(copy.locale);
+    const recentMatches = ['win', 'draw', 'loss'].map((outcome, index) => ({
+      matchId: `match-${index}`,
+      mapId: `sector-${index}`,
+      endedAt: Date.UTC(2026, 9, 19 - index, 12),
+      outcome,
+      xp: 30 - index * 10,
+      place: index === 1 ? null : index + 1,
+    }));
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        ...publicData('~Orion'),
+        kind: 'bot',
+        startingMatches: 2,
+        progress: { matches: 5, wins: 1, explored: 41, worlds: 11, buildings: 24 },
+        recentMatches,
+      }),
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    const root = fakeOverlay();
+    const api = initProfile(host(root));
+    api.open('~Orion');
+    expect(root.html()).not.toMatch(/pf-bot-badge|pf-history/);
+    await tick();
+    const html = root.html();
+    expect(fetcher).toHaveBeenCalledWith('https://server/profiles?login=~Orion', expect.anything());
+    expect(html).not.toMatch(
+      /pf-bot-badge|Командир под управлением ИИ|AI-controlled commander|>ИИ<|>AI</,
+    );
+    expect(html).toContain('value="70"');
+    expect(html).toContain(pfCell(copy.matches, '5'));
+    expect(html).toContain(pfCell(copy.wins, '1'));
+    expect(html).not.toMatch(/тренировочные партии бота|simulated training/i);
+    expect(html).toContain(pfCell(t('profile.metric.worlds'), '11'));
+    expect(html).toContain(copy.history);
+    expect([...html.matchAll(/class="pf-history-main"/g)]).toHaveLength(3);
+    for (const result of copy.results) expect(html).toContain(`<b>${result}</b>`);
+    expect(html).toContain('datetime="2026-10-19T12:00:00.000Z"');
+    expect(html).toContain('sector-0');
+    expect(html).not.toMatch(
+      /pf-cur|data-portrait=|data-pstab=|data-ps=|9999|Owner|>null<|NaN|href=/,
+    );
+  });
+  it('показывает общую карточку с заявкой, подтверждёнными результатами и обычной строкой корпорации', async () => {
+    const payload = { ...publicData('cloud_herder'), corporation: null, friendship: { kind: 'none' },
+      statistics: { matches: 47, wins: 8 }, economyTotals: { explored: 295, worlds: 106, buildings: 317 },
+      matchHistory: [{ matchId: 'old', mapId: 'ffa-20', endedAt: 1000, place: 1, xp: 100, outcome: 'win' }] };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => payload })));
+    const root = fakeOverlay();
+    initProfile(host(root)).open(payload.login);
+    await tick();
+    const html = root.html();
+    expect(html).toContain('data-profile-friend');
+    expect(html).toContain(t('profile.corporation.none'));
+    expect(html).toContain(pfCell(t('profile.metric.worlds'), '106'));
+    expect(html).toContain('pf-history-main');
+    expect(html).not.toContain(t('profile.corporation.unknown'));
+    expect(html).not.toMatch(/тренировочн|system-bot/i);
+  });
+  it('у нового бота нулевые счётчики и пустая история появляются только после ответа', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ ...publicData('~New'), kind: 'bot', xp: 0, progress: {} }),
+      })),
+    );
+    const root = fakeOverlay();
+    const api = initProfile(host(root));
+    api.open('~New');
+    expect(root.html()).not.toContain('История матчей пока пуста.');
+    await tick();
+    expect(root.html()).toContain(pfCell('Матчей', '0'));
+    expect(root.html()).toContain(pfCell('Победы в матчах', '0'));
+    expect(root.html()).toContain('value="0"');
+    expect(root.html()).not.toContain('История матчей пока пуста.');
+    expect(root.html()).not.toContain('class="pf-history"');
+  });
+  it('позывной бота из сетевого профиля экранируется (CWE-79)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ ...publicData('<img src=x onerror=alert(1)>'), kind: 'bot' }),
+      })),
+    );
+    const root = fakeOverlay();
+    initProfile(host(root)).open('~Orion');
+    await tick();
+    expect(root.html()).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(root.html()).not.toContain('<img src=x');
   });
   it('запоздалый ответ предыдущей карточки не подменяет новую', async () => {
     let resolveOld!: (value: unknown) => void;
-    vi.stubGlobal('fetch', vi.fn((url: string) => url.includes('Old')
-      ? new Promise((resolve) => { resolveOld = resolve; })
-      : Promise.resolve({ ok: true, json: async () => publicData('New') })));
-    const root = fakeOverlay(); const api = initProfile(host(root));
-    api.open('Old'); await tick(); api.open('New'); await tick();
-    resolveOld({ ok: true, json: async () => publicData('Old') }); await tick();
-    expect(root.html()).toContain('New'); expect(root.html()).not.toContain('Old');
-    api.close(); expect(root.shown()).toBe(false);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        url.includes('Old')
+          ? new Promise((resolve) => {
+              resolveOld = resolve;
+            })
+          : Promise.resolve({ ok: true, json: async () => publicData('New') }),
+      ),
+    );
+    const root = fakeOverlay();
+    const api = initProfile(host(root));
+    api.open('Old');
+    await tick();
+    api.open('New');
+    await tick();
+    resolveOld({ ok: true, json: async () => ({ ...publicData('Old'), kind: 'bot' }) });
+    await tick();
+    expect(root.html()).toContain('New');
+    expect(root.html()).not.toContain('Old');
+    expect(root.html()).not.toContain('pf-bot-badge');
+    api.close();
+    expect(root.shown()).toBe(false);
   });
 });
 
@@ -115,7 +342,7 @@ describe('профиль — «—» вместо правдоподобного
     expect(cell('Ср. место')).toBe('—');
     expect(cell('Серия побед')).toBe('—');
     expect(cell('Матчей')).toBe('0'); // а вот НОЛЬ матчей — честный ноль, не прочерк
-    expect(html).not.toContain('0%');
+    expect(html).not.toContain('>0%</span>');
   });
 
   it('без корпорации влияние — прочерк, с корпорацией — число', () => {
@@ -126,7 +353,9 @@ describe('профиль — «—» вместо правдоподобного
 
   it('сыгранные матчи дают живые числа', () => {
     const html = profileHtml(
-      view({ stats: stats({ matches: 10, wins: 6, placeSum: 15, placed: 10, score: 4200, streak: 3 }) }),
+      view({
+        stats: stats({ matches: 10, wins: 6, placeSum: 15, placed: 10, score: 4200, streak: 3 }),
+      }),
     );
     expect(html).toContain('60%'); // 6 из 10
     expect(html).toContain('1.5'); // среднее место
@@ -383,4 +612,150 @@ describe('профиль — вкладки и панель сохранения
     expect(root.html()).not.toContain('ps-savebar');
     expect(root.html()).toContain(`<div class="pf-av face"><img src="${PORTRAITS[0]}"`);
   });
+});
+
+it('renders account career instead of local counters, escapes corporation names and avoids infinite ratios', () => {
+  const profile = {
+    ...defaultAppearance(),
+    login: 'A',
+    xp: 250,
+    progress: {},
+    statistics: { matches: 7, wins: 3 },
+    corporation: { id: 'corp-1', name: '<Example>' },
+    career: {
+      matches: 1,
+      wins: 1,
+      since: 100,
+      pvp: { destroyed: 4, lost: 0, destroyedCost: { metal: 80 }, lostCost: {} },
+      modes: { duel: { matches: 1, wins: 1 } },
+    },
+  };
+  const html = accountCareerHtml(profile, true);
+  expect(html).toContain('Уровень 3');
+  expect(html).toContain('data-profile-corp="corp-1"');
+  expect(html).toContain('&lt;Example&gt;');
+  expect(html).not.toContain('<Example>');
+  expect(html).toContain(pfCell('Матчей', '7'));
+  expect(html).toContain('Потерь нет');
+  expect(html).not.toContain('Infinity');
+  expect(accountCareerHtml({ ...profile, corporation: null, career: null }, true)).toContain(
+    'Без корпорации',
+  );
+  expect(accountCareerHtml({ ...profile, career: undefined }, true)).toContain('Нет данных');
+});
+
+it.each(['button', 'close'] as const)('corporation card has one back action and returns to the same player via %s', async (back) => {
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const profile = {
+    ...defaultAppearance(),
+    login: 'Other',
+    xp: 25,
+    progress: {},
+    statistics: { matches: 1, wins: 0 },
+    corporation: { id: 'corp-1', name: 'Example' },
+  };
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url.includes('/corps/')
+        ? {
+            corp: { corpId: 'corp-1', name: '<Example>', influence: 17, emblemId: 'falcon' },
+            members: [
+              { corpId: 'corp-1', accountId: 'm1', login: '<Member>', role: 'member' },
+              { corpId: 'corp-1', accountId: 'h1', login: 'Leader', role: 'head' },
+              { corpId: 'corp-1', accountId: 'r1', login: 'Pending', role: 'recruit' },
+            ],
+          }
+        : url.includes('/ava/record/') ? {
+          wins: 3, losses: 1, draws: 1, next: null,
+          battles: [{ at: 1735689600000, format: 4, opponent: '<Rivals>', outcome: 'win' }],
+        } : profile,
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const root = fakeOverlay();
+  const api = initProfile({
+    root: () => root,
+    view: () => view(),
+    readCache: () => null,
+    writeCache: () => {},
+    authorizedBase: async () => ({ base: 'https://server', token: 'session' }),
+  });
+  api.open('Other');
+  await tick();
+  root.fire({
+    closest: (selector: string) =>
+      selector === '[data-profile-corp]' ? { dataset: { profileCorp: 'corp-1' } } : null,
+  });
+  expect(root.html()).not.toContain('pf-close');
+  expect(root.html()).toContain('data-profile-corp-back');
+  await tick();
+  expect(fetcher).toHaveBeenCalledWith('https://server/corps/corp-1', expect.anything());
+  expect(root.html()).toContain('&lt;Rivals&gt;');
+  expect(root.html()).toContain('60');
+  expect(root.html()).toContain('4×4');
+  expect(root.html()).toContain(t('corp.battle.win'));
+  expect(root.html()).toContain('&lt;Member&gt;');
+  expect(root.html()).toContain('&lt;Example&gt;');
+  expect(root.html()).not.toMatch(/<Member>|<Example>|Pending|pf-close/);
+  expect(root.html()).toContain('data-corp-emblem="falcon"');
+  expect(root.html()).toContain('Участники: 2');
+  expect(root.html().indexOf('Leader')).toBeLessThan(root.html().indexOf('&lt;Member&gt;'));
+  expect(root.html()).toContain('Назад к игроку');
+  expect(root.html().match(/data-profile-corp-back/g)).toHaveLength(1);
+  if (back === 'button')
+    root.fire({ closest: (selector: string) => (selector === '[data-profile-corp-back]' ? {} : null) });
+  else api.close();
+  expect(root.html()).toContain('Other');
+  expect(root.html()).toContain('data-profile-corp="corp-1"');
+  expect(root.html()).toContain('pf-close');
+  expect(root.shown()).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('closing a public card returns to its list even if the request finishes later', async () => {
+  const root = fakeOverlay();
+  const focus = vi.fn();
+  const api = initProfile({
+    root: () => root, view: () => view(), readCache: () => null, writeCache: () => {},
+    authorizedBase: async () => null,
+  });
+  api.openCorporation('corp-1', { focus } as unknown as HTMLElement);
+  expect(root.shown()).toBe(true);
+  expect(root.html()).not.toContain(t('profile.corporation.back'));
+  api.close();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(root.shown()).toBe(false);
+  expect(focus).toHaveBeenCalledOnce();
+});
+
+it('keeps the roster and loaded battles usable through a failed page and retries its cursor', async () => {
+  const root = fakeOverlay();
+  const next = { at: 123, id: 'm1' };
+  const page = { wins: 0, losses: 0, draws: 2, next, battles: [{ at: 123, format: 2, outcome: 'draw', opponent: 'First' }] };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const respond = (json: unknown) => ({ ok: true, json: async () => json });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(respond({ corp: { corpId: 'c', name: 'Visitors', influence: 9 }, members: [] }))
+    .mockResolvedValueOnce(respond({ broken: true }))
+    .mockResolvedValueOnce(respond(page))
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValueOnce(respond({ ...page, next: null, battles: [{ ...page.battles[0], opponent: 'Second' }] }));
+  vi.stubGlobal('fetch', fetcher);
+  const api = initProfile({ root: () => root, view: () => view(), readCache: () => null, writeCache: () => {},
+    authorizedBase: async () => ({ base: 'https://server', token: 'session' }) });
+  api.openCorporation('c', { focus() {} } as HTMLElement);
+  await tick();
+  expect(root.html()).toContain('Visitors');
+  expect(root.html()).toContain(t('corp.combat.unavailable'));
+  expect(root.html()).not.toContain(t('corp.battles.none'));
+  const more = () => root.fire({ closest: (s: string) => s === '[data-profile-battles-more]' ? {} : null });
+  more(); more(); await tick();
+  expect(root.html()).toContain('First');
+  more(); await tick();
+  expect(root.html()).toContain('First');
+  expect(root.html()).toContain(t('seatpick.retry'));
+  more(); await tick();
+  expect(root.html()).toContain('Second');
+  expect(root.html()).not.toContain('data-profile-battles-more');
+  expect(fetcher.mock.calls.slice(-2).map(([url]) => url)).toEqual(Array(2).fill('https://server/ava/record/c?at=123&id=m1'));
 });

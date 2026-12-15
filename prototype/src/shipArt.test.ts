@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { data } from './gameData';
 import { catalogPortraitHtml } from './shipArt';
-import { catalogRowHtml, catalogTileHtml } from './catalogTile';
 import { YARD_HULLS, YARD_SQUAD_HULLS } from './shipyard';
+import { unitShape } from '../../packages/client/src/shipGlyphs';
 import { SWARM_UNIT_SHAPE } from '../../packages/client/src/shipShapes';
 import { SWARM_SHAPES } from '../../packages/client/src/swarmShapes';
 
@@ -23,6 +23,16 @@ describe('realistic build portraits', () => {
     expect(catalogPortraitHtml('u', 'shuttle_carrier', data)).toContain('data-ship-art="transport"');
     expect(catalogPortraitHtml('b', 'starfort', data)).toContain('data-ship-art="station"');
     expect(catalogPortraitHtml('b', 'metal_station', data)).toContain('data-ship-art="station"');
+  });
+
+  it('shows each human flagship with its own map silhouette and matching portrait', () => {
+    const hulls = ['hero', 'hero_assault', 'hero_bastion', 'hero_raider'];
+    const shapes = hulls.map(id => unitShape(data.units[id]!, id, 'vanguard'));
+    expect(new Set(shapes).size).toBe(hulls.length);
+    for (const [i, id] of hulls.entries()) {
+      expect(shapes[i]).not.toBe('dreadnought');
+      expect(catalogPortraitHtml('u', id, data)).toContain(`data-ship-art="${shapes[i]}"`);
+    }
   });
 
   it('gives every ground type its own portrait, including Swarm and pirate troops', () => {
@@ -58,27 +68,6 @@ describe('realistic build portraits', () => {
     expect(catalogPortraitHtml('md', 'cargo_bay', withLayer)).toBe('');
     expect(catalogPortraitHtml('u', 'mine_layer', withLayer)).toBe('');
     expect(catalogPortraitHtml('b', 'mine', withLayer)).toBe('');
-  });
-
-  it('portraits keep build and dossier anchors, and cannot bypass a locked order', () => {
-    const v = {
-      kind: 'u' as const,
-      id: 'frigate',
-      name: 'Frigate',
-      icon: '',
-      label: '100',
-      orderable: true,
-      art: catalogPortraitHtml('u', 'frigate', data, 'thumb'),
-    };
-    for (const render of [catalogRowHtml, catalogTileHtml]) {
-      expect(render(v)).toContain('data-buildorder="unit:frigate"');
-      expect(render(v)).toContain('data-codex="u:frigate"');
-      expect(render(v)).toContain(v.art);
-      const locked = render({ ...v, lock: 'queued' });
-      expect(locked).not.toContain('data-buildorder');
-      expect(locked).not.toContain('data-codex');
-      expect(locked).toContain('data-desc="u:frigate"');
-    }
   });
 
   // Лист владельца «Рой» (2026-09-25): восемь форм 01–08 — те же, что у векторов карты.

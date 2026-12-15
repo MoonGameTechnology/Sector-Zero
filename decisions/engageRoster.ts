@@ -9,8 +9,8 @@
  *    флоты вступают в него атакующими: идущий бой важнее новой дуэли, и для «Атаки», и для
  *    прибытия.
  * 2. **Иначе бой новый:** выделенные флоты — атакующие, цель — обороняющийся.
- * 3. **Потом втягивание, как `pullInBystanders` ядра.** Свободный флот у мира цели вступает
- *    атакующим, если в бою есть его враг. Проход повторяется, пока кого-то втягивает:
+ * 3. **Потом втягивание, как `pullInBystanders` ядра.** Стоящий у цели флот вступает
+ *    в обороне, если в бою есть его враг. Проход повторяется, пока кого-то втягивает:
  *    вступивший бывает врагом тому, у кого прошлым проходом врагов в бою не было. Мина не
  *    вступает; корабли, чей десант дерётся на земле, свободны (ASSAULT-1).
  * 4. **Своя колонка — как в окне боя:** мои флоты и флоты союза или пакта (`ally`).
@@ -24,6 +24,7 @@
  */
 import {
   attacks,
+  fortressSiteOf,
   getStance,
   isMineFleet,
   shipsEngaged,
@@ -43,18 +44,21 @@ export function engageRoster(
   target: Fleet,
   data: GameData,
   hostile: Hostility,
+  individualOrders = true,
 ): ForecastSide[] {
   const sides: ForecastSide[] = [];
   const taken = new Set<string>();
-  const add = (f: Fleet, role: ForecastSide['role']): void => {
+  const add = (f: Fleet, role: ForecastSide['role'], attackOrdered?: boolean): void => {
     const ally = f.owner !== me && ['alliance', 'pact'].includes(getStance(state, me, f.owner));
     sides.push({
       mine: f.owner === me,
       ...(ally ? { ally } : {}),
       role,
+      ...(attackOrdered !== undefined ? { attackOrdered } : {}),
       units: f.units,
       owner: f.owner,
       key: f.id,
+      ...(fortressSiteOf(state, f.id) ? { fortress: fortressSiteOf(state, f.id) } : {}),
     });
     taken.add(f.id);
   };
@@ -63,13 +67,15 @@ export function engageRoster(
   if (fight) {
     for (const side of fight.sides) {
       const f = side.ref.kind === 'fleet' ? state.fleets[side.ref.fleetId] : undefined;
-      if (f && alive(f)) add(f, attacks(side) ? 'attacker' : 'defender');
+      if (!f || !alive(f)) continue;
+      const ordered = individualOrders && selected.some(member => member.id === f.id);
+      add(f, ordered || attacks(side) ? 'attacker' : 'defender', ordered || (side.stance ? attacks(side) : undefined));
     }
   } else {
-    add(target, 'defender');
+    add(target, 'defender', individualOrders ? false : undefined);
   }
   for (const f of selected) {
-    if (!taken.has(f.id) && alive(f) && !shipsEngaged(state, f)) add(f, 'attacker');
+    if (!taken.has(f.id) && alive(f) && !shipsEngaged(state, f)) add(f, 'attacker', individualOrders || undefined);
   }
   // Ни один выделенный флот в бой не попадёт — боя «Атаки» не будет, и считать нечего.
   if (!selected.some((f) => taken.has(f.id))) return [];
@@ -84,7 +90,7 @@ export function engageRoster(
       const f = state.fleets[id]!;
       if (taken.has(id) || f.location !== at || shipsEngaged(state, f)) continue;
       if (!alive(f) || isMineFleet(f, data) || !hasEnemy(f.owner)) continue;
-      add(f, 'attacker');
+      add(f, individualOrders ? 'defender' : 'attacker', individualOrders ? false : undefined);
       joined = true;
     }
     if (!joined) return sides;

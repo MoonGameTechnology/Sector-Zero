@@ -4,10 +4,10 @@
     "rarity": "simple",
     "rarityBonus": {
       "unique": {
-        "hp": 6
+        "hp": 3
       },
       "mythic": {
-        "speed": 1
+        "speed": 0.5
       },
       "legendary": {
         "cargoCapacity": 3
@@ -24,7 +24,10 @@
       "metal": 45
     },
     "allowed": {
-      "domain": "space"
+      "domain": "space",
+      "excludeTraits": [
+        "recon"
+      ]
     }
   },
   "repair_bay": {
@@ -32,27 +35,30 @@
     "rarity": "simple",
     "rarityBonus": {
       "unique": {
-        "hp": 6
+        "hp": 3
       },
       "mythic": {
-        "speed": 1
+        "speed": 0.5
       },
       "legendary": {
-        "hullRepair": 0.02
+        "hullRepair": 0.01
       }
     },
     "slot": "utility",
     "tag": "horizontal",
     "effects": {
       "stats": {
-        "hullRepair": 0.05
+        "hullRepair": 0.025
       }
     },
     "cost": {
       "metal": 60
     },
     "allowed": {
-      "domain": "space"
+      "domain": "space",
+      "excludeTraits": [
+        "recon"
+      ]
     }
   },
   "radar_module": {
@@ -60,10 +66,10 @@
     "rarity": "simple",
     "rarityBonus": {
       "unique": {
-        "speed": 2
+        "speed": 1
       },
       "mythic": {
-        "defense": 2
+        "defense": 1
       },
       "legendary": {
         "radarRange": 60
@@ -73,7 +79,8 @@
     "tag": "horizontal",
     "effects": {
       "stats": {
-        "radarRange": 180
+        "radarRange": 180,
+        "radarPulseRange": 120
       }
     },
     "cost": {
@@ -91,10 +98,10 @@
     "rarity": "simple",
     "rarityBonus": {
       "unique": {
-        "speed": 2
+        "speed": 1
       },
       "mythic": {
-        "defense": 1
+        "defense": 0.5
       },
       "legendary": {
         "radarRange": 30
@@ -117,32 +124,68 @@
       ]
     }
   },
+  "long_range_optics": {
+    "name": "Long-Range Optics",
+    "description": "module.long-range-optics.desc",
+    "rarity": "simple",
+    "rarityBonus": {
+      "unique": {
+        "hp": 3
+      },
+      "mythic": {
+        "speed": 0.5
+      },
+      "legendary": {
+        "sightRange": 10
+      }
+    },
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "sightRange": 20
+      }
+    },
+    "cost": {
+      "metal": 50
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "scout",
+        "picket_frigate"
+      ]
+    }
+  },
   "ion_engine": {
     "name": "Ion Engine",
     "rarity": "simple",
     "rarityBonus": {
       "unique": {
-        "defense": 1
+        "defense": 0.5
       },
       "mythic": {
-        "hp": 8
+        "hp": 4
       },
       "legendary": {
-        "speed": 1
+        "speed": 0.5
       }
     },
     "slot": "utility",
     "tag": "vertical",
     "effects": {
       "stats": {
-        "speed": 2
+        "speed": 1
       }
     },
     "cost": {
       "metal": 40
     },
     "allowed": {
-      "domain": "space"
+      "domain": "space",
+      "excludeTraits": [
+        "immobile"
+      ]
     }
   },
   "targeting_array": {
@@ -150,17 +193,17 @@
     "rarity": "unique",
     "rarityBonus": {
       "mythic": {
-        "hp": 10
+        "hp": 5
       },
       "legendary": {
-        "defense": 3
+        "defense": 1.5
       }
     },
     "slot": "weapon",
     "tag": "vertical",
     "effects": {
       "stats": {
-        "attack": 4
+        "attack": 2
       }
     },
     "cost": {
@@ -170,25 +213,54 @@
       "domain": "space"
     }
   },
+  "intercept_turret": {
+    "name": "Intercept Turret",
+    "rarity": "unique",
+    "rarityBonus": {
+      "mythic": {
+        "hp": 2
+      },
+      "legendary": {
+        "shuttleDamage": 1.5
+      }
+    },
+    "slot": "weapon",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "shuttleDamage": 5
+      }
+    },
+    "cost": {
+      "metal": 40,
+      "microelectronics": 4
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "interceptor"
+      ]
+    }
+  },
   "ablative_plating": {
     "name": "Ablative Plating",
     "rarity": "simple",
     "rarityBonus": {
       "unique": {
-        "defense": 2
+        "defense": 1
       },
       "mythic": {
-        "shield": 5
+        "shield": 2.5
       },
       "legendary": {
-        "hp": 8
+        "hp": 4
       }
     },
     "slot": "defense",
     "tag": "vertical",
     "effects": {
       "stats": {
-        "hp": 12
+        "hp": 6
       }
     },
     "cost": {
@@ -203,17 +275,17 @@
     "rarity": "unique",
     "rarityBonus": {
       "mythic": {
-        "shieldRegen": 0.01
+        "shieldRegen": 0.005
       },
       "legendary": {
-        "defense": 3
+        "defense": 1.5
       }
     },
     "slot": "defense",
     "tag": "vertical",
     "effects": {
       "stats": {
-        "shield": 15
+        "shield": 7.5
       }
     },
     "cost": {
@@ -228,20 +300,22 @@
     "rarity": "simple",
     "rarityBonus": {
       "unique": {
-        "defense": 1
+        "defense": 0.5
       },
       "mythic": {
-        "hp": 8
+        "hp": 4
       },
       "legendary": {
-        "pointDefense": 4
+        "pointDefense": 2,
+        "missileDefense": 2
       }
     },
     "slot": "defense",
     "tag": "vertical",
     "effects": {
       "stats": {
-        "pointDefense": 8
+        "pointDefense": 4,
+        "missileDefense": 4
       }
     },
     "cost": {
@@ -408,10 +482,10 @@
     "rarity": "unique",
     "rarityBonus": {
       "mythic": {
-        "hp": 10
+        "hp": 5
       },
       "legendary": {
-        "attack": 3
+        "attack": 1.5
       }
     },
     "slot": "weapon",
@@ -441,17 +515,17 @@
     "rarity": "unique",
     "rarityBonus": {
       "mythic": {
-        "retreatPull": 0.05
+        "retreatPull": 0.025
       },
       "legendary": {
-        "attack": 3
+        "attack": 1.5
       }
     },
     "slot": "weapon",
     "tag": "vertical",
     "effects": {
       "stats": {
-        "retreatPull": 0.15
+        "retreatPull": 0.075
       }
     },
     "cost": {
@@ -459,7 +533,13 @@
       "microelectronics": 4
     },
     "allowed": {
-      "domain": "space"
+      "domain": "space",
+      "units": [
+        "hero",
+        "hero_assault",
+        "hero_bastion",
+        "hero_raider"
+      ]
     }
   },
   "salvage_rig": {
@@ -468,27 +548,33 @@
     "rarity": "simple",
     "rarityBonus": {
       "unique": {
-        "cargoCapacity": 2
+        "cargoCapacity": 1
       },
       "mythic": {
-        "hp": 8
+        "hp": 4
       },
       "legendary": {
-        "salvageBonus": 0.03
+        "salvageBonus": 0.015
       }
     },
     "slot": "utility",
     "tag": "horizontal",
     "effects": {
       "stats": {
-        "salvageBonus": 0.05
+        "salvageBonus": 0.025
       }
     },
     "cost": {
       "metal": 50
     },
     "allowed": {
-      "domain": "space"
+      "domain": "space",
+      "units": [
+        "hero",
+        "hero_assault",
+        "hero_bastion",
+        "hero_raider"
+      ]
     }
   },
   "repair_tender": {
@@ -497,17 +583,17 @@
     "rarity": "unique",
     "rarityBonus": {
       "mythic": {
-        "hp": 10
+        "hp": 5
       },
       "legendary": {
-        "fleetHullRepair": 0.01
+        "fleetHullRepair": 0.005
       }
     },
     "slot": "defense",
     "tag": "horizontal",
     "effects": {
       "stats": {
-        "fleetHullRepair": 0.03
+        "fleetHullRepair": 0.015
       }
     },
     "cost": {
@@ -515,7 +601,13 @@
       "credits": 20
     },
     "allowed": {
-      "domain": "space"
+      "domain": "space",
+      "units": [
+        "hero",
+        "hero_assault",
+        "hero_bastion",
+        "hero_raider"
+      ]
     }
   },
   "mine_layer": {
@@ -566,7 +658,10 @@
     "allowed": {
       "domain": "space",
       "units": [
-        "hero"
+        "hero",
+        "hero_assault",
+        "hero_bastion",
+        "hero_raider"
       ]
     },
     "cost": {
@@ -579,6 +674,7 @@
       "scanHours": 0.016666666666666666,
       "maxActive": 6,
       "radarRange": 120,
+      "guidanceReserve": 0.5,
       "radarLevel": 3,
       "sightRange": 24,
       "detectionRange": 24,
@@ -592,5 +688,112 @@
         "microelectronics": 20
       }
     }
+  },
+  "cloak_field": {
+    "name": "Cloak Field",
+    "description": "module.cloak-field.desc",
+    "rarity": "legendary",
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "cloak": 0.2
+      }
+    },
+    "cost": {
+      "metal": 100,
+      "microelectronics": 30
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "hero",
+        "hero_assault",
+        "hero_bastion",
+        "hero_raider"
+      ]
+    }
+  },
+  "revival_pod": {
+    "name": "Revival Pod",
+    "description": "module.revival-pod.desc",
+    "rarity": "mythic",
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "heroRespawnCut": 0.25
+      }
+    },
+    "cost": {
+      "metal": 90,
+      "microelectronics": 25
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "hero",
+        "hero_assault",
+        "hero_bastion",
+        "hero_raider"
+      ]
+    }
+  },
+  "station_battery_1": {
+    "name": "Fortress Battery 1",
+    "slot": "weapon",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "attack": 12,
+        "pointDefense": 12,
+        "missileDefense": 12
+      }
+    },
+    "cost": {},
+    "allowed": {
+      "units": [
+        "fortress_guns"
+      ]
+    },
+    "rarity": "unique"
+  },
+  "station_battery_2": {
+    "name": "Fortress Battery 2",
+    "slot": "weapon",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "attack": 20,
+        "pointDefense": 20,
+        "missileDefense": 20
+      }
+    },
+    "cost": {},
+    "allowed": {
+      "units": [
+        "fortress_guns"
+      ]
+    },
+    "rarity": "mythic"
+  },
+  "station_battery_3": {
+    "name": "Fortress Battery 3",
+    "slot": "weapon",
+    "tag": "vertical",
+    "effects": {
+      "stats": {
+        "attack": 30,
+        "pointDefense": 30,
+        "missileDefense": 30
+      }
+    },
+    "cost": {},
+    "allowed": {
+      "units": [
+        "fortress_guns"
+      ]
+    },
+    "rarity": "legendary"
   }
 }

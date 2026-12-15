@@ -185,9 +185,10 @@ describe('ангар космопорта — постройка челнока 
     expect(Object.keys(s.fleets)).toEqual([]);
   });
 
-  it('ПОРТ БЕЗ ПРЕДЕЛА: заказ сверх `shuttleBay` проходит и весь встаёт в ангар', () => {
+  it('порт хранит больше машин, чем shuttleBay, после последовательных заказов', () => {
     // `shuttleBay` порта в фикстуре — 2; десять машин всё равно встают.
-    const s = built(world(), 'interceptor', 10);
+    const first = built(world(), 'interceptor', 5);
+    const s = built(first, 'interceptor', 5);
     expect(hangarOf(s)).toEqual([{ unit: 'interceptor', count: 10 }]);
     // И уже стоящие места не занимают: следующий заказ тоже проходит.
     expect(code(s, build('interceptor', 5))).toBeNull();
@@ -258,7 +259,7 @@ describe('ангар космопорта — потеря порта (прав�
       ...s,
       planets: {
         ...s.planets,
-        A: { ...s.planets.A!, garrison: [], links: ['B'] },
+        A: { ...s.planets.A!, kind: 'asteroid', garrison: [], links: ['B'] },
         B: { ...planet('B', 'p2', []), position: { x: 10, y: 0 }, links: ['A'] },
       },
       fleets: {

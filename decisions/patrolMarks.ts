@@ -29,7 +29,9 @@ import type { ShuttleStrike, Squadron, StrikeBase } from '../packages/shared-cor
  * 7. **База держит патруль и тогда, когда метки нет** ({@link holdsPatrol}): удержание
  *    живёт у патруля на ЛЮБОЙ ноге — повернувший домой по сроку сядет с ним — и у
  *    эскадры, которая ждёт дома перезарядки. Спроси «держит ли база» по меткам, и
- *    ответ гас бы на каждой обратной ноге, хотя патруль встанет снова.
+ *    ответ гас бы на каждой обратной ноге, хотя патруль встанет снова. Удерживаемый
+ *    патруль, бросившийся на флот (SHU-6.18), несёт удержание в `rejoin`: база держит
+ *    патруль и тогда, иначе хранитель и бот подняли бы с неё второй.
  */
 
 /** Один свой патруль: где он, какой у него круг и сколько ему ещё висеть. */
@@ -48,6 +50,9 @@ export interface PatrolMark {
   active: boolean;
   /** Сколько ещё висеть, мс; у летящего к точке — `null` (правило 2). */
   leftMs: number | null;
+  /** Когда висение кончится (мировые мс), тоже `null` у летящего. Окно мира пишет в разметку
+   *  этот срок, а не остаток: остаток пересобирал бы его с каждым шагом часов. */
+  until: number | null;
   /** «Держать патруль» (правило 6): вернувшись, эскадра встанет снова сама. */
   hold: boolean;
 }
@@ -72,6 +77,7 @@ export function patrolMarks(
       radius,
       active,
       leftMs: active ? Math.max(0, st.arrivesAt - opts.now) : null, // правило 3
+      until: active ? st.arrivesAt : null,
       hold: st.patrol?.hold === true, // правило 6
     });
   }
@@ -99,6 +105,6 @@ export function holdsPatrol(
       st.owner === me &&
       st.base.kind === base.kind &&
       st.base.id === base.id &&
-      st.patrol?.hold === true,
+      (st.patrol?.hold === true || st.rejoin !== undefined),
   );
 }

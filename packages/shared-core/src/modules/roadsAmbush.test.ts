@@ -64,6 +64,7 @@ const kernel = createKernel([
 
 function planet(id: string, x: number, y: number, links: string[]): Planet {
   return {
+    kind: 'asteroid',
     id,
     owner: null,
     position: { x, y },

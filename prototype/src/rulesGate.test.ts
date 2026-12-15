@@ -105,20 +105,17 @@ function enemyWorldField(s: ReturnType<typeof newGame>, fleet: { id: string }, s
 // интерфейса, а ровно те факты редьюсера, ради которых проводку и переделали. Разъедься
 // любой из них — правка в `main.ts` станет неверной молча.
 describe('RULES-4 — очередь стройки обязана спрашивать с КОЛИЧЕСТВОМ', () => {
-  it('цена масштабируется на count: одного хватает, девяти — нет', () => {
+  it('серия занимает по одному месту на единицу и оплачивает только начатую', () => {
     const { s, home } = field();
-    // Ядро считает цену через scaleCost, поэтому вердикт по count=1 и count=9 разный.
-    // Прежний клиент спрашивал afford() по цене ОДНОГО юнита и на батче вычёркивал
-    // заказ из очереди отказом вместо того, чтобы ждать денег.
     expect(canOrder(s, buildUnit(ME, home.id, 'cruiser', 1))).toBeNull();
-    expect(canOrder(s, buildUnit(ME, home.id, 'cruiser', 9))).toBe('E_INSUFFICIENT');
+    expect(canOrder(s, buildUnit(ME, home.id, 'cruiser', 2))).toBeNull();
+    expect(canOrder(s, buildUnit(ME, home.id, 'cruiser', 9))).toBe('E_QUEUE_FULL');
   });
 
-  it('нехватка денег отличима от «нельзя вообще» — очередь ждёт только первое', () => {
+  it('нехватка денег отличима от запрета строительства', () => {
     const { s, home } = field();
-    // Очередь держит голову ТОЛЬКО на E_INSUFFICIENT. Остальные отказы ожиданием не
-    // лечатся, и голова обязана уехать в ядро за настоящим сообщением игроку.
-    expect(canOrder(s, buildUnit(ME, home.id, 'cruiser', 9))).toBe('E_INSUFFICIENT');
+    s.players[ME]!.resources = {};
+    expect(canOrder(s, buildUnit(ME, home.id, 'cruiser', 1))).toBe('E_INSUFFICIENT');
     expect(canOrder(s, buildBuilding(ME, home.id, 'нет-такого-здания'))).not.toBe('E_INSUFFICIENT');
     expect(canOrder(s, buildBuilding(ME, 'нет-такого-мира', 'mine'))).not.toBe('E_INSUFFICIENT');
   });

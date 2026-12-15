@@ -49,7 +49,7 @@
   "training": {
     "name": "Training Range",
     "teamFormat": "ffa",
-    "victory": { "dominationPercent": 1, "scoreLimit": 1000000 },
+    "victory": { "dominationPercent": 1, "scoreLimit": 1000000, "scripted": true },
     "sight": { "world": 0, "byKind": { "planet": 100, "void_station": 100, "fork_station": 100 }, "fleet": 90, "radarScale": 1.5 },
     "technology": { "dayGates": false, "exclude": ["ai_stewardship"] }
   },
@@ -60,6 +60,16 @@
   "team_2v2": {
     "name": "Team 2v2",
     "teamFormat": "2v2"
+  },
+  "capital_duel": {
+    "name": "Capital Duel",
+    "teamFormat": "1v1",
+    "victory": { "capitalCapture": true }
+  },
+  "capital_2v2": {
+    "name": "Capital 2v2",
+    "teamFormat": "2v2",
+    "victory": { "capitalCapture": true }
   },
   "team_3v3": {
     "name": "Team 3v3",
@@ -72,5 +82,25 @@
   "team_5v5": {
     "name": "Team 5v5",
     "teamFormat": "5v5"
+  },
+  "team_6v6": {
+    "name": "Team 6v6",
+    "teamFormat": "6v6"
+  },
+  "team_7v7": {
+    "name": "Team 7v7",
+    "teamFormat": "7v7"
+  },
+  "team_8v8": {
+    "name": "Team 8v8",
+    "teamFormat": "8v8"
+  },
+  "team_9v9": {
+    "name": "Team 9v9",
+    "teamFormat": "9v9"
+  },
+  "team_10v10": {
+    "name": "Team 10v10",
+    "teamFormat": "10v10"
   }
 }

@@ -1,6 +1,6 @@
 import type { UnitStack } from '../state/gameState';
 import type { GameData, UnitDef } from '../data/schemas';
-import { effectiveStats } from './loadout';
+import { effectiveStat, effectiveStats } from './loadout';
 
 /** Canonical, order-independent signature of a loadout (one instance per module
  *  id, so it's a set): sorted ids joined. Empty/absent loadout → `''`. Two stacks
@@ -8,6 +8,11 @@ import { effectiveStats } from './loadout';
 export function loadoutKey(modules?: readonly string[]): string {
   if (!modules || modules.length === 0) return '';
   return [...modules].sort().join(',');
+}
+
+/** Values are part of stack identity: live arsenal upgrades must never refit old ships by merging. */
+export function moduleValueKey(stack: Pick<UnitStack, 'modules' | 'moduleStars' | 'moduleRarity'>): string {
+  return JSON.stringify([...(stack.modules ?? [])].sort().map((id) => [id, stack.moduleStars?.[id] ?? 0, stack.moduleRarity?.[id] ?? '']));
 }
 
 /** A healthy (non-combat) stack of `unit` with the SAME loadout in `stacks`, if
@@ -20,17 +25,27 @@ export function findHealthyStack(
   /** Искать стек ТОЙ ЖЕ выслуги (см. {@link serviceKey}) — для слияния: ветераны и новички
    *  одного корпуса не сливаются. Не передано — любая выслуга (поиск источника). */
   battles?: number,
+  values?: Pick<UnitStack, 'moduleStars' | 'moduleRarity'>,
 ): UnitStack | undefined {
   const key = loadoutKey(modules);
   const service = battles === undefined ? null : serviceKey(battles);
   return stacks.find(
     (s) =>
-      s.unit === unit &&
+      !s.heroId && s.unit === unit &&
       s.hp === undefined &&
       s.shieldHp === undefined &&
       loadoutKey(s.modules) === key &&
+      (values === undefined || moduleValueKey(s) === moduleValueKey({ modules: modules ? [...modules] : undefined, ...values })) &&
       (service === null || serviceKey(s.battles) === service),
   );
+}
+
+/** Сколько единиц `unit` во ВСЕХ стеках списка — раненых, оснащённых, любой выслуги.
+ *  Столько и можно перевезти: погрузка и высадка берут стеки как есть. */
+export function unitCount(stacks: readonly UnitStack[], unit: string): number {
+  let n = 0;
+  for (const s of stacks) if (s.unit === unit) n += s.count;
+  return n;
 }
 
 /** Высшая степень «Выслуги», до которой выслуга делит стеки. Пороги линии в данных —
@@ -84,9 +99,7 @@ export function rarityOf(
  *  the same type AND loadout when one exists, else appending a fresh stack (which
  *  carries `modules` — and the звёздность `stars` of those modules — when given).
  *
- *  Звёзды в идентичность слияния НЕ входят: они замороженное свойство владельца,
- *  снятое один раз на матч, так что два стека одного игрока с одним лоадаутом всегда
- *  несут одинаковые звёзды (см. {@link UnitStack.moduleStars}). */
+ *  Stars and rarity are pinned per order and participate in merge identity. */
 export function addUnits(
   stacks: UnitStack[],
   unit: string,
@@ -110,7 +123,7 @@ export function addUnits(
   if (merit?.damageDealt !== undefined) carried.damageDealt = merit.damageDealt;
   if (merit?.battles !== undefined) carried.battles = merit.battles;
   if (merit?.promoted !== undefined) carried.promoted = merit.promoted;
-  const stack = findHealthyStack(stacks, unit, modules, carried.battles ?? 0);
+  const stack = findHealthyStack(stacks, unit, modules, carried.battles ?? 0, { moduleStars: stars, moduleRarity: rarity });
   if (stack) {
     // Сливается только стек той же выслуги (`serviceKey`): свежая постройка к ветеранам
     // не доливается, а встаёт отдельно. Усреднение ниже осталось для урона и отметки
@@ -138,7 +151,7 @@ export function sumUnitStat(stacks: readonly UnitStack[], data: GameData, stat: 
   for (const s of stacks) {
     const def = data.units[s.unit];
     if (def) {
-      total += s.count * (effectiveStats(def, s, data)[stat] ?? 0);
+      total += s.count * (effectiveStat(def, s, data, stat) ?? 0);
     }
   }
   return total;
@@ -166,12 +179,15 @@ export function takeFromStacks(
   let remaining = count;
   const taken: UnitStack[] = [];
   for (const st of src) {
-    if (st.unit !== unit || remaining <= 0) continue;
+    // An earlier take in the same order can leave a stack at count 0 (`fleet.split` runs
+    // one take per requested line before it filters): it has nothing to give, and its
+    // pool share would be 0 / 0 = NaN on a ghost stack of zero ships.
+    if (st.unit !== unit || remaining <= 0 || st.count <= 0) continue;
     if (wantKey !== null && loadoutKey(st.modules) !== wantKey) continue;
     const move = Math.min(st.count, remaining);
     remaining -= move;
     const frac = move / st.count; // share of the pools that leaves with the taken ships
-    const t: UnitStack = { unit, count: move };
+    const t: UnitStack = { unit, count: move, ...(st.heroId ? { heroId: st.heroId } : {}) };
     if (st.hp !== undefined) {
       t.hp = st.hp * frac;
       st.hp -= t.hp; // source keeps the remainder — total pool conserved
@@ -191,6 +207,7 @@ export function takeFromStacks(
     // делится пул `hp`, значило бы наказывать за разделение флота.
     if (st.damageDealt !== undefined) t.damageDealt = st.damageDealt;
     if (st.battles !== undefined) t.battles = st.battles;
+    if (st.promoted !== undefined) t.promoted = st.promoted; // PERK-3.2: доля, сплит копирует
     st.count -= move;
     taken.push(t);
   }
@@ -216,10 +233,11 @@ export function mergeStacks(base: UnitStack[], add: UnitStack[]): UnitStack[] {
     const match = healthy
       ? out.find(
           (o) =>
-            o.unit === st.unit &&
+            o.unit === st.unit && o.heroId === st.heroId &&
             o.hp === undefined &&
             o.shieldHp === undefined &&
-            loadoutKey(o.modules) === loadoutKey(st.modules) &&
+            o.armyGroup === st.armyGroup &&
+            moduleValueKey(o) === moduleValueKey(st) &&
             serviceKey(o.battles) === serviceKey(st.battles),
         )
       : undefined;
@@ -252,30 +270,35 @@ function mergeMerit(base: UnitStack, add: UnitStack): void {
   }
 }
 
-/** Combat line cap (Bytro-style): only this many units per combatant side fire in
- *  a volley — everyone beyond the cap only adds hull/shield to soak damage. Binds
- *  melee attack/defense and bombardment; NOT AA, cargo or the
- *  receiving hull pools. A balance constant (like BROWNOUT) — data after shakeout. */
+/** Soft efficiency thresholds: every living unit fires, at min(1, limit / N). */
 export const COMBAT_UNIT_CAP = 10;
+export const GROUND_COMBAT_UNIT_CAP = 20;
 
-/** `sumUnitStat` bounded by the combat line cap: only the `cap` strongest units
- *  (per-unit EFFECTIVE `stat`, strongest first, ties by unit id) contribute.
- *  Stacks the optional `eligible` filter rejects neither fire nor consume budget
- *  (a filtered call spends the cap on the matching units only). Deterministic:
- *  the sort key is (stat desc, unit id asc); stacks tied on both have identical
- *  per-unit contributions, so their relative order can't change the sum.
- *
- *  `stat` may be a FORMULA over the unit's effective stats instead of one stat
- *  name (ROS-1.3): bombardment reads `siegeDamage` from the hulls that carry it
- *  and `attack × fraction` from those that don't, and both kinds share ONE firing
- *  line. Two calls could not express that — each would spend the full cap, and a
- *  mixed fleet would fire twice over. */
+export function combatEfficiency(count: number, limit = COMBAT_UNIT_CAP): number {
+  return count > 0 ? Math.min(1, Math.max(0, limit) / count) : 0;
+}
+
+/** Live units in the formation. Embarked troops are a separate list. */
+export function unitFormation(stacks: readonly UnitStack[], data: GameData, cap?: number) {
+  let count = 0;
+  let groundOnly = true;
+  for (const stack of stacks) {
+    const def = data.units[stack.unit];
+    if (stack.count <= 0 || !def) continue;
+    count += stack.count;
+    if (def.domain !== 'ground') groundOnly = false;
+  }
+  const limit = cap ?? (count > 0 && groundOnly ? GROUND_COMBAT_UNIT_CAP : COMBAT_UNIT_CAP);
+  return { count, limit, efficiency: combatEfficiency(count, limit) };
+}
+
+/** Combat power only; cargo, vision, upkeep and other noncombat sums stay unchanged. */
 export function cappedUnitStat(
   stacks: readonly UnitStack[],
   data: GameData,
   stat: string | ((stats: Record<string, number>) => number),
   eligible?: (def: UnitDef) => boolean,
-  cap: number = COMBAT_UNIT_CAP,
+  cap?: number,
 ): number {
   // Сумма — это сложение разбивки, а не второй счёт того же (VET-1). Так исход боя
   // не может разойтись с тем, что записано ветерану в заслугу: расходиться нечему,
@@ -298,52 +321,39 @@ export interface StackContribution {
    *  медали (VET-2) — именно стек. */
   index: number;
   unit: string;
-  /** Сколько юнитов этого стека попало в линию огня (кап мог срезать часть). */
+  /** Число живых юнитов этого стека: в залпе участвуют все. */
   firing: number;
   /** Вклад одного юнита — эффективный `stat` или значение формулы. */
   per: number;
+  /** Linear hull health times the force size coefficient. */
+  powerScale: number;
   /** `firing × per` — что стек положил в залп. */
   damage: number;
 }
 
-/**
- * Разбивка {@link cappedUnitStat} по стекам: то же правило, тот же порядок, но вклад
- * каждого стека виден отдельно, а не только в сумме.
- *
- * Порядок строк — порядок линии огня (сильные первыми, ties по имени юнита), и он
- * ЗНАЧИМ: сумма считается сложением `damage` в этом порядке, поэтому переставить строки
- * значит изменить последние биты суммы. Стек, до которого бюджет не дошёл, строки не
- * получает вовсе — «не стрелял» и «стрелял на ноль» для медали разные вещи (транспорт
- * без пушек бюджет ЗАНИМАЕТ, и его строка есть, просто с нулевым `damage`).
- */
+/** All live stacks contribute; no strongest-first selection or HP from shields.
+ *  `lineShare` — доля линии флотов державы в бою (MSB-13, `util/battleLine.ts`); не
+ *  передана — 1. Предел самих стеков `min(1, L/N)` считается по ним же, как всегда. */
 export function cappedUnitBreakdown(
   stacks: readonly UnitStack[],
   data: GameData,
   stat: string | ((stats: Record<string, number>) => number),
   eligible?: (def: UnitDef) => boolean,
-  cap: number = COMBAT_UNIT_CAP,
+  cap?: number,
+  lineShare = 1,
 ): StackContribution[] {
-  const rows: Array<{ per: number; unit: string; count: number; index: number }> = [];
+  const efficiency = unitFormation(stacks, data, cap).efficiency * lineShare;
+  const rows: StackContribution[] = [];
   for (const [index, s] of stacks.entries()) {
-    if (s.count <= 0) continue;
     const def = data.units[s.unit];
-    if (!def || (eligible && !eligible(def))) continue;
+    if (s.count <= 0 || !def || (eligible && !eligible(def))) continue;
     const stats = effectiveStats(def, s, data);
-    rows.push({
-      per: typeof stat === 'function' ? stat(stats) : (stats[stat] ?? 0),
-      unit: s.unit,
-      count: s.count,
-      index,
-    });
+    const fullHp = s.count * ((stats.hp ?? 0) > 0 ? stats.hp! : 1);
+    const health = Math.max(0, Math.min(1, (s.hp ?? fullHp) / fullHp));
+    const powerScale = health * efficiency;
+    const per = (typeof stat === 'function' ? stat(stats) : (stats[stat] ?? 0)) * powerScale;
+    rows.push({ index, unit: s.unit, firing: s.count, per, powerScale, damage: s.count * per });
   }
   rows.sort((a, b) => b.per - a.per || (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : 0));
-  let budget = cap;
-  const out: StackContribution[] = [];
-  for (const r of rows) {
-    if (budget <= 0) break;
-    const n = Math.min(r.count, budget);
-    out.push({ index: r.index, unit: r.unit, firing: n, per: r.per, damage: n * r.per });
-    budget -= n;
-  }
-  return out;
+  return rows;
 }

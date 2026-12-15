@@ -64,6 +64,27 @@ describe('hotkeys — горячие клавиши ПК (UIX-9.1)', () => {
     expect(slot('KeyT')).toBe(0);
   });
 
+  it('A — авиация, S — шпионы; Alt+1…6 — закреплённые флоты по слотам (правило 11)', () => {
+    expect(does(press('KeyA'))).toBe('aviation');
+    expect(does(press('KeyS'))).toBe('spies');
+    const pin = (code: string, over: Partial<KeyPress> = {}, sc = scene()) => {
+      const step = hotkeyStep(press(code, { alt: true, ...over }), sc);
+      return step.do === 'act' && step.hotkey.action === 'pinned' ? step.slot : step.do;
+    };
+    expect(['Digit1', 'Digit3', 'Digit6'].map((c) => pin(c))).toEqual([0, 2, 5]);
+    expect(pin('Digit7')).toBe('pass');
+    expect(pin('Digit1', { ctrl: true })).toBe('pass');
+    expect(pin('Digit1', { shift: true })).toBe('pass');
+    expect(pin('Digit1', {}, scene({ typing: true }))).toBe('pass');
+    expect(pin('Digit1', {}, scene({ silentLayer: true }))).toBe('pass');
+    expect(pin('Digit1', { repeat: true })).toBe('swallow');
+    // Без управления временем Alt+цифра всё равно флот: она не скорость.
+    expect(pin('Digit2', {}, scene({ timeShown: false }))).toBe(1);
+    // Без Alt 5 и 6 — ничьи, 1–4 — скорость.
+    expect(does(press('Digit5'))).toBe('pass');
+    expect(does(press('Digit1'))).toBe('speed');
+  });
+
   it('только ПК и только в партии', () => {
     expect(does(press('KeyT'), scene({ pc: false }))).toBe('pass');
     expect(does(press('KeyT'), scene({ inMatch: false }))).toBe('pass');
@@ -112,9 +133,9 @@ describe('hotkeys — горячие клавиши ПК (UIX-9.1)', () => {
   });
 
   it('каждое место клавиши — у одной клавиши', () => {
-    const codes = HOTKEYS.flatMap((k) => k.codes);
+    const codes = HOTKEYS.flatMap((k) => k.codes.map((c) => `${k.alt ? 'Alt+' : ''}${c}`));
     expect(new Set(codes).size).toBe(codes.length);
-    for (const code of codes) expect(hotkeyOf(code)).toBeDefined();
+    for (const k of HOTKEYS) for (const code of k.codes) expect(hotkeyOf(code, !!k.alt)).toBe(k);
   });
 
   it('надпись клавиши: буква, цифра, имя; пробел — словом локали', () => {
@@ -166,8 +187,13 @@ describe('hotkeys — горячие клавиши ПК (UIX-9.1)', () => {
   it('молчащие слои — ступени лестницы «Назад» выше окон, все и в её порядке', () => {
     // Лестница идёт сверху вниз; первая ступень окон — меню меток (z47).
     const main = readFileSync(new URL('../prototype/src/main.ts', import.meta.url), 'utf8');
+    const native = readFileSync(new URL('../prototype/src/nativeBackLayers.ts', import.meta.url), 'utf8');
     const ladder = main.slice(main.indexOf('const BACK_LAYERS: BackLayer[] = ['));
-    const ids = [...ladder.slice(0, ladder.indexOf('\n];')).matchAll(/\{\s*id: '([\w-]+)'/g)].map((m) => m[1]);
+    const ids = [
+      ...[...native.matchAll(/(?:heroRewardBackLayer\(|\bid: )'([^']+)'/g)].map((m) => m[1]),
+      ...[...ladder.slice(0, ladder.indexOf('\n];')).matchAll(/\{\s*id: '([\w-]+)'/g)].map((m) => m[1]),
+    ];
+    expect(ladder).toMatch(/^const BACK_LAYERS: BackLayer\[\] = \[\s*\.\.\.NATIVE_BACK_LAYERS,/);
     expect(ids.length).toBeGreaterThan(HOTKEY_SILENT_LAYERS.length);
     expect(HOTKEY_SILENT_LAYERS).toEqual(ids.slice(0, ids.indexOf('pingmenu')));
   });

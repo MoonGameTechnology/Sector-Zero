@@ -127,6 +127,7 @@ const MAP: Node[] = [
 function planet(n: Node): Planet {
   return {
     id: n.id,
+    kind: n.terrain === 'nebula' ? 'nebula' : 'planet',
     owner: n.owner,
     position: { x: n.x, y: n.y },
     links: n.links,

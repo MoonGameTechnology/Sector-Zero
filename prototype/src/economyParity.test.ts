@@ -7,7 +7,7 @@ import {
   planetTypeModule,
   taxModule,
   factionModule,
-  sprawlModule,
+  controlModule,
   economyModule,
   type GameState,
 } from '../../packages/shared-core/src/index';
@@ -17,7 +17,7 @@ const kernel = createKernel([
   planetTypeModule,
   taxModule,
   factionModule,
-  sprawlModule,
+  controlModule,
   economyModule,
 ]);
 function base() {

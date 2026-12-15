@@ -1,6 +1,7 @@
 {
   "id": "pve-3",
   "seed": "pve-3",
+  "edge": "hull",
   "time": 0,
   "mode": "pve_waves",
   "sectors": {
@@ -14,7 +15,10 @@
       "owner": "p1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "farm"
+        },
+        {
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -81,7 +85,7 @@
       "owner": "p1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -130,7 +134,7 @@
       "owner": "p1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",

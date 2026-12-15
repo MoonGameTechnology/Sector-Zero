@@ -12,6 +12,14 @@ describe('портреты героев', () => {
     expect(heroPortraitHtml('nobody')).toBe('');
   });
 
+  it('только у Командира подставляет крупный план лица из профиля', () => {
+    const portrait = heroPortraitHtml('commander', '/officer.webp');
+    expect(portrait).toContain('src="/officer.webp"');
+    expect(portrait).toContain('width:160%');
+    expect(heroPortraitHtml('ravager', '/officer.webp')).toBe(heroPortraitHtml('ravager'));
+    expect(heroPortraitHtml('nobody', '/officer.webp')).toBe('');
+  });
+
   it('адрес с кавычками не рвёт атрибут: встроенный SVG приходит целым', () => {
     // Однофайловая сборка встраивает SVG как `data:`-URL с сырыми кавычками атрибутов.
     const url = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg">&amp;</svg>';

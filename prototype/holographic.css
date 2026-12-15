@@ -4,7 +4,7 @@ body.holo-ui{
   /* UIX-2.1: интерфейс ПК растёт с окном. Масштаб считает `holographicUi.ts`
      (`decisions/pcScale.ts`) и кладёт в --holo-pcz; без него (телефон, планшет) — 1.
      --vph и --vpw — видимые высота и ширина окна в px зумленного слоя (см. PC-блок
-     `build.mjs`): vh и vw внутри слоя под зумом растут вместе с ним, и окно «во весь экран»
+     `styles/08-pc.css`): vh и vw внутри слоя под зумом растут вместе с ним, и окно «во весь экран»
      вылезло бы за край. Поэтому размеры окон ниже — от них, а не от vh и vw. */
   --pcz:var(--holo-pcz,1);--vph:calc(100dvh / var(--pcz));--vpw:calc(100dvw / var(--pcz));--tbh:64px;
   --cyan:#8ce9f2;--cyan-dim:#78adbb;--ink:#d8eaf1;--dim:#a1bac7;
@@ -18,7 +18,7 @@ body.holo-ui{
   font-size:14px;
 }
 /* The bevel belongs to each window. The map's much larger rim is drawn in world coordinates. */
-body.holo-ui :is(#top,#side,#cmdbar,#holo-selection-window,#speedbar,#railtools,#chatwin,.twbox,.lwbox,.cnbox,.mkbox,
+body.holo-ui :is(#top,#side,#cmdbar,#holo-selection-window,#speedbar,#railtools,#qdock,#chatwin,.twbox,.lwbox,.cnbox,.mkbox,
   .dpbox,.pcbox,.setbox,.cxbox,.chbox,.rc-box,.rcbox,.sbox,.corpbox,.ep-box,.inbox){
   background:linear-gradient(155deg,var(--glass-sheen),transparent 42%),var(--glass);
   border:1px solid rgba(124,212,230,.46);border-radius:10px;clip-path:none;
@@ -61,7 +61,7 @@ body.holo-ui .res b{font-size:15px;font-weight:500;font-variant-numeric:tabular-
 body.holo-ui .res em{font-size:var(--fs-caption);}
 body.holo-ui .res i svg{width:17px;height:17px;}
 body.holo-ui #tbscore{order:3;margin:0;padding:5px 8px;font-size:var(--fs-body);border-radius:5px;}
-body.holo-ui #daycard{order:4;margin:0;padding:0 0 0 10px;border:0;border-left:1px solid var(--line);border-radius:0;background:none;}
+body.holo-ui #daycard{order:4;margin:0;padding:0 0 0 10px;border:0;border-radius:0;background:none;}
 body.holo-ui #daycard b{font-size:var(--fs-body);}
 body.holo-ui #daycard span{font-size:var(--fs-caption);letter-spacing:0;}
 body.holo-ui .holo-back{position:fixed;display:grid;place-items:center;left:18px;top:16px;width:42px;height:44px;
@@ -138,7 +138,7 @@ body.holo-ui #devline{top:calc(var(--tbh) + 31px);left:auto;right:18px;width:aut
 body.holo-ui #devline .dl-donate{pointer-events:auto;}
 /* Задачи забега — кнопка панели задач (заказ владельца 2026-09-24): нажимается и на ПК. */
 body.holo-ui #devline .dl-missions{pointer-events:auto;}
-body.holo-ui #missionpanel{top:calc(var(--tbh) + 64px);}
+body.holo-ui :is(#missionpanel,#controlpanel){top:calc(var(--tbh) + 64px);}
 /* YAG-6.2: пауза забега на ПК — строка статуса глуха к нажатиям, кнопка паузы — нет. */
 body.holo-ui #fps{top:calc(var(--tbh) + 70px);right:18px;font-size:var(--fs-caption);}
 body.holo-ui #toasts{top:calc(var(--tbh) + 76px);max-width:min(560px,calc(var(--vpw) * .7));}
@@ -155,7 +155,9 @@ body.holo-ui #side .pdesc{display:none;}
 body.holo-ui #side .phead{margin:0 0 12px;padding-bottom:12px;gap:10px;}
 body.holo-ui #side .ptitle{display:block;min-width:0;}
 body.holo-ui #side .ptitle b{font-size:15px;}
-body.holo-ui #side .ptitle span{display:block;font-size:var(--fs-body);margin-top:5px;white-space:normal;line-height:1.5;}
+/* Только подпись под именем: живой отсчёт внутри неё (`.pn-timer` эскадры в полёте и высадки) —
+   строчный, а блочный встал бы отдельной строкой. */
+body.holo-ui #side .ptitle > span{display:block;font-size:var(--fs-body);margin-top:5px;white-space:normal;line-height:1.5;}
 body.holo-ui #side .pclose{width:28px;height:28px;flex:0 0 auto;border-radius:4px;}
 body.holo-ui #side .row{font-size:var(--fs-body);line-height:1.6;margin:6px 0;}
 body.holo-ui #side .sec{font-size:var(--fs-caption);margin:15px 0 7px;color:var(--dim);}
@@ -194,17 +196,16 @@ body.holo-ui #cmdbar .holo-command-details{margin:0 12px 10px;border:0;border-to
 body.holo-ui #cmdbar .cmdpop{position:static;grid-column:1/-1;min-width:0;max-width:none;width:100%;margin-top:5px;
   padding:8px;border-radius:4px;background:rgba(0,6,12,.65);box-shadow:none;}
 body.holo-ui #cmdbar .cmdpop button{width:100%;min-height:38px;flex-wrap:wrap;}
-body.holo-ui #cmdbar .tpop .tbtns button{width:28px;min-width:28px;min-height:30px;padding:3px;}
-body.holo-ui #cmdbar .tpop .tbtns{flex-wrap:wrap;justify-content:flex-end;}
-body.holo-ui #cmdbar .tpop .trow{grid-template-columns:1fr;gap:4px;padding:8px 0;}
 body.holo-ui.chain-mode #cmdbar{width:350px;padding:12px;}
 body.holo-ui.chain-mode #cmdbar.show{display:flex;flex-flow:row wrap;gap:7px;}
 body.holo-ui.chain-mode #cmdbar .chlabel{flex:1 0 100%;white-space:normal;padding:0 0 6px;line-height:1.6;}
 body.holo-ui #speedbar,body.holo-ui.sheet-open #speedbar{bottom:18px;right:18px;padding:9px 12px;gap:6px;z-index:24;}
 body.holo-ui #speedbar button{height:30px;min-width:30px;font-size:var(--fs-caption);border-radius:4px;}
 body.holo-ui #speedbar #tomenu{display:none;}
+/* The separators lead to ⌂, which the PC hides: without this a stray bar ends the row. */
+body.holo-ui #speedbar .sep:not(#restart-sep){display:none;}
 /* Existing dialogs retain their back/close order and every content/action handler. */
-body.holo-ui :is(#tech,#buildwin,#steward,#market,#constructor,#logwin,#diplo){
+body.holo-ui :is(#tech,#buildwin,#steward,#market,:is(#constructor,#heroes),#logwin,#diplo){
   background:transparent;backdrop-filter:none;pointer-events:none;
   padding:calc(var(--tbh) + 90px) 20px 84px;align-items:flex-start;justify-content:flex-end;
 }
@@ -213,7 +214,11 @@ body.holo-ui :is(#tech,#steward,#buildwin) .twbox,
 body.holo-ui #market .mkbox,body.holo-ui #logwin .lwbox,body.holo-ui #diplo .dpbox{
   width:min(740px,calc(var(--vpw) * .72));max-height:calc(var(--vph) - var(--tbh) - 176px);
 }
-body.holo-ui #constructor .cnbox{width:min(960px,calc(var(--vpw) * .78));max-height:calc(var(--vph) - var(--tbh) - 176px);}
+/* TT-5: дерево технологий шире и выше прочих окон — ветка видна целиком. */
+body.holo-ui #tech .twbox{width:min(980px,calc(var(--vpw) * .9));height:calc(var(--vph) - var(--tbh) - 100px);max-height:none;}
+/* Три ряда ветки помещаются и на 1366×768: окно до низа экрана, без лишнего отступа под деревом. */
+body.holo-ui #tech .tt-tree{padding-bottom:8px;}
+body.holo-ui :is(#constructor,#heroes) .cnbox{width:min(960px,calc(var(--vpw) * .78));max-height:calc(var(--vph) - var(--tbh) - 176px);}
 body.holo-ui :is(.lw-head,.cn-head,.mk-head){min-height:48px;padding:12px 16px;background:rgba(14,40,54,.25);}
 body.holo-ui :is(.lw-head,.cn-head,.mk-head) b{font-size:14px;}
 body.holo-ui :is(.tw-close,.lw-close,.cn-close,.mk-close){min-width:28px;min-height:28px;border-radius:4px;}
@@ -254,24 +259,22 @@ body.holo-ui .cw-send{border-radius:4px;}
 @keyframes holo-transmission{from{background-color:rgba(87,204,227,.16);}to{background-color:transparent;}}
 @keyframes holo-receive{0%{opacity:.9;transform:scaleY(.2);}35%{opacity:.8;transform:scaleY(1);}100%{opacity:0;transform:scaleY(1);}}
 body.holo-ui #hub{background-color:var(--glass);}
-body.holo-ui #hub :is(.hub-banner,.hub-id,.hub-body,.hub-note,.hub-nav){width:min(1040px,86%);}
+body.holo-ui #hub :is(.hub-id,.hub-body,.hub-note,.hub-nav){width:min(1040px,86%);}
 body.holo-ui #connect :is(.cbox,.cwrap){width:min(700px,calc(var(--vpw) * .88));}
 body.holo-ui #setup .sbox{width:min(1080px,calc(var(--vpw) * .9));max-height:calc(var(--vph) * .88);}
 body.holo-ui #setup .spane{min-height:0;}
-body.holo-ui #endscreen .es-box{width:min(620px,calc(var(--vpw) * .86));max-height:calc(var(--vph) * .86);}
 /* То же для окон, чей размер задают базовые правила в vw/vh. */
 body.holo-ui #battlewin .twbox{width:min(1220px,calc(var(--vpw) * .96));max-height:calc(var(--vph) * .92);}
 body.holo-ui #seatpick .sbox{width:min(520px,calc(var(--vpw) * .95));max-height:calc(var(--vph) * .92);}
 body.holo-ui #connect .mfmenu{max-height:calc(var(--vph) * .38);}
-/* Свои слои голограммы растут вместе со старыми (список зума в PC-блоке `build.mjs`); туда
+/* Свои слои голограммы растут вместе со старыми (список зума в PC-блоке `styles/08-pc.css`); туда
    же окна и экраны, которых в том списке не было: карточка ресурса, список меток, торговец
    и союзник забега, профиль, выбор места, заставка загрузки карты и список языков. Чат
    остаётся в масштабе 1: его перетаскивание и размер считает `chatWindow.ts` в экранных px. */
 @media (min-width:900px) and (hover:hover) and (pointer:fine){
-  body.holo-ui :is(.holo-nav,.holo-back,#holo-selection-window,#missionpanel,#swarm-tab,#rescard,#pingpanel,
+  body.holo-ui :is(.holo-nav,.holo-back,#holo-selection-window,#missionpanel,#controlpanel,#swarm-tab,#rescard,#pingpanel,#aviapanel,#qd-spies,
     #trader,#ally,#profile,#seatpick,#maploading,.locmenu,#key-memo){zoom:var(--pcz);}
-  /* Окна, чей размер задаёт PC-блок `build.mjs` в vw/vh, — те же доли видимого окна. */
-  body.holo-ui #scipick .twbox{width:calc(var(--vpw) * .534);max-height:calc(var(--vph) * .585);}
+  /* Окна, чей размер задаёт PC-блок `styles/08-pc.css` в vw/vh, — те же доли видимого окна. */
   body.holo-ui :is(#trader .trbox,#ally .albox){width:calc(var(--vpw) * .4);max-height:calc(var(--vph) * .6);}
   body.holo-ui #sandbox .sbx-box-w{width:min(460px,calc(var(--vpw) * .44));max-height:calc(var(--vph) * .61);}
   body.holo-ui #testmode .tmbox{width:min(620px,calc(var(--vpw) * .64));max-height:calc(var(--vph) * .61);}
@@ -294,13 +297,13 @@ body.holo-ui:where(.holo-w900) #daycard span{font-size:var(--fs-caption);}
 body.holo-ui:where(.holo-w900) #tbscore{font-size:var(--fs-caption);padding:4px 6px;}
 body.holo-ui:where(.holo-w900) #side{width:min(340px,calc(var(--vpw) * .4));right:12px;}
 body.holo-ui:where(.holo-w900) #devline #clock{display:none;}
-body.holo-ui:where(.holo-w900) :is(#tech,#buildwin,#steward,#market,#constructor,#logwin,#diplo){padding-right:12px;padding-left:12px;}
+body.holo-ui:where(.holo-w900) :is(#tech,#buildwin,#steward,#market,:is(#constructor,#heroes),#logwin,#diplo){padding-right:12px;padding-left:12px;}
 body.holo-ui:where(.holo-w900) :is(#tech,#steward,#buildwin) .twbox,body.holo-ui:where(.holo-w900) #market .mkbox,
-body.holo-ui:where(.holo-w900) #logwin .lwbox,body.holo-ui:where(.holo-w900) #diplo .dpbox,body.holo-ui:where(.holo-w900) #constructor .cnbox{width:min(720px,calc(var(--vpw) * .92));}
+body.holo-ui:where(.holo-w900) #logwin .lwbox,body.holo-ui:where(.holo-w900) #diplo .dpbox,body.holo-ui:where(.holo-w900) :is(#constructor,#heroes) .cnbox{width:min(720px,calc(var(--vpw) * .92));}
+body.holo-ui:where(.holo-w900) #tech .twbox{width:calc(var(--vpw) * .96);}
 @media(pointer:coarse){
   body.holo-ui .holo-back{width:44px;}
-  body.holo-ui #cmdbar button,body.holo-ui #cmdbar .cmdpop button,
-  body.holo-ui #cmdbar .tpop .tbtns button{min-height:44px;min-width:44px;}
+  body.holo-ui #cmdbar button,body.holo-ui #cmdbar .cmdpop button{min-height:44px;min-width:44px;}
   body.holo-ui #cmdbar button.holo-command-close{height:44px;width:44px;min-height:44px;min-width:44px;}
   body.holo-ui #side :is(.pclose,.ptab,button.b){min-height:44px;min-width:44px;}
   body.holo-ui #side .pclose{height:44px;width:44px;}
@@ -358,7 +361,7 @@ body.holo-ui.chain-mode #holo-selection-window #cmdbar{width:100%;padding:12px;}
 /* Доводка окна выбора (заказ владельца 2026-09-25: «концепция интересная, но не доработанная»):
    подзаголовок мира — не больше двух строк, а не три с обрывом; вкладки — одним рядом,
    а не «Здания» отдельной строкой; одинокая последняя команда — на всю ширину. */
-body.holo-ui #holo-selection-window #side .ptitle span{display:-webkit-box;-webkit-box-orient:vertical;
+body.holo-ui #holo-selection-window #side .ptitle > span{display:-webkit-box;-webkit-box-orient:vertical;
   -webkit-line-clamp:2;line-clamp:2;overflow:hidden;white-space:normal;}
 body.holo-ui #holo-selection-window #side .ptabs{flex-wrap:nowrap;gap:5px;}
 body.holo-ui #holo-selection-window #side .ptab{flex:1 1 0;min-width:0;padding:7px 4px;justify-content:center;
@@ -385,6 +388,15 @@ body.holo-ui #holo-selection-window.has-info #side .phead{position:static;column
 /* Вкладки мира — полосой во всю ширину: сведения над ними, список под ними, оба — колонками. */
 body.holo-ui #holo-selection-window.has-info #side .ptabs{column-span:all;margin:8px 0 10px;}
 body.holo-ui #holo-selection-window.has-info #side .pcols{columns:auto;column-rule:none;}
+/* ОКНО ПО СОДЕРЖИМОМУ (UIX-14.2; заказ владельца 2026-10-16: «окно растянуто, хотя контента там
+   для этого нет»). Ступень выбирает `holographicUi.ts` по `decisions/selectionWindowFit.ts`:
+   колонок газеты ровно столько, чтобы сведения влезли по высоте. Одна, две и три колонки —
+   440, 560 и 810 px, четыре — прежние 1040. Рядом с приказами одна колонка — 760 px, две —
+   прежние 1040. Окно мира, консоль флота и подробности меряют себя сами — ступени у них нет. */
+body.holo-ui #holo-selection-window.has-info:not(.has-commands)[data-fit="1"]{width:min(440px,calc(var(--vpw) - 24px));}
+body.holo-ui #holo-selection-window.has-info:not(.has-commands)[data-fit="2"]{width:min(560px,calc(var(--vpw) - 24px));}
+body.holo-ui #holo-selection-window.has-info:not(.has-commands)[data-fit="3"]{width:min(810px,calc(var(--vpw) - 150px));}
+body.holo-ui #holo-selection-window.has-info.has-commands[data-fit="1"]{width:min(760px,calc(var(--vpw) - 150px));}
 body.holo-ui #holo-selection-window.details-open{width:min(1180px,calc(var(--vpw) - 120px));}
 /* ОКНО МИРА — по содержимому (переработка 2026-09-29; заказ владельца: «если для окна не
    так много информации, то пусть сжимаются»). Ширина идёт от числа блоков открытой вкладки:
@@ -406,6 +418,16 @@ body.holo-ui #holo-selection-window.has-info #side .pscroll:has(> :is(.ptabs,.ps
 body.holo-ui #holo-selection-window.has-info #side .pscroll:has(> .ptabs) .pcols{
   display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));align-items:start;gap:0 18px;}
 body.holo-ui #holo-selection-window.has-info #side .pscroll:has(> .ptabs) .pcols > .block{min-width:0;}
+body.holo-ui #holo-selection-window.has-info:not(.has-commands):has(#side .world-dossier-cols){
+  width:min(810px,calc(var(--vpw) - 24px));}
+body.holo-ui #holo-selection-window.has-info:not(.has-commands):has(.world-dossier-cols > :last-child:nth-child(2)){
+  width:min(560px,calc(var(--vpw) - 24px));}
+body.holo-ui #holo-selection-window.has-info:not(.has-commands):has(.world-dossier-cols > :only-child){
+  width:min(440px,calc(var(--vpw) - 24px));}
+body.holo-ui #holo-selection-window.has-info #side .pscroll:has(> .world-dossier-cols){
+  columns:auto;height:auto;overflow-y:auto;overflow-x:hidden;}
+.world-dossier-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));align-items:start;gap:12px;}
+.world-dossier-cols > div{min-width:0;}
 /* Факты липнут к шапке: одна полоса «кто · что даёт · что сделать», граница — под ними. */
 body.holo-ui #holo-selection-window #side .phead:has(+ .pfacts){margin-bottom:0;border-bottom:0;padding-bottom:6px;background:none;}
 body.holo-ui #holo-selection-window #side .phead + .pfacts{padding-bottom:10px;border-bottom:1px solid var(--line-hi);}
@@ -457,33 +479,33 @@ body.holo-ui #codex .cxbox.sc-box{width:min(560px,calc(var(--vpw) * .84));}
    их дети встают прямо в сетку окна, а обработчики, кэши разметки и лестница Back остаются
    на своих узлах. Включает раскладку класс .fleet-console (`holographicUi.ts`). */
 body.holo-ui #holo-selection-window.fleet-console.has-info{
-  width:min(1180px,calc(var(--vpw) - 110px));--holo-window-max-height:min(460px,calc(var(--vph) - 140px));
-  grid-template-columns:[orders] 348px [comp] minmax(0,1fr) [land] 300px [end];
+  width:min(810px,calc(var(--vpw) - 36px));--holo-window-max-height:min(460px,calc(var(--vph) - 140px));
+  grid-template-columns:[orders] 244px [comp] minmax(0,1fr) [land] 205px [end];
   grid-template-rows:[head] auto [main] minmax(0,1fr) [foot] auto [end];
 }
 body.holo-ui #holo-selection-window.fleet-console :is(#cmdbar,#side,#side .pscroll,#side .object-brief,#side .fconsole){
   display:contents!important;}
 body.holo-ui #holo-selection-window.fleet-console #side :is(.phead,.pdesc){display:none!important;}
-/* Ручка нижнего листа телефона (build.mjs, узкий экран) — окну она ни к чему. */
+/* Ручка нижнего листа телефона (`styles/`, узкий экран) — окну она ни к чему. */
 body.holo-ui #holo-selection-window.fleet-console #side::before{content:none;}
-body.holo-ui #holo-selection-window.fleet-console :is(.holo-command-body,.fc-comp,.fc-land,#side .object-detail,#cmdbar .tpop){
+body.holo-ui #holo-selection-window.fleet-console :is(.holo-command-body,.fc-comp,.fc-land,#side .object-detail){
   min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
   scrollbar-width:thin;scrollbar-color:var(--line-hi) transparent;}
 /* Шапка: захват, имя и где флот — в ширину «Приказов»; корпус и щит — над двумя другими. */
 body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-head{
-  grid-column:1/-1;grid-row:1;position:relative;z-index:1;align-items:center;min-height:62px;
-  padding:10px 12px 10px 14px;border-bottom:1px solid var(--line-hi);background:rgba(33,81,98,.15);}
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-head > div{flex:0 1 auto;min-width:0;max-width:292px;margin-right:auto;}
+  grid-column:1/-1;grid-row:1;position:relative;z-index:1;align-items:center;min-height:48px;
+  padding:4px 9px;border-bottom:1px solid var(--line-hi);background:rgba(33,81,98,.15);}
+body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-head > div{flex:0 1 auto;min-width:0;max-width:196px;margin-right:auto;}
 body.holo-ui #holo-selection-window.fleet-console .holo-command-head b{display:block;font-size:17px;font-weight:700;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 body.holo-ui #holo-selection-window.fleet-console .holo-command-head span{margin-top:2px;font-size:var(--fs-body);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 body.holo-ui #holo-selection-window.fleet-console #cmdbar button.holo-command-close{width:40px;min-width:40px;height:40px;
   min-height:40px;font-size:22px;border-radius:6px;}
-.fc-vitals{display:flex;align-items:center;gap:6px 18px;min-width:0;}
+.fc-vitals{display:flex;align-items:center;gap:4px 6px;min-width:0;}
 body.holo-ui #holo-selection-window.fleet-console .fc-vitals{grid-column:comp/end;grid-row:1;align-self:center;
-  position:relative;z-index:4;margin:0 66px 0 10px;flex-wrap:wrap;}
-.fc-vital{display:flex;align-items:center;gap:9px;flex:1 1 0;min-width:170px;min-height:38px;padding:4px 8px;
+  position:relative;z-index:4;margin:0 94px 0 4px;flex-wrap:wrap;}
+.fc-vital{display:flex;align-items:center;gap:5px;flex:1 1 auto;min-width:min-content;min-height:34px;padding:2px;
   border:1px solid transparent;border-radius:6px;background:none;color:var(--ink);font:inherit;cursor:pointer;text-align:left;}
 .fc-vital.hull{flex-grow:1.6;}
 .fc-vital:hover{border-color:var(--line-hi);background:rgba(45,106,125,.14);}
@@ -492,12 +514,12 @@ body.holo-ui #holo-selection-window.fleet-console .fc-vitals{grid-column:comp/en
 .fc-vital.shield .fc-vl .holo-icon{color:#7cc8ff;}
 .fc-vl .holo-icon svg{width:17px;height:17px;}
 .fc-vv{font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;}
-.fc-bar{flex:1 1 auto;min-width:36px;height:8px;border-radius:4px;background:rgba(190,219,229,.14);overflow:hidden;}
+.fc-bar{flex:1 1 auto;min-width:36px;height:6px;border-radius:4px;background:rgba(190,219,229,.14);overflow:hidden;}
 .fc-bar i{display:block;height:100%;border-radius:4px;background:#2fe39a;}
 .fc-vital.shield .fc-bar i{background:#5fb4ff;}
 .fc-vital.low .fc-bar i{background:var(--red);}
 .fc-repair{display:flex;gap:6px;flex:0 0 auto;}
-/* С #side: иначе `#side b` листа (build.mjs) перекрасит числа обратно в белый. */
+/* С #side: иначе `#side b` из `styles/` перекрасит числа обратно в белый. */
 #side :is(.fc-vv.buff,.fc-stat.buff b){color:var(--up);}
 #side :is(.fc-vv.debuff,.fc-stat.debuff b){color:var(--dn);}
 /* Заголовок колонки: подпись и, у «Состава», значок подсказки рядом. */
@@ -505,54 +527,112 @@ body.holo-ui #holo-selection-window.fleet-console .fc-vitals{grid-column:comp/en
 .fc-title b{font-size:14px;font-weight:600;color:var(--ink);}
 .fc-info{display:inline-flex;color:var(--dim);cursor:help;}
 .fc-info .holo-icon svg{width:16px;height:16px;}
-/* «Приказы»: высокие кнопки сеткой 3×N, значок над подписью. */
+/* «Приказы»: строки «значок + подпись» сеткой 2×N — как в окне приказов без консоли.
+   Плитки 105×76 со значком над подписью были крупнее всего в окне (аудит ПК 2026-11-24). */
 body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body{grid-column:orders;grid-row:2;
-  align-content:start;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px 14px 14px;
+  align-content:start;grid-template-columns:minmax(0,1fr) minmax(0,1.18fr);gap:5px;padding:7px 10px;
   border-right:1px solid var(--line-hi);}
+/* Без «Штурма» длинная кнопка «Разделить» переходит в левый столбец. */
+body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body:has([data-cmd=split]:nth-of-type(odd)){
+  grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);}
 body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body > button{grid-column:auto;
-  flex-direction:column;justify-content:center;align-items:center;gap:7px;min-height:74px;padding:10px 3px 9px;
-  text-align:center;border-radius:6px;}
+  min-height:35px;padding:4px 5px;gap:4px;border-radius:6px;}
 body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body > button .ci{flex:0 0 auto;}
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body > button .ci svg{width:26px;height:26px;}
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body > button .cl{font-size:var(--fs-body);line-height:1.2;}
+body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body > button .ci svg{width:17px;height:17px;}
+body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body > button .cl{
+  font-size:13px;line-height:1.2;white-space:normal;overflow-wrap:anywhere;min-width:0;}
+/* У недоступной команды замок заменяет пиктограмму и не закрывает подпись. */
+body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body > button[aria-disabled=true]:is([data-why],.gated) .ci{display:none;}
+body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-body > button[aria-disabled=true]:is([data-why],.gated)::after{
+  position:static;order:-1;flex:0 0 17px;text-align:center;}
 /* «Состав»: параметры 2×2 с разделителями, под ними — плитки кораблей. */
-body.holo-ui #holo-selection-window.fleet-console .fc-comp{grid-column:comp;grid-row:2;padding:12px 16px 14px;
+body.holo-ui #holo-selection-window.fleet-console .fc-comp{grid-column:comp;grid-row:2;padding:6px 10px;
   border-right:1px solid var(--line-hi);}
-.fc-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:8px 0 12px;border-top:1px solid var(--line);}
-.fc-stat{display:flex;align-items:center;gap:9px;min-width:0;min-height:40px;padding:6px 10px;border:0;
+.fc-stats{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);margin:4px 0 6px;border-top:1px solid var(--line);}
+.fc-stat{display:flex;align-items:center;gap:4px;min-width:0;min-height:25px;padding:2px 5px;border:0;
   border-bottom:1px solid var(--line);border-radius:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;}
 .fc-stat:nth-child(odd){border-right:1px solid var(--line);}
 .fc-stat:hover{background:rgba(45,106,125,.14);}
-.fc-stat > span:not(.holo-icon){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim);font-size:var(--fs-body);}
-.fc-stat b{margin-left:auto;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.fc-stat > span:not(.holo-icon){min-width:0;overflow-wrap:anywhere;color:var(--dim);font-size:13px;}
+.fc-stat b{margin-left:auto;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;}
 .fc-stat .holo-icon{color:var(--dim);}
-.fc-stat .holo-icon svg{width:19px;height:19px;}
+.fc-stat .holo-icon svg{width:16px;height:16px;}
 .fc-stat[data-stat=def] .holo-icon{color:var(--cyan);}
 .fc-stat[data-stat=spd] .holo-icon{color:var(--amber);}
-body.holo-ui #holo-selection-window.fleet-console .fc-comp .ptiles{display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;margin:0 0 6px;}
-body.holo-ui #holo-selection-window.fleet-console .fc-comp .ptile{min-width:0;min-height:98px;padding:8px 6px 7px;
-  gap:3px;border-radius:6px;}
-body.holo-ui #holo-selection-window.fleet-console .fc-comp .ptile .pt-ic .uglyph{width:30px;height:30px;}
-body.holo-ui #holo-selection-window.fleet-console .fc-comp .ptile .pt-n{max-width:100%;font-size:var(--fs-body);color:var(--ink);}
-body.holo-ui #holo-selection-window.fleet-console .fc-comp .ptile .pt-c{font-size:var(--fs-body);color:var(--ink);}
-body.holo-ui #holo-selection-window.fleet-console .fc-comp .ptile .pt-hp{width:84%;height:4px;margin-top:3px;}
-body.holo-ui #holo-selection-window.fleet-console .fc-comp .ptile .pt-hpn{font-size:var(--fs-body);color:var(--ink);}
+#side .fc-comp .row{margin:2px 0;padding:0;}
+#side .fc-comp .fc-title{flex-wrap:wrap;gap:3px 6px;}
+#side .fc-comp .fc-title .effects{margin:0 0 0 auto;min-width:0;flex-wrap:wrap;}
+#side .fc-comp .effect-tag{color:var(--up);background:none;border:0;padding:0;white-space:normal;overflow-wrap:anywhere;}
+/* Каждый стек остаётся отдельной кнопкой. В узком окне сетка сама переходит на два столбца. */
+#side .fc-comp .ptiles.ships{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(103px,100%),1fr));gap:6px;margin:0;}
+#side .fc-comp .ptile.ship{
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:46px 1fr auto auto;gap:1px;
+  min-width:0;min-height:103px;padding:0 6px 4px;isolation:isolate;border-radius:7px;
+  color:var(--ink);background:linear-gradient(155deg,#102938,#071722);--hp-color:var(--up);}
+#side .fc-comp .ptile.damaged{--hp-color:var(--amber);border-color:#98632b;background:linear-gradient(155deg,#27292d,#111a23);}
+#side .fc-comp .ptile.critical{--hp-color:var(--red);border-color:var(--red);}
+#side .fc-comp .ptile.ship:is(:hover,:focus-visible){border-color:var(--cyan);box-shadow:0 0 7px rgba(53,214,230,.3);}
+.fc-portrait{display:grid;place-items:center;position:relative;width:100%;height:100%;min-height:0;
+  background:radial-gradient(ellipse at 50% 70%,#1e586b88,transparent 71%);}
+.fc-portrait .ship-art{position:absolute;inset:0;width:100%;height:100%;background:none;border:0;mix-blend-mode:screen;}
+.fc-portrait .ship-art img{object-fit:contain;filter:brightness(1.13) contrast(1.1);mask-image:radial-gradient(ellipse 66% 80%,#000 65%,transparent);}
+#side .fc-comp .fc-portrait .pt-vet{position:absolute;top:3px;left:auto;right:0;grid-column:auto;}
+#side .fc-comp .ptile .pt-c{position:absolute;top:3px;left:3px;padding:2px 4px;background:#04101ae6;
+  color:var(--ink);border:1px solid #375563;border-radius:4px;font-size:var(--fs-caption);}
+body.holo-ui #side .fc-comp .ptile .pt-n{max-width:100%;font-size:var(--fs-caption);font-weight:600;white-space:normal;overflow-wrap:anywhere;color:var(--ink);}
+#side .fc-comp .ptile .pt-mods{min-height:17px;height:auto;gap:4px;flex-wrap:wrap;}
+#side .fc-comp .ptile .pt-mod{opacity:1;}
+#side .fc-comp .ptile .pt-mod .module-pictogram{color:var(--mc,var(--ink));}
+#side .fc-comp .ptile :is(.pt-mod,.module-pictogram){width:16px;height:16px;flex-basis:16px;}
+#side .fc-comp .ptile .pt-free{width:6px;height:6px;margin:0 2px;border-color:#587986;}
+.fc-no-slots{font-size:var(--fs-caption);color:var(--dim);overflow-wrap:anywhere;}
+.fc-health{display:flex;align-items:center;gap:5px;width:100%;min-height:16px;}
+#side .fc-comp .ptile .pt-hp{flex:1;min-width:0;height:4px;margin:0;}
+#side .fc-comp .ptile .pt-hp i{background:var(--hp-color);}
+#side .fc-comp .ptile .pt-hpn{color:var(--ink);}
+#side .fc-comp :is(.damaged,.critical) .pt-hpn{color:var(--hp-color);}
+/* Один стек занимает всю строку, даже если в нём несколько одинаковых кораблей. */
+#side .fc-comp .ptile.ship:only-child{
+  grid-column:1/-1;grid-template-columns:minmax(0,41%) minmax(0,1fr);grid-template-rows:auto 1fr auto;
+  gap:5px 8px;padding:8px 10px 8px 4px;}
+#side .fc-comp .ptile:only-child .fc-portrait{grid-area:1/1/4/2;}
+.fc-caption{display:contents;}
+#side .fc-comp .ptile:only-child .fc-caption{display:flex;align-items:center;justify-content:space-between;gap:4px;}
+#side .fc-comp .ptile:only-child .pt-n{min-width:0;text-align:left;font-size:15px;}
+#side .fc-comp .ptile:only-child .pt-c{position:static;font-size:var(--fs-body);
+  color:var(--cyan);border-color:#25616f;background:#0c303b;}
+#side .fc-comp .ptile:only-child .pt-mods{justify-content:start;gap:6px;}
+#side .fc-comp .ptile:only-child :is(.pt-mod,.pt-free){display:grid;place-items:center;width:26px;height:26px;
+  flex-basis:26px;border:1px solid #305361;background:#071520;border-radius:5px;margin:0;}
+#side .fc-comp .ptile:only-child .pt-free::before{content:'';border:1px solid #608492;border-radius:50%;width:5px;height:5px;}
+#side .fc-comp .ptile:only-child .fc-health{gap:8px;}
+#side .fc-comp .ptile:only-child .pt-hp{height:6px;}
+#side .fc-comp .ptile:only-child .pt-hpn{font-size:13px;}
 /* «Десант»: трюм заголовком колонки, таблица «кто где», ангар и погрузка. */
-body.holo-ui #holo-selection-window.fleet-console .fc-land{grid-column:land;grid-row:2;padding:12px 16px 14px;}
+body.holo-ui #holo-selection-window.fleet-console .fc-land{grid-column:land;grid-row:2;padding:6px 9px;}
 body.holo-ui #holo-selection-window.fleet-console .fc-land .holdmeters{margin:0 0 10px;padding:0;border:0;background:none;gap:10px;}
 body.holo-ui #holo-selection-window.fleet-console .fc-land .holdmeter-head{font-size:14px;}
 body.holo-ui #holo-selection-window.fleet-console .fc-land .holdmeter-head > span{font-weight:600;}
 body.holo-ui #holo-selection-window.fleet-console .fc-land .holdmeter-track{height:8px;border-radius:4px;}
 body.holo-ui #holo-selection-window.fleet-console .fc-land .holdmeter-note{font-size:var(--fs-body);}
 .fc-troops{width:100%;border-collapse:collapse;margin:2px 0 8px;font-size:var(--fs-body);}
-.fc-troops th{padding:5px 6px;font-size:var(--fs-caption);font-weight:400;color:var(--dim);text-align:center;white-space:nowrap;
+.fc-troops th{padding:5px 3px;font-size:var(--fs-caption);font-weight:400;color:var(--dim);text-align:center;overflow-wrap:anywhere;
   border-bottom:1px solid var(--line);}
-.fc-troops td{padding:5px 6px;text-align:center;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;}
+.fc-troops td{padding:5px 3px;overflow-wrap:anywhere;text-align:center;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;}
 .fc-troops :is(th,td) + :is(th,td){border-left:1px solid var(--line);}
 .fc-troops :is(th,td):first-child{text-align:left;}
 .fc-troops td:first-child{color:var(--ink);}
 .fc-troops .bicon{display:inline-flex;vertical-align:middle;margin-right:7px;}
+/* В полёте все войска в трюме. У своего мира остаются обе колонки чисел. */
+.fc-troops.aboard thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;}
+.fc-troops.aboard td{padding:8px 0;border-top:1px solid var(--line);border-left:0;}
+.fc-troops.docked :is(th,td){font-size:var(--fs-caption);padding:4px 2px;}
+.fc-troops.docked th{overflow-wrap:normal;}
+.fc-troops.docked td:first-child{width:53%;}
+.fc-troops.aboard td:last-child{text-align:right;font-weight:600;}
+.fc-troops.aboard td:last-child::before{content:'×';}
+#side .fc-troops .bicon:has(.ship-art),#side .fc-troops .ship-art{width:33px;height:33px;flex:none;border:0;border-radius:5px;}
+#side .fc-troops .ship-art img{object-fit:cover;object-position:top center;}
 body.holo-ui #holo-selection-window.fleet-console .fc-hangar{margin:4px 0 8px;font-size:var(--fs-body);color:var(--dim);}
 body.holo-ui #side .fc-load{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:46px;
   margin:6px 0 4px;padding:8px 12px;border:1px solid var(--line-hi);border-radius:6px;background:rgba(13,40,52,.34);
@@ -560,19 +640,10 @@ body.holo-ui #side .fc-load{display:flex;align-items:center;justify-content:cent
 body.holo-ui #side .fc-load .holo-icon svg{width:22px;height:22px;}
 body.holo-ui #side .fc-load:hover{border-color:var(--cyan);background:rgba(45,106,125,.2);}
 body.holo-ui #side .fc-load.on{border-color:var(--cyan);color:var(--holo-reflection);background:rgba(26,115,130,.3);}
-/* ⇅-меню десанта встаёт поверх колонки «Десант», а не под кнопками приказов. */
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .cmdpop.tpop{grid-column:land;grid-row:2;position:relative;
-  inset:auto;z-index:5;margin:0;padding:12px 14px;min-width:0;max-width:none;width:auto;max-height:none;border:0;
-  border-radius:0;background:#06131c;}
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .tpop .trow{grid-template-columns:minmax(0,1fr) auto;gap:6px;}
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .tpop .thead{font-family:inherit;font-size:14px;font-weight:600;
-  color:var(--ink);white-space:normal;}
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .tpop :is(.tname,.tcnt,.tdelta){font-family:inherit;}
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .tpop .tname{font-size:var(--fs-body);font-weight:600;}
-body.holo-ui #holo-selection-window.fleet-console #cmdbar .tpop :is(.tlegend,.tnote){font-size:var(--fs-caption);}
-/* Низ окна: аура героя слева, «Подробнее о флоте» справа. */
+/* Низ окна: маршрут и аура героя слева, «Подробнее о флоте» справа. */
 body.holo-ui #holo-selection-window.fleet-console .fc-foot{grid-column:1/-1;grid-row:3;display:flex;align-items:center;
-  min-height:44px;padding:8px 16px;border-top:1px solid var(--line-hi);}
+  flex-wrap:wrap;gap:3px 12px;min-height:32px;padding:3px min(36%,212px) 3px 10px;border-top:1px solid var(--line-hi);}
+body.holo-ui #holo-selection-window.fleet-console .fc-foot .row{margin:0;padding:0;font-size:13px;overflow-wrap:anywhere;}
 .fc-aura{display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:var(--fs-body);color:var(--ink);}
 .fc-aura .holo-icon{color:#d6a3ff;}
 .fc-aura .holo-icon svg{width:20px;height:20px;}
@@ -580,7 +651,7 @@ body.holo-ui #holo-selection-window.fleet-console .fc-foot{grid-column:1/-1;grid
 .fc-aura b:not(:last-child)::after{content:'·';margin-left:8px;color:var(--dim);}
 .fc-aura > span:last-child{color:var(--dim);}
 body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-details{grid-column:comp/end;grid-row:3;
-  justify-self:end;align-self:center;position:relative;z-index:2;margin:0 16px 0 0;padding:4px 0;min-height:32px;
+  justify-self:end;align-self:center;position:relative;z-index:2;margin:0 10px 0 0;padding:2px 0;min-height:26px;max-width:196px;white-space:normal;
   border:0;font-size:var(--fs-body);}
 /* Сводка открыта — ссылка подчёркнута, как под курсором. */
 body.holo-ui #holo-selection-window.fleet-console.details-open #cmdbar .holo-command-details{
@@ -589,39 +660,33 @@ body.holo-ui #holo-selection-window.fleet-console.details-open #cmdbar .holo-com
 body.holo-ui #holo-selection-window.fleet-console.details-open :is(.fc-comp,.fc-land){display:none;}
 body.holo-ui #holo-selection-window.fleet-console #side .object-detail{grid-column:comp/end;grid-row:2;
   padding:12px 16px;border-left:0;}
-/* Уже ПК: те же три колонки, «Приказы» — в два столбца кнопок. */
-body.holo-ui:where(.holo-w1100) #holo-selection-window.fleet-console.has-info{width:calc(var(--vpw) - 36px);
-  grid-template-columns:[orders] 232px [comp] minmax(0,1fr) [land] 300px [end];}
-body.holo-ui:where(.holo-w1100) #holo-selection-window.fleet-console #cmdbar .holo-command-head > div{max-width:196px;}
-body.holo-ui:where(.holo-w1100) #holo-selection-window.fleet-console #cmdbar .holo-command-body{grid-template-columns:repeat(2,minmax(0,1fr));}
+/* На небольших экранах оставляем больше карты по краям, учитывая масштаб интерфейса. */
+body.holo-ui:where(.holo-w1100) #holo-selection-window.fleet-console.has-info{
+  grid-template-columns:[orders] 240px [comp] minmax(0,1fr) [land] 201px [end];width:min(802px,calc(var(--vpw) - 36px));}
+body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console #cmdbar .holo-command-body{padding-inline:7px;}
 /* Уже планшета: «Приказы» слева на две строки, «Состав» над «Десантом». Строки гибкие, чтобы
    окно выше свободного места ужимало обе колонки в прокрутку, а не срезало низ окна. Корпус
    и щит, не встав рядом, встают друг под другом: иначе полоса корпуса сжималась бы в точку. */
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console.has-info{
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console.has-info{
   --holo-window-max-height:calc(var(--vph) - var(--tbh) - 72px);
-  grid-template-columns:[orders] 232px [comp] minmax(0,1fr) [end];
+  grid-template-columns:[orders] 244px [comp] minmax(0,1fr) [end];
   grid-template-rows:[head] auto [main] minmax(0,1fr) [land] minmax(0,1fr) [foot] auto [end];}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console #cmdbar .holo-command-body{grid-row:2/4;}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console .fc-comp{grid-column:comp;grid-row:2;border-right:0;}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console :is(.fc-land,#cmdbar .cmdpop.tpop){grid-column:comp;grid-row:3;
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console #cmdbar .holo-command-body{grid-row:2/4;}
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console .fc-comp{grid-column:comp;grid-row:2;border-right:0;}
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console .fc-land{grid-column:comp;grid-row:3;
   border-top:1px solid var(--line-hi);}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console :is(.fc-vitals,#side .object-detail){grid-column:comp/end;}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console #side .object-detail{grid-row:2/4;}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console :is(.fc-foot,#cmdbar .holo-command-details){grid-row:4;}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console .fc-vital{min-width:220px;}
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console :is(.fc-vitals,#side .object-detail){grid-column:comp/end;}
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console #side .object-detail{grid-row:2/4;}
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console :is(.fc-foot,#cmdbar .holo-command-details){grid-row:4;}
 /* Пустой трюм — колонки «Десант» нет (`decisions/landColumn.ts`): окно уже на её ширину,
-   ⇅ стоит в «Приказах», а его меню встаёт поверх «Состава». */
-body.holo-ui #holo-selection-window.fleet-console.no-land.has-info{width:min(880px,calc(var(--vpw) - 110px));
-  grid-template-columns:[orders] 348px [comp] minmax(0,1fr) [end];}
+   ⇅ стоит в «Приказах» и открывает отдельное окно. */
+body.holo-ui #holo-selection-window.fleet-console.no-land.has-info{width:min(670px,calc(var(--vpw) - 36px));
+  grid-template-columns:[orders] 244px [comp] minmax(0,1fr) [end];}
 body.holo-ui #holo-selection-window.fleet-console.no-land .fc-comp{border-right:0;}
-body.holo-ui #holo-selection-window.fleet-console.no-land #cmdbar .cmdpop.tpop{grid-column:comp;}
-body.holo-ui:where(.holo-w1100) #holo-selection-window.fleet-console.no-land.has-info{width:min(880px,calc(var(--vpw) - 36px));
-  grid-template-columns:[orders] 232px [comp] minmax(0,1fr) [end];}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console.no-land.has-info{
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console.no-land.has-info{
   grid-template-rows:[head] auto [main] minmax(0,1fr) [foot] auto [end];}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console.no-land :is(#cmdbar .holo-command-body,#side .object-detail){grid-row:2;}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console.no-land #cmdbar .cmdpop.tpop{grid-row:2;border-top:0;}
-body.holo-ui:where(.holo-w980) #holo-selection-window.fleet-console.no-land :is(.fc-foot,#cmdbar .holo-command-details){grid-row:3;}
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console.no-land :is(#cmdbar .holo-command-body,#side .object-detail){grid-row:2;}
+body.holo-ui:where(.holo-w900) #holo-selection-window.fleet-console.no-land :is(.fc-foot,#cmdbar .holo-command-details){grid-row:3;}
 /* Всплывашка надбавок в стекле окна. */
 body.holo-ui #statpop{width:min(300px,calc(100vw - 16px));padding:11px 13px 12px;font-size:var(--fs-body);
   background:linear-gradient(155deg,var(--glass-sheen),transparent 42%),var(--glass);
@@ -635,3 +700,80 @@ body.holo-ui .termtip{padding:11px 13px 12px;font-size:var(--fs-body);
   background:linear-gradient(155deg,var(--glass-sheen),transparent 42%),var(--sf-panel),var(--void);
   border:1px solid rgba(140,233,242,.6);box-shadow:0 14px 36px rgba(0,0,0,.55);}
 body.holo-ui .termtip b{font-size:var(--fs-body);}
+
+.report-dialog{box-sizing:border-box;width:min(30rem,94%);max-height:82%;overflow-y:auto;overscroll-behavior:contain;background:#10232f;color:#e3f3f7;border:1px solid #4a8593;border-radius:12px;padding:1rem}
+.report-dialog::backdrop{background:#020910cb}.report-dialog header{display:flex;align-items:center;justify-content:space-between;gap:.6rem}.report-dialog h2{font-size:1.12rem;overflow-wrap:anywhere}.report-dialog label,.report-dialog small{display:block;margin:.75rem 0 .35rem}.report-dialog textarea,.report-dialog select{box-sizing:border-box;display:block;width:100%;max-width:100%;margin-top:.3rem;padding:.55rem;color:inherit;background:#0b1923;border:1px solid #456978}.report-dialog p{overflow-wrap:anywhere}.report-dialog button{min-height:44px;padding:8px 12px;font-size:var(--fs-body);}
+.report-dialog header .btn-x{flex:0 0 44px;padding:0;font-size:var(--fs-heading);}
+.report-dialog summary{box-sizing:border-box;min-height:44px;padding:.65rem 0;cursor:pointer;}
+.report-dialog .btn-main{width:100%;margin-top:8px;}
+.report-pages{display:flex;flex-wrap:wrap;gap:8px;}
+.report-pages button{flex:1 1 auto;}
+.chat-translate{padding:.15rem .35rem;font-size:var(--fs-caption);}.report-dialog blockquote{margin:.65rem 0;white-space:pre-wrap;overflow-wrap:anywhere}.report-dialog [role=status]{white-space:pre-wrap}
+
+/* Bilateral treaty cards share the same layout in chat and in the agreement history. */
+.tr-card,.tr-dialog {box-sizing:border-box;color:var(--text,#d6edf0);background:#10212b;border:1px solid #42616a;border-radius:12px}
+.tr-card {padding:12px;margin:8px 0;overflow-wrap:anywhere;text-align:left}
+.tr-card header,.tr-dialog header,.tr-card footer,.tr-dialog nav {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tr-card header,.tr-dialog header {justify-content:space-between}
+.tr-card small,.tr-dialog small {color:#a9dad3}
+.tr-card dl {margin:10px 0}
+.tr-card dt {font-size:.85em;color:#a9c4cb}
+.tr-card dd {margin:2px 0 8px}
+.tr-dialog {color-scheme:dark;width:min(calc(var(--vpw,100%) * .96),540px);max-height:calc(var(--vph,100%) * .88);overflow:auto;overscroll-behavior:contain;padding:clamp(12px,calc(var(--vpw,100%) * .03),24px)}
+.tr-dialog::backdrop {background:#030b12cf}
+.tr-dialog header h2 {margin:0 0 8px;font-size:1.25em}
+.tr-dialog fieldset {margin:12px 0;padding:12px;border:1px solid #44616b;border-radius:8px;min-width:0}
+.tr-dialog label {display:block;margin:8px 0}
+.tr-dialog select,.tr-dialog input[type=number] {width:100%;min-height:44px;margin-top:4px;color:inherit;background:#0b1924;border:1px solid #55717a;border-radius:6px;padding:6px}
+[data-treaty] {white-space:normal;min-height:44px;border:1px solid #48727a;color:#e2f5f2;background:#142d39;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
+[data-treaty=accept],[data-treaty=send],[data-treaty=save] {background:#174849;border-color:#64aca3}
+.tr-dialog [hidden] {display:none}
+.tr-dialog [role=alert] {color:#ffc29c;margin-bottom:0}
+.tr-provinces {max-height:160px;overflow:auto}
+.tr-provinces label {display:flex;align-items:center;gap:7px;min-height:44px;margin:0}
+.dp-thhead {display:flex;align-items:center;gap:8px}
+.dp-peer {flex:1;min-width:0;overflow-wrap:anywhere}
+.dp-peer [data-nickseat] {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.dp-relation,.dp-menu header small,.dp-menu button small {display:block;color:#a6ccc5;font-weight:400}
+.dp-relation {font-size:var(--fs-caption)}
+.dp-diplomacy,.dp-menu button {font:inherit;color:inherit;min-height:44px;cursor:pointer}
+.dp-diplomacy,.dp-menu footer button {border:1px solid #50747d;border-radius:8px;background:#13303b;padding:6px 12px}
+.dp-diplomacy {margin-inline-start:auto;max-width:50%;white-space:normal;color:#afebe3}
+.dp-menu {width:min(calc(var(--vpw,100%) * .94),420px);padding:0;overflow-wrap:anywhere}
+.dp-menu header,.dp-menu h2,.dp-menu p,.dp-menu footer {padding:10px 16px;margin:0}
+.dp-menu header {flex-wrap:nowrap;border-bottom:1px solid #304d58;background:#132a35}
+.dp-menu header button {flex:none;width:44px}
+.dp-menu h2 {font-size:1.15em}
+.dp-menu section {padding:4px 16px 12px}
+.dp-menu h3 {font-size:.9em;font-weight:600;color:#aec5cd;margin:3px 0}
+.dp-menu [data-choice] {border:0;border-bottom:1px solid #304650;width:100%;background:transparent;text-align:start;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 2px}
+.dp-menu [data-choice] small {margin-top:3px}
+.dp-menu [data-choice]:disabled {cursor:default;color:#a3b3b8}
+.dp-menu [data-choice=history] {padding:10px 16px;color:#96e2d7;background:#142c36}
+.dp-menu [data-choice=set-war],.dp-menu [data-confirm=set-war] {color:#ffb5ad}
+.dp-menu footer {display:flex;flex-wrap:wrap;gap:8px}
+.dp-menu footer [data-confirm=set-war] {border-color:#af655f;background:#42282a}
+
+#market .res-filters,.tr-dialog .res-filters,.mk-mode,.tr-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;align-items:stretch}
+.res-filters button,.mk-mode button,.tr-seg button{min-width:0;min-height:44px;text-align:center;padding:3px;color:inherit;background:#102633;border:1px solid #42616b;border-radius:7px}
+.res-filters [aria-pressed=true],.mk-mode [aria-pressed=true],.tr-seg [aria-pressed=true]{border-color:#67d8df;background:#173c48;box-shadow:inset 0 -2px #67d8df}
+.mk-mode,.mk-history{padding:8px 12px}.res-filters .ri svg{width:24px;height:24px}.tr-flow .ri svg,.tr-share .ri svg,.mk-fill .ri svg{width:17px;height:17px}
+.mk-fill{border-bottom:1px solid #304650}.mk-fill summary{display:grid;grid-template-columns:3.4em minmax(0,1fr) auto 12px;align-items:center;gap:8px;min-height:48px;cursor:pointer}
+.mk-fill summary small{display:block;color:var(--dim)}.mk-fill summary>span:last-child,.mk-fill dd{text-align:right}
+.mk-fill summary::after{content:"";width:6px;height:6px;border:solid #a2c3c8;border-width:0 2px 2px 0;transform:rotate(45deg)}.mk-fill[open] summary::after{transform:rotate(225deg)}
+.mk-fill dl{display:grid;grid-template-columns:1fr auto;gap:4px;margin:6px 0;padding:8px;background:#102631}.mk-fill dd{margin:0}
+.tr-dialog .tr-share{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.tr-share input[type=number]{width:4em}.tr-share output{font-size:.85em}
+.tr-dialog input[type=search]{box-sizing:border-box;width:100%;margin:8px 0;padding:8px;min-height:44px;color:inherit;background:#0b1924;border:1px solid #55717a}
+.tr-flow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.tr-flow b{margin-inline-start:auto}
+.tr-card .dp-acc,.dp-offer .dp-acc,.tr-card .btn-x,.dp-offer .btn-x{min-height:44px;min-width:48px;font-size:1.3em}
+.tr-card .dp-acc,.dp-offer .dp-acc{color:#8ef5ba;background:#11362c;border-color:#60b78b}
+.dp-menu .dp-choice{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:start}
+.dp-choice details{display:contents}.dp-choice summary{grid-column:2;grid-row:1;display:grid;place-items:center;min-height:44px;color:#9be2e4;cursor:pointer}.dp-choice details>p{grid-column:1/-1;background:#132b36}
+/* Перевод на месте: значок Google у переведённой строки — по высоте строки. */
+.dp-tr-badge{height:14px;vertical-align:middle;}
+/* Телефон: «Перевести» стоит внутри строки текста. Кнопка в 44 px раздвигала бы строки ленты,
+   поэтому кнопка — по строке, а поле для пальца 44 px даёт невидимый ::after (UIX-1.3). */
+body.mobile-ui :is(#diplo, #chatwin) .dp-line .chat-translate{min-height:0;position:relative;}
+body.mobile-ui :is(#diplo, #chatwin) .dp-line .chat-translate::after{content:'';position:absolute;inset:-11px -4px;}
+
+#side .formation-warning{margin:4px 0;padding:5px 9px;border-inline-start:2px solid var(--dn);color:var(--dn);font-size:var(--fs-caption);line-height:1.35}

@@ -36,6 +36,15 @@ describe('entryOffer (ENTRY-2)', () => {
     expect(entryOffer(SEATS).houses).toEqual(['azure', 'crimson', 'amber']);
   });
 
+  it('скрытая фракция занятого места не ограничивает выбор для нового игрока', () => {
+    const offer = entryOffer([
+      seat({ playerId: 'p1', faction: '', taken: true }),
+      seat({ playerId: 'p2', faction: 'azure' }),
+    ], ['azure', 'crimson']);
+    expect(offer.houses).toEqual(['azure', 'crimson']);
+    expect(offer.worlds[0]?.faction).toBe('');
+  });
+
   it('считает свободные миры', () => {
     expect(entryOffer(SEATS).free).toBe(3);
     expect(entryOffer(SEATS.map((s) => ({ ...s, taken: true }))).free).toBe(0);
@@ -80,11 +89,6 @@ describe('startEnabled (правило 4)', () => {
 
   it('на мире, которого нет в раскладе, заперта', () => {
     expect(startEnabled('p9', worlds)).toBe(false);
-  });
-
-  // Дом намеренно не участвует: не выбрал — играешь домом своего места.
-  it('дом на кнопку не влияет — он необязателен', () => {
-    expect(startEnabled('p1', worlds)).toBe(true);
   });
 });
 

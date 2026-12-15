@@ -15,9 +15,22 @@
 import type { Fleet, GameState } from './gameState';
 
 /** A fleet may run its next queued step only when idle — not in transit, not locked in
- *  a battle. (A fleet parked on a lane counts as idle; its next move routes from there.) */
+ *  a battle, not lifting or landing troops, not mid-assault landing. (A fleet parked on a
+ *  lane counts as idle; its next move routes from there.) A lift, an unload and an assault
+ *  landing are all cancelled by departure (`army.ts`, `combat.ts`), so a plan waits for
+ *  them to finish: «после погрузки — туда» is a plan whose head step runs once the hour is
+ *  over, instead of a move that silently drops the troops. Same for [move, assault, move]:
+ *  the second move waits until the troops are ashore instead of calling the landing off. */
 export function fleetIdle(fleet: Fleet): boolean {
-  return !fleet.movement && !fleet.battleId;
+  return (
+    !fleet.movement &&
+    !fleet.battleId &&
+    !fleet.loading?.length &&
+    !fleet.aircraftLoading?.length &&
+    !fleet.unloading?.length &&
+    !fleet.assaultLanding &&
+    !fleet.refit
+  );
 }
 
 /** One CC-1 chain step. `move` — fly to a world; `wait` — hold N game-hours;

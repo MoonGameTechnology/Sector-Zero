@@ -163,6 +163,45 @@ describe('construction module — cancel refunds the unbuilt share and pauses', 
   });
 });
 
+describe('construction module — discard cancels for good (PRD-CANCEL)', () => {
+  function discard(seq: number, planetId = 'A', playerId = 'p1'): Action {
+    return { id: `s:${playerId}:discard`, type: 'construction.cancel', playerId, payload: { planetId, seq, discard: true }, issuedAt: 0 };
+  }
+
+  it('refunds the same unbuilt share, keeps no paused site and frees the lane', () => {
+    const kernel = createKernel([constructionModule]);
+    const st = stateWith({ players: [player('p1', { metal: 200 })], planets: [planet('A', 'p1')] });
+    const ordered = okApply(kernel.applyAction(st, construct('mine'), ctx(0))); // −50 → 150
+    const seq = activeSeq(ordered.state);
+
+    const dropped = okApply(kernel.applyAction(ordered.state, discard(seq), ctx(HOUR))); // 25% through 4h
+    expect(dropped.state.players.p1?.resources.metal).toBe(150 + 37.5); // 75% of 50 back, 25% lost
+    expect(dropped.state.planets.A?.pausedConstruction).toBeUndefined();
+    expect(dropped.state.scheduled.some((e) => e.type === 'construction.complete')).toBe(false);
+    const ev = dropped.events.find((e) => e.type === 'construction.cancelled');
+    expect(ev?.payload).toMatchObject({ seq, progress: 0.25, discarded: true });
+
+    // The lane is free: a new order starts at once instead of waiting.
+    const again = okApply(kernel.applyAction(dropped.state, construct('mine'), ctx(HOUR)));
+    expect(again.state.scheduled.some((e) => e.type === 'construction.complete')).toBe(true);
+  });
+
+  it('does not touch the input state', () => {
+    const kernel = createKernel([constructionModule]);
+    const st = stateWith({ players: [player('p1', { metal: 100 })], planets: [planet('A', 'p1')] });
+    const ordered = okApply(kernel.applyAction(st, construct('mine'), ctx(0)));
+    const frozen = deepFreeze(ordered.state);
+    okApply(kernel.applyAction(frozen, discard(activeSeq(frozen)), ctx(HOUR)));
+  });
+
+  it("rejects discarding someone else's order", () => {
+    const kernel = createKernel([constructionModule]);
+    const st = stateWith({ players: [player('p1', { metal: 100 }), player('p2', {})], planets: [planet('A', 'p1')] });
+    const ordered = okApply(kernel.applyAction(st, construct('mine'), ctx(0)));
+    expect(errCode(kernel.applyAction(ordered.state, discard(activeSeq(ordered.state), 'A', 'p2'), ctx(HOUR)))).not.toBe('');
+  });
+});
+
 describe('construction module — resume continues from the paused progress', () => {
   it('pays exactly the refunded remainder and finishes without restarting', () => {
     const kernel = createKernel([constructionModule]);
@@ -286,15 +325,15 @@ describe('construction module — cancel/resume for units (no capacity concept)'
       players: [player('p1', { metal: 100 })],
       planets: [planet('A', 'p1', [{ type: 'shipyard', level: 1, hp: 20 }])],
     });
-    const ordered = okApply(kernel.applyAction(st, build('cruiser', 2, 'A', 'p1'), ctx(0))); // −20, 2h
+    const ordered = okApply(kernel.applyAction(st, build('cruiser', 1, 'A', 'p1'), ctx(0))); // −10, 2h
     const seq = activeSeq(ordered.state);
     const paused = okApply(kernel.applyAction(ordered.state, cancel(seq), ctx(HOUR))); // 50%
-    expect(paused.state.players.p1?.resources.metal).toBe(90); // 80 + 10
-    expect(paused.state.planets.A?.pausedConstruction?.[0]).toMatchObject({ kind: 'unit', unit: 'cruiser', count: 2 });
+    expect(paused.state.players.p1?.resources.metal).toBe(95); // 90 + 5
+    expect(paused.state.planets.A?.pausedConstruction?.[0]).toMatchObject({ kind: 'unit', unit: 'cruiser', count: 1 });
 
     const resumed = okApply(kernel.applyAction(paused.state, resume(seq), ctx(HOUR)));
     const done = okAdvance(kernel.advanceTo(resumed.state, ctx(2 * HOUR)));
-    expect(done.state.planets.A?.garrison).toEqual([{ unit: 'cruiser', count: 2 }]);
+    expect(done.state.planets.A?.garrison).toEqual([{ unit: 'cruiser', count: 1 }]);
   });
 });
 

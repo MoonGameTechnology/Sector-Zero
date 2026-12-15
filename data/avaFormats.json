@@ -1,0 +1,171 @@
+{
+  "baseMaxFormat": 3,
+  "economy": {
+    "startInfluence": 100,
+    "ratingStart": 1000,
+    "ratingK": 32,
+    "ratingSpread": 400,
+    "bonusMin": 0.5,
+    "bonusMax": 2,
+    "targetShare": 0.5,
+    "drawRefund": 0.5,
+    "pairWindowMs": 604800000,
+    "pairBonus": [1, 0.5, 0],
+    "dailyBonusCap": 2000
+  },
+  "formats": [
+    {
+      "format": 2,
+      "cost": 100,
+      "minPlayers": 2,
+      "maps": [
+        {
+          "id": "team-2v2"
+        }
+      ]
+    },
+    {
+      "format": 3,
+      "cost": 150,
+      "minPlayers": 3,
+      "maps": [
+        {
+          "id": "team-3v3"
+        }
+      ]
+    },
+    {
+      "format": 4,
+      "cost": 200,
+      "minPlayers": 3,
+      "maps": [
+        {
+          "id": "ffa-20",
+          "pairs": [
+            ["slot_14", "slot_20"],
+            ["slot_2", "slot_11"],
+            ["slot_4", "slot_9"],
+            ["slot_15", "slot_19"]
+          ]
+        }
+      ]
+    },
+    {
+      "format": 5,
+      "cost": 250,
+      "minPlayers": 4,
+      "maps": [
+        {
+          "id": "ffa-20",
+          "pairs": [
+            ["slot_15", "slot_19"],
+            ["slot_16", "slot_18"],
+            ["slot_2", "slot_11"],
+            ["slot_6", "slot_7"],
+            ["slot_5", "slot_8"]
+          ]
+        }
+      ]
+    },
+    {
+      "format": 6,
+      "cost": 300,
+      "minPlayers": 5,
+      "maps": [
+        {
+          "id": "ffa-20",
+          "pairs": [
+            ["slot_15", "slot_19"],
+            ["slot_16", "slot_18"],
+            ["slot_3", "slot_10"],
+            ["slot_2", "slot_11"],
+            ["slot_6", "slot_7"],
+            ["slot_5", "slot_8"]
+          ]
+        }
+      ]
+    },
+    {
+      "format": 7,
+      "cost": 350,
+      "minPlayers": 6,
+      "maps": [
+        {
+          "id": "ffa-20",
+          "pairs": [
+            ["slot_15", "slot_19"],
+            ["slot_16", "slot_18"],
+            ["slot_3", "slot_10"],
+            ["slot_2", "slot_11"],
+            ["slot_4", "slot_9"],
+            ["slot_5", "slot_8"],
+            ["slot_6", "slot_7"]
+          ]
+        }
+      ]
+    },
+    {
+      "format": 8,
+      "cost": 400,
+      "minPlayers": 6,
+      "maps": [
+        {
+          "id": "ffa-20",
+          "pairs": [
+            ["slot_16", "slot_18"],
+            ["slot_14", "slot_20"],
+            ["slot_3", "slot_10"],
+            ["slot_2", "slot_11"],
+            ["slot_4", "slot_9"],
+            ["slot_5", "slot_8"],
+            ["slot_6", "slot_7"],
+            ["slot_1", "slot_12"]
+          ]
+        }
+      ]
+    },
+    {
+      "format": 9,
+      "cost": 450,
+      "minPlayers": 7,
+      "maps": [
+        {
+          "id": "ffa-20",
+          "pairs": [
+            ["slot_15", "slot_19"],
+            ["slot_16", "slot_18"],
+            ["slot_14", "slot_20"],
+            ["slot_3", "slot_10"],
+            ["slot_2", "slot_11"],
+            ["slot_4", "slot_9"],
+            ["slot_5", "slot_8"],
+            ["slot_6", "slot_7"],
+            ["slot_1", "slot_12"]
+          ]
+        }
+      ]
+    },
+    {
+      "format": 10,
+      "cost": 500,
+      "minPlayers": 8,
+      "maps": [
+        {
+          "id": "ffa-20",
+          "pairs": [
+            ["slot_15", "slot_19"],
+            ["slot_16", "slot_18"],
+            ["slot_14", "slot_20"],
+            ["slot_3", "slot_10"],
+            ["slot_2", "slot_11"],
+            ["slot_4", "slot_9"],
+            ["slot_5", "slot_8"],
+            ["slot_6", "slot_7"],
+            ["slot_1", "slot_12"],
+            ["slot_17", "slot_13"]
+          ]
+        }
+      ]
+    }
+  ]
+}

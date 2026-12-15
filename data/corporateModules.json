@@ -1,0 +1,186 @@
+{
+  "corp_barrier": {
+    "name": "Corp Barrier",
+    "slot": "defense",
+    "rarity": "unique",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "shield": 5,
+        "hp": 3
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_impulse": {
+    "name": "Corp Impulse",
+    "slot": "weapon",
+    "rarity": "simple",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "attack": 1
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_prism": {
+    "name": "Corp Prism",
+    "slot": "weapon",
+    "rarity": "mythic",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "attack": 2,
+        "sightRange": 3,
+        "defense": 1
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_vector": {
+    "name": "Corp Vector",
+    "slot": "utility",
+    "rarity": "unique",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "speed": 3,
+        "sightRange": 2
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_beacon": {
+    "name": "Corp Beacon",
+    "slot": "utility",
+    "rarity": "simple",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "sightRange": 5
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_cascade": {
+    "name": "Corp Cascade",
+    "slot": "weapon",
+    "rarity": "mythic",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "attack": 1,
+        "defense": 1,
+        "shield": 4
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_carapace": {
+    "name": "Corp Carapace",
+    "slot": "defense",
+    "rarity": "unique",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "hp": 5,
+        "defense": 1
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_orion": {
+    "name": "Corp Orion",
+    "slot": "weapon",
+    "rarity": "legendary",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "attack": 2,
+        "shield": 3,
+        "defense": 1,
+        "sightRange": 2
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_flux": {
+    "name": "Corp Flux",
+    "slot": "utility",
+    "rarity": "unique",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "speed": 2,
+        "defense": 1
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_echo": {
+    "name": "Corp Echo",
+    "slot": "utility",
+    "rarity": "simple",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "radarRange": 6
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_sphere": {
+    "name": "Corp Sphere",
+    "slot": "defense",
+    "rarity": "mythic",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "shield": 6,
+        "defense": 1,
+        "hp": 2
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  },
+  "corp_zenith": {
+    "name": "Corp Zenith",
+    "slot": "utility",
+    "rarity": "legendary",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "attack": 2,
+        "defense": 1,
+        "speed": 2,
+        "sightRange": 4
+      }
+    },
+    "allowed": {
+      "domain": "space"
+    }
+  }
+}

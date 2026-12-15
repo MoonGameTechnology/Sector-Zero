@@ -3,13 +3,13 @@
 // Что здесь закрепляется. Герой ПОСЕЯН во флоте каждого места (`matchSetup`) и исправно
 // дерётся как корпус — поэтому «мёртвым контентом» он не числился ни разу, и это скрывало
 // настоящую дыру: всё, что вокруг него, в измерении не участвовало. Бот не звал ни одного
-// из четырёх геройских действий, а значит матч не видел ни трёх спящих героев ростера
-// (`hero.spawn`), ни двух деревьев навыков по четыре узла (`hero.skill.unlock`), ни трёх
-// фитингов (`hero.fit`), ни диспетчера способностей (`hero.ability`).
+// из геройских действий, а значит матч не видел ни спящих героев ростера (`hero.spawn`),
+// ни фитингов (`hero.fit`), ни диспетчера способностей (`hero.ability`). Дерево навыков
+// (`hero.skill.unlock`) снято вместе с действием (HPR-1.7.1).
 //
 // Форма правил — та же, что у технологий (AI-BAL-1): бот не «строит билд», он просто не
-// оставляет пустыми выданные ему слоты. Всё, что можно проверить ядром (ветка архетипа,
-// `requires`, казна, кэп активных, кулдаун), ядром и проверяется — тесты ниже пиннят
+// оставляет пустыми выданные ему слоты. Всё, что можно проверить ядром (казна, кэп
+// активных, кулдаун), ядром и проверяется — тесты ниже пиннят
 // именно ЗЕРКАЛО этих гейтов, то есть что бот не сыплет заведомо отбиваемыми приказами.
 import { describe, expect, it } from 'vitest';
 import { newGame, aiOrders, START_CANDIDATES } from './game';
@@ -111,77 +111,16 @@ describe('AI-BAL-8 — подъём ростера (`hero.spawn`)', () => {
   });
 });
 
-describe('AI-BAL-8 — дерево навыков (`hero.skill.unlock`)', () => {
-  it('берёт корневой узел СВОЕЙ ветки, по одному за тик', () => {
-    const s = rich(game2());
-    const picks = payloads<{ heroId: string; node: string }>(orders(s), 'hero.skill.unlock');
-    expect(picks).toHaveLength(1);
-    const hero = s.heroes![picks[0]!.heroId]!;
-    const branch = data.heroes[hero.archetype!]!.branch;
-    // EVT-3 завёл ОБЩИЕ узлы (без `branch`) — лестница мародёра доступна любому герою,
-    // и взять такой узел законно. Утверждение держит то, ради чего написано: бот не
-    // тянется в ЧУЖУЮ ветку. Требовать здесь именно свою значило бы запретить общие.
-    expect([branch, undefined]).toContain(data.heroSkillTrees[picks[0]!.node]!.branch);
-  });
-
-  it('с взятым деревом бот не предлагает НИЧЕГО — ни повтора, ни незаконного узла', () => {
-    // Исходно этот тест мерил ветку: транс-герою psionic-корень недоступен, и бот не
-    // должен был его предлагать. Ветки припаркованы (HERO-11) — в каталоге их больше
-    // нет, все узлы общие, и «чужого» узла в игре сегодня не существует. Постановка
-    // осталась осмысленной и в этом виде: когда герою взято ВСЁ дерево, заказов ноль.
-    // Фильтр чужой ветки в `pickHeroSkill` при этом цел и ждёт распарковки — учёт этой
-    // недостижимости ведёт `data/heroBranchParked.test.ts`, а не молчание здесь.
-    const s = rich(game2());
-    const hero = mainHero(s, 'p2'); // commander
-    const all = Object.keys(data.heroSkillTrees);
-    // Всё, что герою ЗАКОННО. До парковки — своя ветка плюс общие узлы (EVT-3);
-    // сейчас общие — это все узлы, и список честно вычисляется тем же правилом.
-    const own = all.filter((id) => {
-      const branch = data.heroSkillTrees[id]!.branch;
-      return branch === 'transhuman' || branch === undefined;
-    });
-    let staged = withHero(s, hero.id, { skills: own });
-    // и остальные герои места — тоже «всё взяли», чтобы очередь дошла до проверки ветки
-    for (const x of heroesOf(staged, 'p2')) {
-      if (x.id !== hero.id) staged = withHero(staged, x.id, { skills: all });
-    }
-    expect(only(orders(staged), 'hero.skill.unlock')).toHaveLength(0);
-  });
-
-  it('врождённый узел бот не заказывает — ядро отбило бы его каждый тик (AUD-22)', () => {
-    // Командиру «Сонастройка» и «Пси-вуаль» даны от рождения («Маяк сбора», «Скан»): ядро
-    // засчитывает их изученными и покупку отбивает `E_ALREADY_UNLOCKED`. Бот, считающий
-    // только купленное, видел бы их свободными и заказывал бы вечно.
-    const s = rich(game2());
-    const hero = mainHero(s, 'p2'); // commander
-    const all = Object.keys(data.heroSkillTrees);
-    const innate = ['void_attunement', 'psi_veil'];
-    let staged = withHero(s, hero.id, { skills: all.filter((id) => !innate.includes(id)) });
-    for (const x of heroesOf(staged, 'p2')) {
-      if (x.id !== hero.id) staged = withHero(staged, x.id, { skills: all });
-    }
-    expect(only(orders(staged), 'hero.skill.unlock')).toHaveLength(0);
-  });
-
-  it('узел без выполненных `requires` не берётся', () => {
-    // `overclocked_helm` требует `neural_lace`: первым всегда идёт корень.
-    const s = rich(game2());
-    const pick = payloads<{ node: string }>(orders(s), 'hero.skill.unlock')[0]!;
-    expect(data.heroSkillTrees[pick.node]!.requires ?? []).toHaveLength(0);
-  });
-
-  it('пустая казна — приказа нет (а не `E_INSUFFICIENT` каждые два часа)', () => {
-    const s = game2(); // стартовая казна не тянет ни один узел + резерв
-    expect(only(orders(s), 'hero.skill.unlock')).toHaveLength(0);
-  });
-
-  it('слабый бот дерево качает тоже (слабый знает то же, 2026-09-28)', () => {
-    const s = atWeakTurn(rich(game2()), 'full');
-    expect(only(orders(s, 'weak'), 'hero.skill.unlock').length).toBeGreaterThan(0);
-  });
+it('не отдаёт приказ оснащения флагмана в новой партии', () => {
+  expect(only(orders(rich(game2())), 'hero.install')).toEqual([]);
 });
 
 describe('AI-BAL-8 — железо корабля (`hero.install`)', () => {
+  function legacyGame() {
+    const s = game2();
+    delete s.match.flagshipModules;
+    return s;
+  }
   /** Герой ВНЕ ПОЛЯ: ядро переоснащает только такого (`E_HERO_DEPLOYED`), и бот
    *  обязан отбирать так же — иначе он каждый тик отдавал бы отбиваемый приказ. */
   const docked = (s: GameState): GameState => {
@@ -191,14 +130,14 @@ describe('AI-BAL-8 — железо корабля (`hero.install`)', () => {
   };
 
   it('ставит модуль в свободный отсек, по одному за тик', () => {
-    const s = docked(rich(game2()));
+    const s = docked(rich(legacyGame()));
     const mods = payloads<{ heroId: string; moduleId: string }>(orders(s), 'hero.install');
     expect(mods).toHaveLength(1);
     expect(data.modules[mods[0]!.moduleId]).toBeDefined();
   });
 
   it('уже поставленный модуль не ставится повторно', () => {
-    const s = docked(rich(game2()));
+    const s = docked(rich(legacyGame()));
     const first = payloads<{ heroId: string; moduleId: string }>(orders(s), 'hero.install')[0]!;
     const staged = withHero(s, first.heroId, { modules: [first.moduleId] });
     const next = payloads<{ heroId: string; moduleId: string }>(
@@ -211,7 +150,7 @@ describe('AI-BAL-8 — железо корабля (`hero.install`)', () => {
   it('приказ всегда адресован герою ВНЕ поля — развёрнутого редьюсер отбил бы', () => {
     // В ростере есть и поднятые, и запасные (активных ядро держит не больше трёх),
     // поэтому проверяем не «приказов нет», а КОМУ они адресованы.
-    const s = rich(game2());
+    const s = rich(legacyGame());
     const mods = payloads<{ heroId: string; moduleId: string }>(orders(s), 'hero.install');
     expect(mods.length).toBeGreaterThan(0);
     for (const m of mods) {
@@ -220,8 +159,27 @@ describe('AI-BAL-8 — железо корабля (`hero.install`)', () => {
     }
   });
 
+  it('героя, которого поднимает в этот же тик, не оснащает — после подъёма он уже в поле', () => {
+    // Ядро применяет приказы хода по порядку: `hero.install` после `hero.spawn` того же
+    // героя получил бы `E_HERO_DEPLOYED`.
+    const s = rich(legacyGame());
+    const out = orders(s);
+    const spawned = new Set(payloads<{ heroId: string }>(out, 'hero.spawn').map((p) => p.heroId));
+    expect(spawned.size).toBeGreaterThan(0);
+    for (const m of payloads<{ heroId: string }>(out, 'hero.install'))
+      expect(spawned.has(m.heroId)).toBe(false);
+  });
+
+  it('маскировочное поле не ставит, даже когда другого модуля в арсенале нет (SM-4.3)', () => {
+    const s = docked(rich(legacyGame()));
+    const arsenal = s.players.p2!.arsenal;
+    s.players.p2!.arsenal = { hulls: arsenal?.hulls ?? Object.keys(data.units), modules: ['cloak_field'] };
+    const mods = payloads<{ heroId: string; moduleId: string }>(orders(s), 'hero.install');
+    expect(mods.map((m) => m.moduleId)).not.toContain('cloak_field');
+  });
+
   it('слабый бот железо ставит тоже (слабый знает то же, 2026-09-28)', () => {
-    const s = atWeakTurn(docked(rich(game2())), 'full');
+    const s = atWeakTurn(docked(rich(legacyGame())), 'full');
     expect(only(orders(s, 'weak'), 'hero.install').length).toBeGreaterThan(0);
   });
 });
@@ -286,6 +244,17 @@ describe('AI-BAL-8 — способности (`hero.ability`)', () => {
     const staged = withHero(s, hero.id, { cooldowns: { 'fx:aura': s.time + 3_600_000 } });
     const casts = payloads<{ abilityId: string }>(orders(staged), 'hero.ability');
     expect(casts.map((c) => data.heroAbilities[c.abilityId]!.type)).not.toContain('aura');
+  });
+
+  it('кастуется только НАДЕТАЯ способность: открытую, но снятую ядро отбило бы', () => {
+    // HPR-1.2: ядро кастует то, что герой носит (`E_NOT_EQUIPPED`). Бот перебирал всё
+    // открытое, и снятая аура забирала ход героя отказом вместо надетой.
+    const s = heroInBattle(rich(game2()));
+    const hero = mainHero(s, 'p2');
+    const staged = withHero(s, hero.id, { abilities: ['rally', 'bulwark'], equipped: ['bulwark'] });
+    const casts = payloads<{ heroId: string; abilityId: string }>(orders(staged), 'hero.ability')
+      .filter((c) => c.heroId === hero.id);
+    expect(casts.map((c) => c.abilityId)).toEqual(['bulwark']);
   });
 
   it('одна способность на героя за тик', () => {

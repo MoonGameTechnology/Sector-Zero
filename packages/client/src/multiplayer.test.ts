@@ -42,6 +42,21 @@ function deltaMsg(delta: unknown, seq: number): string {
 // deltas patch it, and a full snapshot is surfaced through onSnapshot. This is
 // the exact receive() path the headless server tests never exercise.
 describe('MultiplayerClient', () => {
+  it('installs a rules catalog before exposing its world and rejects an incompatible catalog without changing the baseline', () => {
+    const calls: string[] = [];
+    let reject = false;
+    const client = new MultiplayerClient(new FakeSocket(), {
+      onRuleset: () => { calls.push('rules'); if (reject) throw Error('bad catalog'); },
+      onSnapshot: () => { calls.push('snapshot'); },
+      onError: code => { calls.push(code); },
+    });
+    client.receive(welcome(baseState(100)));
+    expect(calls).toEqual(['rules', 'snapshot']);
+    reject = true;
+    client.receive(welcome(baseState(999), 1));
+    expect(calls).toEqual(['rules', 'snapshot', 'rules', 'E_MATCH_RULES_MISMATCH']);
+  });
+
   it('reconstructs state from welcome + delta and reports status', () => {
     const socket = new FakeSocket();
     const snaps: MultiplayerSnapshot[] = [];
@@ -97,6 +112,29 @@ describe('MultiplayerClient', () => {
     // an empty events array must NOT fire the handler (deltaMsg sends events: [])
     client.receive(deltaMsg(diffState(s1, s1), 2));
     expect(order).toEqual(['snapshot', 'snapshot', 'events:artillery.fired', 'snapshot']);
+  });
+
+  it('accepts only the dialled room before and after welcome, even with matching map and sequence', () => {
+    const times: number[] = [];
+    const seen: string[] = [];
+    const client = new MultiplayerClient(new FakeSocket(), {
+      onSnapshot: snap => times.push(snap.state.time),
+      onEvents: events => seen.push(...events.map(e => e.type)),
+    }, 'm');
+    const a = { ...baseState(10), time: 10 };
+    const b = { ...baseState(20), time: 20 };
+    const foreign = { matchId: 'other', seq: 1, state: b };
+    client.receive(JSON.stringify({ ...foreign, type: 'welcome' }));
+    client.receive(welcome(a));
+    const delta = { type: 'delta', seq: 1, delta: diffState(a, b), events: [{ type: 'battle.started' }] };
+    client.receive(JSON.stringify({ ...foreign, type: 'state' }));
+    client.receive(JSON.stringify({ ...delta, matchId: 'other' }));
+    client.receive(JSON.stringify(delta));
+    expect(times).toEqual([10]);
+    expect(seen).toEqual([]);
+    client.receive(JSON.stringify({ ...delta, matchId: 'm' }));
+    expect(times).toEqual([10, 20]);
+    expect(seen).toEqual(['battle.started']);
   });
 
   it('surfaces rejections and errors, and ignores a delta before any baseline', () => {

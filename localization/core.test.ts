@@ -21,7 +21,7 @@ describe('рантайм без подключённых текстов', () => 
     const core = await freshCore();
     const { bakedLocale } = await import('./bundles');
     core.registerMessages(core.LOCALE, bakedLocale(core.LOCALE));
-    expect(core.t('welcome.title')).toBe('VOID DOMINION');
+    expect(core.t('welcome.title')).toBe('AVERION');
   });
 
   it('игрок с одной локалью видит текст источника — фолбэк в неё запечён', async () => {
@@ -36,10 +36,8 @@ describe('рантайм без подключённых текстов', () => 
   });
 });
 
-// YAG-1.3: площадка сообщает язык игрока ПОСЛЕ старта рантайма — `detect()` к этому
-// моменту уже выбрал язык по браузеру. Подсказка площадки обязана уступать явному выбору
-// игрока и не превращаться в него сама.
-describe('подсказка языка от площадки (YAG-1.3)', () => {
+// The core starts in English unless a locale is saved or the host suggests one.
+describe('язык первого запуска', () => {
   /** Хранилище, которое видит свежий экземпляр рантайма. В node своего нет. */
   const withStorage = async (saved: string | null) => {
     const store = new Map<string, string>(saved === null ? [] : [['vd.locale', saved]]);
@@ -51,24 +49,22 @@ describe('подсказка языка от площадки (YAG-1.3)', () => 
     return { core, store };
   };
 
-  it('явного выбора нет — подсказка принимается, и рантайм сообщает о смене', async () => {
+  it('без сохранённого выбора и подсказки площадки используется английский', async () => {
     vi.stubGlobal('navigator', { language: 'ru-RU' });
     const { core } = await withStorage(null);
-    expect(core.LOCALE).toBe('ru');
-    expect(core.suggestLocale('en')).toBe(true);
     expect(core.LOCALE).toBe('en');
     vi.unstubAllGlobals();
   });
 
-  it('подсказка не сохраняется: иначе она стала бы «выбором» и пережила смену языка на площадке', async () => {
-    vi.stubGlobal('navigator', { language: 'ru-RU' });
+  it('подсказка языка меняет локаль первого запуска без записи в настройки', async () => {
     const { core, store } = await withStorage(null);
-    core.suggestLocale('en');
+    expect(core.suggestLocale('ru')).toBe(true);
+    expect(core.LOCALE).toBe('ru');
     expect(store.has('vd.locale')).toBe(false);
     vi.unstubAllGlobals();
   });
 
-  it('игрок уже выбрал язык сам — подсказка площадки его не перебивает', async () => {
+  it('сохранённый выбор русского языка сохраняется при старте', async () => {
     vi.stubGlobal('navigator', { language: 'en-US' });
     const { core } = await withStorage('ru');
     expect(core.suggestLocale('en')).toBe(false);
@@ -76,14 +72,14 @@ describe('подсказка языка от площадки (YAG-1.3)', () => 
     vi.unstubAllGlobals();
   });
 
-  it('подсказка совпала с уже выбранным языком — смены нет, перерисовывать нечего', async () => {
-    vi.stubGlobal('navigator', { language: 'en-US' });
-    const { core } = await withStorage(null);
-    expect(core.suggestLocale('en')).toBe(false);
+  it('сохранённый выбор английского языка сохраняется при старте', async () => {
+    vi.stubGlobal('navigator', { language: 'ru-RU' });
+    const { core } = await withStorage('en');
+    expect(core.LOCALE).toBe('en');
     vi.unstubAllGlobals();
   });
 
-  it('хранилище недоступно — подсказка всё равно работает, а не падает', async () => {
+  it('если хранилище недоступно, стартует английская локаль', async () => {
     vi.stubGlobal('navigator', { language: 'ru-RU' });
     vi.stubGlobal('localStorage', {
       getItem: () => {
@@ -94,7 +90,6 @@ describe('подсказка языка от площадки (YAG-1.3)', () => 
       },
     });
     const core = await freshCore();
-    expect(core.suggestLocale('en')).toBe(true);
     expect(core.LOCALE).toBe('en');
     vi.unstubAllGlobals();
   });
@@ -185,5 +180,24 @@ describe('склонение по числу', () => {
     core.registerMessages('ru', { 'x.ships': '{n} {n|корабль|корабля|кораблей}' });
     core.registerMessages('en', {});
     expect(core.t('x.ships', { n: 5 })).toBe('5 кораблей');
+  });
+});
+
+describe('tHtml — t() для разметки', () => {
+  it('экранирует строковые подстановки, но не текст локали и не числа', async () => {
+    const core = await freshCore();
+    core.setLocale('en');
+    core.registerMessages('en', {
+      'x.hi': '<b>Hi</b>, {name}',
+      'x.left': '{who}: {n} {n|ship|ships}',
+    });
+    expect(core.tHtml('x.hi', { name: '<img src=x onerror=alert(1)>' })).toBe(
+      '<b>Hi</b>, &lt;img src=x onerror=alert(1)&gt;',
+    );
+    expect(core.tHtml('x.hi', { name: `"'&` })).toBe('<b>Hi</b>, &quot;&#39;&amp;');
+    expect(core.tHtml('x.left', { who: 'A&B', n: 2 })).toBe('A&amp;B: 2 ships');
+    expect(core.tHtml('x.hi')).toBe(core.t('x.hi'));
+    // Обычный t() значение не трогает: в разметку его нельзя без esc().
+    expect(core.t('x.hi', { name: '<i>' })).toBe('<b>Hi</b>, <i>');
   });
 });

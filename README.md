@@ -23,7 +23,9 @@ pnpm dev
 
 [Архитектура и границы выделения](docs/architecture.md) · [Готовность к релизу](docs/release.md) · [Источник](upstream.json) · [Правила разработки](AGENTS.md) · [Лицензия](LICENSE).
 
-Исходный план: [Sector Zero roadmap](https://github.com/MoonGameTechnology/MoonGame/blob/5743e37b3728ed560b2ca443bb01a48be2741c3d/docs/sector-zero-roadmap.md).
+[План кампании](docs/history/sector-zero-roadmap.md) · [Карты](docs/history/sector-zero-map-concepts.md) · [Экономика](docs/history/sector-zero-economy-roadmap.md) · [Яндекс Игры](docs/history/yandex-games-roadmap.md). В архиве сохранены исторические пути и решения на момент разделения.
+
+[Проверка ПК-обёртки](desktop/README.md) использует локальную сборку кампании. Для дополнительного прогона обучения выполните `node prototype/trainingtest.mjs` после сборки.
 
 [Результаты проверки выделения](docs/validation.md).
 

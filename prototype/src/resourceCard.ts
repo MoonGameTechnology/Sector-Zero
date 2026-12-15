@@ -1,3 +1,7 @@
+import { currencyHtml } from './currencyIcons';
+import { installCardShortages, matchResourceChoices, resourceTiles } from './matchResourceCards';
+import { cardsAvailable } from './speedupClient';
+import { MATCH_PURCHASES_ENABLED } from '../../packages/protocol/src/matchPurchases';
 /**
  * Resource card (RC-1) — tap a resource chip in the top bar → a popup with the
  * resource name, stock, net flow, an income/expense breakdown, and a button that
@@ -8,13 +12,19 @@
  */
 import {
   type GameState,
-  sprawlFactor,
-  ownedProvinceCount,
-  SPRAWL_FREE,
+  uncontrolledPlanets,
+  UNCONTROLLED_OUTPUT,
+  isIntegrating,
+  INTEGRATION_START_OUTPUT,
 } from '../../packages/shared-core/src/index';
 import { t } from '../../localization/runtime';
-import { esc, flowPer, flowRate, resLine } from './format';
-import { incomeBreakdown } from './economy';
+import { data } from './gameData';
+import { detach } from './detach';
+import { esc, fmtEta, flowPer, flowRate, resLine } from './format';
+import { controlLimitOf, incomeBreakdown } from './economy';
+import { resourceOffer, type CardStock } from '../../decisions/speedupOffer';
+import { ctx } from './protoKernel';
+import { refreshCardStock, requestCard, requestResources, speedupPaid } from './speedupClient';
 
 /** Resources that can be traded on the in-game market (credits are the currency). */
 const TRADEABLE = new Set(['metal', 'food', 'energy', 'microelectronics']);
@@ -39,6 +49,14 @@ export interface ResourceCardHost {
   onOpenTrader?: (resource: string) => void;
 }
 
+/** Покупка ресурса за ◆ в сетевой партии (TEC-4): что даст час и почём. */
+export interface CardPurchase {
+  amount: number;
+  price: number;
+  hours: number;
+  leftHours: number;
+}
+
 /** Что карточка знает о пакете снабжения. */
 export interface CardSupply {
   pack: Record<string, number>;
@@ -51,20 +69,37 @@ export interface CardSupply {
 }
 
 export function initResourceCard(host: ResourceCardHost): { open: (resource: string) => void } {
+  if (host.root()?.ownerDocument) installCardShortages(host.state, host.me);
   let current = '';
   function paint(resource: string): void {
     const root = host.root();
     if (!root) return;
     current = resource;
+    const state = host.state();
+    const context = ctx(state.time, state);
+    const paid = speedupPaid();
+    const showCards = cardsAvailable() && state.match.goldActions !== false && Object.hasOwn(context.data.timeValue.referenceHour, resource);
     root.innerHTML = resourceCardHtml(
-      host.state(),
+      state,
       host.me(),
       resource,
       host.icons,
       host.marketShown?.() ?? true,
-      host.supply?.() ?? null,
+      MATCH_PURCHASES_ENABLED ? host.supply?.() ?? null : null,
       host.traderGoods?.()?.includes(resource) ?? false,
+      resourceOffer(state, host.me(), resource, context, paid),
+      showCards ? [] : null,
     );
+    const section = root.querySelector<HTMLElement>('[data-rc-cards]');
+    if (section) {
+      section.innerHTML = cardsHtml([], 'seatpick.loading');
+      detach('resource cards', refreshCardStock().then(ok => {
+        if (!root.contains(section)) return;
+        const latest = host.state();
+        const choices = ok ? matchResourceChoices(latest, host.me(), resource) : [];
+        section.innerHTML = cardsHtml(choices, ok ? 'rescard.cards.empty' : 'rescard.cards.failed');
+      }));
+    }
   }
 
   function open(resource: string): void {
@@ -82,8 +117,25 @@ export function initResourceCard(host: ResourceCardHost): { open: (resource: str
     }
     const supplyBtn = tg.closest('[data-rc-supply]') as HTMLButtonElement | null;
     if (supplyBtn) {
-      if (!supplyBtn.disabled) host.onBuySupply?.();
+      if (MATCH_PURCHASES_ENABLED && !supplyBtn.disabled) host.onBuySupply?.();
       paint(current); // казна и остаток покупок — уже новые
+      return;
+    }
+    if (tg.closest('[data-rc-retry]')) { paint(current); return; }
+    const cardBtn = tg.closest<HTMLElement>('[data-rc-card]');
+    if (cardBtn) {
+      const state = host.state();
+      const card = cardsAvailable() && matchResourceChoices(state, host.me(), current)
+        .find(c => c.id === cardBtn.dataset.rcCard);
+      if (!card) { paint(current); return; }
+      host.root()?.classList.remove('show');
+      requestCard(card.id, { resource: current }, card.hours);
+      return;
+    }
+    const buyBtn = tg.closest<HTMLElement>('[data-rc-buyres]');
+    if (buyBtn) {
+      host.root()?.classList.remove('show');
+      requestResources(current, Number(buyBtn.dataset.rcBuyres));
       return;
     }
     const traderBtn = tg.closest('[data-rc-trader]') as HTMLElement | null;
@@ -113,10 +165,12 @@ export function resourceCardHtml(
   market = true,
   supply: CardSupply | null = null,
   trader = false,
+  purchase: CardPurchase | null = null,
+  cards: ReadonlyArray<CardStock & { amount: number }> | null = null,
 ): string {
   const player = state.players[me];
   const stock = Math.round(player?.resources?.[resource] ?? 0);
-  const bd = incomeBreakdown(state, me)[resource] ?? { production: 0, buildingUpkeep: 0, unitUpkeep: 0, net: 0 };
+  const bd = incomeBreakdown(state, me)[resource] ?? { production: 0, buildingUpkeep: 0, unitUpkeep: 0, spySalary: 0, net: 0 };
   const name = t(`hud.resource.${resource}`);
   const icon = icons[resource] ?? '';
   const canTrade = TRADEABLE.has(resource);
@@ -129,13 +183,22 @@ export function resourceCardHtml(
   };
   const netStr = (bd.net >= 0 ? '+' : '') + fmt(bd.net);
   const netCls = bd.net >= 0 ? 'pos' : 'neg';
-  // BAL-10: налог на рост державы уже вычтен из «Производства миров»; строка объясняет,
-  // почему доход ниже, и показывается только тем, кто его платит.
-  const provinces = ownedProvinceCount(state, me);
-  const sprawlPct = Math.round((1 - sprawlFactor(provinces)) * 100);
-  const sprawlNote =
-    sprawlPct > 0
-      ? `<div class="rc-note">${esc(t('rescard.sprawl', { p: sprawlPct, n: provinces, free: SPRAWL_FREE }))}</div>`
+  // BAL-19: половина выхода планет вне лимита управления уже вычтена из «Производства
+  // миров»; строка объясняет, почему доход ниже, и показывается только тому, у кого такие
+  // планеты есть.
+  const outside = uncontrolledPlanets(state, data, me, state.modeId, controlLimitOf(state, me)).size;
+  const controlNote =
+    outside > 0
+      ? `<div class="rc-note">${esc(t('rescard.control', { n: outside, p: Math.round(UNCONTROLLED_OUTPUT * 100) }))}</div>`
+      : '';
+  // То же про освоение взятых планет: их доход ещё растёт до полного. Взятую у меня планету
+  // туман может помнить моей, но она не моя.
+  const integrating = Object.values(state.planets).filter(
+    (p) => p.owner === me && isIntegrating(p, state.time) && p.integration?.claim !== me,
+  ).length;
+  const integrationNote =
+    integrating > 0
+      ? `<div class="rc-note">${esc(t('rescard.integration', { n: integrating, p: Math.round(INTEGRATION_START_OUTPUT * 100) }))}</div>`
       : '';
 
   return `<div class="rc-box">
@@ -147,13 +210,17 @@ export function resourceCardHtml(
     ${inDeficit ? `<div style="color:#ff6b6b;font-size:var(--fs-body);text-align:center;padding:4px 0">${esc(t('hud.deficit'))}</div>` : ''}
     <div class="rc-sec">${esc(t('rescard.income'))}</div>
     <div class="rc-stat"><span class="rc-k">${esc(t('rescard.production'))}</span><span class="rc-v pos">+${fmt(bd.production)}</span></div>
-    ${sprawlNote}
+    ${controlNote}
+    ${integrationNote}
     <div class="rc-sec">${esc(t('rescard.expense'))}</div>
     <div class="rc-stat"><span class="rc-k">${esc(t('rescard.upkeep'))}</span><span class="rc-v neg">−${fmt(bd.buildingUpkeep)}</span></div>
     <div class="rc-stat"><span class="rc-k">${esc(t('rescard.army'))}</span><span class="rc-v neg">−${fmt(bd.unitUpkeep)}</span></div>
+    ${bd.spySalary > 0 ? `<div class="rc-stat"><span class="rc-k">${esc(t('rescard.spies'))}</span><span class="rc-v neg">−${fmt(bd.spySalary)}</span></div>` : ''}
     <div class="rc-sec">${esc(t('rescard.net'))}</div>
     <div class="rc-flow ${netCls}">${netStr}${esc(flowPer())}</div>
     ${supply ? supplyHtml(supply) : ''}
+    ${purchase ? purchaseHtml(purchase) : ''}
+    ${cards ? `<div data-rc-cards aria-live="polite">${cardsHtml(cards)}</div>` : ''}
     ${market ? `<button class="rc-market ${canTrade ? '' : 'disabled'}" data-rc-market="${esc(resource)}">
       ${canTrade ? esc(t('rescard.market')) : esc(t('rescard.no-trade'))}
     </button>` : ''}
@@ -173,6 +240,23 @@ function supplyHtml(supply: CardSupply): string {
       : t('rescard.supply.left', { n: supply.left, m: supply.perRun });
   return `<div class="rc-sec">${esc(t('rescard.supply'))}</div>
     <div class="rc-supply">${resLine(supply.pack, { sign: true })}</div>
-    <button class="rc-buy" data-rc-supply${out || !supply.affordable ? ' disabled' : ''}>${esc(t('rescard.supply.buy', { price: supply.price }))}</button>
-    <div class="rc-note">${esc(hint)}</div>`;
+    <button class="rc-buy" data-rc-supply${out || !supply.affordable ? ' disabled' : ''}>${currencyHtml(t('rescard.supply.buy', { price: supply.price }))}</button>
+    <div class="rc-note">${currencyHtml(hint)}</div>`;
+}
+
+/** Блок «Купить за ◆» (TEC-4): час ресурса из того же бюджета, что ускорение очередей. */
+function purchaseHtml(p: CardPurchase): string {
+  return `<div class="rc-sec">${currencyHtml(t('rescard.buy'))}</div>
+    <button class="rc-buy" data-rc-buyres="${p.hours}">${currencyHtml(t('rescard.buy.button', { n: p.amount, price: p.price }))}</button>
+    <div class="rc-note">${esc(t('rescard.buy.note', { left: fmtEta(p.leftHours) }))}</div>`;
+}
+
+/** Карточки ресурсов из инвентаря (TEC-6): по кнопке на номинал, без ◆. */
+function cardsHtml(cards: ReadonlyArray<CardStock & { amount: number }>, status = 'rescard.cards.empty'): string {
+  const heading = `<div class="rc-sec">${esc(t('rescard.cards'))}</div>`;
+  if (!cards.length) {
+    return heading + `<div class="rc-note">${esc(t(status))}</div>` +
+      (status === 'rescard.cards.failed' ? `<button class="rc-buy" data-rc-retry>${esc(t('shop.retry'))}</button>` : '');
+  }
+  return heading + resourceTiles(cards);
 }

@@ -1,7 +1,7 @@
 /**
  * Метки карты (REFM-234): то, что стоит на карте, пока верно в мире, — цели задач забега с
  * флажком, цель операции союзника и знак носителя, летящие ракеты, минные поля и установки,
- * осада «Поглощения мира» с отсчётом, булавки меток коалиции и линии отправленных цепочек
+ * осада «Поглощения мира» с отсчётом, таймеры бомбардировки и перевозки войск (плашки — `mapTransferTags.ts`), булавки меток коалиции и линии отправленных цепочек
  * «Приказ» с черновиком открытого режима.
  *
  * Что метить, решают чистые модели (`missionRing.ts`, `allyPanel.ts`, `devourSiege.ts`,
@@ -12,12 +12,19 @@
  * задачи с цепочкой главы модуль получает хуками {@link initMapMarks}: они живут в
  * `main.ts`, и импорт оттуда был бы циклом. Рисовалки зовёт кадр `renderMap()`.
  */
-import type { Fleet, GameState } from '../../packages/shared-core/src/index';
+import { strokeAttackPath } from './attackPath';
+import { commanderFace } from './commanderPortrait';
+import { legEndT, roadAhead, type Fleet, type GameState } from '../../packages/shared-core/src/index';
 import { isMineFleet } from '../../packages/shared-core/src/state/minefields';
 import { isMissileFleet, isRocketMineFleet } from '../../packages/shared-core/src/state/ordnance';
+import { MIN_SCALE } from '../../packages/client/src/camera';
 import { rgba } from '../../packages/client/src/holoDraw';
 import { drawMineShape } from '../../packages/client/src/mineShape';
+import { queueFlightTag, flightEta } from './flightTag';
 import { drawMissile } from '../../packages/client/src/ordnanceView';
+import { pingMarkerKind } from '../../decisions/pingKind';
+import { drawTacticalPingIcon } from './pingIcon';
+import { drawMobilizationPortrait } from '../../packages/client/src/heroPortraits';
 import { t } from '../../localization/runtime';
 import { allyPanelView } from '../../decisions/allyPanel';
 import type { ChapterStep } from '../../decisions/chapterChain';
@@ -27,13 +34,14 @@ import { ownInstallations } from '../../decisions/minefields';
 import { missionRingFrame, missionRingPhase, RING_R, RING_W } from '../../decisions/missionRing';
 import type { MissionRow } from '../../decisions/missionView';
 import { ALLY_EMBLEM } from './allyScreen';
+import { bombardVolleys } from './bombardClock';
 import { BADGE_DY, badgeCount, badgePulse, groupByAnchor, shownOrders, type AnchoredOrder } from './chainBadges';
 import { chainAbilityHoldH, chainMenuAnchor, chainMode, chainRoute, chainStart, chainTravelH } from './chainComposer';
-import { capsuleAt, chainPathNodes, lastStepAtPoint, stackIndexes } from './chainPathLayout';
+import { capsuleAt, chainPathLegs, lastStepAtPoint, stackIndexes, type PathLeg } from './chainPathLayout';
 import { chainTimeline, draftFinish, stepGlyph, stepHours } from './chainPlanner';
 import type { SessionMsg } from './conversations';
 import { fleetAnchor, fleetOriginPx, fleetPos } from './fleetGeometry';
-import { countdownHMS, fmtEta } from './format';
+import { countdownHMS, displayUnit, fmtEta } from './format';
 import { HOUR, data, type ChainStep } from './game';
 import { fxBlur, glowOn, motionOn } from './graphicsPrefs';
 import { drawHolographicPing } from './holographicEffects';
@@ -41,6 +49,7 @@ import { cam, visible, world } from './mapCamera';
 import { fleetSeen } from './mapFog';
 import { HOSTILE, LOCK, TAU, ownerColor } from './mapPalette';
 import { RING_OFFSETS, dropInAlpha, pinPulse, pingPhase, ringAlpha, ringProgress, ringRadius, ringWidth } from './pingPulse';
+import { drawTransferTags } from './mapTransferTags';
 import { sectorRunActive } from './sectorRun';
 import { COLOR } from './sideColors';
 
@@ -54,6 +63,7 @@ export interface MapMarksHost {
   ctx(): CanvasRenderingContext2D;
   /** Часы голограммы: стоят на паузе и при отключённой анимации. */
   clock(): number;
+  now(): number;
   /** Голографический вид карты. */
   holographic(): boolean;
   /** Показывать ли свои метки (переключатель «Свои метки»). */
@@ -192,20 +202,38 @@ export function drawAllyMarks(): void {
 }
 
 /** Летящие ракеты (SM-3.7b) — отряды, но не корабли: стрелка по курсу и пунктир к точке
- *  цели в цвете владельца (`drawMissile`), без корпуса и счётчика. Видна по обычному туману
+ *  цели в цвете владельца. Ракеты одного курса видны строем с общей выноской. Видна по обычному туману
  *  (`fleetSeen`); чужую подписывает «Входящая ракета», когда карта крупна для подписи. */
 export function drawMissiles(): void {
   const s = game.world();
   const cx = game.ctx();
   const ME = game.me();
+  const groups = new Map<string, { first: Fleet; count: number }>();
   for (const f of Object.values(s.fleets)) {
     if (!f.flight || !isMissileFleet(f, data) || !fleetSeen(f)) continue;
+    // Each missile is simulated separately. Only identical visible flight legs
+    // share a marker; intercepting or redirecting a missile updates the next frame.
+    const { from, to, departedAt, arrivesAt } = f.flight;
+    const key = JSON.stringify([f.owner, f.units[0]?.unit, from.x, from.y, to.x, to.y, departedAt, arrivesAt]);
+    const group = groups.get(key);
+    if (group) group.count++;
+    else groups.set(key, { first: f, count: 1 });
+  }
+  for (const { first: f, count } of groups.values()) {
     const at = fleetPos(f);
     if (!at) continue;
     const c = world(at);
     if (!visible(c, 120)) continue;
-    const label = f.owner !== ME && cam.scale >= 0.8 ? t('mine.incoming') : undefined;
-    drawMissile(cx, c, world(f.flight.to), ownerColor(f.owner), label);
+    const flight = f.flight!;
+    const colour = ownerColor(f.owner);
+    const unit = f.units[0]!.unit;
+    const to = world(flight.to);
+    drawMissile(cx, c, to, colour, unit, undefined, count, () => strokeAttackPath(cx, [c, to], game.clock()));
+    if (cam.scale >= 0.8) {
+      const ownLabel = unit === 'cruise_missile' ? t('map.flight.cruiseShort') : displayUnit(unit);
+      const label = f.owner === ME ? ownLabel : t('mine.incoming');
+      queueFlightTag({ at: c, name: label, count, colour, eta: flightEta(flight.arrivesAt - game.now()) });
+    }
   }
 }
 
@@ -247,6 +275,86 @@ export function drawMinefields(): void {
     cx.textAlign = 'left'; cx.fillText(m.label, 26, 15);
     cx.restore();
   }
+}
+
+/** Свои перевозки у мира — плашки с отсчётом и кольцо-часы штурмовой высадки
+ *  (`mapTransferTags.ts`); видны без выбора флота и на схеме. `detail` — детализация карты. */
+export function drawTroopTransferTimers(detail: number): void {
+  drawTransferTags(game.world(), game.me(), game.ctx(), detail);
+}
+
+/** Show the player's paid deployment at its ordered landing site until the order clears. */
+export function drawHeroMobilizations(): void {
+  if (cam.scale <= MIN_SCALE) return;
+  const state = game.world();
+  const me = game.me();
+  const cx = game.ctx();
+  const rows = new Map<string, number>();
+  for (const hero of Object.values(state.heroes ?? {})) {
+    const order = hero.mobilization;
+    if (hero.owner !== me || !order) continue;
+    const site = state.planets[order.landingNode ?? order.target];
+    if (!site) continue;
+    const point = world(site.position);
+    if (!visible(point, 100)) continue;
+    const row = rows.get(site.id) ?? 0;
+    rows.set(site.id, row + 1);
+    const status = order.queued ? t('build.state.waiting') : countdownHMS(Math.max(0, order.readyAt - state.time));
+    const radius = 13;
+    const y = point.y - 40 - row * 31;
+    cx.save();
+    cx.font = '600 10px system-ui, sans-serif';
+    const width = Math.ceil(cx.measureText(status).width) + 22;
+    const x = point.x - (width - radius) / 2;
+    cx.beginPath();
+    cx.roundRect(x, y - 8, width, 16, 8);
+    cx.fillStyle = '#0c1926';
+    cx.fill();
+    cx.textAlign = 'left';
+    cx.textBaseline = 'middle';
+    cx.fillStyle = '#e6d6ff';
+    cx.fillText(status, x + radius + 3, y);
+    drawMobilizationPortrait(cx, hero.archetype, x, y, radius, commanderFace(hero.archetype));
+    cx.restore();
+  }
+}
+
+/** Таймер бомбардировки: под миром, где обстреливает мой флот или обстреливают мой мир, —
+ *  плашка «⊗ Ч:ММ:СС» до следующего залпа обстрела (`decisions/bombardTimer.ts`). Свой
+ *  обстрел — моим цветом, обстрел моего мира — цветом угрозы. Плашка стоит там же, где
+ *  отсчёт осады «Поглощения»; если над миром висят оба, таймер обстрела уходит под него.
+ *  Слова — в подсказке окна мира и метки флота: на карте только знак и время. */
+export function drawBombardTimers(): void {
+  const s = game.world();
+  const ME = game.me();
+  const marks = bombardVolleys(s, ME);
+  if (marks.length === 0) return;
+  const cx = game.ctx();
+  const sieged = new Set(devourSieges(s, ME).map((m) => m.target));
+  const R = 31;
+  cx.save();
+  cx.textAlign = 'center';
+  cx.textBaseline = 'top';
+  cx.font = '700 12px ui-monospace, monospace';
+  for (const m of marks) {
+    const p = s.planets[m.planetId];
+    if (!p) continue;
+    const c = world(p.position);
+    if (!visible(c, 60)) continue;
+    const tone = m.mine ? HOSTILE : ownerColor(ME);
+    const label = `⊗ ${countdownHMS(m.leftMs)}`;
+    const w = Math.ceil(cx.measureText(label).width) + 12;
+    const top = Math.round(c.y + R + 5 + (sieged.has(m.planetId) ? 20 : 0));
+    const left = Math.round(c.x - w / 2);
+    cx.fillStyle = 'rgba(4,10,12,.9)';
+    cx.fillRect(left, top, w, 17);
+    cx.lineWidth = 1;
+    cx.strokeStyle = tone;
+    cx.strokeRect(left + 0.5, top + 0.5, w - 1, 16);
+    cx.fillStyle = tone;
+    cx.fillText(label, c.x, top + 3);
+  }
+  cx.restore();
 }
 
 /** Осада «Поглощения мира» над своим миром (PVR-4.7): красное кольцо-часы — дуга тает к
@@ -317,8 +425,9 @@ export function drawPings(now: number): void {
     const x = c.x;
     const y = c.y - 22; // pin head floats above the node (плейтест: пинги крупнее)
     const col = ownerColor(m.from);
+    const kind = pingMarkerKind(m.pingKind);
     if (game.holographic()) {
-      drawHolographicPing(cx, c.x, c.y, col, game.clock(), pingPhase(x), glowOn());
+      drawHolographicPing(cx, c.x, c.y, col, game.clock(), pingPhase(x), glowOn(), kind);
       pingHits.push({ loc: m.ping!, x, y: y - 1 });
       continue;
     }
@@ -352,25 +461,45 @@ export function drawPings(now: number): void {
     cx.fillStyle = rgba(col, pulse);
     cx.strokeStyle = 'rgba(4,10,12,.85)';
     cx.lineWidth = 1.4;
-    cx.beginPath(); // teardrop pin: head + tip toward the node
-    cx.moveTo(x, y + 14);
-    cx.lineTo(x - 6.5, y);
-    cx.arc(x, y - 1, 7, Math.PI, 0);
-    cx.lineTo(x, y + 14);
-    cx.fill();
-    cx.stroke();
-    cx.shadowBlur = 0;
-    cx.fillStyle = 'rgba(6,18,22,.95)';
-    cx.beginPath();
-    cx.arc(x, y - 1, 2.7, 0, TAU);
-    cx.fill();
-    cx.fillStyle = rgba(col, pulse); // a blinking ember in the pin's eye
-    cx.beginPath();
-    cx.arc(x, y - 1, 1.4, 0, TAU);
-    cx.fill();
+    if (kind !== 'mark') {
+      drawTacticalPingIcon(cx, x, y - 1, kind);
+    } else {
+      cx.beginPath(); // teardrop pin: head + tip toward the node
+      cx.moveTo(x, y + 14);
+      cx.lineTo(x - 6.5, y);
+      cx.arc(x, y - 1, 7, Math.PI, 0);
+      cx.lineTo(x, y + 14);
+      cx.fill();
+      cx.stroke();
+      cx.shadowBlur = 0;
+      cx.fillStyle = 'rgba(6,18,22,.95)';
+      cx.beginPath();
+      cx.arc(x, y - 1, 2.7, 0, TAU);
+      cx.fill();
+      cx.fillStyle = rgba(col, pulse); // a blinking ember in the pin's eye
+      cx.beginPath();
+      cx.arc(x, y - 1, 1.4, 0, TAU);
+      cx.fill();
+    }
     cx.restore();
     pingHits.push({ loc: m.ping!, x, y: y - 1 });
   }
+}
+
+/** Дорога одного перелёта плана — тем же правилом развилок, что водит флот ядро
+ *  (`roadAhead`, ROADS-2): мимо промежуточного мира флот идёт по развилке, в конце
+ *  перелёта — стоит в мире. Пути нет (правило 2) — хотя бы центры хопов. */
+function legRoad(s: GameState, leg: PathLeg): Array<{ x: number; y: number }> {
+  const [to, next] = leg.hops;
+  const road = to
+    ? roadAhead(
+        s,
+        { from: leg.from, to, path: leg.hops.slice(1), endT: legEndT(s, leg.from, to, next, 0, 1) },
+        0,
+      )
+    : [];
+  if (road.length) return road;
+  return leg.hops.flatMap((id) => (s.planets[id] ? [s.planets[id]!.position] : []));
 }
 
 /** TGT-1: standing order markers — a breathing crosshair on every world an OWN
@@ -391,15 +520,17 @@ function drawChainPath(
   const s = game.world();
   const cx = game.ctx();
   if (!steps.length || !fromId) return;
-  const start = fleetOriginPx(f);
+  // Летящий флот начинает план там, где кончается его маршрут (`drawFleetRoutes`): отрезок
+  // до цели текущего перелёта уже нарисован, а прямая от флота к следующему миру срезала бы
+  // его и разошлась с ним прямо у флота. Конец маршрута от времени не зависит.
+  const head = f.movement ? roadAhead(s, f.movement, 0).at(-1) : undefined;
+  const start = head ? world(head) : fleetOriginPx(f);
   if (!start) return;
   const tl = chainTimeline(steps, fromId, baseH, chainTravelH(f), chainAbilityHoldH([f.id]), headRemH);
-  // Полилиния: от якоря флота по маршруту каждого перелёта (стиль drawFleetRoutes).
+  // Полилиния: по дорогам каждого перелёта (правило 1 `chainPathLayout.ts`).
   const pts: Array<{ x: number; y: number }> = [start];
-  for (const hop of chainPathNodes(steps, fromId, chainRoute)) {
-    const pl = s.planets[hop];
-    if (pl) pts.push(world(pl.position));
-  }
+  for (const leg of chainPathLegs(steps, fromId, chainRoute))
+    for (const p of legRoad(s, leg)) pts.push(world(p));
   cx.save();
   cx.globalAlpha = alpha;
   if (pts.length > 1) {

@@ -260,3 +260,29 @@ describe('fog: the arsenal snapshot is owner-private (ARS-3)', () => {
     expect(view.players.p2?.arsenal).toBeUndefined(); // what an enemy CAN build is intel
   });
 });
+
+it('reserves the last shared AvA copy on order and marks it spent only on delivery', () => {
+  const kernel = createKernel([constructionModule, arsenalSyncModule]);
+  const equipment = { ...data, corporateModules: { team: data.modules.railgun! } };
+  const ctx = {now:0,data:equipment};
+  const action = build('cruiser',['team']);
+  const deck = () => ({ ...OWNED, corporate:[{itemId:'first',defId:'team',shared:true,battles:3}] });
+  const state = stateWith([player('p1',deck()),player('p2',deck())]);
+  state.planets.B=planet('B','p2');
+  const rival = {...action,id:'second',playerId:'p2',payload:{...action.payload as object,planetId:'B'}};
+  const solo = stateWith([player('p1')]);
+  expect(kernel.applyAction(solo,action,ctx).ok).toBe(false);
+  const started = okApply(kernel.applyAction(state,action,ctx)).state;
+  expect(started.players.p1!.arsenal?.corporate).toMatchObject([{shared:false}]);
+  expect(started.players.p1!.arsenal?.corporate?.[0]?.used).toBeUndefined();
+  expect(errCode(kernel.applyAction(started,rival,ctx))).toBe('E_NOT_OWNED');
+  expect(state.players.p2!.arsenal?.corporate).toHaveLength(1);
+  const repeated = okApply(kernel.applyAction(started,{...action,id:'repeat'},ctx)).state;
+  const done=kernel.advanceTo(repeated,{...ctx,now:48*3600_000});
+  expect(done.ok && done.state.players.p1!.arsenal?.corporate).toMatchObject([{itemId:'first',used:true}]);
+  const withTwo = structuredClone(state);
+  for (const p of Object.values(withTwo.players)) p.arsenal!.corporate!.push({...deck().corporate[0]!,itemId:'other'});
+  const both = okApply(kernel.applyAction(okApply(kernel.applyAction(withTwo,action,ctx)).state,rival,ctx)).state;
+  expect(both.players.p2?.arsenal?.corporate).toMatchObject([{itemId:'other',shared:false}]);
+  expect(both.players.p1?.arsenal?.corporate).toMatchObject([{itemId:'first',shared:false}]);
+});

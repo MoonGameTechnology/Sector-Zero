@@ -30,7 +30,7 @@ import {
 
 const HOUR = 3_600_000;
 
-/** Minimal view of the prototype's state extension these drivers read — the
+/** Minimal view of the game-specific state extension these drivers read — the
  *  standing-order maps `standingOrdersModule` (`standingOrders.ts`) maintains. */
 interface DriverState extends GameState {
   autoAssault?: Record<string, true>;
@@ -184,7 +184,7 @@ export function serverChainActions(
   return out;
 }
 /**
- * RETR-2 — авто-отступление на прототипном хосте. Решение целиком в ЯДРЕ
+ * RETR-2 — авто-отступление на игровом сервере. Решение целиком в ЯДРЕ
  * (`autoRetreatDue`), здесь только упаковка в приказ: у серверного драйвера
  * (`packages/server/src/standingOrderDriver.ts`) ровно то же тело, и это не дубль
  * правила, а два входа в одно.

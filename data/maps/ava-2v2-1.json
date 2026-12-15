@@ -57,7 +57,7 @@
       "owner": "slot_a1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -81,7 +81,7 @@
       "owner": "slot_a2",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -105,7 +105,7 @@
       "owner": "slot_b1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -129,7 +129,7 @@
       "owner": "slot_b2",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -149,32 +149,32 @@
       "team": "A",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     },
     "slot_a2": {
       "team": "A",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     },
     "slot_b1": {
       "team": "B",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     },
     "slot_b2": {
       "team": "B",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     }
   },

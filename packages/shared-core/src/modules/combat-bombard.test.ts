@@ -3,6 +3,8 @@ import { createKernel } from '../kernel/kernel';
 import type { GameModule } from '../kernel/module';
 import { combatModule } from './combat';
 import { orbitalModule } from './orbital';
+import { constructionModule } from './construction';
+import { isBombarded } from '../state/orbit';
 import { interceptModule } from './intercept';
 import {
   createInitialState,
@@ -24,6 +26,8 @@ const data: GameData = parseGameData({
   version: '0.1.0',
   resources: ['metal'],
   units: {
+    scout: { faction: 'x', stats: { attack: 10, defense: 5, speed: 10, hp: 20 }, orbitalBombardment: false },
+    infantry: { faction: 'x', domain: 'ground', stats: { attack: 1, defense: 1, speed: 1, hp: 20 } },
     fighter: { faction: 'x', stats: { attack: 10, defense: 5, speed: 10, hp: 20 }, line: 'front' },
     aa_gun: {
       faction: 'x',
@@ -162,6 +166,35 @@ describe('combat — fleet.bombard action', () => {
       [planet('P', 'p1')],
     );
     expect(rej(kernel.applyAction(st, bombard('F', true), ctx(0)))).toBe('E_OWN_PLANET');
+  });
+
+  it('rejects an all-scout order and ends shelling if only scouts remain', () => {
+    const kernel = createKernel([...combatFamily]);
+    const f = fleet('F', 'p1', 'P', [['scout', 2]], { orbit: 'near' });
+    const st = baseState([f], [planet('P', null)]);
+    expect(rej(kernel.applyAction(st, bombard('F', true), ctx(0)))).toBe('E_NO_SHIPS');
+    f.bombarding = true;
+    f.bombardNextAt = HOUR;
+    expect(isBombarded(st, 'P', data)).toBe(false);
+    const after = okAdvance(kernel.advanceTo(st, ctx(HOUR)));
+    expect(after.state.fleets.F?.bombarding).toBe(false);
+    expect(after.state.fleets.F?.bombardNextAt).toBeUndefined();
+    expect(after.events.some(e => e.type === 'planet.bombarded')).toBe(false);
+  });
+
+  it('scouts in a mixed fleet do not change structural damage, garrison damage or firing efficiency', () => {
+    const kernel = createKernel([...combatFamily, constructionModule]);
+    const volley = (scouts: number) => {
+      const f = fleet('F', 'p1', 'P', [['fighter', 2], ['scout', scouts]], { orbit: 'near' });
+      const p = planet('P', null, [['infantry', 10]]);
+      p.buildings = [{ type: 'aa_battery', level: 1, hp: 30 }];
+      const started = okApply(kernel.applyAction(baseState([f], [p]), bombard('F', true), ctx(0)));
+      return okAdvance(kernel.advanceTo(started.state, ctx(HOUR))).state.planets.P!;
+    };
+    const solo = volley(0);
+    expect(solo.buildings[0]!.hp).toBeLessThan(30);
+    expect(solo.garrison[0]?.hp).toBeDefined();
+    expect(volley(40)).toEqual(solo);
   });
 
   it('rejects bombardment with no ships', () => {

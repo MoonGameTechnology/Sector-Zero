@@ -18,6 +18,13 @@ const ids = (seed: string, day: number, round?: number) =>
   dailyOffers(seed, day, data, round).map((o) => o.id);
 const refresh = (p: SectorZeroProgress) =>
   changeSectorZeroProgress(p, { kind: 'refresh-shop' }, data);
+/** Лоты-навыки, которые были в каталоге при съёмке эталона и ушли с деревом героя
+ *  (HPR-1.7.1). Выборка дня зависит только от id и веса лота, поэтому эталон держит их
+ *  здесь, а не в данных. */
+const RETIRED_OFFERS = {
+  void_attunement: { kind: 'module', grants: 'void_attunement', amount: 1, prices: { warrants: 200, sovereigns: 28 }, weight: 2 },
+  neural_lace: { kind: 'module', grants: 'neural_lace', amount: 1, prices: { warrants: 200, sovereigns: 28 }, weight: 2 },
+} as const;
 /** Лоты каталога на момент съёмки эталона раунда 0. */
 const GOLDEN_IDS = [
   'shield_booster',
@@ -45,7 +52,9 @@ describe('SZE-3.4 — раунд витрины: сверх суточной р�
       sectorZeroShop: {
         ...data.sectorZeroShop,
         offers: Object.fromEntries(
-          Object.entries(data.sectorZeroShop.offers).filter(([id]) => GOLDEN_IDS.includes(id)),
+          Object.entries({ ...data.sectorZeroShop.offers, ...RETIRED_OFFERS }).filter(([id]) =>
+            GOLDEN_IDS.includes(id),
+          ),
         ),
       },
     };

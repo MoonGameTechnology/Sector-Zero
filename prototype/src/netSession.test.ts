@@ -27,6 +27,8 @@ const HTTP = 'http://srv.test:8080';
 /** Сокет браузера: всё, что трогает модуль. Закрытие не шлёт `close` само — его шлёт тест. */
 class FakeWs {
   static all: FakeWs[] = [];
+  static readonly OPEN = 1;
+  get readyState(): number { return this.closed ? 3 : FakeWs.OPEN; }
   onopen: (() => void) | null = null;
   onmessage: ((ev: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
@@ -86,7 +88,7 @@ function world(time: number): GameState {
 }
 const welcome = (extra: Record<string, unknown> = {}) => ({
   type: 'welcome',
-  matchId: 'm1',
+  matchId: 'proto',
   playerId: 'p2',
   seq: 1,
   serverTime: 0,
@@ -96,7 +98,7 @@ const welcome = (extra: Record<string, unknown> = {}) => ({
 /** Полный снимок без приветствия — пересинхронизация, не вход. */
 const resync = (seq: number, extra: Record<string, unknown> = {}) => ({
   type: 'state',
-  matchId: 'm1',
+  matchId: 'proto',
   seq,
   serverTime: 0,
   state: world(5_000 + seq * 1_000),
@@ -121,7 +123,7 @@ beforeEach(() => {
     removeItem: (k: string) => void cell.delete(k),
   });
   vi.stubGlobal('performance', { now: () => clock });
-  vi.stubGlobal('document', { getElementById: () => null });
+  vi.stubGlobal('document', { hidden: false, getElementById: () => null });
   vi.stubGlobal('fetch', async (url: string, init?: { headers?: Record<string, string> }) => {
     fetched.push({ url, auth: init?.headers?.authorization });
     return server(url);
@@ -145,6 +147,7 @@ const reply = (status: number, body: unknown = {}) => ({
 async function boot(over: Partial<Env> = {}) {
   vi.resetModules();
   vi.doMock('./messageLog', () => ({
+    resetChatLog: vi.fn(), setChatCoalition: vi.fn(), scrollback: { retry: vi.fn() },
     takePing: (ping: unknown, node: string | null) => void log.pings.push([ping, node]),
     dropPing: (id: string) => void log.dropped.push(id),
     takeChat: (m: unknown) => void log.chats.push(m),
@@ -285,7 +288,10 @@ describe('REFM-216 — впуск и снимки', () => {
     expect(env.snaps).toEqual([
       { seq: 1, time: 5_000, admit: true, fanfare: true, catchUp: false },
     ]);
-    expect(lastWs().sentOf('ping')).toEqual([{ type: 'ping', clientTime: 10_000 }]);
+    expect(lastWs().sentOf('ping')).toEqual([{ type: 'ping', clientTime: 10_000, foreground: true }]);
+    Object.defineProperty(document, 'hidden', { value: true });
+    net.pingVisibility();
+    expect(lastWs().sentOf('ping').at(-1)).toEqual({ type: 'ping', clientTime: 10_000, foreground: false });
   });
 
   it('следующий снимок — обновление мира, а не новый вход', async () => {
@@ -302,11 +308,38 @@ describe('REFM-216 — впуск и снимки', () => {
     expect(net.NET).toBe(true);
   });
 
+  it('новый матч очищает разведку прежнего, обновления и переподключение её сохраняют', async () => {
+    const { net } = await boot();
+    const fog = await import('./mapFog');
+    const remembered = { owner: 'p9', garrison: 19, buildings: [{ type: 'radar', level: 2 }] };
+    fog.restoreFogMemory([['home_2', remembered]]);
+    net.connect();
+    lastWs().hear(welcome());
+    expect(fog.memory.dump()).toEqual([]);
+
+    // This match's intel survives both a resync and automatic reconnection.
+    fog.restoreFogMemory([['home_3', remembered]]);
+    lastWs().hear(resync(2));
+    expect(fog.memory.get('home_3')).toEqual(remembered);
+    lastWs().onclose?.();
+    vi.advanceTimersByTime(1_000);
+    lastWs().onopen?.();
+    lastWs().hear(welcome({ seq: 5 }));
+    expect(fog.memory.get('home_3')).toEqual(remembered);
+
+    // Authored maps reuse home IDs; an unrelated FFA must not inherit ownership.
+    net.leaveNetwork();
+    net.targetMatch('new-ffa-50');
+    net.connect();
+    lastWs().hear(welcome({ matchId: 'new-ffa-50', state: { ...world(0), mapId: 'ffa-50' } }));
+    expect(fog.memory.dump()).toEqual([]);
+  });
+
   it('билет места, выданный сервером, ложится под ключ этого места', async () => {
     const { net } = await boot();
     net.targetMatch('m1');
     net.connect();
-    lastWs().hear(welcome({ seatTicket: 'T9' }));
+    lastWs().hear(welcome({ matchId: 'm1', seatTicket: 'T9' }));
     expect(cell.get(`void.ticket.${BASE}|m1|Orion`)).toBe('T9');
   });
 
@@ -317,13 +350,47 @@ describe('REFM-216 — впуск и снимки', () => {
     lastWs().hear(welcome());
     expect(net.netView).toMatchObject({ t: 5_000, at: 10_000, rate: 0 });
     clock = 11_000;
-    lastWs().hear(resync(1)); // мир прошёл секунду за секунду
-    expect(net.netView).toMatchObject({ t: 6_000, at: 11_000, rate: 1 });
+    lastWs().hear(resync(1)); // второй снимок только начинает отсчёт скорости
+    expect(net.netView).toMatchObject({ t: 6_000, at: 11_000, rate: 0 });
+    clock = 12_000;
+    lastWs().hear(resync(2)); // мир прошёл секунду за секунду
+    expect(net.netView).toMatchObject({ t: 7_000, at: 12_000, rate: 1 });
     // Повторный вход (новый сокет) часы не наследует: прежний темп не тянет картинку.
     clock = 12_000;
     net.connect();
     lastWs().hear(welcome({ state: world(9_000) }));
     expect(net.netView).toMatchObject({ t: 9_000, at: 12_000, rate: 0 });
+  });
+
+  it('часы картинки: переподключение продолжает прежние часы, а не меряет скорость заново', async () => {
+    const { net } = await boot();
+    net.connect();
+    lastWs().hear(welcome());
+    clock = 11_000;
+    lastWs().hear(resync(1));
+    clock = 12_000;
+    lastWs().hear(resync(2));
+    lastWs().onclose?.();
+    clock = 15_000;
+    vi.advanceTimersByTime(1_000);
+    lastWs().onopen?.();
+    lastWs().hear(welcome({ seq: 5, state: world(10_000) }));
+    expect(net.netView).toMatchObject({ t: 10_000, at: 15_000, rate: 1 });
+  });
+
+  it('показывает остаток реального времени и снимает отсчёт на нуле', async () => {
+    const { net, env } = await boot();
+    net.connect();
+    lastWs().hear(welcome({ waiting: true, preparationRemainingMs: 65_000 }));
+    expect(env.banner).toBe('⏳ ' + t('net.preparation', { time: '01:05' }));
+    clock += 1000;
+    vi.advanceTimersByTime(1000);
+    expect(env.banner).toBe('⏳ ' + t('net.preparation', { time: '01:04' }));
+    clock += 64_000;
+    vi.advanceTimersByTime(1000);
+    expect(env.banner).toBeNull();
+    lastWs().hear(resync(2));
+    expect(env.banner).toBeNull();
   });
 
   it('баннер ожидания ставит и снимает снимок, чужой баннер не трогает', async () => {
@@ -396,7 +463,7 @@ describe('REFM-216 — пинг и замер', () => {
     const s1 = world(6_000);
     lastWs().hear({
       type: 'delta',
-      matchId: 'm1',
+      matchId: 'proto',
       seq: 2,
       serverTime: 0,
       delta: diffState(s0, s1),
@@ -414,6 +481,7 @@ describe('REFM-216 — обрыв и переподключение', () => {
     const { net, env } = await joined();
     const client = net.netClient;
     lastWs().hear({ type: 'pong', serverTime: 1, clientTime: clock - 30 });
+    const notesBefore = env.notes.length;
     lastWs().onclose?.();
     expect([net.NET, net.netAdmitted, net.reconnecting, net.rttEma]).toEqual([
       false,
@@ -421,8 +489,8 @@ describe('REFM-216 — обрыв и переподключение', () => {
       true,
       null,
     ]);
-    expect(env.notes).toContain(t('net.reconnecting'));
-    expect(env.banner).toBe(t('acc.reconnecting'));
+    // Первая попытка — молча: ни тоста об обрыве, ни баннера (`reconnectCycle.ts`, правило 4).
+    expect([env.notes.length, env.banner]).toEqual([notesBefore, null]);
     client!.sendAction({ type: 'noop', playerId: 'p2', issuedAt: 0, payload: {} } as never);
     expect(lastWs().sentOf('action')).toEqual([]);
     vi.advanceTimersByTime(999);
@@ -430,6 +498,9 @@ describe('REFM-216 — обрыв и переподключение', () => {
     vi.advanceTimersByTime(1);
     expect(FakeWs.all).toHaveLength(2);
     expect(lastWs().url).toBe(`${BASE}/matches/proto?nick=Orion`);
+    // Первая попытка не помогла — теперь обрыв уже не моргание, и баннер встаёт.
+    lastWs().onclose?.();
+    expect(env.banner).toBe(t('acc.reconnecting'));
     // Пинг и замер погасли вместе с сокетом: до впуска нового провода их нет.
     vi.advanceTimersByTime(30_000);
     expect(FakeWs.all.flatMap((ws) => [...ws.sentOf('ping'), ...ws.sentOf('perf')])).toHaveLength(
@@ -508,6 +579,8 @@ describe('REFM-216 — обрыв и переподключение', () => {
     expect(env.connect).toEqual([true]);
     vi.advanceTimersByTime(60_000);
     expect(FakeWs.all).toHaveLength(9);
+    // Мир на экране по-прежнему серверный: локальные часы по нему не пойдут (ложная победа).
+    expect([net.NET, net.netWorld]).toEqual([false, true]);
   });
 
   it('аккаунты: дозвон берёт свежий билет по сессии', async () => {
@@ -516,7 +589,7 @@ describe('REFM-216 — обрыв и переподключение', () => {
     b.net.targetMatch('m1');
     b.acc.holdJoinToken('J1');
     b.net.connect();
-    lastWs().hear(welcome());
+    lastWs().hear(welcome({ matchId: 'm1' }));
     lastWs().onclose?.();
     server = () => reply(200, { token: 'J2', playerId: 'p2' });
     await vi.advanceTimersByTimeAsync(1_000);
@@ -560,8 +633,10 @@ describe('REFM-216 — выход из сети', () => {
     const { net, env } = await joined();
     const ws = lastWs();
     ws.hear({ type: 'pong', serverTime: 1, clientTime: clock - 50 });
+    expect(net.netWorld).toBe(true);
     net.leaveNetwork();
-    expect([net.NET, net.netAdmitted, net.netClient, net.rttEma, ws.closed]).toEqual([
+    expect([net.NET, net.netAdmitted, net.netWorld, net.netClient, net.rttEma, ws.closed]).toEqual([
+      false,
       false,
       false,
       null,
@@ -569,11 +644,7 @@ describe('REFM-216 — выход из сети', () => {
       true,
     ]);
     ws.onclose?.();
-    expect([env.notes.includes(t('net.reconnecting')), env.banner, env.connect]).toEqual([
-      false,
-      null,
-      [],
-    ]);
+    expect([env.banner, env.connect]).toEqual([null, []]);
     // Пинг и замер прежней партии не доживают до следующего дозвона.
     net.connect();
     vi.advanceTimersByTime(60_000);
@@ -597,10 +668,13 @@ describe('REFM-216 — выход из сети', () => {
   it('выход на обрыве гасит дозвон и снимает только свой баннер', async () => {
     const { net, env } = await joined();
     lastWs().onclose?.();
+    vi.advanceTimersByTime(1_000);
+    lastWs().onclose?.(); // первая попытка не помогла — баннер стоит
+    expect(env.banner).toBe(t('acc.reconnecting'));
     net.leaveNetwork();
     expect(env.banner).toBeNull();
     vi.advanceTimersByTime(60_000);
-    expect(FakeWs.all).toHaveLength(1);
+    expect(FakeWs.all).toHaveLength(2);
     env.banner = '⏳ ждём хоста';
     net.leaveNetwork();
     expect(env.banner).toBe('⏳ ждём хоста');
@@ -693,7 +767,7 @@ describe('REFM-216 — метки, чат и события', () => {
     const ev = { type: 'battle.resolved', at: 6_000 };
     lastWs().hear({
       type: 'delta',
-      matchId: 'm1',
+      matchId: 'proto',
       seq: 2,
       serverTime: 0,
       delta: diffState(s0, world(6_000)),
@@ -706,10 +780,23 @@ describe('REFM-216 — метки, чат и события', () => {
 
 describe('REFM-216 — стык с main.ts', () => {
   const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  // Установка партии — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+  const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
   const NETS = readFileSync(new URL('./netSession.ts', import.meta.url), 'utf8');
   const hook = (name: string): string =>
     new RegExp(`\\n {2}${name}: \\([^)]*\\) => \\{([\\s\\S]*?)\\n {2}\\},\\n`).exec(MAIN)?.[1] ??
     '';
+
+  it('серверный мир не идёт по локальным часам и на обрыве: ложной победы нет', () => {
+    // На обрыве `NET` гаснет, а мир на экране — туманный снимок сервера, где чужие миры
+    // ничьи. Локальный ход по нему выбивал «безземельных» соперников (плейтест 2026-10-17).
+    expect(MAIN).toContain('const simRunning = simRuns(netWorld, speed,');
+    expect(MAIN).not.toMatch(/simRuns\(NET\b/);
+    expect(MAIN).toContain('return netWorld ? netShownTime');
+    expect(LIFE).toMatch(/export function installMatch\([^)]*\): void \{\n {2}leaveNetwork\(\);/);
+    const ORD = readFileSync(new URL('./orderPipeline.ts', import.meta.url), 'utf8');
+    expect(ORD).toContain('reconnecting: reconnecting || (netWorld && !NET)');
+  });
 
   it('сокет, клиент, таймеры и дозвон живут только у владельца', () => {
     expect(MAIN).not.toMatch(/new (WebSocket|MultiplayerClient)\(/);
@@ -747,8 +834,8 @@ describe('REFM-216 — стык с main.ts', () => {
     // Зрение переписывает дверь тумана (`mapFog.ts`, REFM-231).
     expect(snap).toMatch(/s = snap\.state;[\s\S]*refreshVision\(\);/);
     expect(snap).toContain('takeNetSignatures(radarContacts(snap.signatures));');
-    expect(snap).toContain('pruneSelection(s.fleets, ME, s.strikes);');
-    expect(snap).toContain('invalidatePanel();');
+    expect(snap).toContain('pruneSelection(s.fleets, ME, s.strikes, s.planets);');
+    expect(snap).not.toContain('invalidatePanel();');
   });
 
   it('модуль не тянет `main.ts`', () => {

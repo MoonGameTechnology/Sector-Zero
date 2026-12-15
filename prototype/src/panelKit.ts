@@ -41,26 +41,35 @@ export function pcols(blocks: readonly string[]): string {
  * пробелы вокруг разделителей убираются и в строку влезает больше. `titleAct` делает имя
  * кнопкой (Bytro-стиль: тап по имени открывает сводку) — без него это просто заголовок,
  * и прочие панели не меняются. `badge` — короткая метка рядом с именем (очки победы мира);
- * это готовая разметка, собранная вызывающим из экранированных частей.
+ * это готовая разметка, собранная вызывающим из экранированных частей. `subLive` — хвост
+ * подписи с живым отсчётом (`.pn-timer`, его патчит `updatePanelLive`), тоже готовая
+ * разметка: отсчёт в тексте подписи менял бы разметку листа каждый кадр, и лист
+ * пересобирался бы вместе с кнопками под курсором.
  */
+/** Разделитель компактной шапки: тонкие пробелы вместо обычных. Совсем без пробелов
+ *  «Планета·Земная» читалось одним словом (аудит 2026-12-09, находка 18). */
+export const TIGHT_DOT = '\u2009·\u2009';
+
 export function cardHeader(
   color: string,
   title: string,
   sub: string,
-  opts: { compact?: boolean; titleAct?: string; badge?: string } = {},
+  opts: { compact?: boolean; titleAct?: string; badge?: string; subLive?: string } = {},
 ): string {
-  const subFit = opts.compact ? sub.replace(/ · /g, '·') : sub;
+  const fit = (text: string): string => (opts.compact ? text.replace(/ · /g, TIGHT_DOT) : text);
   const tt = opts.titleAct
     ? `<button class="ptitle-btn" data-act="${esc(opts.titleAct)}" data-arg="">${esc(title)} ▸</button>`
     : `<b>${esc(title)}</b>`;
   return `<div class="phead">
     <span class="pflag" style="background:${color}"></span>
-    <div class="ptitle">${tt}<span>${esc(subFit)}</span></div>${opts.badge ?? ''}
+    <div class="ptitle">${tt}<span>${esc(fit(sub))}${fit(opts.subLive ?? '')}</span></div>${opts.badge ?? ''}
     <button class="pclose btn-x" data-act="close" data-arg="">✕</button>
   </div>`;
 }
 
-/** Вкладка карточки мира со счётчиком. Активная помечается классом, а не исчезновением. */
+/** Вкладка карточки мира со счётчиком. Активная помечается классом, а не исчезновением.
+ *  Ноль не пишется (UIX-10.6): пустую вкладку видно по отсутствию числа, а сама вкладка
+ *  говорит «нет» словами. */
 export function tabButton(
   tab: string,
   label: string,
@@ -69,7 +78,8 @@ export function tabButton(
   desc?: string,
 ): string {
   const d = desc ? ` data-desc="${esc(desc)}"` : '';
-  return `<button class="ptab${active ? ' on' : ''}" data-act="tab" data-arg="${esc(tab)}"${d}>${label}<b>${count}</b></button>`;
+  const n = count > 0 ? `<b>${count}</b>` : '';
+  return `<button class="ptab${active ? ' on' : ''}" data-act="tab" data-arg="${esc(tab)}"${d}>${label}${n}</button>`;
 }
 
 /** Как показать одну строку состава: иконка, подпись и к какому домену относится юнит. */
@@ -107,12 +117,7 @@ export function unitRows(
     .map((st) => {
       const v = view(st.unit);
       const key = `u:${esc(st.unit)}`;
-      const badges = (medals?.(st) ?? [])
-        .map(
-          (m) =>
-            `<span class="umedal g${m.grade}" title="${esc(m.title)}" aria-label="${esc(m.title)}">${m.glyph}</span>`,
-        )
-        .join('');
+      const badges = medalBadgesHtml(medals?.(st) ?? []);
       return (
         `<button class="asset-row unit" data-codex="${key}" data-desc="${key}" data-name="${esc(v.name)}">` +
         `<span class="bicon">${v.icon}</span>` +
@@ -124,4 +129,11 @@ export function unitRows(
     })
     .join('');
   return `<div class="blist">${rows}</div>`;
+}
+
+/** Награды стека на строке состава и на плитке эскадры. */
+export function medalBadgesHtml(badges: readonly MedalBadge[]): string {
+  return badges.map(m =>
+    `<span class="umedal g${m.grade}" title="${esc(m.title)}" aria-label="${esc(m.title)}">${m.glyph}</span>`,
+  ).join('');
 }

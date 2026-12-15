@@ -5,15 +5,11 @@
     "branch": "industry",
     "tier": 1,
     "cost": {
-      "credits": 120,
-      "metal": 80
+      "credits": 360,
+      "metal": 240,
+      "energy": 40
     },
     "researchTimeHours": 4,
-    "unlocks": {
-      "buildings": [
-        "mine_t2"
-      ]
-    },
     "effects": {
       "productionBonus": 0.1
     }
@@ -24,8 +20,9 @@
     "branch": "space",
     "tier": 1,
     "cost": {
-      "credits": 160,
-      "metal": 120
+      "credits": 480,
+      "metal": 360,
+      "energy": 60
     },
     "researchTimeHours": 6,
     "effects": {
@@ -38,13 +35,15 @@
     "branch": "space",
     "tier": 1,
     "cost": {
-      "credits": 140,
-      "metal": 100
+      "credits": 420,
+      "metal": 300,
+      "energy": 50
     },
     "researchTimeHours": 5,
     "unlocks": {
       "buildings": [
-        "orbital_aa"
+        "orbital_aa",
+        "station_defense"
       ]
     }
   },
@@ -55,20 +54,16 @@
     "damageScope": "space",
     "tier": 2,
     "cost": {
-      "credits": 260,
-      "metal": 220,
-      "microelectronics": 40
+      "credits": 780,
+      "metal": 660,
+      "microelectronics": 120,
+      "energy": 100
     },
     "researchTimeHours": 10,
     "dayGate": 3,
     "prerequisites": [
       "orbital_logistics"
     ],
-    "unlocks": {
-      "units": [
-        "siege_lance"
-      ]
-    },
     "effects": {
       "combatDamageBonus": 0.08
     }
@@ -79,8 +74,9 @@
     "branch": "ground",
     "tier": 2,
     "cost": {
-      "credits": 180,
-      "metal": 240
+      "credits": 540,
+      "metal": 720,
+      "energy": 70
     },
     "researchTimeHours": 8,
     "dayGate": 3,
@@ -94,8 +90,9 @@
     "branch": "industry",
     "tier": 2,
     "cost": {
-      "credits": 220,
-      "metal": 180
+      "credits": 660,
+      "metal": 540,
+      "energy": 80
     },
     "researchTimeHours": 10,
     "dayGate": 2,
@@ -112,8 +109,9 @@
     "branch": "space",
     "tier": 2,
     "cost": {
-      "credits": 200,
-      "metal": 140
+      "credits": 600,
+      "metal": 420,
+      "energy": 80
     },
     "researchTimeHours": 8,
     "dayGate": 2,
@@ -131,9 +129,10 @@
     "damageScope": "space",
     "tier": 3,
     "cost": {
-      "credits": 420,
-      "metal": 300,
-      "microelectronics": 60
+      "credits": 1260,
+      "metal": 900,
+      "microelectronics": 180,
+      "energy": 160
     },
     "researchTimeHours": 16,
     "dayGate": 8,
@@ -158,8 +157,9 @@
     "damageScope": "ground",
     "tier": 1,
     "cost": {
-      "credits": 140,
-      "metal": 100
+      "credits": 420,
+      "metal": 300,
+      "energy": 50
     },
     "researchTimeHours": 5,
     "effects": {
@@ -172,8 +172,9 @@
     "branch": "ground",
     "tier": 2,
     "cost": {
-      "credits": 240,
-      "metal": 200
+      "credits": 720,
+      "metal": 600,
+      "energy": 90
     },
     "researchTimeHours": 10,
     "dayGate": 5,
@@ -191,9 +192,10 @@
     "damageScope": "ground",
     "tier": 3,
     "cost": {
-      "credits": 480,
-      "metal": 360,
-      "microelectronics": 40
+      "credits": 1440,
+      "metal": 1080,
+      "microelectronics": 120,
+      "energy": 180
     },
     "researchTimeHours": 18,
     "dayGate": 12,
@@ -210,8 +212,9 @@
     "branch": "shuttle",
     "tier": 1,
     "cost": {
-      "credits": 160,
-      "metal": 120
+      "credits": 480,
+      "metal": 360,
+      "energy": 60
     },
     "researchTimeHours": 6,
     "dayGate": 2,
@@ -226,9 +229,10 @@
     "damageScope": "shuttle",
     "tier": 2,
     "cost": {
-      "credits": 280,
-      "metal": 220,
-      "microelectronics": 30
+      "credits": 840,
+      "metal": 660,
+      "microelectronics": 90,
+      "energy": 100
     },
     "researchTimeHours": 12,
     "dayGate": 5,
@@ -251,9 +255,10 @@
     "damageScope": "shuttle",
     "tier": 3,
     "cost": {
-      "credits": 500,
-      "metal": 380,
-      "microelectronics": 60
+      "credits": 1500,
+      "metal": 1140,
+      "microelectronics": 180,
+      "energy": 190
     },
     "researchTimeHours": 20,
     "dayGate": 12,
@@ -265,19 +270,89 @@
       "fleetSpeedBonus": 0.06
     }
   },
+  "missile_infrastructure": {
+    "name": "Missile Infrastructure",
+    "description": "tech.node.missile-infrastructure.desc",
+    "branch": "missile",
+    "tier": 1,
+    "cost": {
+      "credits": 390,
+      "metal": 260,
+      "energy": 50
+    },
+    "researchTimeHours": 3,
+    "unlocks": {
+      "buildings": [
+        "missile_silos"
+      ]
+    }
+  },
   "guidance_arrays": {
     "name": "Guidance Arrays",
     "description": "tech.node.guidance-arrays.desc",
     "branch": "missile",
     "tier": 1,
     "cost": {
-      "credits": 150,
-      "metal": 110
+      "credits": 450,
+      "metal": 330,
+      "energy": 60
     },
     "researchTimeHours": 6,
     "dayGate": 2,
     "effects": {
       "radarRangeBonus": 0.1
+    },
+    "unlocks": {
+      "units": [
+        "cruise_missile"
+      ]
+    },
+    "prerequisites": [
+      "missile_infrastructure"
+    ]
+  },
+  "shard_payloads": {
+    "name": "Shard Payloads",
+    "description": "tech.node.shard-payloads.desc",
+    "branch": "missile",
+    "tier": 2,
+    "cost": {
+      "credits": 600,
+      "metal": 480,
+      "microelectronics": 60,
+      "energy": 80
+    },
+    "researchTimeHours": 8,
+    "dayGate": 3,
+    "prerequisites": [
+      "guidance_arrays"
+    ],
+    "unlocks": {
+      "units": [
+        "shard_missile"
+      ]
+    }
+  },
+  "nuclear_payloads": {
+    "name": "Nuclear Payloads",
+    "description": "tech.node.nuclear-payloads.desc",
+    "branch": "missile",
+    "tier": 3,
+    "cost": {
+      "credits": 900,
+      "metal": 780,
+      "microelectronics": 150,
+      "energy": 110
+    },
+    "researchTimeHours": 12,
+    "dayGate": 5,
+    "prerequisites": [
+      "shard_payloads"
+    ],
+    "unlocks": {
+      "units": [
+        "nuclear_missile"
+      ]
     }
   },
   "warhead_miniaturization": {
@@ -285,19 +360,21 @@
     "description": "tech.node.warhead-miniaturization.desc",
     "branch": "missile",
     "damageScope": "missile",
-    "tier": 2,
+    "tier": 4,
     "cost": {
-      "credits": 260,
-      "metal": 240,
-      "microelectronics": 30
+      "credits": 780,
+      "metal": 720,
+      "microelectronics": 90,
+      "energy": 100
     },
     "researchTimeHours": 12,
-    "dayGate": 5,
+    "dayGate": 7,
     "prerequisites": [
-      "guidance_arrays"
+      "nuclear_payloads"
     ],
     "effects": {
-      "combatDamageBonus": 0.06
+      "combatDamageBonus": 0.06,
+      "missileSpeedBonus": 0.2
     }
   },
   "saturation_barrage": {
@@ -305,11 +382,12 @@
     "description": "tech.node.saturation-barrage.desc",
     "branch": "missile",
     "damageScope": "missile",
-    "tier": 3,
+    "tier": 5,
     "cost": {
-      "credits": 520,
-      "metal": 400,
-      "microelectronics": 80
+      "credits": 1560,
+      "metal": 1200,
+      "microelectronics": 240,
+      "energy": 200
     },
     "researchTimeHours": 20,
     "dayGate": 12,
@@ -320,14 +398,37 @@
       "combatDamageBonus": 0.1
     }
   },
+  "orbital_resonance": {
+    "name": "Orbital Resonance",
+    "description": "tech.node.orbital-resonance.desc",
+    "branch": "missile",
+    "tier": 5,
+    "cost": {
+      "credits": 1380,
+      "metal": 960,
+      "microelectronics": 210,
+      "energy": 170
+    },
+    "researchTimeHours": 18,
+    "dayGate": 10,
+    "prerequisites": [
+      "warhead_miniaturization"
+    ],
+    "unlocks": {
+      "abilities": [
+        "orbital_resonance"
+      ]
+    }
+  },
   "signal_corps": {
     "name": "Signal Corps",
     "description": "tech.node.signal-corps.desc",
     "branch": "command",
     "tier": 1,
     "cost": {
-      "credits": 130,
-      "metal": 90
+      "credits": 390,
+      "metal": 270,
+      "energy": 50
     },
     "researchTimeHours": 4,
     "effects": {
@@ -340,8 +441,9 @@
     "branch": "command",
     "tier": 2,
     "cost": {
-      "credits": 300,
-      "metal": 220
+      "credits": 900,
+      "metal": 660,
+      "energy": 110
     },
     "researchTimeHours": 12,
     "dayGate": 5,
@@ -359,8 +461,9 @@
     "branch": "command",
     "tier": 3,
     "cost": {
-      "credits": 400,
-      "metal": 260
+      "credits": 1200,
+      "metal": 780,
+      "energy": 150
     },
     "researchTimeHours": 14,
     "dayGate": 15,
@@ -377,69 +480,15 @@
       }
     ]
   },
-  "meta_drill_speed": {
-    "grantOnly": true,
-    "name": "Commander Drill: Logistics",
-    "description": "tech.node.meta-drill-speed.desc",
-    "branch": "command",
-    "effects": {
-      "fleetSpeedBonus": 0.05
-    }
-  },
-  "meta_drill_combat": {
-    "grantOnly": true,
-    "name": "Commander Drill: Gunnery",
-    "description": "tech.node.meta-drill-combat.desc",
-    "branch": "command",
-    "effects": {
-      "combatDamageBonus": 0.05
-    }
-  },
-  "meta_drill_radar": {
-    "grantOnly": true,
-    "name": "Commander Drill: Recon",
-    "description": "tech.node.meta-drill-radar.desc",
-    "branch": "command",
-    "effects": {
-      "radarRangeBonus": 0.15
-    }
-  },
-  "meta_drill_veteran": {
-    "grantOnly": true,
-    "name": "Commander Drill: Veterancy",
-    "description": "tech.node.meta-drill-veteran.desc",
-    "branch": "command",
-    "effects": {
-      "fleetSpeedBonus": 0.05,
-      "combatDamageBonus": 0.05
-    }
-  },
-  "meta_industry": {
-    "grantOnly": true,
-    "name": "Commander Drill: Industry",
-    "description": "tech.node.meta-industry.desc",
-    "branch": "command",
-    "effects": {
-      "productionBonus": 0.05
-    }
-  },
-  "meta_industry_2": {
-    "grantOnly": true,
-    "name": "Commander Drill: Magnate",
-    "description": "tech.node.meta-industry-2.desc",
-    "branch": "command",
-    "effects": {
-      "productionBonus": 0.05
-    }
-  },
   "void_fortification": {
     "name": "Void Fortification",
     "description": "tech.node.void-fortification.desc",
     "branch": "space",
     "tier": 2,
     "cost": {
-      "credits": 260,
-      "metal": 200
+      "credits": 780,
+      "metal": 600,
+      "energy": 100
     },
     "researchTimeHours": 8,
     "prerequisites": [
@@ -457,9 +506,10 @@
     "branch": "space",
     "tier": 3,
     "cost": {
-      "credits": 320,
-      "metal": 240,
-      "microelectronics": 40
+      "credits": 960,
+      "metal": 720,
+      "microelectronics": 120,
+      "energy": 120
     },
     "researchTimeHours": 10,
     "prerequisites": [
@@ -467,7 +517,8 @@
     ],
     "unlocks": {
       "buildings": [
-        "void_hangar"
+        "void_hangar",
+        "station_hangar"
       ]
     }
   },
@@ -477,9 +528,10 @@
     "branch": "space",
     "tier": 3,
     "cost": {
-      "credits": 300,
-      "metal": 220,
-      "microelectronics": 50
+      "credits": 900,
+      "metal": 660,
+      "microelectronics": 150,
+      "energy": 110
     },
     "researchTimeHours": 10,
     "prerequisites": [
@@ -487,7 +539,8 @@
     ],
     "unlocks": {
       "buildings": [
-        "void_shield"
+        "void_shield",
+        "station_shield"
       ]
     }
   },
@@ -515,8 +568,9 @@
     "branch": "space",
     "tier": 1,
     "cost": {
-      "credits": 40,
-      "metal": 25
+      "credits": 120,
+      "metal": 75,
+      "energy": 20
     },
     "researchTimeHours": 1,
     "unlocks": {
@@ -532,8 +586,9 @@
     "branch": "space",
     "tier": 2,
     "cost": {
-      "credits": 100,
-      "metal": 70
+      "credits": 300,
+      "metal": 210,
+      "energy": 40
     },
     "researchTimeHours": 4,
     "prerequisites": [
@@ -552,9 +607,10 @@
     "branch": "space",
     "tier": 3,
     "cost": {
-      "credits": 240,
-      "metal": 160,
-      "microelectronics": 20
+      "credits": 720,
+      "metal": 480,
+      "microelectronics": 60,
+      "energy": 90
     },
     "researchTimeHours": 8,
     "prerequisites": [
@@ -574,8 +630,9 @@
     "branch": "command",
     "tier": 2,
     "cost": {
-      "credits": 100,
-      "metal": 60
+      "credits": 300,
+      "metal": 180,
+      "energy": 40
     },
     "researchTimeHours": 4,
     "prerequisites": [
@@ -594,8 +651,9 @@
     "branch": "command",
     "tier": 2,
     "cost": {
-      "credits": 80,
-      "metal": 50
+      "credits": 240,
+      "metal": 150,
+      "energy": 30
     },
     "researchTimeHours": 3,
     "prerequisites": [
@@ -614,8 +672,9 @@
     "branch": "ground",
     "tier": 1,
     "cost": {
-      "credits": 30,
-      "metal": 20
+      "credits": 90,
+      "metal": 60,
+      "energy": 10
     },
     "researchTimeHours": 1,
     "unlocks": {
@@ -631,8 +690,9 @@
     "branch": "ground",
     "tier": 1,
     "cost": {
-      "credits": 50,
-      "metal": 30
+      "credits": 150,
+      "metal": 90,
+      "energy": 20
     },
     "researchTimeHours": 2,
     "prerequisites": [
@@ -651,8 +711,9 @@
     "branch": "ground",
     "tier": 2,
     "cost": {
-      "credits": 100,
-      "metal": 70
+      "credits": 300,
+      "metal": 210,
+      "energy": 40
     },
     "researchTimeHours": 4,
     "prerequisites": [
@@ -671,9 +732,10 @@
     "branch": "ground",
     "tier": 3,
     "cost": {
-      "credits": 180,
-      "metal": 130,
-      "microelectronics": 20
+      "credits": 540,
+      "metal": 390,
+      "microelectronics": 60,
+      "energy": 70
     },
     "researchTimeHours": 6,
     "prerequisites": [
@@ -687,6 +749,30 @@
       ]
     }
   },
+  "airborne_armor": {
+    "name": "Airborne Armor",
+    "description": "tech.node.airborne-armor.desc",
+    "ruleset": "main",
+    "branch": "ground",
+    "tier": 3,
+    "cost": {
+      "credits": 540,
+      "metal": 390,
+      "microelectronics": 60,
+      "energy": 70
+    },
+    "researchTimeHours": 6,
+    "prerequisites": [
+      "drop_training",
+      "vehicle_works"
+    ],
+    "dayGate": 1,
+    "unlocks": {
+      "units": [
+        "airborne_ifv"
+      ]
+    }
+  },
   "special_operations": {
     "name": "Special Operations",
     "description": "tech.node.special-operations.desc",
@@ -694,9 +780,10 @@
     "branch": "ground",
     "tier": 3,
     "cost": {
-      "credits": 200,
-      "metal": 100,
-      "microelectronics": 20
+      "credits": 600,
+      "metal": 300,
+      "microelectronics": 60,
+      "energy": 80
     },
     "researchTimeHours": 6,
     "prerequisites": [
@@ -717,8 +804,9 @@
     "branch": "shuttle",
     "tier": 1,
     "cost": {
-      "credits": 80,
-      "metal": 50
+      "credits": 240,
+      "metal": 150,
+      "energy": 30
     },
     "researchTimeHours": 3,
     "unlocks": {
@@ -734,8 +822,9 @@
     "branch": "shuttle",
     "tier": 2,
     "cost": {
-      "credits": 130,
-      "metal": 90
+      "credits": 390,
+      "metal": 270,
+      "energy": 50
     },
     "researchTimeHours": 5,
     "prerequisites": [
@@ -755,8 +844,9 @@
     "branch": "shuttle",
     "tier": 1,
     "cost": {
-      "credits": 50,
-      "metal": 30
+      "credits": 150,
+      "metal": 90,
+      "energy": 20
     },
     "researchTimeHours": 2,
     "unlocks": {
@@ -772,9 +862,10 @@
     "branch": "shuttle",
     "tier": 3,
     "cost": {
-      "credits": 240,
-      "metal": 180,
-      "microelectronics": 20
+      "credits": 720,
+      "metal": 540,
+      "microelectronics": 60,
+      "energy": 90
     },
     "researchTimeHours": 8,
     "prerequisites": [
@@ -795,8 +886,9 @@
     "branch": "command",
     "tier": 2,
     "cost": {
-      "credits": 140,
-      "metal": 90
+      "credits": 420,
+      "metal": 270,
+      "energy": 50
     },
     "researchTimeHours": 5,
     "prerequisites": [
@@ -804,7 +896,10 @@
     ],
     "unlocks": {
       "units": [
-        "hero"
+        "hero",
+        "hero_assault",
+        "hero_bastion",
+        "hero_raider"
       ]
     }
   },
@@ -815,8 +910,9 @@
     "branch": "ground",
     "tier": 2,
     "cost": {
-      "credits": 100,
-      "metal": 60
+      "credits": 300,
+      "metal": 180,
+      "energy": 40
     },
     "researchTimeHours": 4,
     "prerequisites": [
@@ -824,7 +920,8 @@
     ],
     "unlocks": {
       "buildings": [
-        "hospital"
+        "hospital",
+        "station_medbay"
       ]
     }
   },
@@ -835,8 +932,9 @@
     "branch": "industry",
     "tier": 2,
     "cost": {
-      "credits": 120,
-      "metal": 100
+      "credits": 360,
+      "metal": 300,
+      "energy": 40
     },
     "researchTimeHours": 4,
     "prerequisites": [
@@ -855,8 +953,9 @@
     "branch": "ground",
     "tier": 1,
     "cost": {
-      "credits": 70,
-      "metal": 60
+      "credits": 210,
+      "metal": 180,
+      "energy": 30
     },
     "researchTimeHours": 3,
     "unlocks": {
@@ -872,8 +971,9 @@
     "branch": "missile",
     "tier": 2,
     "cost": {
-      "credits": 150,
-      "metal": 110
+      "credits": 450,
+      "metal": 330,
+      "energy": 60
     },
     "researchTimeHours": 5,
     "prerequisites": [
@@ -893,8 +993,9 @@
     "branch": "shuttle",
     "tier": 1,
     "cost": {
-      "credits": 60,
-      "metal": 40
+      "credits": 180,
+      "metal": 120,
+      "energy": 20
     },
     "researchTimeHours": 2,
     "unlocks": {
@@ -910,8 +1011,9 @@
     "branch": "industry",
     "tier": 2,
     "cost": {
-      "credits": 120,
-      "metal": 80
+      "credits": 360,
+      "metal": 240,
+      "energy": 40
     },
     "researchTimeHours": 4,
     "prerequisites": [
@@ -930,8 +1032,9 @@
     "branch": "industry",
     "tier": 2,
     "cost": {
-      "credits": 120,
-      "metal": 100
+      "credits": 360,
+      "metal": 300,
+      "energy": 40
     },
     "researchTimeHours": 5,
     "prerequisites": [
@@ -949,9 +1052,10 @@
     "branch": "industry",
     "tier": 4,
     "cost": {
-      "credits": 380,
-      "metal": 260,
-      "microelectronics": 40
+      "credits": 1140,
+      "metal": 780,
+      "microelectronics": 120,
+      "energy": 140
     },
     "researchTimeHours": 12,
     "prerequisites": [
@@ -970,9 +1074,10 @@
     "branch": "command",
     "tier": 4,
     "cost": {
-      "credits": 320,
-      "metal": 200,
-      "microelectronics": 40
+      "credits": 960,
+      "metal": 600,
+      "microelectronics": 120,
+      "energy": 120
     },
     "researchTimeHours": 10,
     "prerequisites": [
@@ -983,5 +1088,222 @@
     "effects": {
       "radarRangeBonus": 0.12
     }
+  },
+  "hero_command_ii": {
+    "name": "Second Hero Command",
+    "description": "tech.node.hero-command-ii.desc",
+    "ruleset": "main",
+    "branch": "command",
+    "tier": 3,
+    "cost": {
+      "credits": 750,
+      "metal": 480,
+      "microelectronics": 30,
+      "energy": 90
+    },
+    "researchTimeHours": 8,
+    "prerequisites": [
+      "flagship_command"
+    ],
+    "dayGate": 2,
+    "effects": {
+      "heroSlots": 1
+    }
+  },
+  "hero_command_iii": {
+    "name": "Third Hero Command",
+    "description": "tech.node.hero-command-iii.desc",
+    "ruleset": "main",
+    "branch": "command",
+    "tier": 4,
+    "cost": {
+      "credits": 1200,
+      "metal": 840,
+      "microelectronics": 90,
+      "energy": 150
+    },
+    "researchTimeHours": 12,
+    "prerequisites": [
+      "hero_command_ii",
+      "logistics_command"
+    ],
+    "dayGate": 5,
+    "effects": {
+      "heroSlots": 1
+    }
+  },
+  "provincial_administration": {
+    "name": "Provincial Administration",
+    "description": "tech.node.provincial-administration.desc",
+    "ruleset": "main",
+    "branch": "command",
+    "tier": 2,
+    "cost": {
+      "credits": 600,
+      "metal": 450,
+      "energy": 80
+    },
+    "researchTimeHours": 8,
+    "prerequisites": [
+      "signal_corps"
+    ],
+    "dayGate": 3,
+    "effects": {
+      "controlLimit": 1
+    }
+  },
+  "colonial_governance": {
+    "name": "Colonial Governance",
+    "description": "tech.node.colonial-governance.desc",
+    "ruleset": "main",
+    "branch": "command",
+    "tier": 3,
+    "cost": {
+      "credits": 960,
+      "metal": 720,
+      "microelectronics": 90,
+      "energy": 120
+    },
+    "researchTimeHours": 12,
+    "prerequisites": [
+      "provincial_administration"
+    ],
+    "dayGate": 7,
+    "effects": {
+      "controlLimit": 2
+    }
+  },
+  "imperial_chancery": {
+    "name": "Imperial Chancery",
+    "description": "tech.node.imperial-chancery.desc",
+    "ruleset": "main",
+    "branch": "command",
+    "tier": 4,
+    "cost": {
+      "credits": 1350,
+      "metal": 1020,
+      "microelectronics": 150,
+      "energy": 170
+    },
+    "researchTimeHours": 16,
+    "prerequisites": [
+      "colonial_governance",
+      "logistics_command"
+    ],
+    "dayGate": 12,
+    "effects": {
+      "controlLimit": 2
+    }
+  },
+  "viceroyalties": {
+    "name": "Viceroyalties",
+    "description": "tech.node.viceroyalties.desc",
+    "ruleset": "main",
+    "branch": "command",
+    "tier": 5,
+    "cost": {
+      "credits": 1350,
+      "metal": 1020,
+      "microelectronics": 150,
+      "energy": 170
+    },
+    "researchTimeHours": 16,
+    "prerequisites": [
+      "imperial_chancery"
+    ],
+    "conditions": [
+      {
+        "type": "has_scientist",
+        "scientist": "viceroy"
+      }
+    ],
+    "effects": {
+      "controlLimit": 2,
+      "armyUpkeep": 0.1
+    }
+  },
+  "military_governorates": {
+    "name": "Military Governorates",
+    "description": "tech.node.military-governorates.desc",
+    "ruleset": "main",
+    "branch": "command",
+    "tier": 5,
+    "cost": {
+      "credits": 1500,
+      "metal": 1140,
+      "microelectronics": 180,
+      "energy": 190
+    },
+    "researchTimeHours": 18,
+    "prerequisites": [
+      "viceroyalties"
+    ],
+    "conditions": [
+      {
+        "type": "has_scientist",
+        "scientist": "viceroy"
+      }
+    ],
+    "effects": {
+      "controlLimit": 2,
+      "armyUpkeep": 0.1
+    }
+  },
+  "imperial_protectorate": {
+    "name": "Imperial Protectorate",
+    "description": "tech.node.imperial-protectorate.desc",
+    "ruleset": "main",
+    "branch": "command",
+    "tier": 5,
+    "cost": {
+      "credits": 1650,
+      "metal": 1260,
+      "microelectronics": 210,
+      "energy": 210
+    },
+    "researchTimeHours": 20,
+    "prerequisites": [
+      "military_governorates"
+    ],
+    "conditions": [
+      {
+        "type": "has_scientist",
+        "scientist": "viceroy"
+      }
+    ],
+    "effects": {
+      "controlLimit": 2,
+      "armyUpkeep": 0.1
+    }
+  },
+  "star_forge_project": {
+    "name": "Star Forge Project",
+    "description": "tech.node.star-forge-project.desc",
+    "ruleset": "main",
+    "branch": "industry",
+    "tier": 5,
+    "cost": {
+      "credits": 1500,
+      "metal": 900,
+      "microelectronics": 200,
+      "energy": 190
+    },
+    "researchTimeHours": 16,
+    "prerequisites": [
+      "integrated_industry"
+    ],
+    "dayGate": 15,
+    "unlocks": {
+      "buildings": [
+        "star_forge"
+      ]
+    },
+    "conditions": [
+      {
+        "type": "has_scientist",
+        "branch": "industry",
+        "minLevel": 1
+      }
+    ]
   }
 }

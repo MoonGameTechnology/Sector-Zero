@@ -1,14 +1,18 @@
 import {
+  MAP_SCORE_LIMITS,
+  hasFixedSides,
+  mapVictoryRules,
   matchMapEdges,
   parseMatchMap,
   validateMatchMap,
   type GameState,
   type MatchMap,
 } from '../../packages/shared-core/src/index';
-import { isForkSite } from '../../packages/shared-core/src/state/forkSite';
+import { isProvinceSite } from '../../packages/shared-core/src/state/forkSite';
 import frontier50 from '../../data/frontier-50.json';
 import frontier100 from '../../data/frontier-100.json';
 import duel from '../../data/maps/duel-1.json';
+import { generateGalaxy, isGeneratedMap, type FfaLayout, type GeneratedMap, type RouteJunction } from './galaxyGenerator';
 import ffa4 from '../../data/maps/ffa-4.json';
 import ffa20 from '../../data/maps/ffa-20.json';
 import ffa50 from '../../data/maps/ffa-50.json';
@@ -18,29 +22,22 @@ import { data } from './gameData';
 import { MAP, START_CANDIDATES, type MapNode } from './map';
 
 /** Presets offered for NEW matches. The retired id remains readable for old sessions. */
-export const MAP_IDS = ['duel-1', 'ffa-4', 'team-2v2', 'team-3v3', 'ffa-20', 'ffa-50'] as const;
+export const MAP_IDS = ['duel-1', 'ffa-4', 'team-2v2', 'team-3v3', 'ffa-14', 'ffa-20', 'ffa-50'] as const;
 export const DEFAULT_MAP_ID = MAP_IDS[0];
 export type MapId = (typeof MAP_IDS)[number] | 'nexus' | 'frontier-50' | 'frontier-100';
 export const isCurrentMap = (id: string | undefined): boolean => MAP_IDS.some((map) => map === id);
 export const isFrontier = (id: string | undefined): boolean =>
   id === 'frontier-50' || id === 'frontier-100';
-/** Порог победы по карте — ОДНА таблица. Раньше те же числа стояли двумя наборами
- *  литералов: в пресете и в `scoreLimitFor`. Их читают разные потребители (HUD берёт
- *  предел через `scoreLimitFor`, победа в матче — из пресета), так что правка одного
- *  места молча разводила полосу прогресса с настоящим порогом конца партии. */
-const SCORE_LIMITS: Record<MapId, number> = {
-  'duel-1': 1100,
-  'ffa-4': 1100,
-  'team-2v2': 2200,
-  'team-3v3': 3300,
-  // Большие FFA — та же доля очков карты, что у фронтира (~0,47 базы): одному из двадцати
-  // или пятидесяти не нужно держать полкарты, чтобы победить по очкам.
-  'ffa-20': 3800,
-  'ffa-50': 9400,
-  nexus: 1100,
-  'frontier-50': 7500,
-  'frontier-100': 15000,
-};
+/** Карты битв корпораций (CORP-5). Партию на них заводит только сервер по запертому составу,
+ *  поэтому среди карт новой партии их нет: клиенту нужны лишь их подпись и порог победы. */
+export const AVA_MAP_IDS = ['ava-duel-1', 'ava-2v2-1'] as const;
+type AvaMapId = (typeof AVA_MAP_IDS)[number];
+export const isAvaMap = (id: string | undefined): boolean => AVA_MAP_IDS.some((map) => map === id);
+/** Порог победы по карте — ОДНА таблица на все хосты, `MAP_SCORE_LIMITS` в ядре
+ *  (`mapVictory.ts`): по ней судит и канонический сервер. Раньше те же числа стояли двумя
+ *  наборами литералов, и правка одного места молча разводила полосу прогресса с настоящим
+ *  порогом конца партии. Тип требует порог у каждой карты каталога. */
+const SCORE_LIMITS: Record<MapId | AvaMapId, number> = MAP_SCORE_LIMITS;
 export interface MapPreset {
   id: MapId;
   nodes: MapNode[];
@@ -49,6 +46,7 @@ export interface MapPreset {
   scoreLimit: number;
   /** Authored maps use the core loader for terrain, mosaic adjacency and roads. */
   map?: MatchMap;
+  junctions?: Record<string, RouteJunction>;
 }
 
 const PRESETS = new Map<string, MapPreset>([
@@ -95,29 +93,71 @@ function authoredMap(id: string): unknown {
 export const SEAT_ROWS_MAX = 10;
 export const seatsByCount = (id: string): boolean => mapPreset(id).starts.length > SEAT_ROWS_MAX;
 
-/** Frozen authored content; instantiate the large retired graph only when requested. */
-export function mapPreset(id: string = 'nexus'): MapPreset {
+/** Static layout shared by match setup and read-only previews. */
+export function authoredMapNodes(map: MatchMap): MapNode[] {
+  const nodes: MapNode[] = Object.entries(map.sectors).map(([id, sector]) => ({
+    id,
+    owner: null,
+    x: sector.position.x,
+    y: sector.position.y,
+    sector: sector.kind,
+    type: sector.planetType,
+    links: [],
+  }));
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  for (const [a, b] of matchMapEdges(map, data).paths) {
+    byId.get(a)!.links.push(b);
+    byId.get(b)!.links.push(a);
+  }
+  return nodes;
+}
+
+/** Re-rendering setup with the same seed reuses its geometry. Only one generated layout is
+ *  retained, under the seed it was asked for (a fallback layout carries a derived seed). */
+let lastGenerated: { seed: string; preset: MapPreset } | undefined;
+export function mapPreset(id: string = 'nexus', layoutSeed?: string): MapPreset {
+  if (layoutSeed !== undefined && isGeneratedMap(id)) {
+    const last = lastGenerated?.preset.id === id ? lastGenerated : undefined;
+    if (last && (last.seed === layoutSeed || last.preset.map?.seed === layoutSeed)) return last.preset;
+    return primeLayout(id, layoutSeed, generateGalaxy(id, layoutSeed));
+  }
+  const preset = findMapPreset(id);
+  if (!preset) throw new Error('E_UNKNOWN_MAP');
+  return preset;
+}
+
+/** M5.3: a layout drawn elsewhere — in a server worker, or by the server for a player's
+ *  preview — becomes the one `mapPreset(id, seed)` returns, so this thread never redraws it. */
+export function primeLayout(id: GeneratedMap, seed: string, { map, junctions }: FfaLayout): MapPreset {
+  const nodes = authoredMapNodes(map);
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  for (const [key, { position, exits }] of Object.entries(junctions)) {
+    nodes.push({ id: key, ...position, sector: 'empty', owner: null, links: [...exits] });
+    for (const exit of exits) byId.get(exit)!.links.push(key);
+  }
+  const preset: MapPreset = { id, map, junctions, nodes, boundary: [],
+    starts: Object.keys(map.slots).map((_, i) => 'home_' + (i + 1)), scoreLimit: SCORE_LIMITS[id] };
+  lastGenerated = { seed, preset };
+  return preset;
+}
+
+export function findMapPreset(id: string): MapPreset | undefined {
   const cached = PRESETS.get(id);
   if (cached) return cached;
+  if (id === 'ffa-14') {
+    const preview = mapPreset(id, 'catalogue');
+    PRESETS.set(id, preview);
+    return preview;
+  }
   if (isCurrentMap(id)) {
     const content = authoredMap(id);
-    if (!content) throw new Error('E_UNKNOWN_MAP');
+    if (!content) return undefined;
     const map = parseMatchMap(content);
     if (validateMatchMap(map, data).length) throw new Error('E_INVALID_MAP');
-    const edges = matchMapEdges(map, data);
-    const nodes: MapNode[] = Object.entries(map.sectors).map(([id, sector]) => ({
-      id,
-      owner: null,
-      x: sector.position.x,
-      y: sector.position.y,
-      sector: sector.kind,
-      type: sector.planetType,
-      links: edges.paths.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : [])),
-    }));
     const preset: MapPreset = {
       id: id as MapId,
       map,
-      nodes,
+      nodes: authoredMapNodes(map),
       boundary: [],
       scoreLimit: SCORE_LIMITS[id as MapId],
       starts: Object.keys(map.slots).map((slot) =>
@@ -127,7 +167,7 @@ export function mapPreset(id: string = 'nexus'): MapPreset {
     PRESETS.set(id, preset);
     return preset;
   }
-  if (id !== 'frontier-50' && id !== 'frontier-100') throw new Error('E_UNKNOWN_MAP');
+  if (id !== 'frontier-50' && id !== 'frontier-100') return undefined;
   // Условие, а не ранний `throw`: сборщик выкидывает НЕДОСТИЖИМУЮ ветку вместе с тем, что
   // в ней импортировано, а код после `throw` для него всё ещё ссылается на карты.
   const content =
@@ -136,7 +176,7 @@ export function mapPreset(id: string = 'nexus'): MapPreset {
       : id === 'frontier-50'
         ? frontier50
         : frontier100;
-  if (!content) throw new Error('E_UNKNOWN_MAP');
+  if (!content) return undefined;
   // Keep local province/route distances close to the old map while reducing its area.
   const radius = id === 'frontier-50' ? 3200 : 4500;
   const nodes: MapNode[] = content.points.map(([x, y], i) => ({
@@ -169,6 +209,8 @@ const FIXED_SIDE_MODE: Partial<Record<MapId, string>> = {
 };
 /** The fixed-side mode of a team map; `undefined` for every other map. */
 export function fixedSideMode(mapId: string | undefined): string | undefined {
+  const declared = mapId !== undefined && isCurrentMap(mapId) ? mapPreset(mapId).map?.mode : undefined;
+  if (declared && hasFixedSides(declared)) return declared;
   return mapId === undefined ? undefined : FIXED_SIDE_MODE[mapId as MapId];
 }
 
@@ -182,14 +224,50 @@ export function teamForStart(mapId: MapId, start: string): string | undefined {
 
 export function scoreLimitFor(state: Pick<GameState, 'mapId'>): number {
   const id = state.mapId;
-  return (id !== undefined && SCORE_LIMITS[id as MapId]) || SCORE_LIMITS.nexus;
+  return (id !== undefined && SCORE_LIMITS[id as MapId | AvaMapId]) || SCORE_LIMITS.nexus;
+}
+/** Условия победы карты для конфига матча — один источник для локальной симуляции
+ *  (`protoKernel.ctx`) и сетевого хоста (`netserver.ts`); доля захвата у дуэли и FFA на
+ *  четверых своя (BAL-16). Карта вне таблицы играет до порога `nexus`. */
+export function victoryFor(state: Pick<GameState, 'mapId' | 'modeId'>): {
+  scoreLimit: number;
+  dominationPercent?: number;
+  capitalCapture?: boolean;
+} {
+  return {
+    ...(mapVictoryRules(state.mapId) ?? { scoreLimit: SCORE_LIMITS.nexus }),
+    ...(state.modeId && data.modes[state.modeId]?.victory.capitalCapture ? { capitalCapture: true } : {}),
+  };
+}
+/**
+ * Тип узла, который карта узнала уже после входа. Геометрию строит первый снимок, а мир под
+ * туманом приходит в нём без типа и встаёт в неё пустой точкой: такую точку карта рисует
+ * пустой и после разведки, и сфера не появляется. Тип из нового снимка (живой мир, память
+ * разведки или тип, найденный кораблём) переписывает узел, вместе с видом планеты. Узел без типа в снимке остаётся
+ * как был, поэтому туман не раскрывается и уже узнанное не забывается. `true` — что-то
+ * поменялось.
+ */
+export function refreshNodeSectors(nodes: MapNode[], sectorOf: Record<string, string>, state: GameState): boolean {
+  let changed = false;
+  for (const n of nodes) {
+    const planet = state.planets[n.id];
+    if (planet?.kind !== undefined && planet.kind !== n.sector) {
+      n.sector = sectorOf[n.id] = planet.kind;
+      changed = true;
+    }
+    if (planet?.planetType !== undefined && planet.planetType !== n.type) {
+      n.type = planet.planetType;
+      changed = true;
+    }
+  }
+  return changed;
 }
 /** Geometry comes from the authoritative snapshot, including custom scenarios. */
 export function mapNodesFromState(state: GameState): MapNode[] {
   // Площадка крепости на развилке (FORT-6.1) — не узел карты: ни клетки мозаики, ни лейнов,
   // ни подписи провинции. Её рисует и выбирает отдельный проход по состоянию, а здесь она
   // стала бы провинцией в точке развилки.
-  const planets = Object.values(state.planets).filter((p) => !isForkSite(p));
+  const planets = Object.values(state.planets).filter((p) => isProvinceSite(p));
   // Current snapshots carry their own kinds. Do not materialize another full graph
   // just to restore one; the fallback is for older snapshots without kind metadata.
   const authored = planets.some((p) => !p.kind)

@@ -1,6 +1,27 @@
+import { bindDashboard, updateDashboard } from './corpDashboard';
+import { canFundCorpBuilding, corpMaterialsHtml, parseCorpMaterials } from './corpMaterialsView';
+import type { CorpMaterialsView } from '../../packages/protocol/src/corpInfrastructure';
+import { corpShowcaseHtml } from './corpFacilitiesView';
+import { createCorpArmory } from './corpArmory';
+import { corpHubBadges, corpHubState } from '../../decisions/corpHub';
+import { BATTLE_FORMATS, CORP_BATTLE_TABS, battlePostPath, formatLimit, parseCorpBattles, parseCorpWar, type CorpBattleTab } from '../../decisions/corpBattles';
+import type { CorpBattlesView, CorpWarView } from '../../packages/protocol/src/corpBattles';
+import { corpBattleReportHtml, corpBattlesViewHtml } from './corpBattlesView';
 import { parseCorpInfrastructure } from '../../decisions/corpInfrastructure';
+import { parseCorpStyle } from '../../decisions/corpStyle';
+import { INFLUENCE_AUDIT_KEY, influenceEntry } from '../../decisions/corpTreasury';
 import type { CorpInfrastructureView } from '../../packages/protocol/src/corpInfrastructure';
+import type { MetaCorpStyleView } from '../../packages/protocol/src/corpStyle';
 import { corpBuildingsHtml, updateCorpConstructionCountdown } from './corpBuildingsView';
+import {
+  CORP_HUB_SECTIONS,
+  corpHubHtml,
+  corpHubSheetHtml,
+  updateCorpHubCountdown,
+  type CorpHubPaint,
+  type CorpHubSection,
+  type CorpHubSheet,
+} from './corpHubView';
 /**
  * Corporation cabinet (AVA-C1/C2, REFM-11) — the cross-session alliance management
  * screen designed in docs/corporation-ui.md, over the live CORP-0/AVA-2..9/MED-1 HTTP
@@ -21,9 +42,15 @@ import { corpBuildingsHtml, updateCorpConstructionCountdown } from './corpBuildi
  * services explicitly.
  */
 import { t } from '../../localization/runtime';
+import { corpEmblemId, emblemParts, isCorpEmblemId, type CorpEmblemId } from '../../packages/protocol/src/corpIdentity';
+import { canFoundCorp, parseCorpFounding, type CorpFoundingView } from '../../packages/protocol/src/corpFounding';
+import { corpNonePanelHtml } from './corpNoMembershipView';
+import { CORP_EMBLEM_LABEL, corpEmblem, corpEmblemPicker } from './corpEmblems';
 import { esc, nfmt } from './format';
-import { readRaw, writeRaw } from './prefs';
+import { attentionTotal, corpAttention, pollCorpAttention } from './corpAttention';
 import { detach } from './detach';
+import { bindHoldConfirm } from './holdButton';
+import { tabKeyIndex } from '../../decisions/tabKeys';
 import {
   canManage,
   parseAccountIds,
@@ -32,8 +59,6 @@ import {
   parseCorpRecord,
   parseCorpSummaries,
   parseFeed,
-  parseMedalDefs,
-  parseMedals,
   parseMembership,
   parseMemberships,
   parseReadyPool,
@@ -77,6 +102,8 @@ export const CORP_ROLE_DOT: Record<CorpRole, string> = {
 };
 export const CORP_AUDIT_RU: Record<string, string> = {
   create: 'corp.audit.create',
+  emblem: 'corp.audit.emblem',
+  showcase: 'corp.audit.showcase',
   accept: 'corp.audit.accept',
   decline: 'corp.audit.decline',
   kick: 'corp.audit.kick',
@@ -136,23 +163,6 @@ export function corpBattles(feed: readonly AvaFeedEntry[], myCorpId: string): Co
   return out;
 }
 
-/** Витрина: how many awards the Штаб pins. Three is what fits a phone row. */
-export const SHOWCASE_SLOTS = 3;
-/** Which awards are pinned is a LOCAL choice (the server has no showcase field), so it
- *  lives in prefs — and the screen never claims other players see it. */
-export const SHOWCASE_KEY = 'corp.showcase';
-
-/** Stored form is a comma-joined id list; a missing/short/garbled value degrades to
- *  empty slots rather than throwing. Always exactly `SHOWCASE_SLOTS` entries. */
-export function readShowcase(raw: string | null): string[] {
-  const parts = (raw ?? '').split(',');
-  return Array.from({ length: SHOWCASE_SLOTS }, (_, i) => parts[i] ?? '');
-}
-
-export function writeShowcase(slots: readonly string[]): string {
-  return Array.from({ length: SHOWCASE_SLOTS }, (_, i) => slots[i] ?? '').join(',');
-}
-
 /** Big number + caption — the Штаб's tile shape. `null` prints «—» (нет данных), which
  *  is honestly different from a zero. */
 export function hqTile(label: string, value: string | null): string {
@@ -160,25 +170,6 @@ export function hqTile(label: string, value: string | null): string {
     `<div class="chq-tile"><b>${value === null ? '—' : esc(value)}</b>` +
     `<span>${esc(label)}</span></div>`
   );
-}
-
-/** The three pinned slots. An id that is not in the catalog, or not earned, reads as an
- *  empty slot — a stale pref must never print a medal the player does not hold. */
-export function showcaseHtml(
-  slots: readonly string[],
-  defs: readonly MedalDef[],
-  owned: readonly string[],
-): string {
-  const cells = Array.from({ length: SHOWCASE_SLOTS }, (_, i) => {
-    const id = slots[i] ?? '';
-    const def = owned.includes(id) ? defs.find((d) => d.id === id) : undefined;
-    return (
-      `<button class="chq-cup${def ? ' on' : ''}" data-corpcup="${i}">` +
-      `<i>${def ? '🏆' : '＋'}</i>` +
-      `<span>${def ? esc(def.name) : t('corp.showcase.empty')}</span></button>`
-    );
-  }).join('');
-  return `<div class="chq-cups">${cells}</div>`;
 }
 
 /** The full award gallery — every medal of the catalog, earned ones tappable, the rest
@@ -207,6 +198,8 @@ export function medalGalleryHtml(defs: readonly MedalDef[], owned: readonly stri
 
 /** What the cabinet needs from the shell. */
 export interface CorpHost {
+  identity?(): string;
+  openCorporation?(id: string, trigger: HTMLElement): void;
   /** The overlay (`#corp`) — shown/hidden and click-delegated here. */
   root(): HTMLElement;
   /** The header strip (`#corphd`). */
@@ -224,28 +217,62 @@ export interface CorpHost {
   errText(code: string): string;
   /** Fire a just-in-time intro card by id (`corp`, `ava`). */
   onIntro(id: string): void;
+  /** CORP-3 — the hub «Корпорация» tab: its panel (`#hp-corp`), the sheet over the hub
+   *  (`#corp-sheet`) and the hub's status line. Toasts lie under the hub, so the tab's
+   *  refusals go to that line, or into the sheet while one is open. */
+  hub: {
+    root(): HTMLElement;
+    sheet(): HTMLElement;
+    note(text: string): void;
+    /** Accounts are on, so a guest can be offered a sign-in. */
+    canSignIn(): boolean;
+    signIn(): void;
+    /** CORP-14 — a base style the corporation lacks is bought in the shop; open it there. */
+    openShop?(style: string): void;
+    openMarket?(): void;
+    openBattle?(matchupId: string): void;
+    /** A battle or a call waits on this member: light the red marker on the hub button. */
+    alert?(on: boolean): void;
+  };
 }
 
-/** Wire the cabinet up. Call once at boot — it attaches the overlay's and the tab
- *  row's click delegates. `mine()` is how the profile card reads the live corp record
- *  (its influence line and subtitle) without reaching into this screen's internals. */
+/** Wire the cabinet up. Call once at boot — it attaches the overlay's, the tab row's and
+ *  the hub tab's click delegates. `mine()` is how the profile card reads the live corp
+ *  record (its influence line and subtitle) without reaching into this screen's internals.
+ *  `open(tab)` opens on that tab (an id from `CORP_TABS`); without it, on the last one.
+ *  The hub tab and the overlay paint from the same state and send the same intents. */
 export function initCorp(host: CorpHost): {
-  open: () => void;
+  open: (tab?: string) => void;
   close: () => void;
   mine: () => { corp: CorpRecord | null; membership: CorpMembership | null };
+  /** The hub tab came into view: paint, refresh, start the tick. */
+  showHub: () => void;
+  refreshAfterApplication: () => void;
+  /** The hub tab left view (another tab, a match): stop the tick, drop the sheet. */
+  hideHub: () => void;
+  /** Put the tab on a section — the news feed's doors land here. */
+  showSection: (section: CorpHubSection) => void;
+  /** Back ladder: the sheet over the hub. */
+  hubSheetOpen: () => boolean;
+  closeHubSheet: () => void;
+  /** The hub is up on another tab: a light read of `/ava/battles` keeps the marker true. */
+  pollAttention: () => Promise<void>;
 } {
   let infrastructure: CorpInfrastructureView | null = null;
+  let corpMaterials: CorpMaterialsView | null = null;
   let infrastructureAt = 0;
   let infrastructureTimer: ReturnType<typeof setInterval> | undefined;
+  // Стиль базы (CORP-14); null — не прочитан, здания рисуются стандартными.
+  let corpStyle: MetaCorpStyleView | null = null;
   let intentBusy = false;
   let avaAvailable = true;
   let medalsAvailable = true;
   let corpTab = 'hq'; // открытая вкладка кабинета
   // Открытая витрина наград (галерея). Не отдельный слой: она заменяет тело кабинета,
   // а Back закрывает СНАЧАЛА её — ступень `corp` в лестнице зовёт `close()` ниже.
-  let cupSlot: number | null = null;
 
   // --- live state (fetched via corpFetch — see refreshCorp) --------------------
+  let founding: CorpFoundingView | null = null;
   let corpMine: { corp: CorpRecord | null; membership: CorpMembership | null } = {
     corp: null,
     membership: null,
@@ -257,6 +284,13 @@ export function initCorp(host: CorpHost): {
   let avaPool: Array<CorpSummary & { readySince: number }> = [];
   let avaFeed: AvaFeedEntry[] = [];
   let avaRoster: AvaRosterView | null = null;
+  let battleView: CorpBattlesView | null = null;
+  let battleTab: CorpBattleTab = 'now';
+  let battleFormat = 0;
+  let battleDraft: number[] | null = null;
+  let battlePool: Array<CorpSummary & { formats: number[] }> | null = null;
+  let battleRosters: Record<string, AvaRosterView | null> = {};
+  let battleWars: Record<string, CorpWarView | null> = {};
   // AVA-6 setRoster eligibility — accountIds flagged ready in my corp (head/officer only,
   // fetched only while a roster window is open; empty otherwise).
   let avaReadyPlayers: string[] = [];
@@ -268,9 +302,33 @@ export function initCorp(host: CorpHost): {
   // Место корпорации в общей доске (RANK-1). Считает СЕРВЕР по всей популяции —
   // `null` значит «места нет» (доска пуста / не в рейтинге), а не «последнее».
   let corpRank: number | null = null;
-  let medalDefs: MedalDef[] = [];
-  let medalsOwned: string[] = [];
-  let showcase: string[] = readShowcase(readRaw(SHOWCASE_KEY));
+  let showcase: string[] = [];
+  let eligibleMedals: string[] = [];
+  const armory = createCorpArmory({
+    session: host.authorizedBase, member: () => corpMine.membership,
+    capacity: () => corpMine.corp?.warehouseItems ?? 0, battles: warehouseBattles,
+    get: corpFetch, paint: () => renderHubSheet(), error: host.errText, notice: surface,
+    refresh: async () => { if (refreshing) await refreshing; await refreshCorp(); },
+  });
+  // Чтение в пути: приказ ждёт его, а не теряется (кнопки во время чтения не гаснут).
+  let refreshing: Promise<void> | null = null;
+  let armoryReadInRefresh = false;
+  let refreshedAt = 0; // начало последнего чтения — тик базы не стучится чаще
+
+  // --- вкладка хаба «Корпорация» (CORP-3) ------------------------------------------
+  let hubShown = false;
+  let hubSection: CorpHubSection = 'base';
+  let hubSheet: CorpHubSheet | null = null;
+  let draftEmblem: CorpEmblemId = 'falcon';
+  // Взведённая кнопка необратимого приказа: второе нажатие исполняет, любое другое снимает.
+  let hubArmed: string | null = null;
+  // Отказ сервера, пока открыта шторка: строка хаба лежит под ней.
+  let hubNotice = '';
+  let hubTimer: ReturnType<typeof setInterval> | undefined;
+  // Вход известен после первого чтения; до него вкладка — загрузка, а не приглашение войти.
+  let signedIn: boolean | null = null;
+  let answered = false; // сервер хотя бы раз ответил на /corps/me
+  let mineFailed = false; // последний /corps/me не удался
 
   /** Shared authenticated call for the corp/AvA/medals APIs — the host resolves the
    *  session exactly as it does for ARS-5's /arsenal/me, but there is no local cache: this data is too volatile (roster windows, challenges)
@@ -294,14 +352,31 @@ export function initCorp(host: CorpHost): {
       });
       const body = (await res.json().catch(() => null)) as unknown;
       if (!res.ok) {
-        const code = (body as { error?: unknown } | null)?.error;
-        if (typeof code === 'string') host.note('✖ ' + host.errText(code));
+        const failure = body as { error?: unknown; requiredInfluence?: unknown; influence?: unknown } | null;
+        const code = failure?.error;
+        if (path === '/ava/challenge' && code === 'E_INSUFFICIENT' &&
+            typeof failure?.requiredInfluence === 'number' && Number.isSafeInteger(failure.requiredInfluence) && failure.requiredInfluence > 0 &&
+            typeof failure.influence === 'number' && Number.isSafeInteger(failure.influence) && failure.influence >= 0) {
+          surface('✖ ' + t('corp.combat.insufficient', {
+            required: nfmt(failure.requiredInfluence), available: nfmt(failure.influence),
+          }));
+        } else if (typeof code === 'string') surface('✖ ' + host.errText(code));
         return null;
       }
       return body;
     } catch {
       return null;
     }
+  }
+
+  /** Отказ сервера — туда, где его увидят: тосты лежат под хабом, строка хаба — под
+   *  шторкой. */
+  function surface(text: string): void {
+    if (!hubShown) host.note(text);
+    else if (hubSheet) {
+      hubNotice = text;
+      renderHubSheet();
+    } else host.hub.note(text);
   }
 
   /** Приказ кабинета «выстрелил и забыл»: исход назван (RESIL-1), а имя ему даёт сам
@@ -311,130 +386,197 @@ export function initCorp(host: CorpHost): {
     detach(`корпорация: ${act}`, corpIntent(path, body));
   }
 
-  /** Full refresh of the cabinet's live state, then re-render. Cheap enough to
-   *  call after every intent (create/apply/accept/kick/…) — the server is the
-   *  only source of truth, no local optimistic membership mutation. */
-  async function refreshCorp(): Promise<void> {
-    if (corpFetchBusy) return;
+  /** Reload server state after each intent and share an in-flight read. */
+  function refreshCorp(): Promise<void> {
+    if (!refreshing)
+      refreshing = reloadCorp().finally(() => {
+        refreshing = null;
+      });
+    return refreshing;
+  }
+
+  async function reloadCorp(): Promise<void> {
+    armoryReadInRefresh = false;
     corpFetchBusy = true;
-    infrastructureAt = performance.now();
+    refreshedAt = performance.now();
     try {
-      const mineRaw = (await corpFetch('/corps/me')) as {
-        corp?: unknown;
-        membership?: unknown;
-        features?: { ava?: boolean; medals?: boolean };
-      } | null;
-      avaAvailable = mineRaw?.features?.ava !== false;
-      medalsAvailable = mineRaw?.features?.medals !== false;
-      infrastructure = null;
-      corpMine = mineRaw
-        ? { corp: parseCorpRecord(mineRaw.corp), membership: parseMembership(mineRaw.membership) }
-        : { corp: null, membership: null };
-
-      if (corpMine.membership) {
-        const corpId = corpMine.membership.corpId;
-        const detailRaw = (await corpFetch(`/corps/${encodeURIComponent(corpId)}`)) as {
-          corp?: unknown;
-          members?: unknown;
-        } | null;
-        const corp = detailRaw ? parseCorpRecord(detailRaw.corp) : null;
-        corpDetail = corp ? { corp, members: parseMemberships(detailRaw?.members) } : null;
-        if (corpMine.membership.role !== 'recruit') {
-          infrastructure = parseCorpInfrastructure(await corpFetch(`/corps/${encodeURIComponent(corpId)}/infrastructure`));
-          infrastructureAt = performance.now();
-          if (infrastructure && corpMine.corp) corpMine.corp.influence = infrastructure.influence;
-        }
-        if (canManage(corpMine.membership.role)) {
-          const auditRaw = (await corpFetch(`/corps/${encodeURIComponent(corpId)}/audit`)) as {
-            audit?: unknown;
-          } | null;
-          corpAudit = parseAudit(auditRaw?.audit);
-        } else {
-          corpAudit = [];
-        }
-        corpBrowseList = [];
-      } else {
-        corpDetail = null;
-        corpAudit = [];
-        const listRaw = (await corpFetch('/corps')) as { corps?: unknown } | null;
-        corpBrowseList = parseCorpSummaries(listRaw?.corps);
-      }
-
-      // Место в общей доске и награды — только когда корпорация есть: у безкорпного
-      // и то и другое пусто по смыслу, а лишний запрос стоит сети.
-      if (corpMine.membership) {
-        const board = (await corpFetch('/leaderboard')) as {
-          corps?: { me?: { rank?: unknown } };
-        } | null;
-        const rank = board?.corps?.me?.rank;
-        corpRank = typeof rank === 'number' ? rank : null;
-        const catRaw = ((medalsAvailable ? await corpFetch('/medals') : null)) as { medals?: unknown } | null;
-        medalDefs = parseMedalDefs(catRaw?.medals);
-        const mineMedals = ((medalsAvailable ? await corpFetch('/medals/me') : null)) as { medals?: unknown } | null;
-        medalsOwned = parseMedals(mineMedals?.medals).map((m) => m.medalId);
-      } else {
-        corpRank = null;
-        medalDefs = [];
-        medalsOwned = [];
-      }
-
-      const challengesRaw = ((avaAvailable ? await corpFetch('/ava/challenges') : null)) as { challenges?: unknown } | null;
-      avaChallenges = parseChallenges(challengesRaw?.challenges);
-      const poolRaw = ((avaAvailable ? await corpFetch('/ava/pool') : null)) as { pool?: unknown } | null;
-      avaPool = parseReadyPool(poolRaw?.pool);
-      // Лента ПУБЛИЧНАЯ и общая: вкладка «Битвы» отбирает из неё свои бои, поэтому окно
-      // берётся шире восьми записей — иначе чужие войны вытеснят мои из истории.
-      const feedRaw = ((avaAvailable ? await corpFetch('/ava/feed?limit=40') : null)) as { feed?: unknown } | null;
-      avaFeed = parseFeed(feedRaw?.feed);
-
-      // A locked-or-accepted matchup my corp is party to: show its roster window.
-      const myCorpId = corpMine.membership?.corpId;
-      const activeMatchup = avaChallenges.find(
-        (c) =>
-          (c.status === 'accepted' || c.status === 'locked') &&
-          (c.challengerCorp === myCorpId || c.targetCorp === myCorpId),
-      );
-      avaRoster = activeMatchup
-        ? parseRosterView(await corpFetch(`/ava/matchup/${encodeURIComponent(activeMatchup.id)}`))
-        : null;
-
-      // The setRoster eligibility set (AVA-6) — head/officer only, only while curating.
-      avaReadyPlayers =
-        avaRoster?.status === 'accepted' &&
-        myCorpId &&
-        corpMine.membership &&
-        canManage(corpMine.membership.role)
-          ? parseAccountIds(
-              (
-                (await corpFetch(`/corps/${encodeURIComponent(myCorpId)}/ready-players`)) as {
-                  accountIds?: unknown;
-                } | null
-              )?.accountIds,
-            )
-          : [];
+      await loadCorp();
     } finally {
       corpFetchBusy = false;
     }
-    renderCorp();
+    paint();
+    host.hub.alert?.(attentionTotal(attention()) > 0);
+  }
+
+  const attention = () => corpAttention(corpMine.membership, battleView?.challenges ?? [], battleRosters, avaAvailable);
+  async function pollAttention(): Promise<void> {
+    if (hubShown || refreshing || !host.hub.alert) return; // the open tab refreshes itself
+    await pollCorpAttention((await host.authorizedBase()) !== null, corpFetch, host.hub.alert, battleRosters);
+  }
+
+  async function loadCorp(): Promise<void> {
+    signedIn = (await host.authorizedBase()) !== null;
+    const mineRaw = (signedIn ? await corpFetch('/corps/me') : null) as {
+      corp?: unknown;
+      membership?: unknown;
+      founding?: unknown;
+      features?: { ava?: boolean; medals?: boolean };
+    } | null;
+    // Отказ чтения — не «корпорации нет»: остаётся прежняя картина (decisions/corpHub.ts).
+    mineFailed = signedIn && mineRaw === null;
+    founding = parseCorpFounding(mineRaw?.founding);
+    if (mineFailed) return;
+    answered = signedIn;
+    avaAvailable = mineRaw?.features?.ava !== false;
+    medalsAvailable = mineRaw?.features?.medals !== false;
+    corpMine = mineRaw
+      ? { corp: parseCorpRecord(mineRaw.corp), membership: parseMembership(mineRaw.membership) }
+      : { corp: null, membership: null };
+
+    const joined = corpMine.membership && corpMine.membership.role !== 'recruit';
+    if (joined && corpMine.membership) {
+      const corpId = corpMine.membership.corpId;
+      const detailRaw = (await corpFetch(`/corps/${encodeURIComponent(corpId)}`)) as {
+        corp?: unknown;
+        members?: unknown;
+      } | null;
+      const corp = detailRaw ? parseCorpRecord(detailRaw.corp) : null;
+      corpDetail = corp ? { corp, members: parseMemberships(detailRaw?.members) } : null;
+      // Базу не гасим на время чтения: прежняя остаётся на экране до нового ответа.
+      infrastructure = parseCorpInfrastructure(await corpFetch(`/corps/${encodeURIComponent(corpId)}/infrastructure`));
+      infrastructureAt = performance.now();
+      if (infrastructure && corpMine.corp) corpMine.corp.influence = infrastructure.influence;
+      corpStyle = parseCorpStyle(await corpFetch('/meta-economy/corp-style')) ?? null;
+      corpMaterials = parseCorpMaterials(await corpFetch('/meta-economy/corp-materials'));
+      if (corpMaterials?.corpId !== corpId) corpMaterials = null;
+      if (canManage(corpMine.membership.role)) {
+        const auditRaw = (await corpFetch(`/corps/${encodeURIComponent(corpId)}/audit`)) as {
+          audit?: unknown;
+        } | null;
+        corpAudit = parseAudit(auditRaw?.audit);
+      } else {
+        corpAudit = [];
+      }
+      corpBrowseList = [];
+    } else {
+      corpDetail = null;
+      corpAudit = [];
+      infrastructure = null;
+      corpMaterials = null;
+      corpStyle = null;
+      const listRaw = (await corpFetch('/corps')) as { corps?: unknown } | null;
+      corpBrowseList = parseCorpSummaries(listRaw?.corps);
+    }
+
+    // Место в общей доске и награды — только когда корпорация есть: у безкорпного
+    // и то и другое пусто по смыслу, а лишний запрос стоит сети.
+    if (joined && corpMine.membership) {
+      const board = (await corpFetch('/leaderboard')) as {
+        corps?: { me?: { rank?: unknown } };
+      } | null;
+      const rank = board?.corps?.me?.rank;
+      corpRank = typeof rank === 'number' ? rank : null;
+      const earned = medalsAvailable && corpMine.membership.role === 'head' ? await corpFetch('/medals/eligible') as { eligible?: unknown } | null : null;
+      eligibleMedals = parseAccountIds(earned?.eligible);
+      showcase = corpMine.corp?.showcase ?? [];
+    } else {
+      corpRank = null;
+      eligibleMedals = [];
+      showcase = [];
+    }
+
+    const myCorpId = corpMine.membership?.corpId;
+    const battleMember = avaAvailable && myCorpId && corpMine.membership?.role !== 'recruit';
+    const priorCorp = battleView?.corpId;
+    battleView = battleMember ? parseCorpBattles(await corpFetch('/ava/battles'), myCorpId) : null;
+    if (battleView) {
+      avaChallenges = battleView.challenges;
+      corpReadyOptimistic = battleView.ready.corp;
+      playerReadyOptimistic = battleView.ready.player;
+      if (battleDraft === null || priorCorp !== myCorpId) battleDraft = [...battleView.ready.formats];
+      battleDraft = battleDraft.filter((f) => f <= formatLimit(infrastructure));
+    } else {
+      battleDraft = null;
+      // The older match cabinet still handles hosts without the new read model.
+      const raw = !hubShown && avaAvailable ? await corpFetch('/ava/challenges') as { challenges?: unknown } | null : null;
+      avaChallenges = parseChallenges(raw?.challenges);
+    }
+    if (hubSheet?.kind === 'armory') {
+      armoryReadInRefresh = true;
+      await armory.load();
+    }
+    const poolRaw = ((avaAvailable ? await corpFetch('/ava/pool') : null)) as { pool?: unknown } | null;
+    avaPool = parseReadyPool(poolRaw?.pool);
+    const rawPool = Array.isArray(poolRaw?.pool) ? poolRaw.pool as Array<{ corpId?: unknown; formats?: unknown }> : [];
+    battlePool = poolRaw && Array.isArray(poolRaw.pool) ? avaPool.map((p) => {
+      const formats = rawPool.find((r) => r?.corpId === p.corpId)?.formats;
+      return { ...p, formats: Array.isArray(formats) ? formats.filter((f): f is number => BATTLE_FORMATS.some((v) => v.format === f)) : [] };
+    }) : null;
+    // Only the legacy match cabinet uses the public feed; the hub has private history.
+    const feedRaw = ((!hubShown && avaAvailable ? await corpFetch('/ava/feed?limit=40') : null)) as { feed?: unknown } | null;
+    avaFeed = parseFeed(feedRaw?.feed);
+
+    // A locked-or-accepted matchup my corp is party to: show its roster window.
+    const activeMatchup = avaChallenges.find(
+      (c) =>
+        (c.status === 'accepted' || c.status === 'locked') &&
+        (c.challengerCorp === myCorpId || c.targetCorp === myCorpId),
+    );
+    battleRosters = {};
+    battleWars = {};
+    const active = battleView?.challenges.filter((c) => c.status === 'accepted' || c.status === 'locked') ?? (activeMatchup ? [activeMatchup] : []);
+    for (const c of active) {
+      const roster = parseRosterView(await corpFetch(`/ava/matchup/${encodeURIComponent(c.id)}`));
+      battleRosters[c.id] = roster?.matchupId === c.id ? roster : null;
+      if (c.status === 'locked' && battleView) {
+        const war = parseCorpWar(await corpFetch(`/ava-war/${encodeURIComponent(c.id)}`), c.id);
+        const side = c.challengerCorp === myCorpId ? 'challenger' : 'target';
+        battleWars[c.id] = war?.side === side ? war : null;
+      }
+    }
+    avaRoster = activeMatchup ? battleRosters[activeMatchup.id] ?? null : null;
+
+    // The setRoster eligibility set (AVA-6) — head/officer only, only while curating.
+    avaReadyPlayers =
+      avaRoster?.status === 'accepted' &&
+      myCorpId &&
+      corpMine.membership &&
+      canManage(corpMine.membership.role)
+        ? parseAccountIds(
+            (
+              (await corpFetch(`/corps/${encodeURIComponent(myCorpId)}/ready-players`)) as {
+                accountIds?: unknown;
+              } | null
+            )?.accountIds,
+          )
+        : [];
   }
 
   /** Fire an intent, then always refresh (the server is authoritative — no local
-   *  guess at the new state). */
+   *  guess at the new state). A refresh in flight is waited out first: its answer
+   *  predates the order. */
   async function corpIntent(path: string, body?: unknown): Promise<void> {
-    if (intentBusy || corpFetchBusy) return;
+    if (intentBusy || armory.busy()) return;
     intentBusy = true;
-    renderCorp();
+    paint();
     try {
+      if (refreshing) await refreshing;
       await corpFetch(path, { method: 'POST', body: body ?? {} });
+      if (path === '/ava/ready/corp' || path === '/ava/ready/corp/clear') battleDraft = null;
       // Refresh even on rejection/timeout: the server may have committed the order.
       await refreshCorp();
     } finally {
       intentBusy = false;
-      renderCorp();
+      paint();
     }
   }
 
   function auditText(entry: CorpAuditEntry): string {
+    if (entry.action === 'showcase') return t('corp.audit.showcase');
+    if (entry.action === 'emblem') return t('corp.audit.emblem') +
+      (isCorpEmblemId(entry.detail) ? ` · ${t(CORP_EMBLEM_LABEL[emblemParts(entry.detail)[0]])}` : '');
+    const moved = entry.action === 'influence' ? influenceEntry(entry.detail) : null;
+    if (moved?.kind) return t(INFLUENCE_AUDIT_KEY[moved.kind], { n: `${moved.n > 0 ? '+' : ''}${moved.n}`, corp: moved.ref ? corpNameOf(moved.ref) : '' });
     if (entry.action === 'building_income') return t('corp.buildings.income-earned', { n: entry.detail ?? '0' });
     const name = infrastructure?.buildings.find((b) => b.id === entry.target)?.nameKey;
     if (name && entry.action === 'building_complete') return t('corp.buildings.completed', { name: t(name), n: entry.detail ?? '' });
@@ -450,36 +592,17 @@ export function initCorp(host: CorpHost): {
   function corpNameOf(corpId: string): string {
     if (corpId === corpMine.membership?.corpId && corpMine.corp) return corpMine.corp.name;
     return (
+      battleView?.names[corpId] ??
       corpBrowseList.find((c) => c.corpId === corpId)?.name ??
       avaPool.find((c) => c.corpId === corpId)?.name ??
-      corpId
+      t('corp.combat.unknown-corp')
     );
   }
 
-  function corpNoneHtml(): string {
-    const rows = corpBrowseList
-      .map(
-        (c) =>
-          `<div class="crow2"><span class="cnm">${esc(c.name)}</span>` +
-          `<span class="cinf">${nfmt(c.influence)} ⟡</span>` +
-          `<span class="cpres">${t('corp.members.count', { n: String(c.members) })}</span>` +
-          `<span class="cman"><button class="cbtn2 btn-second" data-corpact="apply" data-corparg="${esc(c.corpId)}">${t('corp.apply')}</button></span></div>`,
-      )
-      .join('');
-    return (
-      `<div class="ccols">` +
-      `<section class="ccard"><h4>${t('corp.create.title')}</h4>` +
-      `<div class="cinput"><input id="corpnewname" placeholder="${t('corp.create.name-ph')}" maxlength="24">` +
-      `<button class="cbtn2 btn-main" data-corpact="create">${t('corp.create.go')}</button></div></section>` +
-      `<section class="ccard"><h4>${t('corp.browse.title')}</h4>` +
-      `<div class="ctable">${rows || `<p class="chint">${t('corp.browse.empty')}</p>`}</div></section>` +
-      `</div>`
-    );
-  }
+  const corpNoneHtml = () => corpNonePanelHtml(corpBrowseList, founding, draftEmblem, intentBusy);
 
   function corpHqHtml(): string {
     if (!corpMine.corp || !corpMine.membership) return corpNoneHtml();
-    if (cupSlot !== null) return medalGalleryHtml(medalDefs, medalsOwned);
     const c = corpMine.corp;
     const feed = corpAudit
       .slice(0, 6)
@@ -506,9 +629,7 @@ export function initCorp(host: CorpHost): {
       hqTile(t('corp.card.role'), corpRoleLabel(corpMine.membership.role)) +
       `</div>` +
       `<button class="cbtn2 wide btn-second" data-corpact="buildings">▥ ${t('corp.tab.buildings')}</button>` +
-      `<h4>${t('corp.showcase')}</h4>` +
-      showcaseHtml(showcase, medalDefs, medalsOwned) +
-      `<p class="chint">${t('corp.showcase.hint')}</p>` +
+      corpShowcaseHtml(c, eligibleMedals, corpMine.membership.role === 'head', intentBusy) +
       `<h4>${t('corp.log')}</h4>${feedHtml}`
     );
   }
@@ -544,6 +665,8 @@ export function initCorp(host: CorpHost): {
       `<section class="ccard"><h4>${t('corp.settings.identity')}</h4>` +
       `<div class="cline"><span>${t('corp.settings.name')}</span><em>${esc(corpMine.corp.name)}</em></div>` +
       `<div class="cline"><span>${t('corp.my-role')}</span><em>${corpRoleLabel(mine.role)}</em></div>` +
+      (mine.role === 'head' ? `<h4>${esc(t('corp.emblem.title'))}</h4>` +
+        corpEmblemPicker(corpEmblemId(corpMine.corp.corpId, corpMine.corp.emblemId), intentBusy, false, [...eligibleMedals, ...corpStyle?.owned ?? []]) : '') +
       `<p class="chint">${t('corp.settings.identity.hint')}</p></section>` +
       `<section class="ccard"><h4>${t('corp.settings.soon')}</h4>` +
       `<div class="cline"><span>${t('corp.holdings.soon')}</span></div>` +
@@ -676,7 +799,7 @@ export function initCorp(host: CorpHost): {
       .filter((p) => p.corpId !== myCorpId)
       .map(
         (p) =>
-          `<div class="crow2"><span class="cnm">${esc(p.name)}</span><span class="cinf">${nfmt(p.influence)} ⟡</span>` +
+          `<div class="crow2${p.monument ? ' corp-monument' : ''}"><span class="cnm">${esc(p.name)}</span><span class="cinf">${nfmt(p.influence)} ⟡</span>` +
           (iAmHead
             ? `<span class="cman"><button class="cbtn2 btn-second" data-corpact="ava-challenge" data-corparg="${esc(p.corpId)}">⚔ ${t('corp.war.challenge')}</button></span>`
             : '') +
@@ -716,7 +839,7 @@ export function initCorp(host: CorpHost): {
     return (
       `<div class="cbig"><div><span>${t('corp.influence')}</span><b>${nfmt(corpMine.corp.influence)} ⟡</b></div></div>` +
       `<h4>${t('corp.history')}</h4><div class="cledger">${ledgerHtml}</div>` +
-      `<p class="chint">${t('corp.influence.hint')}</p>`
+      `<p class="chint">${t('corp.influence.hint')}</p>` + corpMaterialsHtml(corpMaterials, intentBusy)
     );
   }
 
@@ -726,7 +849,7 @@ export function initCorp(host: CorpHost): {
     // Шапка: кто мы, сколько нас и какое место — и отдельной плашкой то самое число,
     // ради которого корпорацию и качают.
     host.head().innerHTML = c
-      ? `<div class="chrow"><span class="cemblem">⬢</span>` +
+      ? `<div class="chrow">${corpEmblem(c.corpId, c.emblemId, 40)}` +
         `<div class="cident"><b>${esc(c.name)}</b><span class="csub">` +
         `${members === null ? '' : t('corp.members.count', { n: String(members) })}` +
         `${members === null ? '' : ' · '}` +
@@ -737,14 +860,16 @@ export function initCorp(host: CorpHost): {
       : `<div class="chrow"><span class="cemblem">⬢</span>` +
         `<div class="cident"><b>${t('corp.card.none')}</b></div>` +
         `<button id="corpclose" class="cx btn-x" title="${t('corp.close')}">✕</button></div>`;
-    host.tabs().innerHTML = CORP_TABS.map(
+    const pending = corpMine.membership?.role === 'recruit';
+    host.tabs().innerHTML = pending ? '' : CORP_TABS.map(
       (ct) =>
         `<button class="ctab${ct.id === corpTab ? ' on' : ''}" data-corptab="${ct.id}">` +
         `<i>${ct.icon}</i>${t(ct.label)}</button>`,
     ).join('');
     let body = '';
-    if (corpTab === 'hq') body = corpHqHtml();
-    else if (corpTab === 'buildings') body = corpBuildingsHtml(infrastructure, performance.now() - infrastructureAt, intentBusy || corpFetchBusy);
+    if (pending) body = corpNoneHtml();
+    else if (corpTab === 'hq') body = corpHqHtml();
+    else if (corpTab === 'buildings') body = corpBuildingsHtml(infrastructure, performance.now() - infrastructureAt, intentBusy || corpFetchBusy, corpMaterials);
     else if (corpTab === 'members') body = corpMembersHtml();
     else if (corpTab === 'wars') body = corpWarsHtml();
     else if (corpTab === 'battles') body = corpBattlesHtml();
@@ -753,7 +878,11 @@ export function initCorp(host: CorpHost): {
     host.body().innerHTML = body;
   }
 
-  function openCorp(): void {
+  function openCorp(tab?: string): void {
+    if (tab !== undefined && CORP_TABS.some((ct) => ct.id === tab)) {
+      corpTab = tab;
+    }
+    founding = null;
     renderCorp(); // paint instantly from whatever's cached in memory…
     host.root().style.display = 'flex';
     detach('корпорация: обновление кабинета', refreshCorp()); // …then refresh from the server
@@ -761,75 +890,99 @@ export function initCorp(host: CorpHost): {
     if (infrastructureTimer !== undefined) clearInterval(infrastructureTimer);
     infrastructureTimer = setInterval(() => {
       if (corpFetchBusy || intentBusy || corpTab !== 'buildings') return;
-      const elapsed = performance.now() - infrastructureAt;
-      const due = infrastructure?.construction?.completesAt;
-      if (elapsed >= 30_000 || (due !== undefined && infrastructure && infrastructure.serverNow + elapsed >= due)) {
-        detach('corporation infrastructure refresh', refreshCorp());
-      } else if (infrastructure) updateCorpConstructionCountdown(host.body(), infrastructure, elapsed);
+      if (baseStale(30_000)) detach('corporation infrastructure refresh', refreshCorp());
+      else if (infrastructure)
+        updateCorpConstructionCountdown(host.body(), infrastructure, performance.now() - infrastructureAt);
     }, 1000);
+  }
+  /** Пора перечитать: с прошлого чтения прошло `periodMs` или стройка по часам сервера
+   *  уже кончилась — тогда не чаще раза в 5 с, чтобы обрыв сети не стал запросом в секунду. */
+  function baseStale(periodMs: number): boolean {
+    const since = performance.now() - refreshedAt;
+    const due = infrastructure?.construction?.completesAt;
+    const done =
+      due !== undefined &&
+      infrastructure !== null &&
+      infrastructure.serverNow + (performance.now() - infrastructureAt) >= due;
+    return since >= periodMs || (done && since >= 5_000);
   }
   /** Ступень Back: сначала закрывается ВИТРИНА, и только потом сам кабинет — иначе
    *  аппаратная кнопка выбрасывала бы игрока из корпорации целиком с полпути выбора. */
   function closeCorp(): void {
-    if (cupSlot !== null) {
-      cupSlot = null;
-      renderCorp();
-      return;
-    }
     hideCorp();
   }
   function hideCorp(): void {
     if (infrastructureTimer !== undefined) clearInterval(infrastructureTimer);
     infrastructureTimer = undefined;
-    cupSlot = null;
     host.root().style.display = 'none';
+  }
+
+  function pickDraft(tg: HTMLElement): boolean {
+    const button = tg.closest<HTMLElement>('[data-corpdraft]');
+    if (!button || (button as HTMLButtonElement).disabled || !isCorpEmblemId(button.dataset.corpdraft)) return false;
+    const id = button.dataset.corpdraft;
+    draftEmblem = id;
+    paint();
+    const scope = hubShown ? host.hub.root() : host.root();
+    scope.querySelector<HTMLElement>(`[data-ce-part="${button.dataset.cePart}"][data-corpdraft="${id}"]`)?.focus();
+    return true;
   }
 
   host.tabs().addEventListener('click', (e) => {
     const b = (e.target as HTMLElement | null)?.closest('[data-corptab]') as HTMLElement | null;
     if (!b) return;
     corpTab = b.dataset.corptab ?? 'hq';
-    cupSlot = null; // витрина живёт только на «Штабе»
     renderCorp();
     if (corpTab === 'wars') host.onIntro('ava');
   });
   host.root().addEventListener('click', (e) => {
     const tg = e.target as HTMLElement | null;
     if (!tg) return;
+    if (pickDraft(tg)) return;
     if (tg.id === 'corpclose' || tg.id === 'corp') {
       hideCorp();
       return;
     }
-    // Витрина наград: тап по кубку открывает общий список, тап по награде — ставит её
-    // в ЭТОТ слот. Выбор локальный (у сервера поля витрины нет), поэтому и живёт в prefs.
-    const cup = tg.closest('[data-corpcup]') as HTMLElement | null;
-    if (cup) {
-      cupSlot = Number(cup.dataset.corpcup);
-      renderCorp();
-      return;
-    }
-    const pick = tg.closest('[data-corppick]') as HTMLElement | null;
-    if (pick) {
-      if (cupSlot !== null) {
-        showcase = showcase.map((id, i) => (i === cupSlot ? (pick.dataset.corppick ?? '') : id));
-        writeRaw(SHOWCASE_KEY, writeShowcase(showcase));
-      }
-      cupSlot = null;
-      renderCorp();
-      return;
-    }
-    if (tg.closest('[data-corpback]')) {
-      cupSlot = null;
-      renderCorp();
-      return;
-    }
     const btn = tg.closest('[data-corpact]') as HTMLElement | null;
-    const act = btn?.dataset.corpact;
-    if (!act || (btn as HTMLButtonElement | null)?.disabled) return;
-    const arg = btn?.dataset.corparg ?? '';
+    if (btn) runAct(btn);
+  });
+
+  /** Приказ кнопки `data-corpact` — один у окна в партии и у вкладки хаба. */
+  function runAct(btn: HTMLElement): void {
+    const act = btn.dataset.corpact;
+    if (!act || (btn as HTMLButtonElement).disabled) return;
+    const arg = btn.dataset.corparg ?? '';
     const corpId = corpMine.membership?.corpId ?? '';
-    const account = btn?.dataset.corpaccount ?? '';
+    const account = btn.dataset.corpaccount ?? '';
+    const post = battlePostPath(act, arg);
+    if (post) return corpSend(act, post);
     switch (act) {
+      case 'ava-ready-save': {
+        if (!battleView || corpMine.membership?.role !== 'head' || !battleDraft?.length) break;
+        const formats = [...battleDraft];
+        corpSend(act, '/ava/ready/corp', { formats });
+        break;
+      }
+      case 'ava-play': {
+        const war = battleWars[arg];
+        if (war && war.phase !== 'ended' && battleRosters[arg]?.mine.some((s) => s.accountId === corpMine.membership?.accountId))
+          host.hub.openBattle?.(arg);
+        break;
+      }
+      case 'pin-medal': {
+        if (corpMine.membership?.role !== 'head') break;
+        const medals = showcase.includes(arg) ? showcase.filter((id) => id !== arg) : [...showcase, arg];
+        corpSend(act, `/corps/${encodeURIComponent(corpId)}/showcase`, { medals });
+        break;
+      }
+      case 'craft-item':
+        if (!intentBusy) detach('арсенал корпорации: сборка', armory.craft(arg, btn.dataset.craftQuote ?? ''));
+        break;
+      case 'rent-item': {
+        const payload = armory.rent(arg);
+        if (payload) corpSend(act, '/corp-arsenal/rent', payload);
+        break;
+      }
       case 'buildings':
         corpTab = 'buildings';
         renderCorp();
@@ -837,22 +990,33 @@ export function initCorp(host: CorpHost): {
       case 'refresh':
         detach('corporation refresh', refreshCorp());
         break;
+      case 'goal':
+        if (corpMine.membership?.role === 'head' && infrastructure?.buildings.some(b => b.id === arg && b.next))
+          corpSend(act, '/meta-economy/corp-materials/goal', { corpId, buildingId: arg });
+        break;
       case 'build': {
         const building = infrastructure?.buildings.find((b) => b.id === arg);
-        if (building?.next && building.blocked === null && infrastructure?.canBuild) {
-          corpSend(act, `/corps/${encodeURIComponent(corpId)}/build`, { buildingId: arg, expectedLevel: building.level });
+        if (building?.next && building.blocked === null && infrastructure?.canBuild && canFundCorpBuilding(building.next, corpMaterials)) {
+          if (Object.keys(building.next.materials ?? {}).length)
+            corpSend(act, '/meta-economy/corp-materials/build', { requestId: crypto.randomUUID(), buildingId: arg, expectedLevel: building.level, price: building.next.price });
+          else corpSend(act, `/corps/${encodeURIComponent(corpId)}/build`, { buildingId: arg, expectedLevel: building.level });
         }
         break;
       }
       case 'create': {
-        const input = document.getElementById('corpnewname') as HTMLInputElement | null;
-        const name = input?.value.trim() ?? '';
-        if (name) corpSend(act, '/corps', { name });
+        if (corpMine.membership || !canFoundCorp(founding)) break;
+        corpSend(act, '/corps', { emblemId: draftEmblem });
         break;
       }
-      case 'apply':
-        corpSend(act, `/corps/${encodeURIComponent(arg)}/apply`);
+      case 'emblem': {
+        if (isCorpEmblemId(arg)) detach('корпорация: эмблема',
+          corpIntent('/meta-economy/corp-style/emblem', { corpId, emblemId: arg }).finally(() => {
+            const scope = hubShown ? host.hub.sheet() : host.root();
+            scope.querySelector<HTMLElement>(`[data-ce-part="${btn.dataset.cePart}"][data-corpact="emblem"][data-corparg="${arg}"]`)?.focus();
+          }));
         break;
+      }
+      case 'inspect': return host.openCorporation?.(arg, btn);
       case 'accept':
         corpSend(act, `/corps/${encodeURIComponent(corpId)}/accept`, { target: arg });
         break;
@@ -865,7 +1029,7 @@ export function initCorp(host: CorpHost): {
       case 'role':
         corpSend(act, `/corps/${encodeURIComponent(corpId)}/role`, {
           target: arg,
-          role: btn?.dataset.corprole,
+          role: btn.dataset.corprole,
         });
         break;
       case 'transfer':
@@ -877,67 +1041,15 @@ export function initCorp(host: CorpHost): {
       case 'disband':
         corpSend(act, `/corps/${encodeURIComponent(corpId)}/disband`);
         break;
-      case 'ready-corp':
-        detach(
-          `корпорация: ${act}`,
-          corpFetch('/ava/ready/corp', { method: 'POST' }).then((r) => {
-            if (r) {
-              corpReadyOptimistic = true;
-              detach('корпорация: обновление кабинета', refreshCorp());
-            }
-          }),
-        );
-        break;
-      case 'ready-corp-clear':
-        detach(
-          `корпорация: ${act}`,
-          corpFetch('/ava/ready/corp/clear', { method: 'POST' }).then((r) => {
-            if (r) {
-              corpReadyOptimistic = false;
-              detach('корпорация: обновление кабинета', refreshCorp());
-            }
-          }),
-        );
-        break;
-      case 'ready-player':
-        detach(
-          `корпорация: ${act}`,
-          corpFetch('/ava/ready/player', { method: 'POST' }).then((r) => {
-            if (r) {
-              playerReadyOptimistic = true;
-              renderCorp();
-            }
-          }),
-        );
-        break;
-      case 'ready-player-clear':
-        detach(
-          `корпорация: ${act}`,
-          corpFetch('/ava/ready/player/clear', { method: 'POST' }).then((r) => {
-            if (r) {
-              playerReadyOptimistic = false;
-              renderCorp();
-            }
-          }),
-        );
-        break;
       case 'ava-challenge':
-        corpSend(act, '/ava/challenge', { target: arg });
-        break;
-      case 'ava-accept':
-        corpSend(act, `/ava/challenge/${encodeURIComponent(arg)}/accept`);
-        break;
-      case 'ava-decline':
-        corpSend(act, `/ava/challenge/${encodeURIComponent(arg)}/decline`);
-        break;
-      case 'ava-join':
-        corpSend(act, `/ava/matchup/${encodeURIComponent(arg)}/join`);
+        corpSend(act, '/ava/challenge', { target: arg, ...(btn.dataset.corpformat ? { format: Number(btn.dataset.corpformat) } : {}) });
         break;
       case 'ava-roster-toggle': {
         // arg = matchupId, account = the toggled accountId. Server is wholesale
         // (setRoster REPLACES the side), so send the full desired set every time.
-        if (!avaRoster || avaRoster.matchupId !== arg) break;
-        const current = avaRoster.mine.map((r) => r.accountId);
+        const roster = battleRosters[arg] ?? avaRoster;
+        if (!roster || roster.matchupId !== arg) break;
+        const current = roster.mine.map((r) => r.accountId);
         const next = current.includes(account)
           ? current.filter((id) => id !== account)
           : [...current, account];
@@ -945,10 +1057,326 @@ export function initCorp(host: CorpHost): {
         break;
       }
     }
+  }
+
+  // --- вкладка хаба «Корпорация» (CORP-3) ------------------------------------------
+
+  /** Обе картины корпорации — окно в партии и вкладка хаба — из одного состояния. */
+  function paint(): void {
+    renderCorp();
+    renderHub();
+  }
+
+  function hubPaint(): CorpHubPaint {
+    const me = corpMine.membership;
+    const members = corpDetail?.members ?? [];
+    return {
+      state: corpHubState({ signedIn: signedIn ?? true, answered, failed: mineFailed, role: me?.role ?? null }),
+      section: hubSection,
+      corp: corpMine.corp,
+      me,
+      members,
+      view: infrastructure,
+      materials: corpMaterials, ready: battleView?.ready.players, eligibleMedals,
+      style: corpStyle,
+      elapsedMs: performance.now() - infrastructureAt,
+      rank: corpRank,
+      journal: me && canManage(me.role) ? corpAudit : null,
+      browse: corpBrowseList,
+      busy: intentBusy,
+      founding, draftEmblem,
+      armed: hubArmed,
+      badges: { ...corpHubBadges(me, members, avaChallenges), battles: attentionTotal(attention()) },
+      battles: hubSection === 'battles' && corpMine.corp && me ? corpBattlesViewHtml({
+        view: battleView, available: avaAvailable, corp: corpMine.corp, me, members, pool: battlePool,
+        rosters: battleRosters, wars: battleWars, tab: battleTab, format: battleFormat,
+        maxFormat: formatLimit(infrastructure), draftFormats: battleDraft ?? [], busy: intentBusy,
+        now: Date.now(), canPlay: !!host.hub.openBattle, attention: attention(),
+      }) : '',
+      battleReport: hubSheet?.kind === 'report' ? battleReport(hubSheet.matchupId) : '',
+      facilities: {
+        hall_of_fame: corpMine.corp ? corpShowcaseHtml(corpMine.corp, eligibleMedals, me?.role === 'head', intentBusy) : '',
+        warehouse: corpMine.corp?.warehouseItems && hubSheet?.kind === 'armory' ? armory.html(intentBusy || corpFetchBusy) : '',
+      },
+      canSignIn: host.hub.canSignIn(),
+      now: Date.now(),
+    };
+  }
+
+  function battleReport(id: string): string {
+    const result = battleView?.results.find((r) => r.matchupId === id);
+    if (!result || !battleView) return '';
+    const rival = result.challengerCorp === battleView.corpId ? result.targetCorp : result.challengerCorp;
+    return corpBattleReportHtml(result, battleView.names[rival] ?? t('corp.combat.unknown-corp'));
+  }
+
+  function warehouseBattles(): Array<{ id: string; name: string }> {
+    const id = corpMine.corp?.corpId;
+    return avaChallenges.filter((c) => (c.status === 'accepted' || c.status === 'locked') && (c.challengerCorp === id || c.targetCorp === id)).map((c) => ({ id: c.id,
+      name: corpNameOf(c.challengerCorp === id ? c.targetCorp : c.challengerCorp) }));
+  }
+
+  function renderHub(): void {
+    if (!hubShown) return;
+    const root = host.hub.root();
+    // Выбор эмблемы держит контроллер.
+    const active = root.ownerDocument?.activeElement;
+    const focused = active && root.contains(active) ? active as HTMLElement : null;
+    const focusAttrs = focused ? Array.from(focused.attributes).filter((a) => a.name.startsWith('data-')).map((a) => [a.name, a.value] as const) : [];
+    const p = hubPaint();
+    const context = p.state === 'pending' || p.state === 'none' ? ['browse', host.identity?.()] : [p.state, p.corp?.corpId, p.me?.accountId, p.section];
+    updateDashboard(root, () => { root.innerHTML = corpHubHtml(p); }, JSON.stringify(context));
+    if (focusAttrs.length) Array.from(root.querySelectorAll<HTMLElement>('button')).find((el) => focusAttrs.every(([attr, value]) => el.getAttribute(attr) === value))?.focus({ preventScroll: true });
+    renderHubSheet(p);
+  }
+
+  /** Шторка над хабом. Здания или участника больше нет — она закрывается сама. */
+  function renderHubSheet(p?: CorpHubPaint): void {
+    const el = host.hub.sheet();
+    const html = hubShown && hubSheet ? corpHubSheetHtml(p ?? hubPaint(), hubSheet, hubNotice) : '';
+    if (!html) {
+      hubSheet = null;
+      hubNotice = '';
+      el.classList.remove('open');
+      el.innerHTML = '';
+      return;
+    }
+    const top = el.querySelector<HTMLElement>('.cb-sheet-body')?.scrollTop ?? 0;
+    el.innerHTML = html;
+    el.classList.add('open');
+    const body = el.querySelector<HTMLElement>('.cb-sheet-body');
+    if (body) body.scrollTop = top;
+  }
+
+  // Что открыло шторку: закрылась — фокус туда же. Панель могла перерисоваться, поэтому
+  // кнопка ищется по своему атрибуту, а не по узлу.
+  let sheetFrom: { attr: string; value: string } | null = null;
+
+  function openSheet(sheet: CorpHubSheet, attr: string, value: string): void {
+    hubSheet = sheet;
+    const previous = host.hub.sheet().querySelector('.cb-sheet-body');
+    if (previous) previous.scrollTop = 0;
+    if (sheet.kind === 'armory') {
+      armory.home();
+      const load = refreshing
+        ? refreshing.then(async () => {
+            if (!armoryReadInRefresh && hubSheet === sheet) await armory.load();
+          })
+        : armory.load();
+      detach('арсенал корпорации: загрузка', load);
+    }
+    hubNotice = '';
+    sheetFrom = { attr, value };
+    renderHubSheet();
+    host.hub.sheet().querySelector<HTMLElement>('.cb-sheet-top .btn-x')?.focus();
+  }
+
+  function closeHubSheet(): void {
+    if (!hubSheet) return;
+    hubSheet = null;
+    renderHubSheet();
+    const from = sheetFrom;
+    if (from)
+      Array.from(host.hub.root().querySelectorAll<HTMLElement>(`[${from.attr}]`))
+        .find((el) => el.getAttribute(from.attr) === from.value)
+        ?.focus();
+  }
+
+  function pickSection(section: CorpHubSection): void {
+    if (hubSheet) closeHubSheet();
+    hubSection = section;
+    renderHub();
+    host.hub.root().scrollTop = 0;
+    if (section === 'battles') host.onIntro('ava');
+  }
+
+  function onHubClick(e: Event): void {
+    const tg = e.target as HTMLElement | null;
+    if (!tg) return;
+    if (pickDraft(tg)) return;
+    const shortcut = tg.closest<HTMLElement>('[data-battle-open]')?.dataset.battleOpen;
+    const tab = shortcut ?? tg.closest<HTMLElement>('[data-battletab]')?.dataset.battletab;
+    if (tab && CORP_BATTLE_TABS.some((t) => t === tab)) {
+      if (shortcut === 'opponents') battleFormat = 0;
+      battleTab = tab as CorpBattleTab;
+      renderHub();
+      if (shortcut) host.hub.root().scrollTop = 0;
+      host.hub.root().querySelector<HTMLElement>(`[data-battletab="${battleTab}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    const filter = tg.closest<HTMLElement>('[data-battle-format]');
+    if (filter) {
+      const value = Number(filter.dataset.battleFormat);
+      if (value === 0 || BATTLE_FORMATS.some((f) => f.format === value)) battleFormat = value;
+      renderHub();
+      host.hub.root().querySelector<HTMLElement>(`[data-battle-format="${battleFormat}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    const readyFormat = tg.closest<HTMLButtonElement>('[data-battle-ready-format]');
+    if (readyFormat) {
+      const value = Number(readyFormat.dataset.battleReadyFormat);
+      if (!readyFormat.disabled && !intentBusy && corpMine.membership?.role === 'head' && battleView && value <= formatLimit(infrastructure) && BATTLE_FORMATS.some((f) => f.format === value)) {
+        const draft = battleDraft ?? [];
+        battleDraft = draft.includes(value) ? draft.filter((f) => f !== value) : [...draft, value].sort((a, b) => a - b);
+        renderHub();
+        host.hub.root().querySelector<HTMLElement>(`[data-battle-ready-format="${value}"]`)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const report = tg.closest<HTMLElement>('[data-battle-report]')?.dataset.battleReport;
+    if (report) {
+      if (battleView?.results.some((r) => r.matchupId === report && r.report))
+        openSheet({ kind: 'report', matchupId: report }, 'data-battle-report', report);
+      return;
+    }
+    // Любое нажатие снимает взвод; второй клик по взведённой исполняет (тап по вопросу съедает `holdButton.ts`).
+    const armed = hubArmed;
+    hubArmed = null;
+    const confirm = tg.closest<HTMLElement>('[data-corpconfirm]');
+    if (confirm && !(confirm as HTMLButtonElement).disabled) {
+      const key = confirm.dataset.corpconfirm ?? '';
+      if (armed === key) {
+        runAct(confirm);
+        if (hubSheet?.kind === 'member') closeHubSheet();
+      } else hubArmed = key;
+      renderHub();
+      return;
+    }
+    if (armed !== null) renderHub();
+    const workshop = tg.closest<HTMLElement>('[data-cw]');
+    if (workshop && hubSheet?.kind === 'armory') {
+      hubNotice = '';
+      armory.navigate(workshop.dataset.cw ?? '', workshop.dataset.cwId ?? '');
+      return;
+    }
+    if (tg.closest('[data-corp-close]')) {
+      closeHubSheet();
+      return;
+    }
+    const sec = tg.closest<HTMLElement>('[data-corpsec]')?.dataset.corpsec ?? tg.closest<HTMLElement>('[data-corpjump]')?.dataset.corpjump;
+    if (sec) {
+      const section = CORP_HUB_SECTIONS.find((s) => s === sec);
+      if (section) pickSection(section);
+      return;
+    }
+    const bld = tg.closest<HTMLElement>('[data-corpbld]')?.dataset.corpbld;
+    if (bld) {
+      openSheet({ kind: 'building', id: bld }, 'data-corpbld', bld);
+      return;
+    }
+    const nav = tg.closest<HTMLElement>('[data-corphub]');
+    if (nav) {
+      const what = nav.dataset.corphub;
+      if (what === 'armory') openSheet(corpMine.corp?.warehouseItems ? { kind: 'armory' } : { kind: 'building', id: 'warehouse' }, 'data-corphub', 'armory');
+      else if (what === 'overview') openSheet({ kind: 'overview' }, 'data-corphub', what);
+      else if (what === 'levels') openSheet({ kind: 'levels' }, 'data-corphub', 'levels');
+      else if (what === 'emblem') openSheet({ kind: 'emblem' }, 'data-corphub', 'emblem');
+      else if (what === 'style') openSheet({ kind: 'style' }, 'data-corphub', 'style');
+      else if (what === 'member' || what === 'person') {
+        const id = nav.dataset.corparg ?? '';
+        openSheet({ kind: 'member', accountId: id }, 'data-corparg', id);
+      } else if (what === 'refresh') detach('корпорация: обновление вкладки', refreshCorp());
+      else if (what === 'signin') host.hub.signIn();
+      return;
+    }
+    // Стиль базы (CORP-14): применяет глава; некупленный покупают в магазине.
+    const apply = tg.closest<HTMLElement>('[data-corpstyle]');
+    if (apply) {
+      if (!(apply as HTMLButtonElement).disabled)
+        corpSend('стиль базы', '/meta-economy/corp-style/apply', {
+          requestId: crypto.randomUUID(),
+          styleId: apply.dataset.corpstyle ?? '',
+        });
+      return;
+    }
+    const buy = tg.closest<HTMLElement>('[data-corpshop]')?.dataset.corpshop;
+    if (buy) {
+      host.hub.openShop?.(buy);
+      return;
+    }
+    const btn = tg.closest<HTMLElement>('[data-corpact]');
+    if (!btn) return;
+    runAct(btn);
+    // Смена роли участника видна в составе — его шторка больше не нужна.
+    if (btn.dataset.corpact === 'role' && hubSheet?.kind === 'member') closeHubSheet();
+  }
+
+  function hubTick(): void {
+    if (corpFetchBusy || intentBusy) return;
+    if (baseStale(60_000)) {
+      detach('корпорация: обновление вкладки', refreshCorp());
+      return;
+    }
+    if (!infrastructure) return;
+    const elapsed = performance.now() - infrastructureAt;
+    updateCorpHubCountdown(host.hub.root(), infrastructure, elapsed);
+    if (hubSheet) updateCorpHubCountdown(host.hub.sheet(), infrastructure, elapsed);
+  }
+
+  function showHub(): void {
+    hubShown = true;
+    founding = null;
+    renderHub(); // то, что уже в памяти, — сразу…
+    host.onIntro('corp');
+    detach('корпорация: обновление вкладки', refreshCorp()); // …и свежее с сервера
+    if (hubTimer !== undefined) clearInterval(hubTimer);
+    hubTimer = setInterval(hubTick, 1000);
+  }
+
+  function hideHub(): void {
+    if (hubTimer !== undefined) clearInterval(hubTimer);
+    hubTimer = undefined;
+    hubShown = false;
+    armory.reset();
+    hubArmed = null;
+    hubSheet = null;
+    renderHubSheet();
+  }
+
+  host.hub.root().addEventListener('keydown', (e) => {
+    const tab = (e.target as HTMLElement | null)?.closest<HTMLElement>('[role="tab"][data-battletab]');
+    const next = tab ? tabKeyIndex(e.key, CORP_BATTLE_TABS.indexOf(battleTab), CORP_BATTLE_TABS.length) : null;
+    if (next === null) return;
+    e.preventDefault();
+    battleTab = CORP_BATTLE_TABS[next]!;
+    renderHub();
+    host.hub.root().querySelector<HTMLElement>(`[data-battletab="${battleTab}"]`)?.focus({ preventScroll: true });
   });
+  // Необратимое исполняется удержанием: дошедшая полоса — тот же второй клик по взведённой кнопке.
+  const holdArmed = (btn: HTMLElement) => hubArmed !== null && hubArmed === btn.dataset.corpconfirm;
+  const holdConfirm = (btn: HTMLElement) => ((hubArmed = btn.dataset.corpconfirm ?? null), onHubClick({ target: btn } as unknown as Event));
+  for (const el of [host.hub.root(), host.hub.sheet()]) bindHoldConfirm(el, { armed: holdArmed, confirm: holdConfirm });
+  bindDashboard(host.hub.root());
+  host.hub.root().addEventListener('click', onHubClick);
+  host.hub.sheet().addEventListener('click', onHubClick);
+  host.hub.sheet().addEventListener('input', armory.search);
+  host.hub.sheet().addEventListener('change', (e) => {
+    const target = e.target as HTMLSelectElement | null;
+    if (target?.matches('[data-warehouse-match]')) {
+      detach('арсенал корпорации: битва', armory.selectMatch(target.value));
+    } else if (target?.matches('[data-warehouse-fighter]')) {
+      armory.selectFighter(target.value);
+      renderHubSheet();
+      host.hub.sheet().querySelector<HTMLElement>('[data-warehouse-fighter]')?.focus();
+    }
+  });
+
   return {
     open: openCorp,
     close: closeCorp,
     mine: () => corpMine,
+    showHub,
+    refreshAfterApplication: () => detach('corporation application', (async () => {
+      if (refreshing) await refreshing;
+      await refreshCorp();
+    })()),
+    hideHub,
+    showSection: (section) => {
+      hubSection = section;
+      renderHub();
+    },
+    hubSheetOpen: () => hubSheet !== null,
+    closeHubSheet,
+    pollAttention,
   };
 }

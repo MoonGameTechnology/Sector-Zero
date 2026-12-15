@@ -78,7 +78,10 @@ describe('unit.build with a loadout (MOD-3) — charge, stamp, lock, merge ident
 
   it('scales the loadout cost by the order count', () => {
     const ordered = ok(kernel.applyAction(world(1000), build(['targeting'], 3), ctx(0)));
-    expect(ordered.state.players.p1?.resources.metal).toBe(1000 - (100 + 60) * 3); // 520
+    expect(ordered.state.players.p1?.resources.metal).toBe(840);
+    const done = okAdv(kernel.advanceTo(ordered.state, ctx(0))).state;
+    expect(done.players.p1?.resources.metal).toBe(520);
+    expect(done.planets.A?.garrison?.[0]).toMatchObject({ count: 3, modules: ['targeting'] });
   });
 
   it('rejects an illegal or unaffordable loadout, fail-secure', () => {

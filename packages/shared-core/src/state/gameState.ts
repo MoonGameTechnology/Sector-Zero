@@ -1,5 +1,25 @@
+import type { HeroCardLoadout } from '../util/heroCardSkills';
+import type { FleetFlight } from './ordnance';
+import type { HeroRefit } from './heroKit';
+export type { FleetFlight } from './ordnance';
+import type { MatchPricing } from './pricing';
+export type { MatchPricing } from './pricing';
+import type { UnitStack } from './unitStack';
+export type { UnitStack } from './unitStack';
+import { BASE_SPY_AGENTS, type MatchState } from './matchState';
+export type { MatchState } from './matchState';
+import type { PlayerArsenal } from './arsenal';
+export type { PlayerArsenal } from './arsenal';
 import { seedRng, type RngState } from '../rng/rng';
 import type { FleetChain } from './chain';
+import type { HeroMobilization } from './heroDeployment';
+import type { Coalition, CoalitionClock } from './coalition';
+import type { SightRules } from './sensorView';
+import type { PatrolFlightOrder } from './patrol';
+import type { SeenSortie } from './aircraftSight';
+import type { Spy, SpyOffer } from './spy';
+import type { PlayerFaction } from './sessionFactions';
+export type { SightRules } from './sensorView';
 
 /**
  * The authoritative game state. Stored as JSONB on the server
@@ -26,72 +46,6 @@ export type TraitId = string;
  *  resources (docs/architecture.md §2.3). */
 export type ResourceBag = Record<ResourceId, number>;
 
-export interface UnitStack {
-  unit: UnitId;
-  count: number;
-  /** Remaining HP pool of this stack during a battle (≤ count × def.hp).
-   *  Undefined outside combat = full health. */
-  hp?: number;
-  /** Remaining ablative shield pool of this stack (≤ count × def.shield). Absorbs
-   *  damage before `hp`; a ship still dies only when its HULL (`hp`) hits 0.
-   *  Undefined = full shield (shields-roadmap SH-0.1). */
-  shieldHp?: number;
-  /** Installed ship modules (the loadout). For a BUILT stack it is chosen at build
-   *  time and locked after — there is no refit of a built ship. The one stack minted
-   *  another way is the hero's: `deployHero` stamps it from {@link Hero.modules}, which
-   *  the player refits between deployments (HPR-1.5.2). Ids → `data.modules`; ×count.
-   *  Part of the stack's merge identity: stacks with different loadouts never
-   *  merge (ship-modules-roadmap.md SM-0.3). Absent = no modules. */
-  modules?: ModuleId[];
-  /** Звёздность УСТАНОВЛЕННЫХ модулей этого стека (SZE-1.1), `id → ★`. Снимок меты
-   *  Sector Zero, снятый в момент, когда стек родился: `prepareSectorZeroRun` на старте
-   *  забега, верфь — из {@link PlayerArsenal.stars} при постройке. Ядро во время матча
-   *  мету НЕ перечитывает, поэтому заточка на ходу уже летающий корабль не меняет —
-   *  та же доктрина «нет рефита», что и у самого {@link UnitStack.modules}.
-   *
-   *  ⚠️ **В идентичность слияния НЕ входит** (`loadoutKey` её не видит), и это
-   *  осознанно: звёзды — замороженное свойство ВЛАДЕЛЬЦА, снятое один раз на матч,
-   *  поэтому два стека одного игрока с одним лоадаутом всегда несут одинаковые звёзды,
-   *  и слияние ничего не теряет. Начни звёзды меняться под живым матчем — правило
-   *  сломается, и тогда их придётся заводить в ключ.
-   *
-   *  Отсутствует / пусто = ★0 у всех, то есть прежние числа байт-в-байт. Записываются
-   *  только НЕнулевые звёзды НАДЕТЫХ модулей. */
-  moduleStars?: Record<ModuleId, number>;
-  /** Поднятая РЕДКОСТЬ установленных модулей (SZE-5.1), `id → ступень` из `RARITIES`.
-   *  Тот же род поля, что {@link UnitStack.moduleStars}: снимок меты, снятый при рождении
-   *  стека, за матч не меняется и потому в идентичность слияния не входит. Пишутся только
-   *  модули, поднятые ВЫШЕ своей базовой ступени; отсутствует = базовая редкость у всех,
-   *  прежние числа байт-в-байт. Неизвестная ступень читается как базовая. */
-  moduleRarity?: Record<ModuleId, string>;
-  /** Заслуга ветерана: сколько урона нанёс ОДИН юнит этого стека за матч, и сколько
-   *  сражений он пережил (VET-2). Из этих двух чисел VET-3 считает грейд медали; сам
-   *  грейд в состоянии НЕ лежит — значит пороги можно перебалансировать на живом матче,
-   *  ничего не мигрируя. Отсутствуют = стек не воевал (это не то же самое, что ноль:
-   *  «медали нет» и «медаль низшей степени» — разные вещи и для карточки, и для выплаты).
-   *
-   *  ⚠️ **Оба числа — НА ЮНИТ, а не итог на стек**, и это не стилистический выбор.
-   *  Итог ломается на убыли: 5 корпусов с итогом 300 — это 60 на корпус; погиб один —
-   *  итог всё ещё 300, а корпусов четыре, то есть 75 на корпус. Гибель товарища
-   *  повышала бы награду выжившим. Поэтому арифметика носителя такая:
-   *    · СПЛИТ копирует (величина на юнит от размера отделённой части не зависит);
-   *    · СЛИЯНИЕ усредняет по весу — долив свежих кораблей разбавляет честь
-   *      подразделения по новым, и это содержательное правило, а не побочный ущерб;
-   *    · УБЫЛЬ не трогает — выжившие сохраняют запись подразделения. */
-  damageDealt?: number;
-  /** Пережитых сражений на юнит — см. {@link UnitStack.damageDealt} про арифметику. */
-  battles?: number;
-  /** ДОЛЯ отмеченных юнитов в стеке, 0..1 (PERK-3.2, «промоушен»). Бросок делается один
-   *  раз на выполненный заказ постройки; отмеченный корабль бьёт с ПОСЛЕДОВАТЕЛЬНЫМ
-   *  множителем, то есть его прибавка не тонет в общей сумме массовых процентов.
-   *
-   *  Хранится долей, а не флагом, ровно чтобы работать по арифметике заслуги
-   *  {@link UnitStack.damageDealt}: сплит копирует, слияние усредняет по весу, убыль не
-   *  трогает. Флаг на слиянии пришлось бы округлять, и «отмеченность» либо размножалась
-   *  бы даром, либо пропадала. */
-  promoted?: number;
-}
-
 /** A constructed building on a planet. Buildings are leveled (1..maxLevel) and
  *  carry structural HP that orbital bombardment / ground assault wear down
  *  (GDD §7.4); a destroyed building is removed and stops granting its bonus. */
@@ -104,6 +58,24 @@ export interface BuildingInstance {
   type: BuildingId;
   level: number;
   hp: number;
+  repair?: RepairWork;
+}
+
+/** A prepaid repair restores only this HP budget, never subsequent combat damage. */
+export interface RepairWork {
+  owner: PlayerId;
+  remainingHp: number;
+  hpPerHour: number;
+  doneAt: number;
+}
+
+/** A fortress owns a separate construction site, not the province underneath it. */
+export interface FortressState {
+  level: number;
+  modules?: string[];
+  assembly?: { from: number; to: number; startedAt: number; doneAt: number; paused?: boolean };
+  repair?: RepairWork;
+  damageCursor?: number;
 }
 
 /** A construction/upgrade/unit order cancelled mid-build: the paid-in-full order was
@@ -122,6 +94,7 @@ export interface PausedConstructionSite {
   unit?: UnitId;
   count?: number;
   modules?: ModuleId[];
+  moduleSnapshot?: { stars: Record<string, number>; rarity: Record<string, string> };
   /** Наземный юнит внутри десантного челнока (SHU-5.2). */
   troop?: UnitId;
   /** RULES-2.1: instance uid for upgrade resume (when maxPerPlanet > 1). */
@@ -133,15 +106,13 @@ export interface PausedConstructionSite {
   /** Exactly what was refunded; exactly what `resume` charges again. */
   remainingCost: ResourceBag;
 }
-
-export interface Player {
+export interface Player extends PlayerFaction {
+  /** Earliest simulation time at which this player can cede another territory. */
+  territoryTransferReadyAt?: number;
   id: PlayerId;
   name: string;
-  faction: string;
   status: 'active' | 'defeated';
-  /** True for an AI-driven seat (bot). Absent = human. Game rules may key off it —
-   *  e.g. diplomacy: a coalition (alliance) is between humans only, bots are not
-   *  invitable (`diplomacyModule` rejects `E_BOT_ALLIANCE`). */
+  /** AI-driven seat. Absent for humans. */
   ai?: boolean;
   /** Map inhabitants, never claimable player seats or PvP contenders. */
   npc?: 'pirate' | 'neutral' | 'swarm';
@@ -213,39 +184,17 @@ export interface Player {
    *  `MAX_STEWARD_HOLD_POINTS`). Owner-private — a rival reading your anchors is
    *  targeting intel. Absent = no points. */
   stewardHoldPoints?: PlanetId[];
+  /** Учёт ускорения очередей за время (TEC-3, `util/speedup.ts`); владельцу, чужим не виден. */
+  speedup?: import('../util/speedup').SpeedupState;
   /** Arsenal snapshot (ARS-3): the catalog ids this seat OWNS and may build with —
    *  taken from the account's `ArsenalStore` when the session is assembled (AvA:
    *  at roster lock, GDD §2 «консервация»). While present, `unit.build` requires
    *  the hull and every module to be listed (`E_NOT_OWNED`) and `hero.fit` the
    *  fitting; ABSENT = no restriction (regular/dev matches — graceful degradation).
-   *  Owner-private like the treasury (stripped from other players' views). LARS-1
-   *  will complement this with the live server-side ownership read (LARS-0.2). */
+   *  Owner-private like the treasury (stripped from other players' views). */
   arsenal?: PlayerArsenal;
-}
-
-
-/** The build-permission snapshot of a seat (see `Player.arsenal`): unique, sorted
- *  catalog ids per kind — the shape both the core gate and the UI filter read. */
-export interface PlayerArsenal {
-  /** Buildable hulls → `data.units` ids. */
-  hulls: string[];
-  /** Installable ship modules → `data.modules` ids. */
-  modules: string[];
-  /** Звёздность модулей этого места (SZE-1.1), `id → ★` — снимок меты Sector Zero,
-   *  из которого верфь штампует {@link UnitStack.moduleStars} на всё, что построит за
-   *  забег. Без него стартовый флот летал бы на ★N, а построенное на верфи — на ★0:
-   *  один модуль с двумя разными числами в одном матче. Отсутствует = ★0 у всех
-   *  (обычные матчи — мягкая деградация, как и у самого арсенала). */
-  stars?: Record<string, number>;
-  /** Поднятая редкость модулей этого места (SZE-5.1), `id → ступень` — снимок, из
-   *  которого верфь штампует {@link UnitStack.moduleRarity}. Та же причина, что у
-   *  {@link PlayerArsenal.stars}: иначе стартовый флот и построенное за забег несли бы
-   *  один модуль с разными числами. Отсутствует = базовая редкость у всех. */
-  rarity?: Record<string, string>;
-  /** Лишние слоты корпусов этого места, `корпус → { weapon, defense, utility }` —
-   *  снимок звёзд кораблей Sector Zero (решение владельца 2026-09-26). Верфь проверяет
-   *  набор модулей против слотов корпуса С ЭТОЙ прибавкой. Отсутствует = слоты каталога. */
-  slots?: Record<string, { weapon?: number; defense?: number; utility?: number }>;
+  accountCollections?: true; // Collection rules pinned when this multiplayer seat is created.
+  heroSkillPresets?: import('../util/heroSkillPreset').HeroSkillPresets;
 }
 
 /** A live Steward delegation on a player (see `Player.steward`). */
@@ -301,6 +250,9 @@ export interface PlayerTechnologyState {
   /** Research currently in progress — one entry per occupied slot (base 2,
    *  raisable to a max of 3 via the `research.slots` hook). Absent/empty = idle labs. */
   active?: ActiveResearch[];
+  /** RQ-1: research waiting for a free slot, in start order. Unpaid — the cost is charged
+   *  when an entry starts (`technologyModule`). Absent = no queue. */
+  queue?: TechnologyId[];
 }
 
 /** Diplomatic stance between two players (symmetric). Richer than the combat
@@ -315,23 +267,42 @@ export interface PlayerTechnologyState {
 export type DiplomaticStance = 'war' | 'peace' | 'pact' | 'alliance';
 
 
-/** A stolen, time-boxed intel window (espionage): while `until` is ahead of the
- *  world clock, `visibleState` lets the OWNING viewer see through the fog at the
- *  granted target. What each kind opens:
- *  - `treasury` — the target player's resource bag stays visible;
- *  - `planet`   — the granted world's contents (owner/garrison/buildings) read live;
- *  - `fleets`   — the target player's fleets stay in view (position + composition).
- *  Grants are produced by `espionageModule` and expire on their own. */
+/** Stolen intel on one world (espionage `recon`, SPY-8/SPY-13): while `until` is
+ *  ahead of the world clock, `visibleState` lets the OWNING viewer see the granted
+ *  world as identified — owner, garrison, buildings and the fleets in its orbit.
+ *  Grants are produced by `espionageModule`.
+ *
+ *  SPY-13: a grant held by a POSTED recon agent (`mission`) stays open until the agent
+ *  is recalled or caught (`until` = `COUNTER_POSTED`) and deepens every 12 h on post
+ *  (`layer`): 1 — the world itself; 2 — its owner's treasury; 3 — the world's build
+ *  queue and the owner's research; 4 — the owner's pending diplomatic offers. A grant
+ *  without `layer` is a plain time-boxed window of layer 1 (a killed agent's last look,
+ *  and windows from older saves). */
 export interface IntelGrant {
-  kind: 'treasury' | 'planet' | 'fleets';
-  /** `treasury`/`fleets` → target player id; `planet` → the granted planet id. */
+  kind: 'planet';
+  /** The granted planet id. */
   target: string;
   /** World-time (ms) the window closes. */
   until: number;
+  /** How deep the posted agent has dug (1–4). Absent = 1. */
+  layer?: number;
+  /** The posted spy's order (`Spy.mission`) that holds this grant open. */
+  mission?: number;
 }
+
+/** What a player's spy found on a world it has been to (SPY-24). */
+export interface ScoutedWorld {
+  /** Whose the world was; `null` — unclaimed. */
+  owner: PlayerId | null;
+  /** World-time (ms) it was found so. */
+  at: number;
+}
+
+export type { Spy, SpyLine, SpyOffer, SpyOp, SpyState, SpyWayPoint } from './spy';
 
 export type MatchStatus = 'ongoing' | 'ended';
 export type MatchEndReason =
+  | 'capital-capture'
   | 'domination'
   | 'elimination'
   | 'score'
@@ -352,7 +323,10 @@ export type MatchEndReason =
   | 'pve-operation'
   /** PVR-8.3: the main evacuation became impossible — fewer evacuees are left (delivered,
    *  under way and still waiting) than the contract needs. The NPC is the formal winner. */
-  | 'pve-evac-lost';
+  | 'pve-evac-lost'
+  /** TRN-3: the training ground's script — the counterattack broken and the target held.
+   *  Set by the scenario host of a `victory.scripted` mode, never by the victory module. */
+  | 'training-held';
 
 /** Операция союзника (PVR-7.4, §6.5): одна на жителя; новый приказ заменяет прежний. */
 export interface AllyOperation {
@@ -464,21 +438,10 @@ export interface PlayerReward {
   xp: number;
 }
 
-export interface MatchState {
-  status: MatchStatus;
-  winner: PlayerId | null;
-  /** Every winner of a coalition (alliance) score win, sorted (GDD §3.3). Present
-   *  only when a coalition won together; `winner` then holds its top scorer. */
-  winners?: PlayerId[];
-  endedAt?: number;
-  reason?: MatchEndReason;
-  scores: Record<PlayerId, MatchScore>;
-  /** Session-end reward table (GDD §3.4), written once when the match ends —
-   *  every seated player gets a row (participation pays even in defeat). */
-  rewards?: Record<PlayerId, PlayerReward>;
-}
 
 export interface Planet {
+  /** Destination for newly produced ground units on this world. */
+  groundRally?: { fleetId: string; enabled: boolean };
   id: PlanetId;
   /** Owning player, or null for a neutral / unclaimed sector. */
   owner: PlayerId | null;
@@ -530,11 +493,23 @@ export interface Planet {
    *  заново, когда вид уже перезаписан. Присутствует только у стоящей крепости и
    *  снимается вместе с ней; отсутствует у всех остальных узлов. */
   priorKind?: string;
+  /** Подрыв экономики (SPY-15): до этого мига мира (мс) мир добывает на 25% меньше
+   *  (`espionageModule`, хук `economy.production`). Повторный подрыв продлевает срок.
+   *  Видит только владелец мира. Нет подрыва — поля нет. */
+  disruptedUntil?: number;
+  /** Integration of a planet taken from another side (BAL-19, `integrationModule`): from the
+   *  capture (`since`) to `until`, ms of world time, its output ramps up to full and it builds
+   *  no units. `claim` — the side it was taken from: retaking it before `until` ends
+   *  integration at once. Seen by the holder and that side. No integration — no field. */
+  integration?: { claim: PlayerId; since: number; until: number };
   /** ПЛОЩАДКА КРЕПОСТИ НА РАЗВИЛКЕ (FORT-6.1): развилка какой тропы какой провинции.
    *  Узел с этим полем — не провинция, а место, где стоит (или стояла) космическая
    *  крепость: у него нет ни лейнов, ни клетки на карте, его не захватывают и не
    *  считают территорией (`state/forkSite.ts`). Отсутствует у всех обычных узлов. */
   fork?: ForkAnchor;
+  /** A fortress's private construction site anchored at an existing province. */
+  stationHost?: PlanetId;
+  fortress?: FortressState;
   /** Relative size / weight of the sector (default 1). Drives how much territory
    *  it claims: a sector's border with a neighbour sits proportionally to their
    *  sizes, so resizing one shifts its neighbours' borders evenly. Undefined = 1. */
@@ -546,13 +521,9 @@ export interface Planet {
   resources: ResourceBag;
   buildings: BuildingInstance[];
   garrison: UnitStack[];
-  /** Sortie readiness of the world's port (SHU-1.2): `fuel` strikes left before the
-   *  port must rearm, `rearming` hours left on that cooldown. Undefined = full.
-   *
-   *  Счётчик принадлежит ПОРТУ, а не отдельной машине: челноки в ангаре — стеки без
-   *  своей личности (они сливаются по юниту и лоадауту), и завести топливо на стек
-   *  значило бы запретить им сливаться вовсе. Игроку это ещё и понятнее: у порта одно
-   *  читаемое состояние «готов / перезаряжается», а не N счётчиков. */
+  /** УСТАРЕЛО: запас вылетов порта (SHU-1.2), снятый решением владельца 2026-11-17.
+   *  Ядро его больше не пишет и не читает; поле осталось ради старых сохранений, а
+   *  проекция по-прежнему вырезает его у чужих миров. */
   sortie?: { fuel: number; rearming: number; carry?: number };
   /** ЭСКАДРЫ, базирующиеся в космопорте мира (SHU-1.1, форма — SHU-4.2). НЕ флот и НЕ
    *  часть гарнизона: челнок стоит внутри порта, на орбите не появляется и в наземной
@@ -627,6 +598,7 @@ export interface QueuedConstruction {
   unit?: string;
   count?: number;
   modules?: string[];
+  moduleSnapshot?: { stars: Record<string, number>; rarity: Record<string, string> };
   /** Наземный юнит внутри десантного челнока (SHU-5.2). */
   troop?: string;
 }
@@ -639,6 +611,8 @@ export interface FleetMovement {
   /** Server-authoritative timestamps (ms). */
   departedAt: number;
   arrivesAt: number;
+  /** Time and road fraction at the border, when the two sides have different speeds. */
+  border?: { at: number; t: number };
   /** Remaining hops after `to`, in order, ending at `destination`. */
   path?: PlanetId[];
   /** Final destination of the whole journey. */
@@ -651,6 +625,8 @@ export interface FleetMovement {
    *  <1 means the journey stops at a point ON the lane: on arrival the fleet
    *  parks (`edge`) at this fraction instead of reaching node `to`. */
   endT?: number;
+  /** Visual route intent for a march issued with the Attack command. */
+  attackApproach?: true;
   /** Journey-wide park fraction carried across hops: when the LAST leg fires it
    *  parks at `parkT` (becomes that leg's `endT`). Absent = arrive at a node. */
   parkT?: number;
@@ -698,25 +674,16 @@ export interface FleetEdge {
   t: number;
 }
 
-/** A missile's straight flight (SM-3.7b): from the launching mine to the signal's
- *  point, off the lane graph — a missile needs no lanes. Evenly from `departedAt` to
- *  `arrivesAt`; the position is clamped to the ends outside that window. */
-export interface FleetFlight {
-  from: RoadPoint;
-  to: RoadPoint;
-  departedAt: number;
-  arrivesAt: number;
-}
-
 /** The target of an interrupted march (`Fleet.resume`, ROADS-8) — the same two shapes a
  *  `fleet.move` aims at: a node, or a point on a lane. */
-export type FleetResume = { to: PlanetId } | { toEdge: FleetEdge };
+export type FleetResume = ({ to: PlanetId } | { toEdge: FleetEdge }) & { attackApproach?: true };
 
 /** One ground lift in progress — see `Fleet.loading` (CARGO-1). A CLAIM, not custody:
  *  the units stay in the garrison until the hour is up, so nothing is ever in limbo. */
 export interface LoadingClaim {
   unit: string;
   count: number;
+  sources?: Array<{ group: string; count: number }>;
   /** The world the units are lifted from. The lift only completes while the fleet is
    *  still docked THERE — flying away is how a player cancels it. */
   from: PlanetId;
@@ -724,6 +691,8 @@ export interface LoadingClaim {
   startAt: number;
   /** World-time (ms) the lift finishes. */
   doneAt: number;
+  /** Кого грузить первыми (выбор игрока); нет — порядок гарнизона (`army.ts`). */
+  first?: 'wounded' | 'healthy';
 }
 
 /** Выгрузка десанта на свой или союзный мир (решение владельца 2026-09-26: «на союзном или
@@ -732,6 +701,7 @@ export interface LoadingClaim {
 export interface UnloadingClaim {
   unit: string;
   count: number;
+  sources?: Array<{ group: string; count: number }>;
   /** Мир, на который высаживаются. Выгрузка завершается, только пока флот стоит ТАМ. */
   to: PlanetId;
   /** Мировое время (мс) начала — клиент рисует по нему заполнение. */
@@ -781,11 +751,14 @@ export interface Fleet {
    *  but they are promised to this fleet and become `landing` when the hour is up.
    *  Absent/empty = nothing being winched aboard. */
   loading?: LoadingClaim[];
+  /** Squadrons stay at the source port until boarding finishes. Volume reserves shared cargo places. */
+  aircraftLoading?: Array<{ from: string; squadronId: string; count: number; volume: number; startAt: number; doneAt: number }>;
   /** Выгрузки на свой/союзный мир в работе ({@link UnloadingClaim}). Пусто/нет — никто не
    *  сходит на берег. */
   unloading?: UnloadingClaim[];
   /** Идущая высадка штурмом ({@link AssaultLanding}); нет — флот не высаживается. */
   assaultLanding?: AssaultLanding;
+  refit?: HeroRefit; // идущее переоснащение корабля героя (HPR-1.6.1): заявка, как погрузка
   /** Standing "merge into that fleet once we are together" (MRG-1). Set when
    *  `fleet.merge` is ordered while this fleet is already FLYING to the target's
    *  node: the order then waits in the world instead of in a client's memory, and
@@ -799,42 +772,41 @@ export interface Fleet {
    *  `cargoSize`; погибли корпуса — погибло и то, что не влезает, ровно как при потере порта.
    *  Undefined/пусто = на борту ничего не базируется. */
   hangar?: Squadron[];
-  /** Sortie budget of the shuttles based aboard (fuel + rearm countdown) — the
-   *  fleet-side twin of `Planet.sortie`, and for the same reason: the counter belongs
-   *  to the BASE, not to the machine, so stacks in the hangar stay mergeable. */
+  /** УСТАРЕЛО, как `Planet.sortie`: ядро не пишет и не читает, поле — для старых сохранений. */
   sortie?: { fuel: number; rearming: number; carry?: number };
   /** Set (`'near'`) while the fleet is stationed in orbit at a planet; undefined while
    *  in transit. There is a SINGLE orbit (GDD §7.4): a stationed fleet can bombard /
    *  land and is exposed to the planet's orbital AA — no separate "far" safe standoff.
    *  (The value stays `'near'` for back-compat; the old near/far split was collapsed.) */
   orbit?: 'near';
-  /** Whether the fleet is actively bombarding the planet below (in orbit over a
-   *  hostile world). Damages structures and freezes the owner's production. */
+  /** Shelling the hostile world below: its production frozen, a volley at `bombardNextAt` hourly. */
   bombarding?: boolean;
+  bombardNextAt?: number;
+  /** Маскировочное поле (SM-4.3) сорвано до этого времени: бой, обстрел или вылет шаттлов.
+   *  Пишет модуль `cloakField` и только флоту, несущему поле. */
+  cloakBrokenUntil?: number;
   traits: TraitId[];
   /** Id of the battle this fleet is engaged in; absent/null when free to move. */
   battleId?: BattleId | null;
   /** World-time (ms) this fleet last took damage. Gates shield regen: shields stay
    *  down for a delay after the last hit (shields-roadmap SH-1.1). Absent = never hit. */
   lastDamagedAt?: number;
+  /** The hull repair bay needs uninterrupted time outside combat. */
+  lastCombatExitAt?: number;
+  radarPulseReadyAt?: number;
+  /** Last classified aircraft/missile contacts. Exclusive to the scanning player. */
+  radarPulse?: { at: number; contacts: { kind: 'missile' | 'shuttle'; x: number; y: number }[] };
+  /** ЗАРЯД (MSB-10): урон залпа без живой цели, ДО хука, до `until` (5 игровых минут);
+   *  разряжается в первом бою (`util/battleExchanges.ts`). Чужим не виден. Absent = нет. */
+  overcharge?: { damage: number; until: number };
   /** World-time (ms) until which this fleet's travel speed is boosted after a
    *  `fleet.retreat` — the disengaging fleet flees faster while `now < it`. Absent =
    *  no boost. Read by the `fleet.speed` hook. */
   retreatHasteUntil?: number;
-  /** Where a fleet a ROAD battle pulled off its march was heading (ROADS-8): the rest of
-   *  its order, kept while it fights and resumed once the fight is over and the fleet is
-   *  free. Set only while the fleet is in that battle — every way out of it consumes the
-   *  field. Absent = the fleet stood still when the fight found it (an ambush, a parked
-   *  fleet) or it was not a road battle. */
-  resume?: FleetResume;
-  // ЗДЕСЬ БЫЛИ `freePosition`/`freeMovement`/`homeBase` — свободный полёт «крыла как
-  // флота» (SQ-1.1). Сняты в SHU-2.2 вместе с остальной старой машинерией: с SHU-1.1
-  // челнок живёт в `Planet.hangar`/`Fleet.hangar` и в `Fleet.units` не попадает ниоткуда
-  // (сторож — правило 5 в `shuttleHangar.test.ts`), поэтому полей никто не выставлял, а
-  // читатели получали `undefined` и молча шли по ветке «обычный флот».
-  /** Point-defense cooldown: world-time (ms) until which this fleet's PD system
-   *  is recharging after a volley. Absent/0 = ready to fire. PD fires reactively
-   *  when an enemy shuttle enters range, then cools down for 20 game-minutes. */
+  /** Destination to resume once combat releases the fleet. A course issued in battle
+   *  replaces its interrupted march and also applies after a stalemate. */
+  resume?: FleetResume & { ordered?: true };
+  /** World-time deadline shared by the fleet's zonal air and missile defence. */
   pdCooldownUntil?: number;
 }
 
@@ -958,16 +930,23 @@ export interface GameVersion {
    *  non-cryptographic. Stamped once at creation and persisted verbatim; a match
    *  LOADER re-hashes the currently-deployed bundle and refuses to resume on a
    *  mismatch ("подмена бандла меняет правила"). Optional: snapshots persisted
-   *  before this field existed carry none and skip the check (graceful
-   *  degradation, not a crash — matches the module system's own discipline). */
+   *  before this field existed carry none; server loaders may pin them only
+   *  through an explicit, fixed legacy-rules migration baseline. */
   dataHash?: string;
 }
 
 export interface GameState {
+  /** Resolved sensors for this viewer, written only by the network projection. */
+  sensorView?: import('./sensorView').SensorView;
   /** Stationary rocket mines and their one-shot missiles; filtered before networking. */
   ordnance?: import('./ordnance').OrdnanceState;
   /** Authored map identity, persisted and public; absent on legacy saves. */
   mapId?: string;
+  /** How the province mosaic ends (`MatchMap.edge`, `mosaicClip`), pinned at birth: the
+   *  lanes were derived with it, so every renderer must clip the cells by the same edge.
+   *  Absent — the bounding rectangle, which is also what every older save was built with. */
+  mapEdge?: import('./mosaic').MapEdge;
+  mapGeography?: { version: 1; seed: string; regions: import('../data/mapSchema').MatchMap['regions'] };
   /** Game mode the match was created with (`data.modes`), pinned at birth like the map
    *  and persisted for the same reason: the snapshot is the ONLY thing that survives a
    *  restart, and a mode that lived solely in the host's `MatchConfig` would evaporate
@@ -989,6 +968,10 @@ export interface GameState {
    *  (`data.modes[id].technology`), закреплённые на первом шаге часов — как `sight`. Нет
    *  поля ⇒ дерево сетевого матча (`DEFAULT_TECH_RULES`, `modules/technology.ts`). */
   techRules?: TechRules;
+  /** Цены партии (`util/pricing.ts`): множители, которые карта основной игры
+   *  закрепляет при создании партии. Нет поля ⇒ цены и сроки каталога (Sector Zero и
+   *  всё, что создано до резолюции владельца 2026-10-18). */
+  pricing?: MatchPricing;
   version: GameVersion;
   /** Current simulation time (ms), server-authoritative. */
   time: number;
@@ -1029,6 +1012,8 @@ export interface GameState {
    *  Чужие вылеты из `strikes` сняты целиком, а висящий патруль приходит сюда тем, что
    *  видно со стороны ({@link SeenPatrol}). Отсутствует = не видно ни одного. */
   seenPatrols?: SeenPatrol[];
+  /** Чужие эскадры в полёте в обзоре зрителя (SHU-6.16) — поле только проекции, как `seenPatrols`. */
+  seenSorties?: SeenSortie[];
   /** Monotonic counter handing each strike its id — детерминированный, как `battleSeq`. */
   strikeSeq?: number;
   /** Monotonic counter handing each SQUADRON its id (SHU-4.2) — той же природы, что
@@ -1051,6 +1036,13 @@ export interface GameState {
    *  each seen world. Maintained by `visibilityModule`; read by `visibleState`
    *  to show greyed "last known" worlds. Internal — stripped from projections. */
   fog?: Record<PlayerId, FogMemory>;
+  /** Per-player SURVEY: the type of every province a player's ship has been inside, kept
+   *  for good. Crossing a border shows what kind of space this is, not who holds it, so a
+   *  survey carries the type only (owner 2026-10-23). Maintained by `visibilityModule`;
+   *  `visibleState` ships the viewer's own record and keeps the surveyed type on the map. */
+  surveyed?: Record<PlayerId, Record<PlanetId, ProvinceSurvey>>;
+  /** Last observed political colour per seat and province. A border observation contains only ownership. */
+  provinceOwners?: Record<PlayerId, Record<PlanetId, PlayerId | null>>;
   /** Per-observer last identified Swarm fleet composition; persists with this match. */
   swarmIntel?: Record<PlayerId, Record<FleetId, SwarmContact>>;
   /** Hero instances, keyed by instance id (`Hero.id`), maintained by `heroModule`.
@@ -1095,16 +1087,44 @@ export interface GameState {
    *  стойки), расторгается односторонне и рвётся сам при объявлении войны. Симметричен
    *  и ПУБЛИЧЕН, как `diplomacy`: кто с кем делится картой — не тайна. */
   mapShares?: Record<string, true>;
+  /** Private treaty history indexed by unordered pair, and trading restrictions by issuer and target. */
+  treaties?: Record<string, import('./treaties').Treaty[]>;
+  resourceEmbargoes?: Record<string, Record<string, import('./treaties').EmbargoMode>>;
   /** Стоящие ПРЕДЛОЖЕНИЯ обмена картами, ключ — направленный `offerKey` (`from>to`).
    *  Приватны для двух сторон, как `diplomacyOffers` — `visibleState` вырезает чужие
    *  переговоры. */
   mapShareOffers?: Record<string, true>;
+  /** COAL-1. Коалиции сессии по id (`state/coalition.ts`). ПУБЛИЧНЫ: список коалиций,
+   *  их состав, эмблема и описание видны всем местам партии. Союз (`alliance`) в
+   *  свободных режимах заключается только внутри коалиции. */
+  coalitions?: Record<string, Coalition>;
+  /** Счётчик, выдающий коалициям id. */
+  coalitionSeq?: number;
+  /** Clock mapping for ordinary-hour coalition rules; absent means 1:1. */
+  coalitionClock?: CoalitionClock;
+  /** Public UTC re-entry deadlines after completed coalition departures. */
+  coalitionJoinAfter?: Record<PlayerId, number>;
   /** Stolen intel windows per beneficiary (`espionageModule`). PRIVATE: a viewer's
    *  projection carries only their own grants — who spies on whom is never public. */
   intel?: Record<PlayerId, IntelGrant[]>;
+  /** Each player's named spies (`espionageModule`, SPY-6/SPY-23). Created on the first
+   *  recruitment or order; until then `spyRoster` uses the match starting count. PRIVATE like
+   *  `intel`: a viewer's projection carries only their own network. */
+  spies?: Record<PlayerId, Spy[]>;
+  /** Turned enemy agents waiting for each player's answer (`SpyOffer`, owner's resolution
+   *  2026-11-11). PRIVATE like `spies`: who caught whom is the catcher's secret. */
+  spyOffers?: Record<PlayerId, SpyOffer[]>;
+  /** SPY-24: the worlds each player's spies have been to — on an order, on the way to one or
+   *  on recon — and whose they found each to be (`null` — unclaimed) and when
+   *  (`espionageModule`). Out of sight, such a world takes an order the way the player last
+   *  knew it; a world the player neither sees nor has had a spy at takes only recon or a move
+   *  (fog of war: an accepted order would tell its owner). PRIVATE like `intel`: a viewer's
+   *  projection carries only their own record. */
+  scouted?: Record<PlayerId, Record<PlanetId, ScoutedWorld>>;
   /** Session resource market: a public per-match order book maintained by
    *  `marketModule`. Sellers escrow a resource at a price; buyers pay money. */
   market?: MarketOrder[];
+  marketHistory?: import('./marketHistory').MarketFill[];
   /** Monotonic counter handing each market order its id. */
   marketSeq?: number;
   /** Курс торговца экспедиции (`traderModule`): сдвиг цены каждого товара от базы и момент,
@@ -1405,9 +1425,8 @@ export interface MarketOrder {
 /** A player's hero — a per-player entity with a position on the map and ability
  *  cooldowns. Acts from its current node (`location`); a reserve hero is raised where the
  *  player chooses with `hero.spawn` (the legacy `hero.move` is gone, AUD-18). */
-export interface Hero {
-  /** Instance id — the key under which this hero lives in `GameState.heroes`.
-   *  Identifies the hero across events (death/respawn) independently of `owner`. */
+export interface Hero extends HeroCardLoadout {
+  pursuit?: { fleetId: string; target: string; until: number; goal: FleetResume };
   id: string;
   owner: PlayerId;
   /** SEAT identity of a main hero — the callsign the player signed in with, or the
@@ -1429,14 +1448,19 @@ export interface Hero {
   cooldowns: Record<string, number>;
   /** False while the hero is dead and awaiting respawn; absent/true ⇒ alive. */
   alive?: boolean;
+  /** Chosen reserve hull; absent keeps legacy archetype behavior. */
+  flagship?: string;
+  mobilization?: HeroMobilization;
   /** Rarity tier (e.g. `common` | `rare` | `legendary` | `main`) → `data.heroGrades`.
    *  Drives BOTH of the hero's budgets, and the core enforces them: how many abilities
    *  may be worn (`skillSlots`, HPR-1.2) and the bonus module bays on top of the hull
    *  (`moduleSlots`, HPR-1.5.2 — the main hero's extra bay). Unknown/absent ⇒ base
    *  defaults, never a crash. */
   grade?: string;
+  /** Galactic War skill slots unlocked by stars; absent in legacy matches and Sector Zero. */
+  stars?: number;
   /** Ability "modules" the hero OWNS — the pool it may equip from. Filled by the
-   *  archetype's `startAbilities` and by skill-tree / fitting grants. Owning is not
+   *  archetype's `startAbilities` and by account hero cards. Owning is not
    *  wearing: what the hero can actually CAST is {@link Hero.equipped}. */
   abilities?: (string | null)[];
   /** Ability ids currently IN SLOTS, bounded by the hero's skill-slot budget
@@ -1455,9 +1479,6 @@ export interface Hero {
   /** The archetype this hero instantiates (→ `data.heroes`, HERO-3): resolves the ship
    *  unit its fleet forms with on spawn/respawn. Absent ⇒ the default `hero` unit. */
   archetype?: string;
-  /** Unlocked skill-tree node ids (→ `data.heroSkillTrees`, HERO-7). Grants applied on
-   *  unlock land in `abilities`/`passives`; the list itself gates `requires` chains. */
-  skills?: string[];
   /** Installed ship MODULES of the hero's ship (→ `data.modules`, HPR-1.5.2) — the same
    *  hardware every other hull carries, bounded by the hull's typed bays plus the grade's
    *  `moduleSlots` bonus (the main hero's extra bay). Stored on the HERO, not on the stack:
@@ -1465,6 +1486,8 @@ export interface Hero {
    *  game-day of downtime would be impossible to explain. `deployHero` stamps this list
    *  onto the ship it forms. Absent/empty ⇒ a bare hull, exactly as before. */
   modules?: ModuleId[];
+  moduleSnapshot?: { stars: Record<string, number>; rarity: Record<string, string> };
+  refitPaidFor?: number; // `cooldowns.respawn` гибели, за которую смена уже оплачена (HPR-1.6.1)
   /** Extra bays of this hero's ship beyond the hull and the grade — the Sector Zero hero
    *  stars snapshotted at run start (PVR-6.24: 2★ a defense bay, 3★ a weapon bay). Without
    *  it the run's flagship carried modules its bays did not count: the ship card called them
@@ -1476,10 +1499,9 @@ export interface Hero {
   /** The fleet this hero commands (its ship) while deployed; cleared on death. Lets a
    *  death be attributed to the right hero when several share an owner. */
   fleetId?: FleetId;
-  /** Active time-boxed combat auras cast via `hero.effect.aura` (rally/bulwark) — each
-   *  adds `bonus` to the `combat.damage` of the owner's fleets within `radius` of the
-   *  hero's node until `until` (ms). Filtered by `until` at read time; pruned on cast. */
-  activeAuras?: { bonus: number; radius: number; until: number }[];
+  /** A live aura gives nearby own fleets outgoing damage, or incoming mitigation when
+   * defensive. Pre-existing untyped buffs keep the effect that was cast until expiry. */
+  activeAuras?: { bonus: number; radius: number; until: number; defensive?: true }[];
   /** Active time-boxed fog reveals cast via `hero.effect.reveal` (scan) — each lifts the
    *  fog to full-identify detail for every world within `radius` of `center` until `until`
    *  (ms), but only in the OWNER's own visibility projection. Filtered by `until` at read
@@ -1543,8 +1565,8 @@ export interface TempLane {
   speedBonus: number;
   /** Simulation time (ms) the lane closes. */
   expiresAt: number;
-  /** Whether the lane ADDED the `links` edge (vs the nodes were already linked) — so
-   *  expiry only removes a link the lane itself created. */
+  /** Whether the lane holds a `links` edge a corridor ADDED (its own, or handed over by a closed
+   *  lane on the same pair) vs the nodes were already linked — expiry removes only such a link. */
   addedLink: boolean;
   /** HERO-CORRIDOR — ступень способности, она же ПРАВО ПРОХОДА:
    *  · `1` — одноразовый: идёт только стак с этим героем, коридор закрывается, как
@@ -1613,12 +1635,19 @@ export interface Squadron {
    *  (событие ядра `shuttle.patrol.resume`). `at` — точка патруля у МИРА; у КОРАБЛЯ её
    *  нет: корабль ходит, и патруль встаёт над его живой позицией. Снимается вылетом по
    *  другому приказу, перегрузкой на другую базу, делёжом и слиянием эскадр; при слиянии
-   *  ФЛОТОВ трюм уезжает вместе с ним, и патруль встаёт над новым флотом.
+   *  ФЛОТОВ трюм уезжает вместе с ним, и патруль встаёт над новым флотом. `radar` —
+   *  правило целей патруля (SHU-6.18, {@link ShuttleStrike.patrol}): встанет с тем же.
    *  Undefined = эскадра ничего не держит. */
-  hold?: { at?: { x: number; y: number } };
+  hold?: { at?: { x: number; y: number }; radar?: true };
+  /** ЗАПРАВКА (решение владельца 2026-11-17, заменила общий запас вылетов базы): севшая
+   *  эскадра взлетит не раньше этого игрового мига — `refuelMinutes` её машин после
+   *  посадки. Держится у самой эскадры, поэтому видна на её карточке и переезжает с ней
+   *  при перегрузке; заправляющуюся с готовой не сливают. Undefined или в прошлом —
+   *  эскадра готова. */
+  readyAt?: number;
 }
 
-export interface ShuttleStrike {
+export interface ShuttleStrike extends PatrolFlightOrder {
   id: string;
   owner: PlayerId;
   /** База вылета — она же база возврата (мир с космопортом или флот-носитель). У
@@ -1683,14 +1712,6 @@ export interface ShuttleStrike {
    *  запретил бы им сливаться вовсе. Долетевший груз сходит на землю, вылет при этом
    *  гибнет; сбитая по дороге машина уносит свою долю трюма. Undefined = обычный удар. */
   cargo?: UnitStack[];
-  /** ПАТРУЛЬ (SHU-6.2): сколько игровых часов висеть над точкой и какой круг держать.
-   *  Снимается на вылете (`squadronPatrol`, по слабому звену), а не читается заново по
-   *  прилёте: сбитая в пути машина не должна ни растягивать патруль, ни раздувать круг,
-   *  который игрок уже видел. Есть ровно у вылета с целью `point`.
-   *
-   *  `hold` — «ДЕРЖАТЬ ПАТРУЛЬ» (SHU-6.6): вернувшись, эскадра встанет снова сама
-   *  ({@link Squadron.hold}). Снимается отзывом: игрок вернул патруль домой. */
-  patrol?: { hours: number; radius: number; hold?: true };
   /** ПЕРЕЛЁТ (SHU-6.4): база, с которой эскадра ушла. Новая база её не приняла (пропала,
    *  сменила хозяина, нет места) — эскадра возвращается сюда. Поле снимается, как только
    *  она повернула назад: вторая неудача ведёт уже к ближайшей своей базе. У остальных
@@ -1740,25 +1761,14 @@ export interface PlanetSnapshot {
 /** One player's memory: last-known snapshot per world they have ever identified. */
 export type FogMemory = Record<PlanetId, PlanetSnapshot>;
 
-/**
- * Зрение — ТОЛЬКО КРУГИ (решение владельца 2026-09-24). Каждый свой мир и флот видит
- * вокруг себя круг полного обзора; радары (постройки, корабли, модули) расширяют его
- * вторым, внешним кругом засечки. Связи между мирами на зрение не влияют: раньше свой
- * мир раскрывал соседей ПО ЛИНИЯМ на любом расстоянии, и игрок видел мир в 781 единице,
- * но не видел мир в 521 без линии. Расстояния — в единицах карты.
- */
-export interface SightRules {
-  /** Радиус полного обзора вокруг каждого своего мира — у вида провинции без своего числа в
-   *  `byKind`. */
-  world: number;
-  /** Свой радиус обзора по виду провинции (`Planet.kind`) вместо `world`. Решение владельца
-   *  2026-09-25 для забега: вокруг себя видят только колонии и космические крепости, по 100;
-   *  захваченное поле, туманность или мёртвый мир — только себя, дальше — радар. */
-  byKind?: Record<string, number>;
-  /** Радиус полного обзора вокруг каждого своего флота — в его фактическом месте. */
-  fleet: number;
-  /** Множитель дальности всех радаров, мировых и корабельных: карты Sector Zero крупнее. */
-  radarScale: number;
+/** The type of a province as a ship found it on crossing its border: no owner, garrison
+ *  or buildings — those take a scan (`PlanetSnapshot`). */
+export interface ProvinceSurvey {
+  kind?: string;
+  terrain?: string;
+  planetType?: string;
+  /** Simulation time (ms) of the last crossing. */
+  at: number;
 }
 
 /** Правила дерева технологий матча (PVR-6.17). */
@@ -1783,7 +1793,7 @@ export function createInitialState(params: {
     version: params.version,
     time: params.time ?? 0,
     startedAt: params.time ?? 0,
-    match: { status: 'ongoing', winner: null, scores: {} },
+    match: { status: 'ongoing', winner: null, scores: {}, startingSpies: BASE_SPY_AGENTS },
     rng: seedRng(params.seed),
     players: {},
     planets: {},

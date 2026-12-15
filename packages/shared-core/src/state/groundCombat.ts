@@ -1,7 +1,7 @@
 /**
  * FND-4 (game-vision-roadmap.md, Phase 0 first slice) — the type-matrix ground
  * combat engine, ported from the prototype's already-tuned, already-tested
- * `prototype/src/groundcombat.ts` (Iron-Order-style: each unit type carries TWO
+ * `game-client/src/groundcombat.ts` (Iron-Order-style: each unit type carries TWO
  * damage tables, attack and defence, each giving its damage PER TARGET TYPE — the
  * damage a side deals to type T is its total anti-T output scaled by how much of
  * the target IS type T, so anti-tank weapons land on tanks, anti-infantry on

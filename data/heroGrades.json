@@ -1,6 +1,6 @@
 {
-  "common": { "name": "Common", "skillSlots": 1 },
-  "rare": { "name": "Rare", "skillSlots": 2 },
-  "legendary": { "name": "Legendary", "skillSlots": 3 },
-  "main": { "name": "Main", "skillSlots": 4, "moduleSlots": { "utility": 1 } }
+  "common": { "name": "Common", "skillSlots": 1, "refit": { "cost": { "metal": 60, "credits": 20 }, "hours": 1 } },
+  "rare": { "name": "Rare", "skillSlots": 2, "refit": { "cost": { "metal": 80, "credits": 30 }, "hours": 1 } },
+  "legendary": { "name": "Legendary", "skillSlots": 3, "refit": { "cost": { "metal": 100, "credits": 40 }, "hours": 2 } },
+  "main": { "name": "Main", "skillSlots": 4, "moduleSlots": { "utility": 1 }, "refit": { "cost": { "metal": 120, "credits": 50 }, "hours": 2 } }
 }

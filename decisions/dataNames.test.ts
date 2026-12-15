@@ -19,8 +19,8 @@ describe('имена игровых данных', () => {
   });
 
   it('нет перевода — показывается исходное имя, а не ключ', () => {
-    // `data.siege-lance` в таблице нет: игрок увидит «siege lance», а не `data.siege-lance`.
-    expect(displayUnit('siege_lance')).toBe('siege lance');
+    // `data.phantom-lance` в таблице нет: игрок увидит «phantom lance», а не `data.phantom-lance`.
+    expect(displayUnit('phantom_lance')).toBe('phantom lance');
   });
 
   it('у здания имя каталога главнее id, но id — рабочий запасной путь', () => {

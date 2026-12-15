@@ -10,7 +10,7 @@
  * (`pveHoldOut.test.ts`), а «защитник проходит главу» — прогон забега (`pveRun.test.ts`).
  */
 import { describe, expect, it } from 'vitest';
-import { estimateTravelHours, type Fleet } from '../packages/shared-core/src/index';
+import { campaignWaveId, estimateTravelHours, type Fleet } from '../packages/shared-core/src/index';
 import { pveModeId, pveObjectives, pveState, PVE_MISSION_COUNT } from '../packages/client/src/gameData';
 import { RUN_TRAVEL_SPEED } from '../decisions/runTempo';
 import { shippedGameData } from './bundle';
@@ -37,7 +37,7 @@ describe('PVR-2.5 — удержание после последней волн�
       const staging = Object.keys(s.planets).filter((id) => s.planets[id]!.owner === npc).sort()[0]!;
       const home = Object.values(s.planets).find((p) => p.owner === 'p1' && p.kind === 'planet')!;
       const wave: Fleet = {
-        id: 'last-wave',
+        id: campaignWaveId(pve.waves),
         owner: npc,
         location: staging,
         movement: null,

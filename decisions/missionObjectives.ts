@@ -23,7 +23,7 @@
  * Лежит в `/decisions`: условие одинаково нужно и клиенту (показать), и хозяину забега
  * (выплатить), а две копии такого правила разойдутся молча.
  */
-import { isForkSite, type GameState, type MapObjective, type PlayerId } from '../packages/shared-core/src/index';
+import { isForkSite, isRouteJunction, type GameState, type MapObjective, type PlayerId } from '../packages/shared-core/src/index';
 import { linkedAlly } from './chapterChain';
 
 /**
@@ -77,7 +77,7 @@ export function captiveStage(state: GameState, player: PlayerId): 0 | 1 | 2 | 3 
 function identified(state: GameState, player: PlayerId): number {
   // Площадка крепости на развилке (FORT-6.1) — не провинция: увиденная крепость на дороге
   // в разведку карты не засчитывается.
-  return Object.keys(state.fog?.[player] ?? {}).filter((id) => !isForkSite(state.planets[id])).length;
+  return Object.keys(state.fog?.[player] ?? {}).filter((id) => !isForkSite(state.planets[id]) && !isRouteJunction(id)).length;
 }
 
 /** Прогресс ОДНОЙ задачи. Чистая функция состояния — зови сколько угодно. */

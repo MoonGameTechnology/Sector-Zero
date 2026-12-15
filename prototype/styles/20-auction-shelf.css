@@ -1,0 +1,98 @@
+/* «Аукцион» в дизайн-системе витрин (заказ владельца 2026-11-27: «арсенал и аукцион к единому
+   интерфейсу»). Шапка, поиск, плитки и ряд разделов — общие с «Арсеналом» (18-arsenal-shelf.css,
+   разметка `shelfKit.ts`); здесь только то, чего у арсенала нет: строка режимов «Купить / Торги /
+   Продать / Мои», полка продавца, строки лотов и шторка сделки. Цвета — токены темы. */
+#hp-auction{height:100%;min-width:0;overflow-y:auto;overscroll-behavior:contain;gap:12px;padding-bottom:0;
+  container:shelf / size;}
+
+/* Кошелёк — та же фиолетовая плашка Варрантов, но без клавиши «Аукцион»: мы уже в нём. */
+#hp-auction .ar-wallet{flex-direction:column;align-items:flex-end;gap:2px;}
+#hp-auction .ar-wallet small{font-size:var(--fs-caption);color:var(--sf-dim);white-space:nowrap;}
+
+/* Строка режимов — сегменты на всю ширину; выбранный подсвечен, как выбранный раздел дока. */
+.ar-seg{display:flex;gap:3px;padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--sf-inset);}
+.ar-seg button{flex:1;min-width:0;min-height:44px;padding:0 4px;border:1px solid transparent;border-radius:9px;
+  background:none;color:var(--sf-dim);font:600 var(--fs-body)/1.2 var(--sf-font);cursor:pointer;overflow-wrap:anywhere;}
+.ar-seg button:hover{color:var(--sf-text);}
+.ar-seg button[aria-pressed="true"]{border-color:var(--line-hi);background:var(--sf-sel);color:var(--sf-accent);}
+.ar-seg button:focus-visible{outline:2px solid var(--sf-accent);outline-offset:2px;}
+
+.mm-body{display:flex;flex-direction:column;gap:10px;flex:1 0 auto;padding-bottom:10px;}
+.mm-tools{display:flex;gap:8px;}
+.mm-tools .ar-search{flex:1;min-width:0;}
+.mm-tools select{min-height:44px;padding:0 8px;border:1px solid var(--line-hi);border-radius:10px;background:var(--sf-inset);
+  color:var(--sf-text);font:var(--fs-body) var(--sf-font);}
+.mm-fee{margin:0;font-size:var(--fs-caption);color:var(--sf-dim);}
+.mm-sec{margin:0;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:var(--fs-heading);
+  font-weight:700;color:var(--sf-hi);}
+.mm-sec small{font-size:var(--fs-caption);font-weight:500;color:var(--sf-dim);}
+
+/* Плитки аукциона: цена — цветом Варрантов, карточка — картой, как в арсенале. */
+#hp-auction .ar-tile.card{--rar:var(--line-hi);}
+#hp-auction .ar-sub.mm-price{color:var(--cur-warrants);font-variant-numeric:tabular-nums;}
+#hp-auction .ar-tile .ar-tag.bid{border-color:var(--cur-warrants);color:var(--cur-warrants);}
+.mm-stars{color:var(--amber);letter-spacing:-1px;}
+
+/* Полка продавца: та же сетка плиток. Пустое место — пунктир со стрелкой, закрытое — с замком
+   и уровнем; у лота цена, таймер торгов и «Снять лот» внизу, высота у всех мест одна. */
+.mm-shelf{display:flex;flex-direction:column;gap:8px;}
+.mm-shelf .ar-grid{grid-auto-rows:1fr;}
+#hp-auction .ar-tile.mm-slot .ar-nm{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+  -webkit-hyphens:auto;hyphens:auto;}
+#hp-auction .ar-tile.mm-slot.miss{cursor:default;}
+#hp-auction .ar-tile.mm-slot.miss .ar-nm{min-height:0;font-weight:500;color:var(--sf-dim);text-align:center;}
+#hp-auction .ar-tile.mm-slot.locked .ar-art{border-style:solid;border-color:transparent;}
+#hp-auction .ar-tile .btn-second{min-height:44px;margin-top:auto;padding:0 4px;font-size:var(--fs-caption);white-space:nowrap;}
+.ar-tile .mm-timer{font-size:var(--fs-caption);}
+
+/* Строки торгов и заказов: рисунок предмета той же плитки слева. */
+.mm-lots{display:flex;flex-direction:column;gap:8px;}
+.mm-lot{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px;
+  border:1px solid var(--line);border-radius:12px;background:var(--glass);}
+.mm-lot.lead{border-color:color-mix(in srgb,var(--up) 55%,transparent);}
+.mm-lot .ar-art{width:56px;}
+.mm-lot-info{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:var(--fs-caption);color:var(--sf-dim);}
+.mm-lot-info b{font-size:var(--fs-body);color:var(--sf-hi);overflow-wrap:anywhere;}
+.mm-lot-info span b{color:var(--cur-warrants);font-variant-numeric:tabular-nums;}
+.mm-lot-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;}
+.mm-timer{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-caption);color:var(--sf-dim);font-variant-numeric:tabular-nums;}
+.mm-timer.hot{color:var(--amber);}
+.mm-timer svg{flex:none;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.8;}
+.mm-pill{display:inline-block;padding:3px 8px;border-radius:999px;font-size:var(--fs-caption);font-style:normal;
+  background:var(--sf-sel);color:var(--sf-accent);}
+.mm-pill.lead{background:color-mix(in srgb,var(--up) 16%,transparent);color:var(--up);}
+#hp-auction .hub-empty + .btn-second,#hp-auction .mm-lots + .btn-second{width:100%;margin-top:10px;}
+
+/* Шторка сделки снизу: заголовок с рисунком предмета, предложения, поля цены. */
+.mm-scrim{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.6);}
+.mm-sheet{width:100%;max-width:520px;max-height:85dvh;overflow-y:auto;display:flex;flex-direction:column;gap:10px;
+  padding:14px 16px calc(16px + env(safe-area-inset-bottom,0px));border:1px solid var(--sf-panel-edge);border-bottom:0;
+  border-radius:18px 18px 0 0;background:var(--sf-panel);color:var(--sf-text);}
+.mm-sheet header{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:center;}
+.mm-sheet header b{font-size:var(--fs-heading);color:var(--sf-hi);}
+.mm-sheet header .ar-art{width:56px;}
+.mm-sheet .ar-ic{font-size:26px;}
+.mm-offer{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:8px 10px;
+  border:1px solid var(--line);border-radius:10px;background:var(--glass);font-size:var(--fs-body);}
+.mm-offer b{color:var(--cur-warrants);font-variant-numeric:tabular-nums;}
+.mm-eff{grid-column:1/-1;font-size:var(--fs-caption);line-height:1.35;color:var(--sf-dim);}
+.mm-kv{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:0;font-size:var(--fs-body);color:var(--sf-dim);}
+.mm-kv dd{margin:0;text-align:right;color:var(--sf-text);font-variant-numeric:tabular-nums;}
+.mm-chips{display:flex;flex-wrap:wrap;gap:6px;}
+.mm-chips button{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:999px;background:var(--sf-inset);
+  color:var(--sf-dim);cursor:pointer;}
+.mm-chips button[aria-pressed="true"]{border-color:var(--sf-accent);background:var(--sf-sel);color:var(--sf-hi);}
+.mm-field{display:grid;gap:4px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.mm-field input,.mm-field select{min-height:44px;padding:8px 10px;border:1px solid var(--line-hi);border-radius:10px;
+  background:var(--sf-inset);color:var(--sf-text);font-size:16px;}
+.mm-order{display:grid;gap:8px;margin-top:6px;padding-top:10px;border-top:1px solid var(--line);}
+.mm-order h4{margin:0;font-size:var(--fs-body);color:var(--sf-hi);}
+.mm-stepper{display:grid;grid-template-columns:44px 1fr 44px;gap:6px;}
+.mm-stepper button{min-height:44px;border:1px solid var(--line-hi);border-radius:10px;background:var(--sf-inset);
+  color:var(--sf-text);font-size:18px;}
+.mm-stepper input{min-width:0;padding:9px;border:1px solid var(--line-hi);border-radius:10px;background:var(--sf-inset);
+  color:var(--cur-warrants);text-align:center;font-size:17px;font-variant-numeric:tabular-nums;}
+.mm-note{margin:0;padding:6px 10px;border-left:2px solid var(--cur-warrants);border-radius:0 8px 8px 0;
+  background:color-mix(in srgb,var(--cur-warrants) 7%,transparent);font-size:var(--fs-caption);line-height:1.45;color:var(--sf-dim);}
+.mm-sheet :is(.btn-main,.btn-second){width:100%;}
+.mm-offer .btn-second{width:auto;padding:0 14px;}

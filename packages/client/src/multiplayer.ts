@@ -1,3 +1,4 @@
+import type { ChatHistoryQuery } from '@void/protocol';
 import { applyDelta, hashStateJob, type Action, type DomainEvent, type GameState, type HashJob, type PlayerId, type SignatureContact, type StateDelta } from '@void/shared-core';
 import { createActionEnvelope, type ActionEnvelope } from '@void/action-layer';
 // NETA2-4: формы wire-контракта приходят из общего пакета. Импорт type-only — в бандл не
@@ -53,6 +54,7 @@ export interface MultiplayerSnapshot {
   state: GameState;
   /** True while the match is paused waiting for the required players to connect. */
   waiting?: boolean;
+  preparationRemainingMs?: number;
   /** Server's `hashState` of this view, if sent — compare to detect desync. */
   hash?: string;
   /** Manual-start lobby roster (who's host, who's connected, has it started). */
@@ -86,6 +88,7 @@ export type { ChatChannel, MultiplayerChatMessage, MultiplayerPing, PingAnchor, 
 export type PingDraft = Pick<MultiplayerPing, 'kind' | 'target' | 'to' | 'payload' | 'label'>;
 
 export interface MultiplayerClientHandlers {
+  onRuleset?(rules?: import('@void/protocol').MatchRulesCatalog): void;
   onStatus?(status: MultiplayerStatus): void;
   onSnapshot?(snapshot: MultiplayerSnapshot): void;
   onRejection?(actionId: string, code: string): void;
@@ -103,7 +106,8 @@ export interface MultiplayerClientHandlers {
    *  `onSnapshot`, so a handler reading the current state sees the post-delta world. */
   onEvents?(events: DomainEvent[]): void;
   /** A chat message we may read — live, or replayed on join (dedupe by `id`). */
-  onChatMessage?(message: MultiplayerChatMessage): void;
+  onChatMessage?(message: MultiplayerChatMessage, history?: boolean): void;
+  onChatPage?(query: ChatHistoryQuery, messages: MultiplayerChatMessage[], more: boolean): void;
   /** Seat lock (REL-5): the server minted a seat ticket for our nick on THIS join and
    *  will require it (`?ticket=`) on every later join. Fired once, from the welcome
    *  that carries it — persist it; the server keeps only a hash and cannot re-issue. */
@@ -134,6 +138,7 @@ export interface MultiplayerClientHandlers {
 const OUTBOX_MAX = 64;
 
 interface InboundBase {
+  ruleset?: import('@void/protocol').MatchRulesCatalog;
   type: string;
   matchId?: string;
   seq?: number;
@@ -146,6 +151,7 @@ interface InboundBase {
   actionId?: string;
   code?: string;
   waiting?: boolean;
+  preparationRemainingMs?: number;
   hash?: string;
   lobby?: LobbyRoster;
   serverTime?: number;
@@ -155,6 +161,11 @@ interface InboundBase {
   reason?: 'cleared' | 'expired';
   events?: DomainEvent[];
   message?: MultiplayerChatMessage;
+  history?: boolean;
+  chatHistory?: boolean;
+  query?: ChatHistoryQuery;
+  messages?: MultiplayerChatMessage[];
+  more?: boolean;
   signatures?: SignatureContact[];
   remembered?: string[];
 }
@@ -172,6 +183,7 @@ function decode(raw: string): InboundBase | null {
 }
 
 export class MultiplayerClient {
+  chatHistory = false;
   private status: MultiplayerStatus = 'closed';
   /** Last known authoritative state; deltas are applied on top of it. */
   private lastState: GameState | null = null;
@@ -206,6 +218,7 @@ export class MultiplayerClient {
   constructor(
     private readonly socket: MultiplayerSocket,
     private readonly handlers: MultiplayerClientHandlers = {},
+    private readonly expectedMatchId?: string,
   ) {
     this.setStatus('connecting');
   }
@@ -347,8 +360,8 @@ export class MultiplayerClient {
     this.hashCheck = null;
   }
 
-  ping(clientTime: number): void {
-    this.socket.send(JSON.stringify({ type: 'ping', clientTime }));
+  ping(clientTime: number, foreground?: boolean): void {
+    this.socket.send(JSON.stringify({ type: 'ping', clientTime, foreground }));
   }
 
   /** Send a lightweight perf sample (M2): smoothed fps + optional rtt/mem and long-frame
@@ -380,6 +393,9 @@ export class MultiplayerClient {
 
   /** Say something. The server stamps id/at, clamps the text, picks the recipients
    *  and echoes the message back to us via `onChatMessage` — render from the echo. */
+  requestChatHistory(query: ChatHistoryQuery): void {
+    if (this.chatHistory) this.socket.send(JSON.stringify({ type: 'chat.history', ...query }));
+  }
   sendChat(channel: ChatChannel, text: string, to?: PlayerId): void {
     this.socket.send(
       JSON.stringify(
@@ -396,12 +412,21 @@ export class MultiplayerClient {
       this.handlers.onError?.('E_BAD_MESSAGE');
       return;
     }
+    // A stale frame must never rebind the seat, patch another world's baseline,
+    // or send its events to the active journal. Unscoped handshake errors still pass.
+    const room = this.expectedMatchId ?? this.matchId;
+    if (room && message.matchId !== undefined && message.matchId !== room) return;
     if (
       (message.type === 'welcome' || message.type === 'state') &&
       message.matchId &&
       typeof message.seq === 'number' &&
       message.state
     ) {
+      if (message.type === 'welcome') {
+        this.chatHistory = message.chatHistory === true;
+        try { this.handlers.onRuleset?.(message.ruleset); }
+        catch { this.handlers.onError?.('E_MATCH_RULES_MISMATCH'); return; }
+      }
       // Full snapshot — resets the local baseline (join / resync). It also settles a
       // pending hash-desync report: the state IS the server's view, nothing to compare.
       this.lastState = message.state;
@@ -430,6 +455,7 @@ export class MultiplayerClient {
         seq: message.seq,
         state: message.state,
         waiting: message.waiting,
+        preparationRemainingMs: message.preparationRemainingMs,
         hash: message.hash,
         lobby: message.lobby,
         signatures: message.signatures,
@@ -449,7 +475,8 @@ export class MultiplayerClient {
       message.delta &&
       typeof message.seq === 'number' &&
       this.lastState &&
-      this.matchId
+      this.matchId &&
+      message.matchId === this.matchId
     ) {
       // Desync guard (CP1.4): deltas chain against OUR last applied view, and within
       // one connection the server delivers them in order — seq may legally skip
@@ -488,6 +515,7 @@ export class MultiplayerClient {
         seq: message.seq,
         state: this.lastState,
         waiting: message.waiting,
+        preparationRemainingMs: message.preparationRemainingMs,
         hash: message.hash,
         lobby: message.lobby,
         signatures: message.signatures,
@@ -512,8 +540,12 @@ export class MultiplayerClient {
       this.handlers.onPingRemoved?.(message.pingId, message.reason ?? 'cleared');
       return;
     }
+    if (message.type === 'chat.page' && message.query && Array.isArray(message.messages)) {
+      this.handlers.onChatPage?.(message.query, message.messages, message.more === true);
+      return;
+    }
     if (message.type === 'chat.msg' && message.message) {
-      this.handlers.onChatMessage?.(message.message);
+      this.handlers.onChatMessage?.(message.message, message.history);
       return;
     }
     if (message.type === 'rejection' && message.actionId && message.code) {

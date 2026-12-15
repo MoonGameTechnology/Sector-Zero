@@ -12,12 +12,12 @@ import { isOrdnanceFleet, rocketMinelayer } from '../../packages/shared-core/src
 import { t, tData } from '../../localization/runtime';
 import {
   canAssaultAim,
-  canAssaultFromOrbit,
   canMerge,
   splitBlock,
 } from '../../decisions/cmdAvailability';
 import { allOn } from '../../decisions/cmdHighlight';
 import { cmdShown } from '../../decisions/cmdPresence';
+import { fleetCounts } from '../../decisions/fleetCounts';
 import {
   castOptionsOf,
   chainAbilityHoldH,
@@ -37,13 +37,20 @@ import { chainStripHtml, chainTimeline, draftFinish } from './chainPlanner';
 import { stayingFleets, stripState } from './chainStripState';
 import { selectedFleetIds } from './fleetGeometry';
 import { fleetCallsign } from './fleetName';
-import { displayUnit, esc, fmtEta, fmtHrs } from './format';
+import { displayUnit, esc, fmtEta } from './format';
 import { MAX_CHAIN_STEPS, RETREAT_THRESHOLDS, canOrder, data, stopFleet } from './game';
-import { pcUi } from './graphicsPrefs';
-import { autoRetreatAt, isAutoAssault, troopsInputFor } from './groupOrders';
+import {
+  assaultHereTarget,
+  autoRetreatAt,
+  bombardBlockFor,
+  bombardFleetsFor,
+  isAutoAssault,
+  troopsInputFor,
+} from './groupOrders';
 import { heroAboard } from './heroCasts';
 import { commandIcon } from './holographicIcons';
 import { commandWindowHtml } from './holographicUi';
+import { pinButtonHtml } from './quickDock';
 import { unitIconHtml } from './icons';
 import {
   aiming,
@@ -57,17 +64,20 @@ import {
   merging,
   mobileDraft,
   pickMode,
+  retreatAim,
   retreatMenu,
   splitState,
   stageDraft,
   troopsPlan,
 } from './interaction';
+import { liveTimerHtml, patchLiveTimers } from './liveTimers';
 import { fleetNode } from './mapFog';
 import { youColor } from './mapPalette';
 import { mobileOrderBar } from './mobileHud';
 import { mobileDraftMatches, type MobileOrderKind, type MobileOrderTarget } from './mobileOrders';
 import { barStays, popoverLife } from './popoverLife';
 import { troopsMenuHtml, troopsModel, type TroopsInput } from './troopsMenu';
+import { worldName } from './planetName';
 
 /** Что ряду нужно от игры. Мобильный черновик main.ts берёт у `cmdActions.ts` и отдаёт сюда. */
 export interface CmdBarHost {
@@ -93,6 +103,8 @@ export interface CmdBarHost {
   mobileTargetAvailable(target: MobileOrderTarget, order: MobileOrderKind): boolean;
   /** Подпись цели черновика. */
   mobileTargetLabel(target: MobileOrderTarget): string;
+  /** Dedicated transfer window, outside the command grid and selection sheet. */
+  troopsMenu(html: string, fleetName?: string): void;
 }
 
 let game: CmdBarHost;
@@ -104,6 +116,12 @@ let lastCmdHtml = '';
 export function initCmdBar(host: CmdBarHost): void {
   game = host;
   cmdbar = document.getElementById('cmdbar')!;
+}
+
+/** Подпись и описание приказа для памятки плитки на телефоне (`cmdMemo.ts`): плитка там
+ *  без подписи, и удержание показывает их окном поверх листа. */
+function memoData(label: string, desc?: string): string {
+  return ` data-label="${esc(label)}"${desc ? ` data-hint="${esc(desc)}"` : ''}`;
 }
 
 /** Total count across a stack of units (ships, garrison or landing troops). */
@@ -131,10 +149,10 @@ function cmdBtn(
   const look = `${cmd === 'move' ? 'btn-main' : 'btn-second'}${cls ? ` ${cls}` : ''}`;
   if (disabled && why) {
     const reason = t(why);
-    return `<button data-cmd="${cmd}" class="${look}" title="${esc(`${label} — ${reason}`)}" aria-label="${esc(`${label} — ${reason}`)}" aria-disabled="true" data-why="${esc(why)}"><span class="ci" aria-hidden="true">${commandIcon(cmd, icon)}</span><span class="cl">${esc(label)}</span></button>`;
+    return `<button data-cmd="${cmd}" class="${look}" title="${esc(`${label} — ${reason}`)}" aria-label="${esc(`${label} — ${reason}`)}" aria-disabled="true" data-why="${esc(why)}"${memoData(label, desc)}><span class="ci" aria-hidden="true">${commandIcon(cmd, icon)}</span><span class="cl">${esc(label)}</span></button>`;
   }
   const tip = desc ? `${label} — ${desc}` : label;
-  return `<button data-cmd="${cmd}" class="${look}" title="${esc(tip)}" aria-label="${esc(tip)}" ${disabled ? 'disabled' : ''}><span class="ci" aria-hidden="true">${commandIcon(cmd, icon)}</span><span class="cl">${esc(label)}</span></button>`;
+  return `<button data-cmd="${cmd}" class="${look}" title="${esc(tip)}" aria-label="${esc(tip)}"${memoData(label, desc)} ${disabled ? 'disabled' : ''}><span class="ci" aria-hidden="true">${commandIcon(cmd, icon)}</span><span class="cl">${esc(label)}</span></button>`;
 }
 
 /** CHAIN-UX: полоска режима «Приказ» — живёт в ноде #cmdbar (все четыре
@@ -230,10 +248,19 @@ export function renderCmdBar(): void {
   // без выделения (режим держит свои fleetIds), поэтому ветка стоит ДО раннего
   // выхода на пустом выделении.
   if (chainMode) {
+    game.troopsMenu('');
     renderChainBar();
     return;
   }
   document.body.classList.remove('chain-mode');
+  // Ручной ОТХОД: точка — сосед узла боя. Лист прицел уже прячет (`sidePanel.ts`, PT-01), но в
+  // консоли ПК ряд стоит в том же окне выбора, и окно ловило клик по точке вместо карты.
+  // Приказы ряда отходу не нужны: прицел снимают тап по точке, Escape и Back.
+  if (retreatAim) {
+    game.troopsMenu('');
+    cmdbar.classList.remove('show');
+    return;
+  }
   const s = game.world();
   const ME = game.me();
   const MOBILE = game.mobile();
@@ -242,6 +269,7 @@ export function renderCmdBar(): void {
   // живым и на нуле выделенных: ⊕ обязана остаться достижимой, иначе опустевшая группа
   // запирает игрока в режиме без выхода.
   if (!barStays(ids.length, pickMode)) {
+    game.troopsMenu('');
     // Прицелы и меню ряда гаснут вместе с ним (`armDisarm.ts`, правило 13): иначе ⇵ или ✨
     // всплыли бы над СЛЕДУЮЩИМ выбранным флотом, а повторный выбор открывал бы их сам.
     disarm('bar-hidden', MOBILE);
@@ -250,6 +278,7 @@ export function renderCmdBar(): void {
     return;
   }
   if (MOBILE && (game.mobileOrderKind() || pickMode)) {
+    game.troopsMenu('');
     const order = game.mobileOrderKind();
     if (
       !mobileDraftMatches(mobileDraft, order, ids) ||
@@ -287,27 +316,6 @@ export function renderCmdBar(): void {
   // командную кнопку можно вешать на ту же пробу её настоящего приказа.
   const anyStoppable = fleets.some((f) => canOrder(s, stopFleet(ME, f.id)) === null);
   // Доступность слияния/деления/штурма — `cmdAvailability.ts` (REFM-78).
-  const docked = fleets.filter((f) => f.location && !f.movement && !f.battleId);
-  // PC and phone target a world (fly there + storm on arrival). The phone confirms
-  // before dispatch; the legacy tablet button remains in-orbit-only.
-  // Гасить прицельную кнопку НЕЧЕМ: цель выбирается после нажатия, и про её оборону в
-  // этот момент не известно ничего. Есть ли вообще кем штурмовать — вопрос СОСТАВА, и
-  // он решает ПОКАЗ кнопки (`shown.assault`), а не её серость. Орбитальная ветка бьёт
-  // по миру под флотом, там цель уже известна — она кнопку и гасит.
-  const canAssault =
-    pcUi() || MOBILE
-      ? true
-      : docked.some((f) =>
-          canAssaultFromOrbit(
-            {
-              orbit: f.orbit,
-              location: f.location,
-              worldOwner: (f.location ? s.planets[f.location]?.owner : null) ?? null,
-              capturable: !!(f.location && game.capturable(f.location)),
-            },
-            f.owner,
-          ),
-        );
   // Merge: a group fuses in one tap; a lone fleet arms target-pick (needs a partner).
   const myFleetTotal = Object.values(s.fleets).filter(
     (f) => f.owner === ME && !isOrdnanceFleet(f, data),
@@ -329,9 +337,7 @@ export function renderCmdBar(): void {
   // GRND-1 ⇅ «Десант»: как и split, команда строго ОДНОФЛОТОВАЯ — гарнизон и трюм у
   // каждого свои, один клик на группу разослал бы приказы с разной арифметикой.
   const troopsIn = lone ? troopsInputFor(lone.id) : null;
-  // Окно флота консолью (ПК, один свой флот): ⇅ переезжает в колонку «Десант» листа
-  // кнопкой «Погрузка и выгрузка», и его меню встаёт поверх той же колонки. Пустой трюм
-  // колонку не рисует — тогда ⇅ остаётся в ряду, а меню встаёт поверх «Состава».
+  // The console keeps the transfer launcher in its landing column.
   const consoleOn = !!lone && game.consoleFleet() === lone;
   const landShown = consoleOn && game.fleetLandShown(lone);
   // Hero-flagship aboard a selected fleet → its castable abilities become a ✨ popover
@@ -355,18 +361,32 @@ export function renderCmdBar(): void {
   );
   if (!life.cast) drop('castMenu');
   if (!life.troops) drop('troopsPlan');
+  renderTroopsMenu(troopsPlan && troopsIn ? troopsIn : null);
   // Состав ряда — `cmdPresence.ts` (REFM-185): серая кнопка и ОТСУТСТВУЮЩАЯ значат
   // разное. Отсутствием показывается то, чего у выделения нет по природе (нечего
   // останавливать, нет флагмана, нет артиллерии), гашением — то, что есть, но сейчас
   // не складывается. Кнопка набора видна и при свёрнутом ☰, пока набор включён:
   // иначе из режима нечем выйти.
+  // Удар по миру под выбором (правило 3г `cmdPresence`): штурм с места и бомбардировка —
+  // по ответу ядра, без серых кнопок. Штурм с места снимает и серость прицельной кнопки:
+  // цель у неё уже есть — мир под флотом.
+  const hereTarget = assaultHereTarget(ids);
+  const bombardOn = bombardFleetsFor(ids, false).length > 0;
+  const bombardReady = !bombardOn && bombardFleetsFor(ids, true).length > 0;
+  const bombardWhy = bombardOn || bombardReady ? null : bombardBlockFor(ids); // orderGate
   const shown = cmdShown({
     stoppable: anyStoppable,
     castHero: !!castHero,
     // ШТУРМ спрашивает ДЕСАНТ, а не корабли (`cmdAvailability.ts`, правило 6): без него
     // штурмовать некем, и кнопки не бывает вовсе. Пригодность ЦЕЛИ её по-прежнему гасит.
-    troops: canAssaultAim(fleets.map((f) => sumUnits(f.landing ?? []))),
+    troops: canAssaultAim(fleets.map(f =>
+      sumUnits(f.landing ?? []) + sumUnits(f.loading ?? []),
+    )),
     assaultArmed: assaultAim,
+    assaultHere: hereTarget !== null,
+    bombardReady,
+    bombarding: bombardOn,
+    bombardBlocked: !!bombardWhy,
     // «Слить» и «Десант» — по составу (правило 3б): нет напарника или некого грузить —
     // нет и кнопки.
     mergeable: mergeOk,
@@ -383,21 +403,32 @@ export function renderCmdBar(): void {
   let html =
     `<span class="cmdlabel">${ids.length > 1 ? t('cmd.selection.many', { n: ids.length }) : t('cmd.selection.one')}</span>` +
     cmdBtn('move', '⤳', t('cmd.move'), aiming ? 'on' : '', false, t('cmd.move.hint')) +
-    // ATK-1: «Атака» — всегда, как «Курс». Цель у неё ФЛОТ, а не мир (в отличие от
-    // ШТУРМА ниже), поэтому и кнопка отдельная, и прицел отдельный. Значок — прицел ✛, как
-    // на ПК (`crosshair`): молния ⚡ — это скорость и «Ускорить» (UIX-5.3).
-    cmdBtn('engage', '✛', t('cmd.engage'), engageAim ? 'on' : '', false, t('cmd.engage.hint')) +
+    // «Атака» targets fleets; its red lightning is shared by both skins.
+    cmdBtn('engage', '⚡', t('cmd.engage'), engageAim ? 'danger on' : 'danger', false, t('cmd.engage.hint')) +
     // В консоли «Способность» — третья в первом ряду, как на макете владельца.
     (consoleOn ? castBtn : '') +
-    (shown.stop ? cmdBtn('stop', '■', t('cmd.stop'), 'danger', false, t('cmd.stop.hint')) : '') +
+    (shown.stop ? cmdBtn('stop', '■', t('cmd.stop'), 'warning', false, t('cmd.stop.hint')) : '') +
     (shown.assault
       ? cmdBtn(
           'attack',
           '⚔',
           t('cmd.assault'),
-          assaultAim ? 'on' : '',
-          !canAssault,
+          // `ctx` — приказ по месту, где флот стоит: телефон не прячет его под «Ещё».
+          [assaultAim ? 'on' : '', hereTarget !== null ? 'ctx' : ''].filter(Boolean).join(' '),
+          false,
           t('cmd.assault.hint'),
+        )
+      : '') +
+    // Переключатель: горит, пока бомбардирует; нажатие при горящем её прекращает.
+    (shown.bombard
+      ? cmdBtn(
+          'bombard',
+          '⊗',
+          t('cmd.bombard'),
+          bombardOn ? 'on ctx' : 'ctx',
+          !!bombardWhy,
+          bombardOn ? t('cmd.bombard.stop.hint') : t('cmd.bombard.hint'),
+          bombardWhy,
         )
       : '') +
     cmdBtn('target', '◎', t('cmd.target'), '', false, t('cmd.target.hint')) +
@@ -471,7 +502,7 @@ export function renderCmdBar(): void {
         // RETR-2: авто-отход — соседний стоячий приказ, и живёт он там же.
         cmdBtn(
           'qretr',
-          '⮐',
+          '⤺',
           t('cmd.auto-retreat'),
           allOn(ids, (id) => autoRetreatAt(id) !== null) ? 'on' : '',
           ids.length === 0,
@@ -485,12 +516,11 @@ export function renderCmdBar(): void {
         castOptionsOf(castHero)
           .map((opt) => {
             const ad = data.heroAbilities[opt.id]!;
+            // Срок кулдауна — живой узел (`liveTimers.ts`): цифры пересобирали бы весь ряд.
             const sub =
               opt.cdH > 0
-                ? t('cmd.cast.cooldown', { h: fmtHrs(opt.cdH) })
-                : opt.ranged
-                  ? t('cmd.cast.needs-target')
-                  : t('cmd.cast.self');
+                ? t('cmd.cast.cooldown', { h: liveTimerHtml(opt.readyAt, 'hrs') })
+                : t(opt.ranged ? 'cmd.cast.needs-target' : 'cmd.cast.self');
             // Описание навыка: удержание на телефоне открывает сводку `ab:` (как у плиток и
             // строк), наведение на ПК — подсказку (заказ владельца 2026-09-25).
             const hint = ad.description ? ` title="${esc(t(ad.description))}"` : '';
@@ -510,37 +540,9 @@ export function renderCmdBar(): void {
           })
           .join('') +
         `</div><span class="retr-hint">${t('cmd.retreat.hint')}</span></div>`
-      : '') +
-    // ⇅ поповер десанта: строка на тип, знаковый счётчик «сколько», одно подтверждение.
-    (troopsPlan && troopsIn && !consoleOn ? troopsPopHtml(troopsIn) : '');
-  if (game.holo()) {
-    // Пустой набор группы — это режим, а не «0 флотов».
-    const title = lone
-      ? fleetCallsign(lone.id)
-      : ids.length === 0 && pickMode
-        ? t('cmd.multiselect')
-        : t('cmd.selection.many', { n: ids.length });
-    // Имя места — то же, что на листе (`placeName`): в прицеле «Курса» лист спрятан, и
-    // шапка окна показывала id узла («home_a»), плейтест 2026-10-09, PT-04.
-    const loneNode = lone ? fleetNode(lone) : null;
-    const sub = lone
-      ? [
-          loneNode ? game.placeName(loneNode) : '',
-          t('side.fleet.sub.pc', { s: sumUnits(lone.units), tr: sumUnits(lone.landing ?? []) }),
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '';
-    html = commandWindowHtml(
-      (consoleOn
-        ? `<div class="fc-title fc-orders"><b>${esc(t('fleet.console.orders'))}</b></div>`
-        : '') + html,
-      title,
-      sub,
-      !!lone && !aiming && !merging && !pickMode,
-      consoleOn && troopsPlan && troopsIn ? troopsPopHtml(troopsIn) : '',
-    );
-  }
+      : '');
+  if (game.holo())
+    html = holoWindowHtml(html, lone, ids.length, { consoleOn, details: !!lone && !aiming && !merging && !pickMode });
   if (html !== lastCmdHtml) {
     const hadPop = cmdbar.querySelector('.cmdpop') !== null;
     cmdbar.innerHTML = html;
@@ -551,14 +553,59 @@ export function renderCmdBar(): void {
     const pop = cmdbar.querySelector('.cmdpop');
     if (!hadPop && pop && game.holo()) pop.scrollIntoView({ block: 'nearest' });
   }
+  patchLiveTimers(cmdbar, game.world().time);
   cmdbar.classList.add('show');
 }
 
-/** ⇅-меню десанта: строка на тип, знаковый счётчик «сколько», одно подтверждение. */
+/**
+ * Окно выбора на ПК: шапка с позывным одиночного флота (или числом в наборе) и местом,
+ * 📌 закрепа в колонке справа у своего одиночного (`quickDock.ts`), ряд приказов и
+ * «Подробнее». Имя места — то же, что на листе (`placeName`): в прицеле «Курса» лист
+ * спрятан, и шапка окна показывала id узла («home_a»), плейтест 2026-10-09, PT-04.
+ */
+function holoWindowHtml(
+  html: string,
+  lone: Fleet | null,
+  count: number,
+  opts: { consoleOn: boolean; details: boolean },
+): string {
+  // Пустой набор группы — это режим, а не «0 флотов».
+  const title = lone
+    ? fleetCallsign(lone.id)
+    : count === 0 && pickMode
+      ? t('cmd.multiselect')
+      : t('cmd.selection.many', { n: count });
+  const loneNode = lone ? fleetNode(lone) : null;
+  const sub = lone
+    ? [loneNode ? game.placeName(loneNode) : '', t(...fleetCounts(sumUnits(lone.units), sumUnits(lone.landing ?? []), true))]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+  return commandWindowHtml(
+    (opts.consoleOn ? `<div class="fc-title fc-orders"><b>${esc(t('fleet.console.orders'))}</b></div>` : '') + html,
+    title,
+    sub,
+    opts.details,
+    '',
+    lone && lone.owner === game.me() ? pinButtonHtml(lone.id) : '',
+  );
+}
+
+function renderTroopsMenu(input: TroopsInput | null): void {
+  game.troopsMenu(
+    input ? troopsPopHtml(input) : '',
+    input && troopsPlan ? fleetCallsign(troopsPlan.fleetId) : '',
+  );
+}
+
+/** Transfer content: one row per formation and one confirmation for the plan. */
 function troopsPopHtml(input: TroopsInput): string {
   const s = game.world();
   const ME = game.me();
   return troopsMenuHtml(troopsModel(input), {
+    direction: troopsPlan?.direction,
+    world: troopsPlan && s.fleets[troopsPlan.fleetId]?.location
+      ? worldName(s, s.fleets[troopsPlan.fleetId]!.location!) : undefined,
     icon: (u) => unitIconHtml(u, data, youColor, 18, s.players[ME]?.faction),
     name: displayUnit,
   });

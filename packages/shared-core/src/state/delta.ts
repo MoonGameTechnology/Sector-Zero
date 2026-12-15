@@ -20,6 +20,7 @@ const META_KEYS = [
   'diplomacy',
   'diplomacyOffers',
   'intel',
+  'spies',
   'market',
   'marketSeq',
 ] as const;

@@ -20,7 +20,6 @@ beforeAll(() => setLocale('ru'));
 
 const meta = (over: Partial<MetaState> = {}): MetaState => ({
   xp: 0,
-  spent: [],
   stats: { ...EMPTY_STATS },
   ...over,
 });
@@ -168,6 +167,20 @@ describe('конец матча — награда выдаётся один р�
     expect(w.saves).toEqual([]);
     expect(w.marks.size).toBe(0);
     expect(w.meta()).toEqual(meta());
+  });
+
+  it('победа на полигоне просит стартовый пакет один раз, поражение — нет', () => {
+    let asked = 0;
+    const pack = { research: 3, warrants: 20 };
+    const won = wired({ training: () => true, trainingAward: () => (asked++, pack) });
+    expect(won.api.check()).toMatchObject({ training: true, trainingReward: pack });
+    expect(won.api.check()).toBeNull();
+    expect(asked).toBe(1);
+    const taken = wired({ training: () => true, trainingAward: () => null });
+    expect(taken.api.check()).not.toHaveProperty('trainingReward');
+    const lost = wired({ training: () => true, trainingAward: () => (asked++, pack) }, ended({ winner: 'p2' }));
+    expect(lost.api.check()).not.toHaveProperty('trainingReward');
+    expect(asked).toBe(1);
   });
 
   it('Sector Zero отдаёт экрану разбивку засчёта (PVR-5.4)', () => {

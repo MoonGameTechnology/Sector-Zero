@@ -17,6 +17,13 @@ describe('WebPlatformAdapter — площадка по умолчанию', () =
     });
   });
 
+  it('does not collect or transmit product events when disabled', () => {
+    const sent: string[] = [];
+    const p = createWebPlatform({ analyticsEnabled: false, sink: event => sent.push(event) });
+    p.analytics.emit('session_started');
+    expect([p.capabilities.analytics, p.events, sent]).toEqual([false, [], []]);
+  });
+
   it('без симуляции реклама и покупка отвечают `unavailable`, а не падают', async () => {
     const p = createWebPlatform();
     expect((await p.ads.showRewardedAd({ placement: 'shop' })).status).toBe('unavailable');
@@ -71,9 +78,8 @@ describe('WebPlatformAdapter — площадка по умолчанию', () =
     });
   });
 
-  it('языка не подсказывает: язык браузера рантайм локализации уже взял сам (YAG-1.3)', () => {
-    // Повторить здесь `navigator.language` значило бы завести второе правило выбора
-    // языка рядом с `detect()` — и двум правилам недолго разойтись.
+  it('не задаёт язык: первый запуск выбирает английский независимо от хоста', () => {
+    // Правило начального языка находится в общем рантайме локализации, а не в адаптере.
     expect(createWebPlatform({ simulate: true }).language).toBeUndefined();
   });
 

@@ -1,0 +1,166 @@
+/* === «Герои» (HPR-1.8.3): своё окно с карты, по макету владельца 2026-12-09 ===
+   Рамка, шапка и язык карточек — как у «Производства» (`:is(#constructor,#heroes)` в его
+   листах), здесь только раскладка окна: ростер слева, герой справа, мобилизация — главная
+   панель, корабль и навыки рядом; на телефоне ростер — лента сверху, мобилизация прилипает
+   к низу. */
+#heroes .hwbox{width:min(1040px,100%);}
+body.holo-ui #heroes .hwbox{width:min(1040px,calc(var(--vpw) * .82));}
+#heroes .cn-head b{display:flex;align-items:center;gap:8px;}
+#heroes .cn-head .hw-count{margin-left:auto;color:var(--dim);font-size:var(--fs-body);font-variant-numeric:tabular-nums;white-space:nowrap;}
+#heroes .cn-head .hw-count + .cn-close{margin-left:12px;}
+#heroes .hw-scroll{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;}
+#heroes.pw-production #herobody .hw-layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:14px;align-items:start;}
+
+/* Ростер: кольцо и строка «где герой сейчас». */
+#heroes.pw-production #herobody .hw-roster{position:sticky;top:0;display:flex;flex-direction:column;gap:8px;min-width:0;}
+#heroes.pw-production #herobody .hw-roster .hx-chips{display:flex;flex-direction:column;gap:6px;margin:0;}
+#heroes.pw-production #herobody .hw-roster .hx-chip{grid-template-columns:48px minmax(0,1fr);align-items:center;gap:0 10px;width:100%;min-height:64px;padding:8px 10px;}
+#heroes.pw-production #herobody .hx-chip .hw-ring{grid-row:1/3;width:44px;height:44px;}
+#heroes.pw-production #herobody .hx-chip .hx-cname{font-size:var(--fs-body);font-weight:600;}
+#heroes.pw-production #herobody .hx-chip .hx-cst{color:var(--dim);white-space:normal;}
+#heroes.pw-production #herobody .hx-chip .hx-cst:is(.t-map,.t-mobilizing){color:var(--cyan);}
+#heroes.pw-production #herobody .hx-chip .hx-cst.t-refit{color:var(--amber);}
+#heroes.pw-production #herobody .hx-chip .hx-cst.t-dead{color:var(--red);}
+#heroes.pw-production #herobody .hx-chip .hx-cshort{display:none;}
+#heroes.pw-production #herobody .hw-roster > .hx-note{color:var(--dim);font-size:var(--fs-caption);}
+
+/* Герой: круглый портрет в кольце, имя, роль и состояние. */
+#heroes.pw-production #herobody .hw-detail{display:flex;flex-direction:column;gap:12px;min-width:0;margin:0;}
+#heroes.pw-production #herobody .hw-detail .hx-irow{grid-template-columns:104px minmax(0,1fr);align-items:center;}
+#heroes.pw-production #herobody .hw-detail .hx-irow > .hw-ring{grid-row:1/5;width:96px;height:96px;}
+
+/* Мобилизация — главное действие окна: что стоит, сколько идёт, и кнопка, открывающая карту. */
+#heroes .hw-action{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+#heroes .hw-mobilize{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;width:100%;padding:12px 14px;
+  border:1px solid var(--line-hi);border-radius:10px;background:rgba(53,214,230,.04);}
+#heroes .hw-mob-info{display:flex;flex-direction:column;gap:3px;flex:1 1 200px;min-width:0;}
+#heroes .hw-mob-info b{font-size:var(--fs-heading);}
+#heroes .hw-mob-cost{font-variant-numeric:tabular-nums;}
+#heroes .hw-own{color:var(--dim);font-size:var(--fs-caption);}
+#heroes .hw-mob-go{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+#heroes .hw-mob-go .btn-main{min-height:44px;padding:0 22px;}
+#heroes .hw-mobilize > .btn-second{flex:0 0 auto;}
+
+#heroes.pw-production #herobody .hw-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start;}
+#heroes.pw-production #herobody .hw-cols > section{min-width:0;}
+
+/* Кольцо-таймер вокруг портрета: голубое — на карте или в пути, янтарное — переоснащение,
+   красное — ждёт возвращения. Дуга растёт по часовой от верха. */
+.hw-ring{position:relative;display:inline-grid;place-items:stretch;flex:0 0 auto;}
+.hw-ring > .hero-portrait{width:100%;height:100%;border-radius:50%;overflow:hidden;}
+.hw-ring > svg{position:absolute;inset:-3px;width:calc(100% + 6px);height:calc(100% + 6px);transform:rotate(-90deg);overflow:visible;pointer-events:none;}
+.hw-track{fill:none;stroke:var(--line);stroke-width:3;}
+.hw-arc{fill:none;stroke:var(--cyan);stroke-width:3;stroke-linecap:round;}
+.hw-ring.t-refit .hw-arc{stroke:var(--amber);}
+.hw-ring.t-dead .hw-arc{stroke:var(--red);}
+
+/* Вход с карты: на ПК — кнопка ряда над картой с кольцами героев, на телефоне — чип с
+   кольцами и «в деле / мест» под верхней панелью. */
+#holo-heroes{gap:8px;}
+#holo-heroes .hw-chip-rings,#hero-chip .hw-chip-rings{display:flex;}
+#holo-heroes .hw-chip-rings:empty{display:none;}
+#holo-heroes .hw-ring{width:22px;height:22px;}
+:is(#holo-heroes,#hero-chip) .hw-ring + .hw-ring{margin-left:-5px;}
+#hero-chip{display:none;}
+body.mobile-ui #hero-chip:not([hidden]){flex:0 0 auto;display:flex;align-items:center;gap:6px;
+  min-height:44px;padding:4px 10px 4px 6px;border:1px solid var(--line-hi);border-radius:22px;background:var(--glass);color:var(--ink);
+  font-size:var(--fs-caption);font-variant-numeric:tabular-nums;}
+body.mobile-ui #hero-chip .hw-ring{width:28px;height:28px;}
+body.mobile-ui #hero-chip:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;}
+
+/* Павший герой (макет HPR-1.8.3): срок возвращения — главное на экране, кнопка
+   мобилизации стоит на своём месте погашенной и говорит, когда проснётся. */
+#heroes.pw-production #herobody .pw-hero-status.t-dead{color:var(--red);}
+#heroes.pw-production #herobody .pw-hero-status.t-refit{color:var(--amber);}
+#heroes .hw-fallen{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;width:100%;}
+#heroes .hw-fallen-info{display:flex;flex:1 1 auto;flex-direction:column;gap:2px;min-width:0;}
+#heroes .hw-fallen-info small{color:var(--dim);font-size:var(--fs-caption);}
+#heroes .hw-fallen-time{color:var(--red);font-size:var(--fs-title);font-variant-numeric:tabular-nums;}
+@media (max-width:700px){
+  #heroes.pw-production #herobody .hw-layout{grid-template-columns:minmax(0,1fr);gap:10px;}
+  #heroes.pw-production #herobody .hw-roster{position:static;}
+  /* Телефон: одна полоса колец с портретами, под каждым — таймер или «на карте» / «резерв». */
+  #heroes.pw-production #herobody .hw-roster .hx-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;}
+  #heroes.pw-production #herobody .hw-roster .hx-chip{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%;min-width:0;min-height:44px;padding:5px 2px;box-sizing:border-box;}
+  #heroes.pw-production #herobody .hw-roster .hx-chip .hw-ring{width:min(100%,52px);height:auto;aspect-ratio:1;}
+  #heroes.pw-production #herobody .hw-roster .hx-chip :is(.hx-cname,.hx-cst){display:none;}
+  #heroes.pw-production #herobody .hw-roster .hx-chip .hx-cshort{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    color:var(--dim);font-size:var(--fs-caption);font-variant-numeric:tabular-nums;}
+  #heroes.pw-production #herobody .hw-roster .hx-chip .hx-cshort:is(.t-map,.t-mobilizing){color:var(--cyan);}
+  #heroes.pw-production #herobody .hw-roster .hx-chip .hx-cshort.t-refit{color:var(--amber);}
+  #heroes.pw-production #herobody .hw-roster .hx-chip .hx-cshort.t-dead{color:var(--red);}
+  #heroes.pw-production #herobody .hw-detail .hx-irow{grid-template-columns:76px minmax(0,1fr);}
+  #heroes.pw-production #herobody .hw-detail .hx-irow > .hw-ring{width:68px;height:68px;}
+  #heroes.pw-production #herobody .hw-cols{grid-template-columns:minmax(0,1fr);}
+  /* Прокручивается .hw-scroll; #herobody не должен становиться своим «окном прокрутки»,
+     иначе sticky-действие прилипает к нему, а не к экрану. */
+  #heroes.pw-production #herobody{overflow:visible;}
+  /* Keep highlighted equipment above the sticky mobilization controls. */
+  #heroes .hw-scroll{scroll-padding-bottom:9rem;}
+  /* Действие прибито к низу окна, под большой палец, как в панели «Производства». */
+  #heroes.pw-production #herobody .hw-action{order:10;position:sticky;bottom:0;z-index:2;padding:8px 0;
+    border-top:1px solid var(--line-hi);background:var(--void);}
+  /* Полоса, а не карточка: цена и часы строкой, под ними кнопка во всю ширину. Заголовок и
+     пояснение про свою очередь на ПК есть, здесь место у карты дороже. */
+  #heroes .hw-mobilize{gap:6px 8px;padding:0;border:0;background:none;}
+  #heroes .hw-mob-info{flex:1 1 100%;}
+  #heroes .hw-mob-info > :is(b,.hw-own){display:none;}
+  #heroes .hw-mob-go{flex:1 1 0;min-width:0;}
+  #heroes .hw-mob-go .btn-main{flex:1 1 auto;}
+  #heroes .hw-fallen{gap:6px;}
+  #heroes .hw-fallen .btn-main{flex:1 1 100%;}
+  #heroes.pw-production .pw-skill-description[open]{inset:auto 0 0 0;width:100%;max-height:70%;padding:6px 16px calc(16px + env(safe-area-inset-bottom));
+    transform:none;border-width:1px 0 0;border-radius:16px 16px 0 0;}
+}
+
+/* Навыки — плитки с иконкой: надетые сверху (пустой слот — «+», закрытый — замок со
+   звездой), запас — всегда на виду под ними. */
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid > :is(.hx-bay,.hx-row){position:relative;aspect-ratio:auto;min-height:112px;align-items:center;justify-content:flex-start;padding:8px 4px 6px;text-align:center;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid > :is(.hx-bay,.hx-row) > .hx-grow{flex:0 0 auto;align-content:start;justify-items:center;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-bay.on > .art-skill{position:static;flex:0 0 auto;width:56px;height:56px;border-radius:8px;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-bay.on > .art-skill::after{display:none;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-row .hx-an{display:flex;flex-direction:column;align-items:center;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-row .hx-an > .art-skill{display:block;flex:0 0 auto;width:40px;height:40px;border-radius:8px;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-an{font-size:var(--fs-caption);text-shadow:none;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-badge{font-size:var(--fs-caption);}
+/* «i» и «✕» — в углах самой плитки, а не внутри подписи: имя и состояние под иконкой. */
+#heroes.pw-production #herobody .hw-cols .hw-skills .ha-ability-grid > :is(.hx-bay.on,.hx-row) > :is(.hx-grow,.hx-bayact){position:static;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-bayact{margin-top:4px;align-items:center;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-badge{white-space:normal;line-height:1.2;text-align:center;}
+#heroes.pw-production #herobody .hw-skills .pw-hero-pool .ha-ability-grid > p{grid-column:1 / -1;margin:0;color:var(--dim);}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .pw-skill-description:not([open]){position:absolute;inset:4px auto auto 4px;}
+/* Описание навыка: картинка навыка слева от текста; на ПК — окно по центру, на телефоне —
+   панель снизу, под большой палец (макет HPR-1.8.3). */
+#heroes.pw-production .pw-skill-description[open] .hx-note{display:flow-root;text-align:left;color:var(--ink);font-size:var(--fs-body);line-height:1.45;}
+#heroes.pw-production .pw-skill-description[open] .hx-note > .art-skill{display:block;float:left;width:72px;height:72px;margin:2px 12px 4px 0;border-radius:10px;}
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .pw-skill-remove{position:absolute;inset:4px 4px auto auto;}
+#heroes.pw-production #herobody .hw-skills .hx-bays .hx-bay.off{justify-content:center;color:var(--dim);font-size:var(--fs-caption);}
+#heroes.pw-production #herobody .hw-skills .pw-hero-pool{margin-top:10px;}
+#heroes.pw-production #herobody .hw-skills .hw-pool-head{margin-bottom:6px;color:var(--dim);font-size:var(--fs-caption);}
+
+/* Корабль: оснащение раскрыто прямо в колонке, а не всплывает поверх окна, как в
+   «Производстве»: отсеки и модули героя видны сразу (макет владельца). */
+#heroes.pw-production .pw-hero-equipment[open]{position:static;inset:auto;transform:none;width:auto;max-height:none;margin:8px 0 0;padding:8px;
+  overflow:visible;box-shadow:none;z-index:auto;pointer-events:auto;}
+#heroes.pw-production .pw-hero-equipment > summary{display:none;}
+/* Раскрытое оснащение «Производства» ловит нажатия всем слоем; здесь оно часть окна, и
+   на ПК карта под окном остаётся доступной. */
+body.holo-ui #heroes.pw-production:has(.pw-hero-equipment[open]){pointer-events:none;}
+#heroes.pw-production:has(.pw-hero-equipment[open]) .cnbox{pointer-events:auto;}
+#heroes.pw-production .pw-hardware-stage{min-height:190px;}
+/* Текущий корпус и кнопку выбора уже показывает строка флагмана над оснащением. */
+#heroes.pw-production .pw-hero-equipment :is(.pw-hardware-current,.pw-hardware-hull){display:none;}
+/* Портрет заполняет своё кольцо целиком: правило чипа «Производства» (32px) сильнее
+   по специфичности и сдвигало лицо в угол круга. */
+#heroes.pw-production #herobody .hx-chip .hw-ring > .hero-portrait,
+#heroes.pw-production #herobody .hx-irow > .hw-ring > .hero-portrait{grid-row:auto;width:100%;height:100%;max-width:none;border-radius:50%;}
+/* Корабль — одна рамка: строка флагмана над оснащением, а не две карточки подряд. */
+#heroes.pw-production .pw-hero-equipment[open]{margin-top:0;padding:0;border:0;background:none;}
+/* Метка врождённого навыка — одной строкой, как подписи соседних плиток. */
+#heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-bay > .hx-badge{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+
+@media (max-width:700px){
+  #heroes.pw-production #herobody .hw-skills .ha-ability-grid > :is(.hx-bay,.hx-row){min-height:44px;padding:5px 4px;}
+  #heroes.pw-production #herobody .hw-skills .ha-ability-grid .hx-bay.on > .art-skill{width:40px;height:40px;}
+}

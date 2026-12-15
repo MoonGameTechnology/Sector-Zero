@@ -42,7 +42,7 @@ const data: GameData = parseGameData({
       faction: 'x',
       domain: 'space',
       traits: ['shuttle'],
-      stats: { attack: 20, defense: 4, speed: 100, hp: 16, strikeRange: 180, fuel: 4, rearmRounds: 2 },
+      stats: { attack: 20, defense: 4, speed: 100, hp: 16, strikeRange: 180 },
     },
     missile: {
       faction: 'neutral',
@@ -175,6 +175,7 @@ describe('встреча с миной — не бой: боя нет, флот 
 describe('мина захвату не мешает', () => {
   it('флот входит на ничейный мир с чужой миной — мир взят', () => {
     const s0 = world([ships('E', 'p2', 'N'), mine({ location: 'M' })]);
+    s0.planets.M!.kind = 'asteroid';
     const moving = apply(s0, act('fleet.move', 'p2', { fleetId: 'E', to: 'M' })).state;
     const { state } = advance(moving, moving.fleets.E!.movement!.arrivesAt);
     expect(state.planets.M!.owner).toBe('p2');

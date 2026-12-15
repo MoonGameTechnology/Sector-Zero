@@ -57,6 +57,8 @@ export function refusalKey(code: string): string | null {
       return 'net.slot-taken';
     case 'E_UNKNOWN_PLAYER':
       return 'net.no-seat';
+    case 'E_MATCH_RULES_MISMATCH':
+      return 'net.match-rules-mismatch';
     case 'E_MATCH_FULL':
       return 'net.match-full';
     case 'E_ENTRY_CLOSED':

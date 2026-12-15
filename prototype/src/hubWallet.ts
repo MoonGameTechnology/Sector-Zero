@@ -4,29 +4,52 @@
  *
  * Показываются только известные балансы; нулём неизвестный баланс не подменяется:
  *  - Суверены — та же золотая стеклянная плашка с «+» (`.dl-donate`), дверь в магазин
- *    «Снабжения» (решение владельца 2026-10-15: «магазин не скрывай»). Пока у основной
- *    игры нет авторитетного кошелька, на плашке нет числа — только знак и «+».
+ *    «Снабжения». Число — точный баланс из ответа аккаунта. Пока он неизвестен,
+ *    на месте суммы видно многоточие.
  *  - Варранты ⌖ — кошелёк аукциона, а клавиша при нём и есть дверь в аукцион: валюта и место,
  *    где её тратят, в одной кнопке. Число — последний ответ сервера; без входа 0, как в шапке
  *    самого аукциона.
  */
+import { currencyArt } from './currencyIcons';
 import { t } from '../../localization/runtime';
-import { kfmt } from './format';
-import { SOV_SVG } from './icons';
+import { esc, kfmt, nfmt } from './format';
+import { AUCTION_OPEN } from './auctionGate';
 
 export interface HubWallet {
   sovereigns: number | null;
   warrants: number;
 }
 
-export function hubWalletHtml(w: HubWallet): string {
-  const sov = w.sovereigns === null ? null : kfmt(w.sovereigns);
-  const war = kfmt(w.warrants);
+/** Золотая плашка Суверенов — одна на хаб и строку статуса партии; `attr` — её метка нажатия. */
+export function sovereignChipHtml(n: number | null, attr: string): string {
+  const sov = n === null ? null : nfmt(n);
   return (
-    `<button type="button" class="dl-donate" data-hub-wallet="donate" title="${t('hub.sovereigns')}" aria-label="${sov === null ? t('donate.open') : t('donate.aria', { n: sov })}">` +
-    `<i aria-hidden="true">${SOV_SVG}</i>${sov === null ? '' : `<b>${sov}</b>`}<em aria-hidden="true">+</em></button>` +
-    `<button type="button" class="tw-cur tw-warrants" data-hub-wallet="auction" title="${t('hub.wallet.auction', { n: war })}" aria-label="${t('hub.wallet.auction', { n: war })}">` +
-    `<i aria-hidden="true">⌖</i>${war}<span class="hw-go" aria-hidden="true">${t('hub.tile.auction')}</span></button>`
+    // Многоточие без пояснения игрок читал как зависание (аудит 2026-12-09, находка 15):
+    // пока баланс не пришёл, подсказка говорит это словами.
+    `<button type="button" class="dl-donate" ${attr} title="${t(sov === null ? 'hub.sovereigns.pending' : 'hub.sovereigns')}" aria-label="${sov === null ? t('donate.open') : t('donate.aria', { n: sov })}">` +
+    `<i aria-hidden="true"><img src="${esc(currencyArt.sovereigns)}" width="20" height="20" alt=""></i><b>${sov ?? '…'}</b><em aria-hidden="true">+</em>` +
+    `<span class="dl-glint" aria-hidden="true"></span></button>`
+  );
+}
+
+/** Фиолетовая плашка Варрантов с клавишей «Аукцион» — одна на главный экран и «Арсенал»;
+ *  `attr` — её метка нажатия. */
+export function warrantsChipHtml(n: number, attr: string): string {
+  const war = kfmt(n);
+  const seal = `<img src="${esc(currencyArt.warrants)}" width="20" height="20" alt="">`;
+  // Аукцион спрятан — плашка только показывает Варранты (их тратит заточка модулей).
+  if (!AUCTION_OPEN)
+    return `<span class="tw-cur tw-warrants" title="${t('hub.wallet.warrants', { n: war })}">${seal}${war}</span>`;
+  return (
+    `<button type="button" class="tw-cur tw-warrants" ${attr} title="${t('hub.wallet.auction', { n: war })}" aria-label="${t('hub.wallet.auction', { n: war })}">` +
+    `${seal}${war}<span class="hw-go" aria-hidden="true">${t('hub.tile.auction')}</span></button>`
+  );
+}
+
+export function hubWalletHtml(w: HubWallet): string {
+  return (
+    sovereignChipHtml(w.sovereigns, 'data-hub-wallet="donate"') +
+    warrantsChipHtml(w.warrants, 'data-hub-wallet="auction"')
   );
 }
 

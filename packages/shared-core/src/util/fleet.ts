@@ -92,12 +92,24 @@ export function requireOwnedIdleFleet(
     h.reject('E_NO_FLEET');
   }
   rejectMine(h, fleet);
-  // Высадка штурмом держит флот на орбите до срока (решение владельца 2026-09-26): улететь
-  // или взять другой приказ он не может, пока десант не сошёл на землю.
+  // Высадка штурмом держит флот на орбите до срока (решение владельца 2026-09-26): другого
+  // приказа он не берёт, пока десант не сошёл на землю. Курс — исключение: вылет отменяет
+  // высадку, как погрузку (заказ владельца 2026-11-01, `movement.ts`).
   if (fleet.location === null || fleet.movement || fleet.battleId || fleet.assaultLanding) {
     h.reject('E_FLEET_BUSY');
   }
   return fleet as IdleFleet;
+}
+
+/** Stationary ships may berth at a road fork as well as a world. */
+export function requireOwnedStationaryFleet(
+  h: HandlerContext, fleetId: string, playerId: string,
+): Fleet {
+  const fleet = requireOwnedUnengagedFleet(h, fleetId, playerId);
+  if (fleet.movement || fleet.assaultLanding || (fleet.location === null && !fleet.edge)) {
+    h.reject('E_FLEET_BUSY');
+  }
+  return fleet;
 }
 
 /** Whether a LIVE battle references this world's garrison as a side. While the

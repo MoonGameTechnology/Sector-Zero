@@ -1,5 +1,6 @@
 /**
- * ПО КОМУ БЬЁТ ПАТРУЛЬ (SHU-6.2) — выбор одной цели в круге висящей эскадры.
+ * ПО КОМУ БЬЁТ ПАТРУЛЬ (SHU-6.2) — выбор одной цели в круге висящей эскадры; с SHU-6.18
+ * на неё эскадра бросается полным ударом.
  *
  * Правило живёт отдельной чистой функцией, а не внутри тика патруля, потому что его
  * пережил прежний хозяин: здесь стоял дежурный вылет (CC-4), который база поднимала сама
@@ -17,11 +18,39 @@
  *    чем бьёт патруль.
  * 3. **Нулевой радиус не бьёт вовсе.** Эскадры без круга в патруле не бывает, но если
  *    она там окажется, патруль обязан молчать, а не бить в упор.
+ * 4. **Правило целей спрашивается от ближнего к дальнему** (SHU-6.18): ближняя метка,
+ *    которую бить не разрешено, не заслоняет дальнюю опознанную цель. Проверка читает
+ *    туман и стоит дорого, поэтому её спрашивают по порядку, пока не найдётся цель.
  *
- * Кто попадает в список контактов (враждебность, видимость мин, живая позиция), решает
- * тик патруля: это чтение мира, а не правило выбора.
+ * Кто попадает в список контактов (враждебность, видимость мин, живая позиция) и какое
+ * правило целей у эскадры, решает тик патруля: это чтение мира, а не правило выбора.
  */
 import { withinRange } from './shuttle';
+
+/** Persisted station orders of an airborne squadron. */
+export interface PatrolFlightOrder {
+  /** ПАТРУЛЬ (SHU-6.2): сколько игровых часов висеть над точкой и какой круг держать.
+   *  Снимается на вылете (`squadronPatrol`, по слабому звену), а не читается заново по
+   *  прилёте: сбитая в пути машина не должна ни растягивать патруль, ни раздувать круг,
+   *  который игрок уже видел. Есть ровно у вылета с целью `point`.
+   *
+   *  `hold` — «ДЕРЖАТЬ ПАТРУЛЬ» (SHU-6.6): вернувшись, эскадра встанет снова сама
+   *  (Squadron.hold). Снимается отзывом: игрок вернул патруль домой.
+   *
+   *  `radar` — ПРАВИЛО ЦЕЛЕЙ (SHU-6.18, резолюция владельца 2026-11-17): патруль бросается
+   *  на любую метку своего радара в круге. Нет поля — только на опознанную цель (дефолт
+   *  владельца): под меткой может стоять флот, ответка которого собьёт эскадру. */
+  patrol?: { hours: number; radius: number; hold?: true; radar?: true };
+  /** ПАТРУЛЬ, КУДА ВЕРНУТЬСЯ (SHU-6.18): удерживаемый патруль бросился на флот, и цель
+   *  вылета стала флотом, а точка патруля ушла из `to`. Здесь она и правило целей; на
+   *  посадке они становятся удержанием эскадры (Squadron.hold). Снимается отзывом,
+   *  новым приказом, перелётом и снятием «Держать». Нет поля — возвращаться некуда. */
+  rejoin?: { at: { x: number; y: number }; radar?: true };
+  /** Station and remaining duty window while a patrol is attacking away from its point. */
+  station?: { at: { x: number; y: number }; until: number; radius: number; radar?: true };
+  /** Earliest next patrol shot after using the squadron's weapons. */
+  patrolReadyAt?: number;
+}
 
 /** Точка на карте. */
 export interface PatrolPoint {
@@ -35,25 +64,23 @@ export interface PatrolContact {
   pos: PatrolPoint;
 }
 
-/** По кому бьёт патруль: ближайший контакт в круге (правила 1–3). `null` — бить некого. */
+/** По кому бьёт патруль: ближайший контакт в круге, который проходит правило целей
+ *  `accept` (правила 1–4). `null` — бить некого. */
 export function patrolTarget(
   center: PatrolPoint,
   radius: number,
   contacts: readonly PatrolContact[],
+  accept: (c: PatrolContact) => boolean = () => true,
 ): string | null {
   if (radius <= 0) return null; // правило 3
-  let bestId: string | null = null;
-  let bestD2 = Infinity;
-  for (const c of contacts) {
-    if (!withinRange(center, c.pos, radius)) continue; // правило 2
-    const dx = c.pos.x - center.x;
-    const dy = c.pos.y - center.y;
-    const d2 = dx * dx + dy * dy;
+  const near = contacts
+    .filter((c) => withinRange(center, c.pos, radius)) // правило 2
+    .map((c) => {
+      const dx = c.pos.x - center.x;
+      const dy = c.pos.y - center.y;
+      return { c, d2: dx * dx + dy * dy };
+    })
     // Правило 1: ближе — раньше; на равной дистанции побеждает меньший id.
-    if (d2 < bestD2 || (d2 === bestD2 && bestId !== null && c.id < bestId)) {
-      bestId = c.id;
-      bestD2 = d2;
-    }
-  }
-  return bestId;
+    .sort((a, b) => a.d2 - b.d2 || (a.c.id < b.c.id ? -1 : a.c.id > b.c.id ? 1 : 0));
+  return near.find((n) => accept(n.c))?.c.id ?? null; // правило 4
 }

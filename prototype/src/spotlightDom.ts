@@ -10,13 +10,14 @@
  * their own. All chrome text goes through `t()` (RU/EN).
  *
  * The overlay sits ABOVE the HUD but BELOW critical modals (z-index 50; see the
- * `#spotlight` block in build.mjs). For `tap` steps the panels swallow clicks so
+ * `#spotlight` block in prototype/styles/). For `tap` steps the panels swallow clicks so
  * «Далее» is the only way on; for `action`/`state` steps the panels are
  * click-through so the player operates the real HUD to advance.
  */
 import { t } from '../../localization/runtime';
 import {
   SpotlightTour,
+  chipShift,
   frameRects,
   placeBubble,
   type Rect,
@@ -28,6 +29,8 @@ import {
 import { overlayMode, pressCue } from './tourGate';
 import { esc } from './format';
 import type { GestureAnim, MapGesture } from '../../decisions/mapGestures';
+import { tutorialAnalytics, type TutorialGuide, type TutorialOutcome } from '../../packages/client/src/tutorialAnalytics';
+import { getPlatform } from './platform/host';
 
 interface Overlay {
   root: HTMLElement;
@@ -42,10 +45,12 @@ interface Overlay {
   /** Жест нажатия над запертой целью (`tourGate.ts`, правило 6). */
   press: HTMLElement;
   next: HTMLButtonElement;
+  hurry: HTMLButtonElement;
   skip: HTMLButtonElement;
   /** Этапное обучение (полигон, TRN-2): пропустить этап и свернуть подсказку. */
   skipStage: HTMLButtonElement;
   fold: HTMLButtonElement;
+  reveal: HTMLButtonElement;
   /** Кнопка «Подсказка» — открывает свёрнутую подсказку. Живёт ВНЕ `root`: свёрнутый
    *  оверлей скрыт целиком, а кнопка должна оставаться на экране. */
   chip: HTMLButtonElement;
@@ -114,7 +119,11 @@ function ensureOverlay(): Overlay {
   skipStage.type = 'button';
   const fold = el('button', 'sl-fold');
   fold.type = 'button';
-  btns.append(skip, skipStage, fold, next);
+  const reveal = el('button', 'sl-reveal');
+  reveal.type = 'button';
+  const hurry = el('button', 'sl-hurry');
+  hurry.type = 'button';
+  btns.append(skip, skipStage, fold, reveal, hurry, next);
   bubble.append(arrow, count, copy, gest, btns);
   root.append(...dim, ring, press, bubble);
   const chip = el('button', 'sl-chip');
@@ -122,7 +131,7 @@ function ensureOverlay(): Overlay {
   chip.id = 'spotlight-chip';
   chip.style.display = 'none';
   document.body.append(root, chip);
-  overlay = { root, dim, ring, bubble, arrow, count, copy, gest, press, next, skip, skipStage, fold, chip };
+  overlay = { root, dim, ring, bubble, arrow, count, copy, gest, press, next, hurry, skip, skipStage, fold, reveal, chip };
   return overlay;
 }
 
@@ -136,8 +145,8 @@ function place(node: HTMLElement, r: Rect): void {
 const HIDDEN: Rect = { left: 0, top: 0, width: 0, height: 0 };
 
 // --- Анимации жестов (UIX-8.1) ---------------------------------------------------------
-// Рисунки — SVG без текста, движение — CSS (`#spotlight .sl-g` в build.mjs). Каждый рисунок
-// и без движения показывает жест: при «уменьшить движение» анимация стоит на этом кадре.
+// Рисунки — SVG без текста, движение — CSS (`#spotlight .sl-g` в `prototype/styles/`). Каждый
+// рисунок и без движения показывает жест: при «уменьшить движение» анимация стоит на этом кадре.
 // Курсор стоит на месте через `<g transform>`, а CSS двигает сам путь: CSS-`transform` на
 // элементе заменил бы его атрибут, и курсор прыгнул бы в угол рисунка.
 const CURSOR = 'M0 0v14l3.6-3.4 2.6 5.8 2.2-1-2.6-5.6H11z';
@@ -178,17 +187,60 @@ function gestureTile(g: MapGesture): string {
   );
 }
 
-function paint(o: Overlay, view: SpotlightView | null): void {
-  if (!view) {
+let expandedStep: SpotlightStep | null = null;
+let displayedStep: SpotlightStep | null = null;
+let foldAt = 0;
+const READ_HINT_MS = 5500;
+function paint(o: Overlay, view: SpotlightView | null, academy: boolean, hudTarget: Element | null): void {
+  if (displayedStep !== view?.step) foldAt = performance.now() + READ_HINT_MS;
+  const mapTarget = !!view?.step.anchor?.();
+  const auto = academy && !!view && view.step.advance.on !== 'tap' && !view.step.holdClock;
+
+  displayedStep = view?.step ?? null;
+  if (!view) expandedStep = null;
+  o.root.classList.toggle('sl-academy', academy);
+  const compact = (auto && (view.collapsed || performance.now() >= foldAt)) ||
+    (!!view?.step.subtle && !!view.target && expandedStep !== view.step && !view.collapsed);
+  o.root.classList.toggle('sl-quiet', compact);
+  const dossierOpen = !view?.step.inDialog && document.getElementById('codex')?.classList.contains('show');
+  const more = document.getElementById('phone-more');
+  // Keep the menu usable while the tour advances in the background. A step
+  // pointing at a tile inside More still belongs on top of that tile.
+  const behindMore = more && !more.hidden && !(view?.target && !mapTarget && more.contains(hudTarget));
+  // Map destinations must stay tappable even when a battle toast arrives above them.
+  o.root.classList.toggle('sl-map', !!view && !dossierOpen && mapTarget);
+  if (!view || behindMore) {
     o.root.style.display = 'none';
     o.chip.style.display = 'none';
     return;
   }
   // Свёрнутая подсказка: оверлея нет вовсе (экран свободен), остаётся кнопка
   // «Подсказка». Шаг при этом засчитывается по делу — движок продолжает опрос.
-  o.chip.style.display = view.collapsed ? 'block' : 'none';
-  o.chip.textContent = t('onb.tour.reopen');
-  if (view.collapsed) {
+  // На телефоне «Технологии» и «Производство» закрывают всю карту: кнопка «Подсказка» о
+  // том, чего в окне нет, висела поверх строки очереди (аудит 2026-12-09, находка 9).
+  const cover =
+    typeof matchMedia === 'function' && matchMedia('(max-width:720px)').matches
+      ? document.querySelector('#tech.show, #constructor.show')
+      : null;
+  const behindWindow = !!cover && !(view.target && !mapTarget && hudTarget && cover.contains(hudTarget));
+  o.chip.style.display = (view.collapsed || compact) && !behindWindow ? 'block' : 'none';
+  o.chip.classList.toggle('sl-objective', !!view.step.objectiveLabel);
+  o.chip.textContent = view.step.objectiveLabel
+    ? t(view.step.objectiveLabel, view.step.vars?.())
+    : t(view.step.subtle ? 'gw.help' : 'onb.tour.reopen');
+  // A button over the target moves above it (or below), measured where the stylesheet
+  // put it — on a phone that is under the top bar, elsewhere above the bottom bar.
+  o.chip.style.top = '';
+  o.chip.style.bottom = '';
+  const shift =
+    view.target && o.chip.style.display !== 'none'
+      ? chipShift(o.chip.getBoundingClientRect(), view.target, innerHeight)
+      : null;
+  if (shift !== null) {
+    o.chip.style.top = shift + 'px';
+    o.chip.style.bottom = 'auto';
+  }
+  if (view.collapsed && !auto) {
     o.root.style.display = 'none';
     return;
   }
@@ -199,11 +251,13 @@ function paint(o: Overlay, view: SpotlightView | null): void {
   // small phone screen). Hide the spotlight's chrome for as long as the dossier is
   // up; the tour's step/state machine keeps polling underneath untouched, and the
   // very next frame after the dossier closes repaints normally.
-  if (document.getElementById('codex')?.classList.contains('show')) {
+  if (dossierOpen) {
     o.root.style.display = 'none';
     return;
   }
   o.root.style.display = 'block';
+  o.root.dataset.step = view.step.id;
+  o.ring.dataset.label = view.step.markerLabel?.() ?? '';
   const vp = { width: window.innerWidth, height: window.innerHeight };
   // Что можно нажимать на этом шаге — `tourGate.ts`: модально («Далее» — единственный
   // ход), заперто на цели (нажимается только подсвеченное окно) или свободно. Запертым
@@ -241,10 +295,10 @@ function paint(o: Overlay, view: SpotlightView | null): void {
     ? t('onb.tour.stage', {
         k: view.stage.index + 1,
         n: view.stage.count,
-        title: t(`training.stage.${view.stage.id}`),
+        title: t(view.step.stageTitle ?? `training.stage.${view.stage.id}`),
       })
     : t('onb.tour.step', { k: view.index + 1, n: view.count });
-  o.copy.textContent = t(view.step.copy);
+  o.copy.textContent = t(view.step.instruction?.() ?? view.step.copy, view.step.vars?.());
   // Плитки собираются заново только при смене набора: кадр перерисовывается 60 раз в
   // секунду, и пересборка каждый кадр начинала бы анимацию жеста с нуля.
   const gestures = view.step.gestures ?? [];
@@ -266,17 +320,27 @@ function paint(o: Overlay, view: SpotlightView | null): void {
   o.skip.textContent = t('onb.tour.skip');
   // Пропустить этап и свернуть — только у этапного обучения (полигон): прежние туры
   // остаются такими, какими их знают игроки.
-  o.skipStage.style.display = view.stage ? 'inline-block' : 'none';
+  // Акт академии этап не пропускает (ONB-20): его звенья — цепочка, и следующее ждёт
+  // результата прежнего; без фрегата из науки трюм ставить не на что.
+  o.skipStage.style.display = view.stage && !academy ? 'inline-block' : 'none';
   o.skipStage.textContent = t('onb.tour.skip-stage');
-  o.fold.style.display = view.stage ? 'inline-block' : 'none';
-  o.fold.textContent = t('onb.tour.collapse');
+  o.fold.style.display = auto || view.stage || view.step.collapsible ? 'inline-block' : 'none';
+  o.fold.textContent = t(view.step.objectiveLabel ? 'onb.tour.got-it' : 'onb.tour.collapse');
+  o.reveal.style.display = view.step.reveal ? 'inline-block' : 'none';
+  o.reveal.textContent = t('onb.tour.reveal');
+  o.reveal.onclick = view.step.reveal ?? null;
 
   // Measure the bubble, then position it (and its arrow) next to the target.
   const b = o.bubble.getBoundingClientRect();
   const size = { width: b.width || 280, height: b.height || 120 };
-  const pos = topAnchored(view, mode)
-    ? { left: Math.max(8, (vp.width - size.width) / 2), top: TOP_GAP, arrow: 'none' as const }
-    : placeBubble(view.target, vp, size, view.step.placement ?? 'auto');
+  // Canvas fleets orbit continuously: the ring follows them, but the controls must
+  // stay still so the player can press Show/Hide/Skip.
+  const pos =
+    mapTarget ||
+    topAnchored(view, mode) ||
+    (!view.target && (auto || view.step.collapsible) && mode === 'free')
+      ? { left: Math.max(8, (vp.width - size.width) / 2), top: TOP_GAP, arrow: 'none' as const }
+      : placeBubble(view.target, vp, size, view.step.placement ?? 'auto');
   o.bubble.style.left = `${pos.left}px`;
   o.bubble.style.top = `${pos.top}px`;
   o.arrow.dataset.dir = pos.arrow;
@@ -300,21 +364,93 @@ export function topAnchored(view: Pick<SpotlightView, 'target' | 'stage'>, mode:
 export interface RunningTour {
   /** Report a game action so an `action` step can advance. */
   notifyAction(type: string): void;
+  /** Only the expanded hint is a dismissible UI layer. The compact guide stays in the match. */
+  readonly hintOpen: boolean;
+  collapseHint(): void;
   /** Force-stop (as if «Пропустить»). */
   stop(): void;
   readonly active: boolean;
+  readonly holdsClock: boolean;
+  readonly stepId?: string;
+  observe?: SpotlightStep['onEvents'];
+  /** Этап текущего шага: по нему сценарий полигона (TRN-3) вводит силы противника. */
+  readonly stage: string | undefined;
 }
 
 let current: SpotlightTour | null = null;
+let closeCurrent: ((reason: TutorialOutcome) => void) | null = null;
+/** Идёт ли тур (свёрнутый тоже): вводные к окнам ждут его конца (`helpCenter.ts`). */
+export const tourRunning = (): boolean => current !== null;
+
+/** Is the target wholly on screen, inside the scrolling panel that holds it? */
+function onScreen(node: Element, r: DOMRect): boolean {
+  let top = 0;
+  let bottom = innerHeight;
+  for (let e = node.parentElement; e; e = e.parentElement) {
+    const overflow = getComputedStyle(e).overflowY;
+    if (overflow === 'auto' || overflow === 'scroll') {
+      const box = e.getBoundingClientRect();
+      top = Math.max(top, box.top);
+      bottom = Math.min(bottom, box.bottom);
+      break;
+    }
+  }
+  return r.top >= top && r.bottom <= bottom;
+}
+
+/** What a tour needs from the map beyond the HUD. */
+export interface TourMap {
+  academy?: boolean;
+  accepted?(type: string): void;
+  /** Every frame a map point is marked (`step.anchor`): keep it pressable (ONB-14). */
+  keepClear(mark: Rect): boolean; // true while the marker lies on exposed map
+  /** Every frame: the step on screen (`null` once the tour is over), for the clock's pace. */
+  pace?(step: SpotlightStep | null, fastForward?: boolean): void;
+}
 
 /**
  * Start a data-described tour over the live HUD. Returns a handle whose
  * `notifyAction` the host wires to its action funnel. A new tour supersedes any
  * running one. `onEnd` fires with how it finished (completed / skipped / stopped).
  */
-export function startTour(steps: readonly SpotlightStep[], onEnd?: TourEnd): RunningTour {
+export function startTour(
+  steps: readonly SpotlightStep[],
+  onEnd?: TourEnd,
+  map?: TourMap,
+  /** Step to begin at: a resumed guide picks up where it was closed. */
+  from = 0,
+  guide: TutorialGuide = 'hud',
+): RunningTour {
   const o = ensureOverlay();
-  current?.skip(); // one tour at a time
+  closeCurrent?.('replaced'); // one tour at a time
+
+  // Capture pagehide before the platform sink's bubbling beacon flush. Heartbeats
+  // leave a checkpoint even when the OS kills the page without a final event.
+  let telemetry: ReturnType<typeof tutorialAnalytics> | undefined;
+  try {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    telemetry = tutorialAnalytics({
+      guide, from, total: steps.length,
+      attempt: Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''),
+      now: () => performance.now(),
+      emit: (props) => getPlatform().analytics.emit('onboarding_step', props),
+    });
+  } catch { /* Telemetry unavailable: the lesson still runs. */ }
+  const hidden = (): void => telemetry?.checkpoint(document.hidden ? 'hidden' : 'visible');
+  const pagehide = (): void => telemetry?.checkpoint('pagehide');
+  document.addEventListener('visibilitychange', hidden);
+  window.addEventListener('pagehide', pagehide, true);
+  const heartbeat = setInterval(() => {
+    if (!document.hidden) telemetry?.checkpoint('heartbeat');
+  }, 30000);
+  const finish = (outcome: TutorialOutcome): void => {
+    map?.pace?.(null);
+    telemetry?.finish(outcome);
+    clearInterval(heartbeat);
+    document.removeEventListener('visibilitychange', hidden);
+    window.removeEventListener('pagehide', pagehide, true);
+    for (const type of handEvents) document.removeEventListener(type, touched, true);
+  };
 
   // A highlighted target can sit inside a scrollable panel (the world/fleet sheet)
   // below the fold — the player would have to guess a scroll is needed to even SEE
@@ -322,42 +458,88 @@ export function startTour(steps: readonly SpotlightStep[], onEnd?: TourEnd): Run
   // 'smooth'` scroll would never settle): `scrollIntoView` only actually moves a
   // genuinely scrollable ancestor (the app's own body/window never scroll — fixed
   // single-viewport layout), so this is a no-op for fixed HUD targets like #cmdbar.
+  // A panel that is still opening or re-rendering can cut that smooth scroll short (the
+  // fleet console right after a ship is picked), and pictures loading late can push the
+  // target back out (a catalogue on a slow machine): while the player has not touched
+  // the screen during the step, a target left outside its panel is scrolled again, at
+  // once, every half second. Once the player scrolls or presses, the panel is theirs.
+  let expedited: SpotlightStep | null = null;
   let scrolledFor: string | null = null;
+  let scrollStart = 0;
+  let scrollCheck = 0;
+  let handsOn = false;
+  const touched = (): void => { handsOn = true; };
+  const handEvents = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
+  for (const type of handEvents) document.addEventListener(type, touched, { capture: true, passive: true });
+  let hudTarget: Element | null = null;
   const host: SpotlightHost = {
     locate: (sel) => {
-      const node = document.querySelector(sel);
+      let node = Array.from(document.querySelectorAll(sel)).find((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      // A technology card covers the tree until closed. Highlight its actual close
+      // control instead of a tile behind the modal when another card is needed.
+      const card = node?.closest('#tech')?.querySelector('.tt-modal');
+      if (node && card && !card.contains(node)) node = card.querySelector('.tt-mx') ?? node;
+      hudTarget = node ?? null;
       if (!node) return null;
       const r = node.getBoundingClientRect();
       // A detached / display:none node reports a zero box — treat as absent.
       if (r.width === 0 && r.height === 0) return null;
+      const now = performance.now();
+      const inView = onScreen(node, r);
       if (scrolledFor !== sel) {
         scrolledFor = sel;
+        handsOn = false;
+        scrollStart = scrollCheck = now;
         node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } else if (!handsOn && !inView && now - scrollCheck > 500) {
+        scrollCheck = now;
+        node.scrollIntoView({ block: 'nearest' });
       }
+      // While the step's scroll is still bringing the target in, a target clipped by its
+      // panel gets no ring: a press at the ring would land on whatever lies under the
+      // clipped part (the map, picking another world).
+      if (now - scrollStart < 3000 && !inView) return null;
       return { left: r.left, top: r.top, width: r.width, height: r.height };
     },
-    render: (view) => paint(o, view),
+    render: (view) => {
+      paint(o, view, map?.academy === true, hudTarget);
+      const step = view?.step ?? null;
+      const fastForward = !!step && step === expedited;
+      o.hurry.hidden = !step?.watch || fastForward;
+      o.hurry.textContent = t('gw.fast-forward');
+      map?.pace?.(step, fastForward);
+      const mapCovered = map && view?.target && o.root.style.display === 'block' &&
+        o.root.classList.contains('sl-map') && !map.keepClear(view.target);
+      o.root.classList.toggle('sl-covered', !!mapCovered);
+    },
   };
 
   let running = true;
   const tour = new SpotlightTour(steps, host, (result) => {
+    finish(result.completed ? 'completed' : result.skipped ? 'skipped' : 'stopped');
     running = false;
-    if (current === tour) current = null;
+    if (current === tour) { current = null; closeCurrent = null; }
     onEnd?.(result);
-  });
+  }, telemetry);
   current = tour;
+  const close = (reason: TutorialOutcome): void => { finish(reason); tour.skip(); };
+  closeCurrent = close;
 
   o.next.onclick = () => tour.tap();
+  o.hurry.onclick = () => { expedited = displayedStep; tour.refresh(); };
   o.skip.onclick = () => tour.skip();
   o.skipStage.onclick = () => tour.skipStage();
   o.fold.onclick = () => tour.collapse();
-  o.chip.onclick = () => tour.reopen();
+  o.chip.onclick = () => { expandedStep = displayedStep; foldAt = performance.now() + READ_HINT_MS; tour.reopen(); };
 
   /** Снять тур, что бы ни сломалось, и главное — УБРАТЬ оверлей с экрана (RESIL-2). */
   const abort = (err: unknown): void => {
     console.error('[spotlight] кадр подсветки упал — закрываю тур:', err);
     try {
-      tour.skip(); // штатный путь: позовёт `onEnd` и снимет `running`
+      close('error'); // штатный путь: позовёт `onEnd` и снимет `running`
     } catch (stubborn) {
       console.error('[spotlight] закрыть тур штатно тоже не вышло:', stubborn);
     } finally {
@@ -375,14 +557,31 @@ export function startTour(steps: readonly SpotlightStep[], onEnd?: TourEnd): Run
       () => requestAnimationFrame(frame),
     );
   };
-  tour.start();
+  tour.start(from);
   if (running) requestAnimationFrame(frame);
 
   return {
-    notifyAction: (type) => tour.notifyAction(type),
-    stop: () => tour.skip(),
+    notifyAction: (type) => {
+      tour.notifyAction(type);
+      map?.accepted?.(type);
+    },
+    get hintOpen() {
+      return running && o.root.style.display === 'block' && !o.root.classList.contains('sl-quiet');
+    },
+    collapseHint: () => tour.collapse(),
+    stop: () => close('exited'),
     get active() {
       return running;
+    },
+    observe: (events) => steps[tour.index]?.onEvents?.(events),
+    get stepId() {
+      return steps[tour.index]?.id;
+    },
+    get holdsClock() {
+      return tour.holdsClock;
+    },
+    get stage() {
+      return tour.stage;
     },
   };
 }

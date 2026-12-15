@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   act,
+  deployStation,
+  deployForkFortress,
+  repairStation,
+  repairBuilding,
   allyCancel,
   allyOrder,
   assaultFleet,
@@ -27,15 +31,21 @@ import {
   extractionStart,
   captiveLoad,
   forceMarchFleet,
+  engagePatrol,
   holdPatrol,
   installHeroModule,
+  selectHeroFlagship,
+  cancelHeroMobilization,
+  demobilizeHero,
   instantRepairFleet,
   layMinesFleet,
+  pulseFleetRadar,
   premiumRepairFleet,
   buySupply,
   abandonRun,
   launchFleet,
   loadArmy,
+  prepareArmy,
   loadShuttle,
   marketCancel,
   traderBuy,
@@ -57,26 +67,40 @@ import {
   recallSteward,
   relocateShuttle,
   releaseHold,
-  repairFleet,
   researchTech,
+  queueTech,
+  dequeueTech,
+  finishQueue,
+  moveQueuedTech,
   resumeConstruction,
   retreatFleet,
   orderRetreat,
   setHoldPoint,
   shareMap,
+  treatyOrder,
+  setResourceEmbargo,
+  declineOffer,
+  withdrawOffer,
+  createCoalition,
+  leaveCoalition,
+  kickCoalitionMember,
+  editCoalition,
   spawnHero,
   splitFleet,
   splitAloft,
   splitSquadron,
   spyOn,
+  recallSpy,
+  cancelSpy,
+  answerDefector,
   stopFleet,
   strikeShuttle,
+  launchMissiles,
   swarmAdapt,
   unequipHeroAbility,
   uninstallHeroModule,
   unloadArmy,
   unloadShuttle,
-  unlockHeroSkill,
   upgradeBuilding,
 } from './actions';
 import {
@@ -93,6 +117,10 @@ import {
  */
 const P = 'p1';
 const CALLS: ReadonlyArray<readonly [string, Action]> = [
+  ['deployStation', deployStation(P, 'a', ['targeting_array'])],
+  ['deployForkFortress', deployForkFortress(P, 'a', 0)],
+  ['repairStation', repairStation(P, 'station-a')],
+  ['repairBuilding', repairBuilding(P, 'a', 'mine', 'uid:mine')],
   ['deployRocketMine', deployRocketMine(P, 'f1', 'confirmed')],
   ['setRocketMineMode', setRocketMineMode(P, 'mine:1', 'any')],
   ['disarmRocketMine', disarmRocketMine(P, 'mine:1')],
@@ -111,6 +139,7 @@ const CALLS: ReadonlyArray<readonly [string, Action]> = [
   ['bombardFleet', bombardFleet(P, 'f1', true)],
   ['strikeShuttle', strikeShuttle(P, { planetId: 'alpha' }, 'sq1', { targetPlanetId: 'beta' })],
   ['strikeShuttle (носитель)', strikeShuttle(P, { fleetId: 'f1' }, 'sq1', { targetFleetId: 'f2' })],
+  ['launchMissiles', launchMissiles(P, { planetId: 'alpha' }, 'sq1', { targetFleetId: 'f2' }, 3)],
   ['patrolShuttle', patrolShuttle(P, { planetId: 'alpha' }, 'sq1', { x: 120, y: -40 })],
   ['patrolShuttle (корабль)', patrolShuttle(P, { fleetId: 'f1' }, 'sq1', { x: 0.5, y: 3 })],
   ['patrolShuttle (держать)', patrolShuttle(P, { planetId: 'alpha' }, 'sq1', { x: 1, y: 2 }, true)],
@@ -121,6 +150,7 @@ const CALLS: ReadonlyArray<readonly [string, Action]> = [
   ['relocateAloft', relocateAloft(P, 'strike:p1:0:1', { toPlanetId: 'beta' })],
   ['splitAloft', splitAloft(P, 'strike:p1:0:1', [{ unit: 'u', count: 1 }])],
   ['holdPatrol', holdPatrol(P, 'strike:p1:0:1', true)],
+  ['engagePatrol', engagePatrol(P, 'strike:p1:0:1', true)],
   ['releaseHold', releaseHold(P, { planetId: 'alpha' }, 'sq1')],
   ['releaseHold (корабль)', releaseHold(P, { fleetId: 'f1' }, 'sq1')],
   ['relocateShuttle', relocateShuttle(P, { planetId: 'alpha' }, 'sq1', { toFleetId: 'f1' })],
@@ -130,6 +160,9 @@ const CALLS: ReadonlyArray<readonly [string, Action]> = [
   ['splitSquadron', splitSquadron(P, { planetId: 'alpha' }, 'sq1', [{ unit: 'u', count: 2 }])],
   ['mergeSquadron', mergeSquadron(P, { fleetId: 'f1' }, 'sq1', 'sq2')],
   ['loadArmy', loadArmy(P, 'f1', 'infantry', 2)],
+  ['prepareArmy', prepareArmy(P, 'f1')],
+  ['loadArmy (group)', loadArmy(P, 'f1', 'infantry', 2, 'army:1')],
+  ['unloadArmy (group)', unloadArmy(P, 'f1', 'infantry', 1, 'army:2')],
   ['unloadArmy', unloadArmy(P, 'f1', 'infantry')],
   ['launchFleet', launchFleet(P, 'alpha')],
   ['mergeFleet', mergeFleet(P, 'f1', 'f2')],
@@ -145,21 +178,39 @@ const CALLS: ReadonlyArray<readonly [string, Action]> = [
   ['resumeConstruction', resumeConstruction(P, 'alpha', 7)],
   ['engageFleet', engageFleet(P, 'f1', 'f2')],
   ['researchTech', researchTech(P, 'optics')],
+  ['queueTech', queueTech(P, 'optics')],
+  ['dequeueTech', dequeueTech(P, 'optics')],
+  ['finishQueue', finishQueue(P, { kind: 'construction', seq: 3 })],
+  ['finishQueue:research', finishQueue(P, { kind: 'research', technology: 'optics' })],
+  ['moveQueuedTech', moveQueuedTech(P, 'optics', 1)],
   ['delegateSteward', delegateSteward(P, 3_600_000)],
   ['recallSteward', recallSteward(P)],
   ['setHoldPoint', setHoldPoint(P, 'alpha', true)],
+  ['treatyOrder', treatyOrder(P, { target:'p2', op:'accept', id:1 })],
+  ['treatyOrder (transfer)', treatyOrder(P, { target:'p2', op:'accept', id:1 }, true)],
+  ['setResourceEmbargo', setResourceEmbargo(P, 'p2', [{ resource:'metal', mode:'buy' }])],
   ['shareMap', shareMap(P, 'p2', true)],
+  ['declineOffer', declineOffer(P, 'p2')],
+  ['withdrawOffer', withdrawOffer(P, 'p2', 'pact')],
+  ['createCoalition', createCoalition(P)],
+  ['leaveCoalition', leaveCoalition(P)],
+  ['kickCoalitionMember', kickCoalitionMember(P, 'p2')],
+  ['editCoalition', editCoalition(P, 'star', 'вместе')],
   ['declareWar', declareWar(P, 'p2')],
-  ['spyOn', spyOn(P, 'p2', 'fleets')],
-  ['spyOn (мир)', spyOn(P, 'p2', 'planet', 'alpha')],
+  ['spyOn', spyOn(P, 'alpha', 'recon')],
+  ['recallSpy', recallSpy(P, 'alpha')],
+  ['spyOn named', spyOn(P, 'alpha', 'relocate', 2)],
+  ['cancelSpy', cancelSpy(P, 2)],
+  ['answerDefector yes', answerDefector(P, 1, true)],
+  ['answerDefector no', answerDefector(P, 1, false)],
   ['castHeroAbility', castHeroAbility(P, 'h1', 'corridor')],
   ['castHeroAbility (по цели)', castHeroAbility(P, 'h1', 'corridor', 'alpha')],
   ['orderAuto', orderAuto(P, 'f1', true)],
   ['orderChain', orderChain(P, 'f1', [{ kind: 'move', to: 'beta' }, { kind: 'assault' }])],
   ['forceMarchFleet', forceMarchFleet(P, 'f1', true)],
   ['instantRepairFleet', instantRepairFleet(P, 'f1')],
+  ['pulseFleetRadar', pulseFleetRadar(P, 'f1')],
   ['layMinesFleet', layMinesFleet(P, 'f1')],
-  ['repairFleet', repairFleet(P, 'f1')],
   ['marketList', marketList(P, 'sell', 'metal', 10, 3)],
   ['marketTake', marketTake(P, 'lot1', 5)],
   ['marketTake (весь лот)', marketTake(P, 'lot1')],
@@ -171,7 +222,9 @@ const CALLS: ReadonlyArray<readonly [string, Action]> = [
   ['setRallyPoint', setRallyPoint(P, 'alpha', 'beta')],
   ['takeBoon', takeBoon(P, 'boon_gunnery')],
   ['spawnHero', spawnHero(P, 'h1', 'alpha')],
-  ['unlockHeroSkill', unlockHeroSkill(P, 'h1', 'node1')],
+  ['selectHeroFlagship', selectHeroFlagship(P,'h1','frigate',[])],
+  ['demobilizeHero', demobilizeHero(P,'h1')],
+  ['cancelHeroMobilization', cancelHeroMobilization(P,'h1')],
   ['installHeroModule', installHeroModule(P, 'h1', 'plating')],
   ['uninstallHeroModule', uninstallHeroModule(P, 'h1', 'plating')],
   ['equipHeroAbility', equipHeroAbility(P, 'h1', 'corridor')],
@@ -239,7 +292,7 @@ describe('строители приказов против схем гейта',
     expect(isValidActionPayload('swarm.adapt', swarmAdapt(P, 'veil', 'f1').payload)).toBe(false);
   });
 
-  it('два приказа каталога не строит НИКТО — у игрока нет способа их отдать', () => {
+  it('один приказ каталога не имеет строителя — у игрока нет способа их отдать', () => {
     // Не придирка к списку, а честный замер охвата. Список зафиксирован, чтобы новая дыра
     // не появилась молча, а закрытая — заставила его сократить: так и вышло в AUD-18,
     // когда `hero.move` и `planet.annihilate` ушли из ядра и с шлюза (второй был живым
@@ -247,7 +300,6 @@ describe('строители приказов против схем гейта',
     // `seat.claim`: заявку места подаёт только сервер во входе (`joinSeat.ts`).
     const built = new Set(CALLS.map(([, a]) => a.type));
     expect(CLIENT_ACTION_TYPES.filter((t) => !built.has(t)).sort()).toEqual([
-      'station.deploy',
       'technology.boost',
     ]);
   });
@@ -283,9 +335,6 @@ describe('необязательное поле ОТСУТСТВУЕТ, а не 
   });
   it('деление без десанта не несёт takeLanding', () => {
     expect(keys(splitFleet(P, 'f1', [{ unit: 'cruiser', count: 1 }]))).not.toContain('takeLanding');
-  });
-  it('слежка не за миром не несёт planetId', () => {
-    expect(keys(spyOn(P, 'p2', 'fleets'))).not.toContain('planetId');
   });
   it('способность без цели не несёт target', () => {
     expect(keys(castHeroAbility(P, 'h1', 'corridor'))).not.toContain('target');

@@ -4,7 +4,7 @@
  *
  * Это ТАКТИКА, а не правило мира: по ADR `docs/explanations/05` она живёт вне модулей ядра
  * и не входит в контракт реплея. Здесь — чистая функция «кого куда и что строить», которую
- * зовут бот забега (`prototype/src/ai.ts`) и серверный оркестратор
+ * зовут бот забега (`game-client/src/ai.ts`) и серверный оркестратор
  * (`packages/server/src/pveOrchestrator.ts`): одна тактика на два хоста, чтобы сеть
  * строилась одинаково офлайн и на сервере.
  *
@@ -44,6 +44,7 @@
  *    средства: бесплатного узла и охраны за спиной нет. Починка важнее цепочки к фронту.
  *    Цепочку, которую не дотянуть (разрыв лейна длиннее связи), Рой не начинает.
  */
+import { matchCost } from './pricing';
 import type { FleetId, GameState, Planet, PlanetId, PlayerId } from '../state/gameState';
 import type { GameData } from '../data/schemas';
 import { buildingLevel } from '../data/schemas';
@@ -374,7 +375,7 @@ export function swarmNetPlan(state: GameState, data: GameData, npc: PlayerId): S
     centerBuilding &&
     !standing &&
     !queued((p) => p.kind === 'building' && p.building === centerBuilding) &&
-    affords(data.buildings[centerBuilding]!.cost)
+    affords(matchCost(state, data.buildings[centerBuilding]!.cost, 'building'))
   ) {
     plan.builds.push({ planetId: yard.id, building: centerBuilding });
   }

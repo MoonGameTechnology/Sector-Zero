@@ -100,6 +100,22 @@ function attack(s: GameState, playerId: string, now: number, side?: string) {
 }
 
 describe('personal attack clocks', () => {
+  it('reports actual shield absorption separately from hull and ground casualties', () => {
+    const orbital = fixture();
+    const shieldData = parseGameData({ ...data, units: { ...data.units,
+      ship: { ...data.units.ship!, stats: { ...data.units.ship!.stats, shield: 100 } } } });
+    const shot = kernel.advanceTo(orbital, { now: hour, data: shieldData });
+    if (!shot.ok) throw Error(shot.code);
+    expect(shot.events.find(e => e.type === 'combat.round')?.payload).toMatchObject({
+      sides: [{ impact: { shield: true, hull: false, lost: 0 } }, { impact: { shield: true, hull: false, lost: 0 } }],
+    });
+    const ground = fixture(true);
+    ground.planets.P!.garrison[0]!.hp = 1;
+    const round = advance(kernel, ground, hour).events.find(e => e.type === 'combat.round');
+    expect(round?.payload).toMatchObject({ sides: [
+      { impact: { lost: 0 } }, { impact: { shield: false, hull: true, lost: 1 } },
+    ] });
+  });
   it.each([false, true])(
     'defense has no clock; switching starts its own cycle (ground=%s)',
     (ground) => {
@@ -151,7 +167,7 @@ describe('personal attack clocks', () => {
       1.5 * hour,
     ]);
     expect(after.state.fleets.a!.units[0]!.hp).toBe(994);
-    expect(after.state.fleets.c!.units[0]!.hp).toBe(992);
+    expect(after.state.fleets.c!.units[0]!.hp).toBeCloseTo(1000 - 8 * 994 / 1000, 10);
   });
 
   it('bulk attack only orders owned defenders and never resets attackers', () => {
@@ -191,7 +207,7 @@ describe('personal attack clocks', () => {
       attackStartedAt: hour / 2,
     });
     const after = advance(kernel, s, hour);
-    expect(after.state.fleets.a!.units[0]!.hp).toBe(992); // full reply, no c attack yet
+    expect(after.state.fleets.a!.units[0]!.hp).toBeCloseTo(1000 - 8 * 994 / 1000, 10); // full reply, no c attack yet
     expect(after.state.fleets.b!.units[0]!.hp).toBe(994);
     expect(after.state.fleets.c!.units[0]!.hp).toBe(994); // only a's divided attack
     expect(after.state.battles.B!.sides[1]!.nextAttackAt).toBeUndefined();
@@ -273,7 +289,7 @@ describe('personal attack clocks', () => {
     expect(hashState(s)).toBe(before);
     const after = advance(k, s, hour);
     expect(1000 - after.state.fleets.b!.units[0]!.hp!).toBeCloseTo(view.attack);
-    expect(1000 - after.state.fleets.a!.units[0]!.hp!).toBeCloseTo(view.defense.max);
+    expect(1000 - after.state.fleets.a!.units[0]!.hp!).toBeCloseTo(view.defense.max * (1 - view.attack / 1000));
   });
 
   it('CORE-DMG-4: readout names the fleet under fire, so a psi zone shows as it lands', () => {

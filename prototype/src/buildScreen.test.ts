@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll } from 'vitest';
-import { setLocale } from '../../localization/runtime';
+import { setLocale, tData } from '../../localization/runtime';
 import { newGame, canOrder, data, order } from './game';
+import { networkSeats } from './matchSetup';
 import { buildBuilding, upgradeBuilding } from '../../decisions/actions';
 import { cost } from './format';
 import { buildingLevel } from '../../packages/shared-core/src/index';
@@ -12,9 +13,7 @@ import {
   buildFx,
   buildRowState,
   buildScreenHtml,
-  initBuildScreen,
   unitScreenHtml,
-  type BuildHost,
 } from './buildScreen';
 
 // Локаль прибита к RU (как в format.test.ts): у Node нет языка браузера, рантайм
@@ -72,7 +71,9 @@ describe('окно построек — категории из данных', (
 describe('окно построек — строка эффекта', () => {
   it('производство и содержание читаются с одного взгляда', () => {
     expect(buildFx(data.buildings.mine!, 1)).toContain('+12');
-    expect(buildFx(data.buildings.refinery!, 1)).toContain('−40'); // upkeep — со знаком минус (BAL-3)
+    // Upkeep — со знаком минус (BAL-3). В данных он за СУТКИ: 40 в сутки — это −1.7 в час,
+    // а не «−40/ч», которые строка печатала до настройки «доход в час / в сутки».
+    expect(buildFx(data.buildings.refinery!, 1)).toContain('−1.7<');
     // Доля защиты мира (решение владельца 2026-09-26): у форта своя, по уровню.
     expect(buildFx(data.buildings.fort!, 1)).toContain('−15% урона по миру');
     expect(buildFx(data.buildings.fort!, 3)).toContain('−45% урона по миру');
@@ -105,6 +106,65 @@ describe('окно построек — строка эффекта', () => {
 });
 
 describe('окно построек — состояние строки от пробы ядра', () => {
+  it('сетевая проба «можно всё» не предлагает «Строить» у стоящего здания', () => {
+    const s = newGame();
+    const pid = home(s);
+    const standing = s.planets[pid]!.buildings[0]!;
+    const yes = (): string | null => null; // сетевой матч: клиент не вето-ирует приказы сервера
+    expect(buildRowState(s, 'p1', pid, standing.type, yes, noQueue)).toMatchObject({
+      st: 'built',
+      up: { up: 'ready', affordable: true },
+    });
+  });
+  it('hides retired choices but preserves standing and pending legacy buildings', () => {
+    const s = newGame();
+    const pid = home(s);
+    for (const id of ['mine_t1', 'mine_t2']) {
+      expect(buildRowState(s, 'p1', pid, id, probe(s), noQueue)).toEqual({ st: 'hidden' });
+    }
+    s.planets[pid]!.buildings.push({ type: 'mine_t1', level: 1, hp: 15 });
+    expect(buildRowState(s, 'p1', pid, 'mine_t1', probe(s), noQueue)).toMatchObject({
+      st: 'built',
+      level: 1,
+    });
+    expect(html(s, pid)).toContain('data-bw="mine_t1"');
+    s.planets[pid]!.buildQueue = [
+      { id: 999, kind: 'building', playerId: 'p1', building: 'mine_t2' },
+    ];
+    expect(buildRowState(s, 'p1', pid, 'mine_t2', probe(s), noQueue)).toEqual({
+      st: 'queued',
+      waiting: true,
+    });
+    s.planets[pid]!.buildQueue = [];
+    s.scheduled.push({
+      id: 'legacy:mine',
+      at: s.time + 1000,
+      type: 'construction.complete',
+      payload: { kind: 'building', planetId: pid, building: 'mine_t2', playerId: 'p1' },
+      seq: 999,
+    });
+    expect(buildRowState(s, 'p1', pid, 'mine_t2', probe(s), noQueue)).toEqual({
+      st: 'queued',
+      waiting: false,
+    });
+    s.scheduled = s.scheduled.filter((e) => e.id !== 'legacy:mine');
+    s.planets[pid]!.pausedConstruction = [
+      {
+        id: 999,
+        kind: 'building',
+        playerId: 'p1',
+        building: 'mine_t2',
+        progress: 0.5,
+        remainingHours: 9,
+        remainingCost: { metal: 150, credits: 60 },
+      },
+    ];
+    expect(buildRowState(s, 'p1', pid, 'mine_t2', probe(s), noQueue)).toEqual({
+      st: 'queued',
+      waiting: true,
+    });
+  });
+
   it('построенное — built с уровнем, доступное — avail, без казны — не оплачиваемое', () => {
     const s = newGame();
     const pid = home(s);
@@ -226,6 +286,33 @@ describe('окно построек — состояние строки от п�
     expect(rowOf(out, 'refinery')).toContain('⏳ в очереди');
   });
 
+  // Телефон, сетевой матч, 2026-11-16: заказанный космопорт снова предлагал «Строить», сервер
+  // отказывал «уже в очереди». Сетевая проба отвечает «можно» на всё — судит состояние мира.
+  it('сетевая проба «можно всё»: идущая и ждущая стройка и улучшение не предлагают кнопку', () => {
+    const s0 = newGame();
+    const pid = home(s0);
+    const a = order(s0, buildBuilding('p1', pid, 'fort'), s0.time);
+    const b = order(a.state, buildBuilding('p1', pid, 'refinery'), a.state.time);
+    const c = order(b.state, upgradeBuilding('p1', pid, 'mine'), b.state.time);
+    expect([a.error, b.error, c.error]).toEqual([undefined, undefined, undefined]);
+    const s = c.state;
+    const yes = (): string | null => null;
+    expect(buildRowState(s, 'p1', pid, 'fort', yes, noQueue)).toEqual({ st: 'queued', waiting: false });
+    expect(buildRowState(s, 'p1', pid, 'refinery', yes, noQueue)).toEqual({ st: 'queued', waiting: true });
+    expect(buildRowState(s, 'p1', pid, 'mine', yes, noQueue)).toMatchObject({ st: 'built', up: { up: 'queued', waiting: true } });
+    const out = buildScreenHtml(s, 'p1', pid, yes, noQueue, lockText);
+    for (const id of ['fort', 'refinery', 'mine']) expect(rowOf(out, id), id).not.toMatch(/data-bw-(go|up)=/);
+  });
+
+  it('сетевая проба «можно всё»: здание на последнем уровне — «макс.», а не «Улучшить»', () => {
+    const s = newGame();
+    const pid = home(s);
+    const mine = s.planets[pid]!.buildings.find((b) => b.type === 'mine')!;
+    mine.level = 1 + (data.buildings.mine!.upgrades?.length ?? 0);
+    const yes = (): string | null => null;
+    expect(buildRowState(s, 'p1', pid, 'mine', yes, noQueue)).toMatchObject({ st: 'built', up: { up: 'max' } });
+  });
+
   it('стоящее здание остаётся построенным, чем бы ни отказала проба «поставить ещё одно»', () => {
     const s = newGame();
     const pid = home(s);
@@ -307,6 +394,7 @@ describe('окно построек — разметка', () => {
     const s2 = newGame();
     const pid2 = home(s2);
     s2.planets[pid2]!.buildings.find((b) => b.type === 'mine')!.level = 3;
+    s2.planets[pid2]!.buildings.find((b) => b.type === 'mine')!.hp = buildingLevel(data.buildings.mine!, 3).hp;
     expect(buildRowState(s2, 'p1', pid2, 'mine', probe(s2), noQueue)).toMatchObject({
       st: 'built',
       level: 3,
@@ -331,20 +419,18 @@ describe('окно построек — разметка', () => {
     expect(row).not.toContain('data-bw-up');
   });
 
-  it('без казны «Улучшить» гаснет, а не исчезает — причина видна', () => {
+  it('без казны можно поставить улучшение в очередь', () => {
     const poor = newGame();
     poor.players.p1!.resources = {};
     const row = rowOf(html(poor, home(poor)), 'mine');
-    expect(row).toContain('data-bw-up="mine" disabled');
-    expect(row).toContain('Не хватает ресурсов');
+    expect(row).toContain('data-bw-up="mine">▲ В очередь');
   });
 
-  it('безденежному кнопка гаснет, а не исчезает — причина видна', () => {
+  it('без казны можно поставить постройку в очередь', () => {
     const poor = newGame();
     poor.players.p1!.resources = {};
     const out = html(poor, home(poor));
-    expect(out).toContain('data-bw-go="fort" disabled');
-    expect(out).toContain('Не хватает ресурсов');
+    expect(out).toContain('data-bw-go="fort">▷ В очередь');
   });
 
   it('уровень — у стоящего здания и словами, у нестоящего уровня нет', () => {
@@ -371,160 +457,11 @@ describe('окно построек — разметка', () => {
   });
 });
 
-describe('окно построек — проводка', () => {
-  function fakeEl(): HTMLElement & {
-    fire: (t: unknown) => void;
-    shown: () => boolean;
-    html: () => string;
-  } {
-    let handler: ((ev: unknown) => void) | null = null;
-    const classes = new Set<string>();
-    const el = {
-      innerHTML: '',
-      classList: {
-        add: (c: string) => classes.add(c),
-        remove: (c: string) => classes.delete(c),
-        contains: (c: string) => classes.has(c),
-      },
-      querySelector: () => null,
-      addEventListener: (_t: string, h: (ev: unknown) => void) => {
-        handler = h;
-      },
-      fire: (target: unknown) => handler?.({ target }),
-      shown: () => classes.has('show'),
-      html: () => (el as { innerHTML: string }).innerHTML,
-    };
-    return el as unknown as ReturnType<typeof fakeEl>;
-  }
-
-  const tap = (sel: string, dataset: Record<string, string> = {}): unknown => ({
-    classList: { contains: () => false },
-    closest: (q: string) => (q === sel ? { dataset } : null),
-  });
-
-  function wire() {
-    const root = fakeEl();
-    const body = fakeEl();
-    const s = newGame();
-    const built: Array<[string, string]> = [];
-    const upgraded: Array<[string, string]> = [];
-    const opened: string[] = [];
-    const host: BuildHost = {
-      root: () => root,
-      body: () => body,
-      state: () => s,
-      me: () => 'p1',
-      probe: (a) => canOrder(s, a),
-      localQueued: () => false,
-      build: (pid, id) => built.push([pid, id]),
-      upgrade: (pid, id) => upgraded.push([pid, id]),
-      unitIds: () => ['militia'],
-      buildUnit: (pid, id) => built.push([pid, id]),
-      openUnitInfo: (id) => opened.push(id),
-      openInfo: (id) => opened.push(id),
-      lockText,
-      dossierBody: () => 'описание',
-    };
-    return { api: initBuildScreen(host), root, body, s, built, upgraded, opened };
-  }
-
-  it('units reuse the catalog and send a unit order, without opening the dossier', () => {
-    const { api, root, body, s, built, opened } = wire();
-    api.open(home(s), 'ground');
-    expect(body.html()).toContain('bw-list');
-    expect(body.html()).toContain('data-unit-info="militia"');
-    root.fire(tap('[data-unit-go]', { unitGo: 'militia' }));
-    expect(built).toEqual([[home(s), 'militia']]);
-    expect(opened).toEqual([]);
-  });
-
-  it('open() красит тело для нужного мира и показывает окно', () => {
-    const { api, root, body, s } = wire();
-    api.open(home(s));
-    expect(root.shown()).toBe(true);
-    expect(body.html()).toContain('bw-list');
-  });
-
-  it('кнопка в строке заказывает и НЕ открывает карточку поверх', () => {
-    const { api, root, s, built, opened } = wire();
-    api.open(home(s));
-    root.fire(tap('[data-bw-go]', { bwGo: 'refinery' }));
-    expect(built).toEqual([[home(s), 'refinery']]);
-    expect(opened).toEqual([]);
-  });
-
-  it('«Улучшить» в строке улучшает и НЕ открывает карточку поверх', () => {
-    const { api, root, s, built, upgraded, opened } = wire();
-    api.open(home(s));
-    root.fire(tap('[data-bw-up]', { bwUp: 'mine' }));
-    expect(upgraded).toEqual([[home(s), 'mine']]);
-    expect(built).toEqual([]);
-    expect(opened).toEqual([]);
-  });
-
-  it('тап по строке открывает карточку здания', () => {
-    const { api, root, s, opened } = wire();
-    api.open(home(s));
-    root.fire(tap('[data-bw]', { bw: 'fort' }));
-    expect(opened).toEqual(['fort']);
-  });
-
-  it('крестик закрывает окно', () => {
-    const { api, root, s } = wire();
-    api.open(home(s));
-    root.fire({ classList: { contains: (c: string) => c === 'tw-close' }, closest: () => null });
-    expect(api.isOpen()).toBe(false);
-  });
-
-  it('тап по вкладке переключает фильтр категорий', () => {
-    const { api, root, s, body } = wire();
-    api.open(home(s));
-    // по умолчанию «все» — шахта (экономика) видна
-    expect(body.html()).toContain('data-bw="mine"');
-    // тап по вкладке «оборона»
-    root.fire(tap('[data-bwtab]', { bwtab: 'defense' }));
-    expect(body.html()).toContain('data-bwtab="defense"');
-    // экономика скрыта на активной вкладке обороны
-    expect(body.html()).not.toContain('data-bw="mine"');
-    // тап по «все» возвращает экономику
-    root.fire(tap('[data-bwtab]', { bwtab: '*' }));
-    expect(body.html()).toContain('data-bw="mine"');
-  });
-});
-
-// Подключение к хосту живёт в main.ts без юнит-обвязки — сканом исходника, как в
-// cmdVisibility.test.ts: кнопка панели, ступень Back и живая перерисовка кадра.
-describe('окно построек — подключение к main.ts', () => {
-  const src = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
-
-  it('кнопка «Построить» панели открывает окно выбранного мира', () => {
-    expect(src).toContain("act === 'openbuild'");
-    expect(src).toContain('buildWin.open(selPlanet!)');
-  });
-
-  it('окно стоит в лестнице Android-Back', () => {
-    expect(src).toMatch(
-      /id: 'buildwin',\s*isOpen: \(\) => buildWinEl\.classList\.contains\('show'\)/,
-    );
-  });
-
-  it('кадровый цикл держит открытое окно живым (стройка достраивается на глазах)', () => {
-    // Дроссель вынесен в `liveWindows.ts` (REFM-194); сторож проверяет ту же связку —
-    // окно открыто, отметка СВОЯ (`lastBuildAt`), срок — полсекунды окон с прогрессом.
-    expect(src).toContain('repaintDue(buildWin.isOpen(), nowReal, lastBuildAt, PROGRESS_MS)');
-  });
-
-  it('заказ идёт хостовым путём enqueueBuild — сеть и соло не разъезжаются', () => {
-    expect(src).toMatch(
-      /build: \(pid, id\) => enqueueBuild\(pid, \{ kind: 'building', id, count: 1 \}\)/,
-    );
-  });
-
-  it('улучшение — тем же enqueueBuild, что «Улучшить» в карточке здания', () => {
-    expect(src).toMatch(
-      /upgrade: \(pid, id\) => enqueueBuild\(pid, \{ kind: 'upgrade', id, count: 1 \}\)/,
-    );
-    expect(src).toContain("enqueueBuild(selPlanet, { kind: 'upgrade', id: upg, count: 1 })");
+describe('unified production entry', () => {
+  it('routes the planet entry to the shared workspace, retaining its planet', () => {
+    const source = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+    expect(source).toContain("shipyard.open(units === 'ground' ? 'infantry'");
+    expect(source).not.toContain('initBuildScreen(');
   });
 });
 
@@ -552,8 +489,9 @@ describe('окно юнитов — десантный челнок строит
   it('ВМЕСТО ОДНОЙ КНОПКИ — по кнопке на бойца, которого ядро примет на этом мире', () => {
     const { s, pid } = staged(true);
     const out = unitScreenHtml(s, 'p1', pid, ['landing_shuttle'], probe(s), lockText);
-    expect(out).toContain('data-unit-troop="militia"');
-    // Танку нужен завод, а его на мире нет — такого бойца не предлагают.
+    expect(out).toContain('data-unit-troop="drop_infantry"');
+    expect(out).not.toContain('data-unit-troop="airborne_ifv"');
+    expect(out).not.toContain('data-unit-troop="militia"');
     expect(out).not.toContain('data-unit-troop="tank"');
     // Каждая предложенная кнопка — приказ, который ядро и правда примет.
     for (const m of out.matchAll(/data-unit-troop="([^"]+)"/g)) {
@@ -585,6 +523,97 @@ describe('каталог юнитов окна производства — с �
     const out = unitScreenHtml(s, 'p1', pid, ['frigate', 'cruiser', 'landing_shuttle'], probe(s), lockText);
     for (const art of ['frigate', 'cruiser', 'dropship'])
       expect(out, art).toContain(`data-ship-art="${art}"`);
-    expect(out.match(/bw-item[^"]*with-art/g)).toHaveLength(3);
+    const paintedRows = out.split('class="').slice(1).filter((attribute) => {
+      const classes = attribute.slice(0, attribute.indexOf('"')).split(' ');
+      return classes.includes('bw-item') && classes.includes('with-art');
+    });
+    expect(paintedRows).toHaveLength(3);
+  });
+});
+
+// Сообщение владельца 2026-11-06: «чтоб предлагало изучить технологию, как с космической
+// крепостью, только с юнитами и зданиями». В основной игре заперто почти всё, и строка окна
+// говорила безымянное «нужна технология».
+describe('заперто технологией — строка предлагает её изучить', () => {
+  const mainGame = (): GameState => newGame({ mapId: 'duel-1', seats: networkSeats('ffa', 'duel-1') });
+  const ROSTER = Object.keys(data.units);
+
+  it('здание и юнит называют технологию, кнопка «Исследовать» несёт её id', () => {
+    const s = mainGame();
+    const pid = home(s);
+    const row = rowOf(html(s, pid), 'spaceport');
+    expect(row).toContain('st-tech');
+    expect(row).toContain('data-bw-tech="spaceport_infrastructure"');
+    expect(row).toContain('⚗ Исследовать');
+    expect(row).toContain(`Нужна технология «${tData(data.technologies.spaceport_infrastructure!.name)}»`);
+    expect(row).not.toContain('bw-st lock'); // безымянного замка больше нет
+    const units = unitScreenHtml(s, 'p1', pid, ['frigate'], probe(s), lockText);
+    expect(units).toContain('data-bw-tech="frigate_design"');
+    expect(units).toContain('st-tech');
+  });
+
+  it('ПАРИТЕТ С ЯДРОМ: предложенная технология и правда снимает отказ', () => {
+    const s = mainGame();
+    const pid = home(s);
+    const rows = [
+      ...Object.keys(data.buildings).map((id) => ({ id, out: rowOf(html(s, pid), id) })),
+      ...ROSTER.map((id) => ({ id, out: unitScreenHtml(s, 'p1', pid, [id], probe(s), lockText) })),
+    ];
+    let offers = 0;
+    for (const { id, out } of rows) {
+      const tech = out.match(/data-bw-tech="([^"]+)"/)?.[1];
+      if (!tech) {
+        // Нет предложения — нет и отказа технологией у строки на экране.
+        expect(out, id).not.toContain(lockText('E_TECH_LOCKED'));
+        continue;
+      }
+      offers++;
+      const learnt = structuredClone(s);
+      learnt.players.p1!.technologies!.completed.push(tech);
+      const kind = data.buildings[id] && out.includes(`data-bw="${id}"`) ? 'building' : 'unit';
+      const action =
+        kind === 'building'
+          ? buildBuilding('p1', pid, id)
+          : { id: 'x', type: 'unit.build', playerId: 'p1', issuedAt: 0, payload: { planetId: pid, unit: id, count: 1 } };
+      expect(canOrder(s, action), id).toBe('E_TECH_LOCKED');
+      expect(canOrder(learnt, action), `${id} после ${tech}`).not.toBe('E_TECH_LOCKED');
+    }
+    expect(offers).toBeGreaterThan(10);
+  });
+
+  it('уже исследуется или стоит в очереди — кнопка так и говорит', () => {
+    const s = mainGame();
+    const pid = home(s);
+    s.players.p1!.technologies!.active = [{ technology: 'frigate_design', startedAt: 0, completesAt: 1 }];
+    s.players.p1!.technologies!.queue = ['cruiser_design'];
+    const out = unitScreenHtml(s, 'p1', pid, ['frigate', 'cruiser'], probe(s), lockText);
+    expect(out).toContain('⚗ Исследуется');
+    expect(out).toContain('⏳ №1 в очереди');
+  });
+
+  it('десантный челнок заперт своей технологией, а открытый без бойцов — технологией бойца', () => {
+    // Мир — новый на каждый вопрос: проба ядра помнит ответ для того же объекта состояния.
+    const lander = (learnt: string[]) => {
+      const s = mainGame();
+      const pid = home(s);
+      s.planets[pid]!.buildings.push(
+        { type: 'spaceport', level: 1, hp: data.buildings.spaceport!.hp },
+        { type: 'barracks', level: 1, hp: data.buildings.barracks!.hp },
+      );
+      s.players.p1!.technologies!.completed.push(...learnt);
+      return unitScreenHtml(s, 'p1', pid, ['landing_shuttle'], probe(s), lockText);
+    };
+    expect(lander([])).toContain('data-bw-tech="landing_design"');
+    const open = lander(['landing_design']);
+    expect(open).toMatch(/data-bw-tech="(militia_training|drop_training|heavy_infantry_training|armored_warfare|special_operations)"/);
+    expect(open).not.toContain('data-unit-troop=');
+  });
+
+  it('технологии нет в этом матче — строка остаётся замком с причиной, кнопки в никуда нет', () => {
+    const s = mainGame();
+    s.techRules = { ...s.techRules!, exclude: ['frigate_design'] };
+    const out = unitScreenHtml(s, 'p1', home(s), ['frigate'], probe(s), lockText);
+    expect(out).not.toContain('data-bw-tech=');
+    expect(out).toContain('bw-st lock');
   });
 });

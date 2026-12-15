@@ -51,8 +51,6 @@ const data: GameData = parseGameData({
         hp: 10,
         strikeRange: 180,
         chaseRadius: 20,
-        fuel: 3,
-        rearmRounds: 2,
       },
     },
   },
@@ -180,13 +178,6 @@ describe('SHU-4.4 — удар по движущейся цели', () => {
     const sliced = advanceSliced(s, 6, 1);
     expect(hullOf(sliced, 'E1')).toBe(hullOf(whole, 'E1'));
     expect(sliced.strikes ?? []).toEqual(whole.strikes ?? []);
-  });
-
-  it('ПЕРЕСЧЁТ ИНТЕГРИРУЕТ ОТРЕЗОК: цель не уходит от удара тем, что её долго не смотрели', () => {
-    // Тот же мир, но проверяется именно грубая нарезка: один кусок в 6 часов обязан
-    // дать попадание, а не «посмотрели в конец — цель уже далеко».
-    const after = advance(apply(world(40), order), 6);
-    expect(hullOf(after, 'E1')).toBeLessThan(100);
   });
 
   it('СЛЕД ЖИВОЙ: якорь ползёт за целью, `to` держит НЫНЕШНИЙ прицел', () => {

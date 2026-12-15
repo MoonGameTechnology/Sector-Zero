@@ -1,7 +1,8 @@
+import { fittedCycleMs } from '../util/moduleCycles';
 import type { GameModule, HandlerContext } from '../kernel/module';
 import type { GameData, RocketMineDef } from '../data/schemas';
-import type { Fleet } from '../state/gameState';
-import { hoursToMs, travelSpeedFactorOf } from '../action/types';
+import type { Fleet, RoadPoint } from '../state/gameState';
+import { hoursToMs } from '../action/types';
 import {
   emptyOrdnance,
   inRadius,
@@ -9,12 +10,14 @@ import {
   isOrdnanceFleet,
   isRocketMineFleet,
   missileModule,
+  missileWarhead,
   MISSILE_TRAIT,
   MISSILE_UNIT,
   rocketMinelayer,
   rocketMineModule,
   ROCKET_MINE_TRAIT,
   ROCKET_MINE_UNIT,
+  type RocketMineControl,
   type RocketMineMode,
 } from '../state/ordnance';
 import { MINE_TRAIT } from '../state/minefields';
@@ -22,64 +25,86 @@ import { defHasTrait } from '../data/traits';
 import { flightPointAt, fleetNodeAt, fleetPositionAt } from '../state/fleetPosition';
 import type { MissileFlew } from './shuttle';
 import { isCorridorEdge } from '../state/corridor';
-import { laneRoad } from '../state/roads';
+import { laneRoad, polylineLength } from '../state/roads';
 import { distance } from '../state/route';
-import { getStance } from '../state/diplomacy';
-import { sightCircles } from '../state/visibility';
+import { getStance, stanceToRelation } from '../state/diplomacy';
+import { isVisibleTo, sightCircles, type SightCircle } from '../state/visibility';
 import { detectSignals, fleetSignalStrength, type SignalEmitter } from '../state/radarSignals';
-import { nextFleetSeq, requireOwnedUnengagedFleet } from '../util/fleet';
+import { requireOwnedUnengagedFleet } from '../util/fleet';
+import {
+  engageMissileTarget,
+  guidedAim,
+  missileFlightStep,
+  missileReportContext,
+  retargetMissile,
+  scheduleMissileStep,
+  spawnMissile,
+} from '../util/missileFlight';
+import { wearStructures } from '../util/structureDamage';
 import { effectiveStats } from '../util/loadout';
 import { applyDamageToSide, hookedDamage, removeIfWiped } from '../util/combat';
 import {
-  fleetPointDefense,
+  fleetMissileDefense,
   fleetPDRange,
   planetPointDefense,
   PD_RANGE,
-  PD_COOLDOWN_MINUTES,
 } from '../util/pointDefense';
 import { canAfford, payCost } from '../util/treasury';
+import { recordValues } from '../util/records';
 
-/** Radar returns coordinates only. No hidden fleet ID is stored in a missile. */
+/** Точка цели и флот под ней. Флот нужен только наведению (решение владельца 2026-11-09)
+ *  и хозяину мины не проецируется: радар отдаёт ему одни координаты. Ложная цель флота
+ *  не имеет, и ракета идёт в её точку. */
 function targetPoint(
   h: HandlerContext,
   mine: Fleet,
   position: { x: number; y: number },
   def: RocketMineDef,
   mode: RocketMineMode,
-): { x: number; y: number } | null {
-  const circles = sightCircles(h.state, mine.owner, h.ctx.data);
+): { x: number; y: number; fleetId?: string } | null {
+  // Круги зрения владельца собираются, только когда в радаре кто-то есть: хук `time.stop`
+  // спрашивает мину о каждой минуте, а пустой радар — обычный ответ.
+  let circles: SightCircle[] | null = null;
   const identified = (at: { x: number; y: number }): boolean =>
-    inRadius(at, position, def.sightRange) || circles.some((c) => inRadius(at, c, c.identify));
+    inRadius(at, position, def.sightRange) ||
+    (circles ??= sightCircles(h.state, mine.owner, h.ctx.data)).some((c) =>
+      inRadius(at, c, c.identify),
+    );
   const emitters: SignalEmitter[] = [];
+  const sources: { x: number; y: number; id: string }[] = [];
   const confirmed: { x: number; y: number; id: string }[] = [];
-  for (const fleet of Object.values(h.state.fleets)) {
+  for (const fleet of recordValues(h.state.fleets)) {
+    if (fleet.owner === mine.owner) continue; // свой отряд целью не бывает (стойка «союз»)
+    const at = fleetPositionAt(h.state, fleet, h.ctx.now);
+    if (!at || !inRadius(at, position, def.radarRange)) continue;
     // IFF for own/allied fleets. Other contacts' hidden owner is NOT a radar gate.
     const stance = getStance(h.state, mine.owner, fleet.owner);
     if (stance === 'alliance' || !fleet.units.some((u) => u.count > 0)) continue;
     // A mine (SM-3.7a) or a missile (SM-3.7b) is not a target: the warhead is for ships, and
     // a missile is shot down by point defense and shuttles only (owner's resolution 2026-10-06).
     if (isOrdnanceFleet(fleet, h.ctx.data)) continue;
-    const at = fleetPositionAt(h.state, fleet, h.ctx.now);
     const location = fleetNodeAt(h.state, fleet, h.ctx.now);
-    if (!at || !location || !inRadius(at, position, def.radarRange)) continue;
+    if (!location) continue;
     const known = identified(at);
     if (known && stance !== 'war') continue;
     if (mode === 'confirmed') {
       if (known) confirmed.push({ ...at, id: fleet.id });
-    } else
+    } else {
+      sources.push({ x: at.x, y: at.y, id: fleet.id });
       emitters.push({
         ...at,
         location,
         inTransit: true,
         strength: fleetSignalStrength(fleet, h.ctx.data),
       });
+    }
   }
   if (mode === 'confirmed') {
     confirmed.sort(
       (a, b) => distance(a, position) - distance(b, position) || (a.id < b.id ? -1 : 1),
     );
     const p = confirmed[0];
-    return p ? { x: p.x, y: p.y } : null;
+    return p ? { x: p.x, y: p.y, fleetId: p.id } : null;
   }
   // A false radar signal can lure the permissive mode; direct sight unmasks it.
   for (const hero of Object.values(h.state.heroes ?? {})) {
@@ -99,10 +124,14 @@ function targetPoint(
       const p = c.position ?? h.state.planets[c.location]?.position;
       return p ? [p] : [];
     })
-    .sort(
-      (a, b) => distance(a, position) - distance(b, position) || a.x - b.x || a.y - b.y,
-    );
-  return points[0] ?? null;
+    .sort((a, b) => distance(a, position) - distance(b, position) || a.x - b.x || a.y - b.y);
+  const point = points[0];
+  if (!point) return null;
+  // Отметка стоит ровно на флоте, который её дал (`detectSignals` берёт его позицию).
+  const under = sources
+    .filter((f) => f.x === point.x && f.y === point.y)
+    .sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+  return under ? { x: point.x, y: point.y, fleetId: under.id } : { x: point.x, y: point.y };
 }
 
 /** The hull of the missile this layer would launch. Zero means point defense has nothing
@@ -116,13 +145,17 @@ function missileHull(data: GameData, layerId: string): number {
 
 /** A standing rocket mine of `owner` under `id` — its own fleet, never a prototype key. */
 function ownMine(h: HandlerContext, id: string, owner: string): Fleet | null {
-  const fleet = Object.prototype.hasOwnProperty.call(h.state.fleets, id) ? h.state.fleets[id] : undefined;
+  const fleet = Object.prototype.hasOwnProperty.call(h.state.fleets, id)
+    ? h.state.fleets[id]
+    : undefined;
   return fleet && fleet.owner === owner && isRocketMineFleet(fleet, h.ctx.data) ? fleet : null;
 }
 
 /** A flying missile under `id` — a fleet of the missile unit, never a prototype key. */
 function missileFleet(h: HandlerContext, id: string): Fleet | null {
-  const fleet = Object.prototype.hasOwnProperty.call(h.state.fleets, id) ? h.state.fleets[id] : undefined;
+  const fleet = Object.prototype.hasOwnProperty.call(h.state.fleets, id)
+    ? h.state.fleets[id]
+    : undefined;
   return fleet && fleet.flight && isMissileFleet(fleet, h.ctx.data) ? fleet : null;
 }
 
@@ -131,6 +164,7 @@ function missileFleet(h: HandlerContext, id: string): Fleet | null {
 function endMissile(h: HandlerContext, missile: Fleet): void {
   delete h.state.fleets[missile.id];
   if (h.state.ordnance?.warheads) delete h.state.ordnance.warheads[missile.id];
+  if (h.state.ordnance?.guidance) delete h.state.ordnance.guidance[missile.id];
   h.emit('fleet.destroyed', { fleetId: missile.id, owner: missile.owner, spent: true });
 }
 
@@ -153,55 +187,255 @@ function scan(h: HandlerContext, mine: Fleet): void {
   if (target) {
     // Remove first: a repeated timer/mode action cannot fire this mine a second time.
     liftMine(h, mine);
-    const travel = distance(position, target) / (def.speed * travelSpeedFactorOf(h.ctx));
-    const arrivesAt =
-      h.ctx.now + Math.max(1, Math.ceil(hoursToMs(h.ctx, Math.max(def.minFlightHours, travel))));
-    // The missile is a fleet without orders (SM-3.7b): it flies straight to the signal's point
-    // and passes the ordinary fog. Its id names no owner; its warhead stays with the owner.
-    const missile: Fleet = {
-      id: `fleet:missile:${h.ctx.now}:${nextFleetSeq(h.state)}`,
+    // The missile is a fleet without orders (SM-3.7b) and passes the ordinary fog. Its id
+    // names no owner; its warhead stays with the owner. It homes on the fleet behind the
+    // signal while that fleet stays within radar range plus the reserve from the launch
+    // point (owner, 2026-11-09).
+    const missile = spawnMissile(h, {
       owner: mine.owner,
-      location: null,
-      movement: null,
-      edge: null,
-      flight: { from: { ...position }, to: { ...target }, departedAt: h.ctx.now, arrivesAt },
-      units: [{ unit: MISSILE_UNIT, count: 1, modules: [layer.id] }],
-      landing: [],
-      traits: [],
-      battleId: null,
-    };
-    h.state.fleets[missile.id] = missile;
-    (ord.warheads ??= {})[missile.id] = control.damage;
-    h.schedule(arrivesAt, 'rocketMine.impact', { missileId: missile.id });
-    scheduleFlight(h, missile);
+      from: position,
+      to: { x: target.x, y: target.y },
+      stack: { unit: MISSILE_UNIT, count: 1, modules: [layer.id] },
+      speed: def.speed,
+      minFlightHours: def.minFlightHours,
+      warhead: control.damage,
+      ...(target.fleetId !== undefined
+        ? {
+            guidance: {
+              fleetId: target.fleetId,
+              range: def.radarRange * (1 + def.guidanceReserve),
+            },
+          }
+        : {}),
+    });
     h.emit('rocketMine.launched', { owner: mine.owner, mineId: mine.id, missileId: missile.id });
   } else {
-    control.nextScanAt = h.ctx.now + Math.max(1, Math.ceil(hoursToMs(h.ctx, def.scanHours)));
-    h.schedule(control.nextScanAt, 'rocketMine.scan', { mineId: mine.id, at: control.nextScanAt });
+    const first = h.ctx.now + scanStep(h, def);
+    settle(h, mine, position, def, control, first);
   }
+}
+
+/**
+ * Как мина ждёт следующую минуту своей сетки `first`. Если до радара никто не дойдёт, она
+ * спит до первой минуты, когда кто-то может, — по таймеру (`nextScanAt`). Иначе следит
+ * (`watch`): минуты проверяет хук `time.stop`, и мир останавливается только там, где поиск
+ * найдёт цель. Раньше такая мина ставила таймер на каждую минуту, и каждая минута была
+ * шагом мира со всей экономикой и туманом.
+ */
+function settle(
+  h: HandlerContext,
+  mine: Fleet,
+  position: { x: number; y: number },
+  def: RocketMineDef,
+  control: RocketMineControl,
+  first: number,
+): void {
+  const wake = quietUntil(
+    h,
+    mine,
+    position,
+    def,
+    first,
+    first + MAX_QUIET_STEPS * scanStep(h, def),
+  );
+  if (wake === first) {
+    delete control.nextScanAt;
+    control.watch = first;
+    return;
+  }
+  delete control.watch;
+  control.nextScanAt = wake;
+  h.schedule(wake, 'rocketMine.scan', { mineId: mine.id, at: wake });
+}
+
+/** Первая минута сетки следящей мины, не раньше `since` (сетка — `watch + k·шаг`). */
+function gridFrom(watch: number, step: number, since: number): number {
+  return watch >= since ? watch : watch + Math.ceil((since - watch) / step) * step;
+}
+
+/** Нашёл бы поиск мины цель в миг `at`, если до него мир меняется только со временем.
+ *  Тот же `targetPoint`, на виде мира, сдвинутом в этот миг. */
+function targetAt(
+  h: HandlerContext,
+  mine: Fleet,
+  def: RocketMineDef,
+  mode: RocketMineMode,
+  at: number,
+): boolean {
+  const view: HandlerContext = {
+    ...h,
+    state: { ...h.state, time: at },
+    ctx: { ...h.ctx, now: at },
+  };
+  const position = fleetPositionAt(view.state, mine, at);
+  return !!position && targetPoint(view, mine, position, def, mode) !== null;
+}
+
+/** Шаг поиска цели — игровая минута данных (`scanHours`). */
+function scanStep(h: HandlerContext, def: RocketMineDef): number {
+  return Math.max(1, Math.ceil(hoursToMs(h.ctx, def.scanHours)));
+}
+
+/** Самый долгий сон мины без единого поиска — страховка на случай, если когда-нибудь
+ *  появится способ сдвинуть отряд, которого `quietUntil` не знает. Шесть игровых часов. */
+const MAX_QUIET_STEPS = 360;
+
+/**
+ * Первая минута сетки поиска мины (`first`, `first + шаг`, …), в которую чужой отряд может
+ * оказаться в радиусе её радара, но не позже `limit`.
+ *
+ * Мина ищет цель раз в игровую минуту, и раньше каждая минута была шагом мира — с полным
+ * копированием состояния и начислением экономики, тумана и счёта за отрезок. На FFA-20 к
+ * 12-му дню пустые поиски мин давали девять шагов из десяти, и мир тормозил тем сильнее, чем
+ * больше мин ставили боты. Цель же бывает только в радиусе радара (оба режима это требуют),
+ * поэтому минуты, в которые туда заведомо никто не попадёт, мина пропускает. Пропуск не
+ * меняет правило: в минуту, когда цель есть, мина ищет — как и раньше.
+ *
+ * Почему пропуск честен. Позиция отряда — функция его записи (`fleetPositionAt`): стоит на
+ * узле или на дороге, идёт по отрезку пути. Запись меняется только шагом мира, и каждое
+ * изменение здесь учтено:
+ * · новый отрезок пути объявляет `fleet.leg` — мина пересчитывает срок (`wakeFor`);
+ * · стоянку на дороге новым отрядом (орудия крепости на развилке) объявляет `fleet.parked`;
+ * · остановка оставляет отряд там, где он был, — подходов становится только меньше;
+ * · всё, что появляется или переносится скачком (постройка флота, возрождение и прыжок героя,
+ *   волна Роя, ложная цель), появляется на мире — поэтому мина, у которой мир в радиусе
+ *   радара, не спит вовсе;
+ * · отделившийся отряд стоит или идёт ровно там, где его родитель.
+ * Свои отряды мины не цель никогда, мины и ракеты — тоже; все прочие считаются, даже
+ * союзные: союз может распасться.
+ */
+function quietUntil(
+  h: HandlerContext,
+  mine: Fleet,
+  position: { x: number; y: number },
+  def: RocketMineDef,
+  first: number,
+  limit: number,
+): number {
+  for (const planet of recordValues(h.state.planets))
+    if (inRadius(planet.position, position, def.radarRange)) return first;
+  let wake = limit;
+  for (const fleet of recordValues(h.state.fleets)) {
+    const at = wakeFor(h, mine, position, def, fleet, first, wake);
+    if (at !== null) wake = at;
+    if (wake === first) break;
+  }
+  return wake;
+}
+
+/**
+ * Первая минута сетки `first + k·шаг` (не позже `limit`), когда `fleet` может быть в радиусе
+ * радара мины, — или `null`, если до `limit` не может. Позиция проверяется настоящей
+ * `fleetPositionAt`, а пропуск между проверками — по скорости отрезка: отряд на дороге не
+ * может приблизиться к мине быстрее, чем идёт по дороге.
+ */
+function wakeFor(
+  h: HandlerContext,
+  mine: Fleet,
+  position: { x: number; y: number },
+  def: RocketMineDef,
+  fleet: Fleet,
+  first: number,
+  limit: number,
+): number | null {
+  if (fleet.owner === mine.owner || isOrdnanceFleet(fleet, h.ctx.data)) return null;
+  const step = scanStep(h, def);
+  const leg = fleet.flight ?? fleet.movement;
+  // Сколько пути в единицах карты отряд проходит за мс на своём отрезке: верхняя граница
+  // того, насколько он приблизится к мине.
+  let rate = 0;
+  let endsAt = -Infinity;
+  if (fleet.flight) {
+    const fl = fleet.flight;
+    rate = Math.sqrt((fl.to.x - fl.from.x) ** 2 + (fl.to.y - fl.from.y) ** 2);
+    rate /= fl.arrivesAt - fl.departedAt;
+    endsAt = fl.arrivesAt;
+  } else if (fleet.movement && fleet.location === null) {
+    const mv = fleet.movement;
+    const road = laneRoad(h.state, mv.from, mv.to);
+    const start = mv.startT ?? 0;
+    const end = mv.endT ?? 1;
+    const border = mv.border;
+    const fastest = border ? Math.max(
+      (border.t - start) / (border.at - mv.departedAt),
+      (end - border.t) / (mv.arrivesAt - border.at),
+    ) : (end - start) / (mv.arrivesAt - mv.departedAt);
+    rate = (road ? polylineLength(road) : 0) * fastest;
+    endsAt = mv.arrivesAt;
+  }
+  for (let t = first; t <= limit;) {
+    const at = fleetPositionAt(h.state, fleet, t);
+    if (!at) return null;
+    if (inRadius(at, position, def.radarRange)) return t;
+    // Стоящий отряд или дошедший до конца отрезка дальше не сдвинется — до нового шага мира.
+    if (!leg || t >= endsAt) return null;
+    const gap = Math.sqrt((at.x - position.x) ** 2 + (at.y - position.y) ** 2) - def.radarRange;
+    const skip = rate > 0 && Number.isFinite(rate) ? Math.floor(gap / rate / step) : 1;
+    t += Math.max(1, skip) * step;
+  }
+  return null;
+}
+
+/** Перенести поиск мины раньше, если `fleet` теперь может войти в её радар до назначенного
+ *  поиска: отряд встал на новый отрезок пути или новым отрядом на дорогу. Старый поиск
+ *  остаётся в очереди и гаснет сам — его `at` больше не совпадёт с `nextScanAt`. */
+function rescheduleFor(h: HandlerContext, fleetId: string): void {
+  const fleet = h.state.fleets[fleetId];
+  const controls = h.state.ordnance?.controls;
+  if (!fleet || !controls) return;
+  for (const mineId of Object.keys(controls).sort()) {
+    const control = controls[mineId]!;
+    const mine = h.state.fleets[mineId];
+    const def = mine && rocketMineModule(mine, h.ctx.data)?.def;
+    const position = mine && fleetPositionAt(h.state, mine, h.ctx.now);
+    if (!mine || !def || !position || control.nextScanAt === undefined) continue;
+    const step = scanStep(h, def);
+    // Первая минута сетки мины после «сейчас»: сетка — `nextScanAt` минус целые шаги.
+    let first = control.nextScanAt - Math.floor((control.nextScanAt - h.ctx.now) / step) * step;
+    if (first <= h.ctx.now) first += step;
+    if (first >= control.nextScanAt) continue;
+    const at = wakeFor(h, mine, position, def, fleet, first, control.nextScanAt - step);
+    if (at === null) continue;
+    control.nextScanAt = at;
+    h.schedule(at, 'rocketMine.scan', { mineId, at });
+  }
+}
+
+function missileDefenseShot(
+  h: HandlerContext, missile: Fleet, owner: string, source: { fleetId: string } | { planetId: string },
+  from: RoadPoint, to: RoadPoint, destroyed: boolean,
+): void {
+  // Only the defender and an attacker who can identify the firing position may see the trace.
+  const observed = !missile.flight?.blindLaunch && isVisibleTo(h.state, missile.owner, source, h.ctx.data);
+  h.emit('missileDefense.fired', {
+    owner, playerId: observed ? missile.owner : owner, fromPoint: { ...from }, toPoint: { ...to }, destroyed,
+  });
 }
 
 /** Finite volleys along the flight, with the same reload pool as shuttle PD. They wear down
  *  the missile's hull (its unit, SM-3.7b) — the same hull shuttles hit. */
-function intercepted(h: HandlerContext, m: Fleet): boolean {
+function intercepted(
+  h: HandlerContext,
+  m: Fleet,
+  targetPlanetId = h.state.ordnance?.guidance?.[m.id]?.planetId,
+): boolean {
   const flight = m.flight;
   const stack = m.units.find((st) => st.count > 0);
   const unit = stack && h.ctx.data.units[stack.unit];
   const full = unit && stack ? (effectiveStats(unit, stack, h.ctx.data).hp ?? 0) * stack.count : 0;
-  if (!flight || !stack || !(full > 0) || !missileModule(m, h.ctx.data)) return true;
+  const warhead = missileWarhead(m, h.ctx.data);
+  if (!flight || !stack || !(full > 0) || !warhead) return true;
   let hp = stack.hp ?? full;
   const position = flightPointAt(flight, h.ctx.now);
   for (const f of Object.values(h.state.fleets).sort((a, b) => (a.id < b.id ? -1 : 1))) {
-    if (
-      f.battleId ||
-      getStance(h.state, m.owner, f.owner) !== 'war' ||
-      (f.pdCooldownUntil ?? 0) > h.ctx.now
-    )
-      continue;
+    if (f.battleId || (f.pdCooldownUntil ?? 0) > h.ctx.now) continue;
+    // Neutral fleets defend themselves when they are inside the predicted blast radius.
+    const relation = stanceToRelation(getStance(h.state, m.owner, f.owner));
+    if (relation !== 'hostile' && !(flight.blindLaunch && relation === 'neutral')) continue;
     const at = fleetPositionAt(h.state, f, h.ctx.now);
-    if (!at) continue;
+    if (!at || (relation === 'neutral' && !inRadius(at, flight.to, warhead.blastRadius))) continue;
     const power = inRadius(at, position, fleetPDRange(f, h.ctx.data))
-      ? fleetPointDefense(f, h.ctx.data)
+      ? fleetMissileDefense(f, h.ctx.data)
       : 0;
     if (power <= 0) continue;
     const dealt = hookedDamage(h, power, {
@@ -212,9 +446,15 @@ function intercepted(h: HandlerContext, m: Fleet): boolean {
       attackerFleet: f.id,
     });
     hp -= dealt;
-    f.pdCooldownUntil = h.ctx.now + hoursToMs(h.ctx, PD_COOLDOWN_MINUTES / 60);
+    missileDefenseShot(h, m, f.owner, { fleetId: f.id }, at, position, hp <= 0);
+    f.pdCooldownUntil = h.ctx.now + fittedCycleMs(f.units, 'pointDefense', h.ctx);
     if (hp <= 0) {
-      h.emit('rocketMine.intercepted', { owner: m.owner, playerId: f.owner, missileId: m.id });
+      h.emit('rocketMine.intercepted', {
+        owner: m.owner,
+        playerId: f.owner,
+        missileId: m.id,
+        mine: missileModule(m, h.ctx.data) !== null,
+      });
       return true;
     }
   }
@@ -224,10 +464,11 @@ function intercepted(h: HandlerContext, m: Fleet): boolean {
   for (const planet of Object.values(h.state.planets)) {
     if (
       !planet.owner ||
-      getStance(h.state, m.owner, planet.owner) !== 'war' ||
       !inRadius(planet.position, flight.to, PD_RANGE)
     )
       continue;
+    const relation = stanceToRelation(getStance(h.state, m.owner, planet.owner));
+    if (relation !== 'hostile' && !(flight.blindLaunch && relation === 'neutral' && targetPlanetId === planet.id)) continue;
     const power = planetPointDefense(planet, h.ctx.data);
     hp -= hookedDamage(h, power, {
       phase: 'pointDefense',
@@ -235,32 +476,99 @@ function intercepted(h: HandlerContext, m: Fleet): boolean {
       attacker: planet.owner,
       defender: m.owner,
     });
+    if (power > 0) missileDefenseShot(h, m, planet.owner, { planetId: planet.id }, planet.position, position, hp <= 0);
     if (hp <= 0) {
-      h.emit('rocketMine.intercepted', { owner: m.owner, playerId: planet.owner, missileId: m.id });
+      h.emit('rocketMine.intercepted', {
+        owner: m.owner,
+        playerId: planet.owner,
+        missileId: m.id,
+        mine: missileModule(m, h.ctx.data) !== null,
+      });
       return true;
     }
   }
   return false;
 }
 
-/** Шаг полёта ракеты — игровая минута. */
 function flightStep(h: HandlerContext): number {
-  return Math.max(1, Math.ceil(hoursToMs(h.ctx, 1 / 60)));
+  return missileFlightStep(h.ctx);
 }
 
 /** Время последнего шага полёта до попадания (или пуск, если шагов не было): шаги идут
- *  через `flightStep` от пуска, пока строго раньше прибытия (см. `scheduleFlight`). */
+ *  через `flightStep` от пуска, пока строго раньше прибытия (см. `scheduleMissileStep`). */
 function lastStepAt(h: HandlerContext, fl: { departedAt: number; arrivesAt: number }): number {
   const step = flightStep(h);
   const steps = Math.max(0, Math.ceil((fl.arrivesAt - fl.departedAt) / step) - 1);
   return fl.departedAt + steps * step;
 }
 
-function scheduleFlight(h: HandlerContext, missile: Fleet): void {
-  const step = flightStep(h);
-  if (missile.flight && h.ctx.now + step < missile.flight.arrivesAt) {
-    h.schedule(h.ctx.now + step, 'rocketMine.flight', { missileId: missile.id });
+/** Взрыв: враждебные флоты в радиусе. `mine` в событии — ракета мины или из ангара: у
+ *  них разные строки журнала. */
+function blastFleets(
+  h: HandlerContext,
+  missile: Fleet,
+  to: RoadPoint,
+  radius: number,
+  warhead: number,
+): void {
+  const mine = missileModule(missile, h.ctx.data) !== null;
+  for (const fleet of Object.values(h.state.fleets).sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    // Мина и ракета взрывом не ранятся, как и прицелом не выбираются: мину снимают
+    // челноки (SM-3.6), ракету — ПРО и челноки (SM-3.7b).
+    if (isOrdnanceFleet(fleet, h.ctx.data)) continue;
+    const at = fleetPositionAt(h.state, fleet, h.ctx.now);
+    if (!at || !inRadius(at, to, radius)) continue;
+    const hostile = missile.flight?.blindLaunch
+      ? engageMissileTarget(h, missile.owner, fleet.owner, 'missile.impact')
+      : getStance(h.state, missile.owner, fleet.owner) === 'war';
+    if (!hostile) continue;
+    const damage = hookedDamage(h, warhead, {
+      phase: 'missile',
+      location: fleetNodeAt(h.state, fleet, h.ctx.now) ?? '',
+      attacker: missile.owner,
+      defender: fleet.owner,
+      defenderFleet: fleet.id,
+    });
+    h.emit('rocketMine.hit', {
+      owner: missile.owner,
+      playerId: fleet.owner,
+      missileId: missile.id,
+      damage,
+      mine,
+    });
+    applyDamageToSide(
+      h,
+      { kind: 'fleet', fleetId: fleet.id },
+      damage,
+      h.ctx.data,
+      fleetNodeAt(h.state, fleet, h.ctx.now) ?? '',
+      undefined,
+      undefined,
+      missile.owner,
+    );
+    removeIfWiped(h, fleet.id);
   }
+}
+
+/** Ракета по МИРУ бьёт и его здания (решение 2026-11-09): гарнизон взрыв не трогает. Свой,
+ *  союзный и мирный мир не задевается, как и флоты в радиусе. */
+function strikePlanet(h: HandlerContext, owner: string, planetId: string, warhead: number): void {
+  const planet = h.state.planets[planetId];
+  if (!planet?.owner || getStance(h.state, owner, planet.owner) !== 'war') return;
+  const dealt = hookedDamage(h, warhead, {
+    phase: 'missile',
+    location: planet.id,
+    attacker: owner,
+    defender: planet.owner,
+  });
+  if (dealt > 0) wearStructures(h, planet.id, dealt, planet.owner);
+}
+
+/** Ракета ушла мимо: цель-флот дальше её дальности от точки пуска (решение владельца
+ *  2026-11-09). Отряд уходит с карты, как после попадания, но без взрыва. */
+function missMissile(h: HandlerContext, missile: Fleet): void {
+  endMissile(h, missile);
+  h.emit('missile.missed', { owner: missile.owner, missileId: missile.id });
 }
 
 export const rocketMinesModule: GameModule = {
@@ -271,7 +579,16 @@ export const rocketMinesModule: GameModule = {
   // часть — в `ordnance.warheads`; мина не целится в ракеты, и взрыв их не задевает.
   // 3.1.0: шаг полёта ракеты и последний отрезок до цели (перед попаданием) уходят возможности
   //        `missile.flew` — тем, кто ловит ракету на влёте (SM-3.7d, замечание Codex на #1644).
-  version: '3.1.0',
+  // 3.2.0: мина не ищет цель в минуты, когда к её радару заведомо никто не подойдёт
+  //        (`quietUntil`): пустой поиск был шагом мира каждую минуту.
+  // 3.3.0: мина, к которой цель может подойти, не ставит поиск в очередь каждую минуту, а
+  //        сторожит (`watch`): хук `time.stop` останавливает мир в ту минуту сетки, где поиск
+  //        найдёт цель, и поиск идёт на `time.stopped`. Пуски в те же минуты.
+  // 3.4.0: ракета самонаводящаяся (решение владельца 2026-11-09): идёт за флотом под
+  //        отметкой, пока он не дальше радиуса радара мины с запасом от точки пуска, иначе
+  //        промах (`missile.missed`). Полёт и попадание общие с ракетой из ангара
+  //        (`util/missileFlight.ts`); ракета по миру бьёт и его здания.
+  version: '3.7.0',
   setup(api) {
     api.onAction('fleet.deployRocketMine', (action, h) => {
       const p = action.payload as { fleetId?: string; mode?: string } | null;
@@ -318,8 +635,7 @@ export const rocketMinesModule: GameModule = {
           f.owner === action.playerId &&
           (isRocketMineFleet(f, h.ctx.data) || isMissileFleet(f, h.ctx.data)),
       ).length;
-      const active =
-        standing + ord.installations.filter((m) => m.owner === action.playerId).length;
+      const active = standing + ord.installations.filter((m) => m.owner === action.playerId).length;
       if (active >= layer.def.maxActive) return h.reject('E_MINE_LIMIT');
       if (!canAfford(player.resources, layer.def.cost)) return h.reject('E_INSUFFICIENT');
       payCost(player.resources, layer.def.cost);
@@ -410,10 +726,65 @@ export const rocketMinesModule: GameModule = {
       const control = h.state.ordnance?.controls?.[p.mineId];
       if (mine && control?.nextScanAt === p.at && h.ctx.now === p.at) scan(h, mine);
     });
+    // Следящие мины: первая минута отрезка, в которую поиск какой-нибудь из них найдёт цель,
+    // останавливает мир (`time.stop`). Читается мир на начало отрезка: внутри него меняются
+    // только позиции, а их `targetAt` берёт на свою минуту.
+    api.hook<number>('time.stop', (value, args, h) => {
+      const { from, to } = args as { from: number; to: number };
+      const controls = h.state.ordnance?.controls;
+      if (!controls) return value;
+      let stop = value;
+      for (const [mineId, control] of Object.entries(controls)) {
+        if (control.watch === undefined) continue;
+        const mine = h.state.fleets[mineId];
+        const def = mine && rocketMineModule(mine, h.ctx.data)?.def;
+        if (!mine || !def) continue;
+        const step = scanStep(h, def);
+        for (let t = gridFrom(control.watch, step, from + 1); t <= to && t < stop; t += step)
+          if (targetAt(h, mine, def, control.mode, t)) stop = t;
+      }
+      return stop;
+    });
+    // Мир остановлен: следящие мины, чья минута сетки пришлась на этот миг, ищут по-настоящему.
+    api.on('time.stopped', (_event, h) => {
+      const controls = h.state.ordnance?.controls;
+      if (!controls) return;
+      for (const mineId of Object.keys(controls).sort()) {
+        const control = controls[mineId];
+        const mine = h.state.fleets[mineId];
+        const def = mine && rocketMineModule(mine, h.ctx.data)?.def;
+        if (control?.watch === undefined || !mine || !def) continue;
+        if (gridFrom(control.watch, scanStep(h, def), h.ctx.now) === h.ctx.now) scan(h, mine);
+      }
+    });
+    // Конец отрезка: следящая мина, к радару которой больше никто не может подойти, снова
+    // засыпает по таймеру. Минуты до этого мига уже проверил хук; мигу `now` ещё может
+    // достаться свой шаг `time.stopped`, поэтому срок считается с него.
+    api.on('time.advanced', (_event, h) => {
+      const controls = h.state.ordnance?.controls;
+      if (!controls) return;
+      for (const mineId of Object.keys(controls).sort()) {
+        const control = controls[mineId]!;
+        if (control.watch === undefined) continue;
+        const mine = h.state.fleets[mineId];
+        const def = mine && rocketMineModule(mine, h.ctx.data)?.def;
+        const position = mine && fleetPositionAt(h.state, mine, h.ctx.now);
+        if (!mine || !def || !position) continue;
+        settle(
+          h,
+          mine,
+          position,
+          def,
+          control,
+          gridFrom(control.watch, scanStep(h, def), h.ctx.now),
+        );
+      }
+    });
     api.on('rocketMine.flight', (event, h) => {
       const { missileId } = event.payload as { missileId: string };
       const missile = missileFleet(h, missileId);
       if (!missile) return;
+      h = missileReportContext(h, missile);
       if (intercepted(h, missile)) return endMissile(h, missile);
       // Пройденный за шаг отрезок — тем, кто ловит ракету на влёте (SM-3.7d: патруль челноков
       // стреляет, когда ракета входит в его круг). Начало — точка прошлого шага или пуск.
@@ -425,54 +796,52 @@ export const rocketMinesModule: GameModule = {
         flightPointAt(fl, h.ctx.now),
       );
       if (!missileFleet(h, missileId)) return; // сбита на влёте
-      scheduleFlight(h, missile);
+      const aim = guidedAim(h.state, missileId, h.ctx.now);
+      if (aim === 'lost') return missMissile(h, missile);
+      if (aim) retargetMissile(h, missile, aim);
+      scheduleMissileStep(h, missile);
     });
     api.on('rocketMine.impact', (event, h) => {
       const { missileId } = event.payload as { missileId: string };
       const missile = missileFleet(h, missileId);
       if (!missile || missile.flight!.arrivesAt !== h.ctx.now) return;
+      h = missileReportContext(h, missile);
       // Последний отрезок — от последнего шага до цели: влёт в круг патруля в последнюю минуту
       // (или весь полёт короче минуты) тоже встречает выстрел, и до попадания (Codex на #1644).
       const fl = missile.flight!;
-      h.capability<MissileFlew>('missile.flew')?.(h, missileId, flightPointAt(fl, lastStepAt(h, fl)), fl.to);
+      h.capability<MissileFlew>('missile.flew')?.(
+        h,
+        missileId,
+        flightPointAt(fl, lastStepAt(h, fl)),
+        fl.to,
+      );
       if (!missileFleet(h, missileId)) return; // сбита на подлёте
-      const to = missile.flight!.to;
-      const def = missileModule(missile, h.ctx.data)?.def;
+      // Самонаведение: бьёт туда, где цель сейчас; цель за дальностью — промах.
+      const aim = guidedAim(h.state, missileId, h.ctx.now);
+      if (aim === 'lost') return missMissile(h, missile);
+      const to = aim ?? missile.flight!.to;
+      const def = missileWarhead(missile, h.ctx.data);
       const warhead = h.state.ordnance?.warheads?.[missile.id];
+      const guidance = h.state.ordnance?.guidance?.[missile.id];
+      let planetId = guidance?.planetId;
+      if (guidance?.fleetId && !missileModule(missile, h.ctx.data)) {
+        // Only a fleet actually stationed at a world can relay the hit to its buildings.
+        // Resolve before blastFleets removes a destroyed target. A nearby lane is not orbit.
+        const target = h.state.fleets[guidance.fleetId];
+        const player = h.state.players[missile.owner];
+        if (target?.location && getStance(h.state, missile.owner, target.owner) === 'war' &&
+            player?.technologies?.completed.some((id) =>
+              h.ctx.data.technologies[id]?.unlocks.abilities.includes('orbital_resonance')))
+          planetId = target.location;
+      }
       // Off the map first: the terminal point defense below hits a missile that is gone.
       endMissile(h, missile);
-      if (!def || intercepted(h, missile)) return;
-      for (const fleet of Object.values(h.state.fleets).sort((a, b) => (a.id < b.id ? -1 : 1))) {
-        // Мина и ракета взрывом не ранятся, как и прицелом не выбираются: мину снимают
-        // челноки (SM-3.6), ракету — ПРО и челноки (SM-3.7b).
-        if (isOrdnanceFleet(fleet, h.ctx.data)) continue;
-        if (getStance(h.state, missile.owner, fleet.owner) !== 'war') continue;
-        const at = fleetPositionAt(h.state, fleet, h.ctx.now);
-        if (!at || !inRadius(at, to, def.blastRadius)) continue;
-        const damage = hookedDamage(h, warhead ?? def.damage, {
-          phase: 'missile',
-          location: fleetNodeAt(h.state, fleet, h.ctx.now) ?? '',
-          attacker: missile.owner,
-          defender: fleet.owner,
-          defenderFleet: fleet.id,
-        });
-        h.emit('rocketMine.hit', {
-          owner: missile.owner,
-          playerId: fleet.owner,
-          missileId,
-          damage,
-        });
-        applyDamageToSide(
-          h,
-          { kind: 'fleet', fleetId: fleet.id },
-          damage,
-          h.ctx.data,
-          fleetNodeAt(h.state, fleet, h.ctx.now) ?? '',
-          undefined,
-          undefined,
-          missile.owner,
-        );
-        removeIfWiped(h, fleet.id);
+      if (!def || intercepted(h, missile, planetId)) return;
+      blastFleets(h, missile, to, def.blastRadius, warhead ?? def.damage);
+      if (planetId !== undefined) {
+        const owner = h.state.planets[planetId]?.owner;
+        if (fl.blindLaunch && owner) engageMissileTarget(h, missile.owner, owner, 'missile.impact');
+        strikePlanet(h, missile.owner, planetId, (warhead ?? def.damage) * (def.structureMultiplier ?? 1));
       }
       h.emit('rocketMine.detonated', { owner: missile.owner, missileId });
     });
@@ -490,8 +859,19 @@ export const rocketMinesModule: GameModule = {
         });
         // A mine or a missile destroyed by shuttles leaves its controls or warhead behind —
         // the private record of a fleet that is gone must not outlive it in the state.
-        for (const id of Object.keys(ord.controls ?? {})) if (!h.state.fleets[id]) delete ord.controls![id];
-        for (const id of Object.keys(ord.warheads ?? {})) if (!h.state.fleets[id]) delete ord.warheads![id];
+        for (const id of Object.keys(ord.controls ?? {}))
+          if (!h.state.fleets[id]) delete ord.controls![id];
+        for (const id of Object.keys(ord.warheads ?? {}))
+          if (!h.state.fleets[id]) delete ord.warheads![id];
+        for (const id of Object.keys(ord.guidance ?? {}))
+          if (!h.state.fleets[id]) delete ord.guidance![id];
+      });
+    // Отряд встал на новый отрезок пути или на дорогу — спящая мина могла проспать его
+    // подход: срок поиска пересчитывается от его новой записи (`quietUntil`).
+    for (const type of ['fleet.leg', 'fleet.parked'])
+      api.on(type, (event, h) => {
+        const { fleetId } = (event.payload ?? {}) as { fleetId?: unknown };
+        if (typeof fleetId === 'string') rescheduleFor(h, fleetId);
       });
   },
 };

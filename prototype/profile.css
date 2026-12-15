@@ -1,6 +1,93 @@
+:is(#registration-reward, #tutorial-medal, #medal-rewards) {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 30px 28px 24px;
+  border: 1px solid #487276;
+  border-radius: 24px;
+  background: radial-gradient(ellipse at 50% 38%, #1a3a42, #0d202c 65%);
+  box-shadow: 0 24px 90px #0009, inset 0 1px #bee8db20;
+  color: #edf2ed;
+  font-family: inherit;
+  text-align: center;
+}
+:is(#registration-reward, #tutorial-medal, #medal-rewards)::backdrop { background: #020a14b8; backdrop-filter: blur(5px); }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-later { position: absolute; right: 8px; top: 6px; width: 44px; height: 44px; padding: 0; font-size: 26px; cursor: pointer; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-eyebrow { margin: 0 0 12px; color: #9bb9b9; font-size: 12px; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) h2 { margin: 0; font-size: clamp(24px, 5vw, 30px); line-height: 1.25; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-subtitle { margin: 12px auto 0; max-width: 300px; font-size: 15px; line-height: 1.5; color: #b9cdcf; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-art { margin: 12px auto 0; width: 160px; height: 210px; background: radial-gradient(ellipse, #6ac9bd20, transparent 70%); }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-art img { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 12px 18px #0008); }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) h3 { margin: 0; font-size: 21px; line-height: 1.35; font-weight: 600; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-grade { margin: 8px 0 16px; color: #e2bb81; font-size: 15px; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-xp { display: inline-block; margin: 0; padding: 10px 18px; border: 1px solid #6dbaaa55; border-radius: 999px; background: #6bc7af12; color: #adedd5; font-size: 17px; font-weight: 600; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-notice { color: #ffd29f; font-size: 14px; line-height: 1.45; margin: 14px 0; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-notice:empty { display: none; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 24px; }
+:is(#tutorial-medal, #medal-rewards) .rw-actions { grid-template-columns: 1fr; }
+#medal-rewards .mr-list { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 8px; text-align: left; }
+#medal-rewards .mr-list li { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid #48727680; border-radius: 12px; background: #0b1b2499; }
+#medal-rewards .mr-list b { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; }
+#medal-rewards .mr-list small { color: #e2bb81; font-size: 13px; }
+#medal-rewards .mr-list em { font-style: normal; color: #adedd5; font-size: 14px; font-weight: 600; text-align: right; }
+#medal-rewards .rw-xp { margin-top: 16px; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-actions button { min-height: 48px; padding: 10px; border: 1px solid #60858b; border-radius: 12px; background: #29404c; color: #edf2ed; font: inherit; font-size: 15px; cursor: pointer; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-actions .rw-equip { background: #b7decc; color: #102e31; border-color: #c8ebd9; font-weight: 600; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) button:focus-visible { outline: 2px solid #e3f6b5; outline-offset: 3px; }
+:is(#registration-reward, #tutorial-medal, #medal-rewards) button:disabled { opacity: .6; cursor: wait; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(#registration-reward, #tutorial-medal, #medal-rewards)[open] .rw-art { animation: reward-arrive .55s ease-out both; }
+  @keyframes reward-arrive { from { opacity: 0; transform: translateY(12px) scale(.9); } to { opacity: 1; transform: none; } }
+}
+@media (max-height: 660px) {
+  :is(#registration-reward, #tutorial-medal, #medal-rewards) { padding-top: 24px; }
+  :is(#registration-reward, #tutorial-medal, #medal-rewards) .rw-art { width: 120px; height: 155px; }
+}
+
 #profile .pf-body {
   touch-action: pan-y;
   scrollbar-gutter: stable;
+}
+#profile .pf-history {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#profile .pf-history li {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--sf-edge);
+  border-radius: 12px;
+  background: var(--sf-card);
+  font-size: 14px;
+  line-height: 1.45;
+}
+#profile .pf-history-main,
+#profile .pf-history-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+#profile .pf-history-main {
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+#profile .pf-history-main b {
+  font-weight: 600;
+  color: var(--sf-head);
+}
+#profile .pf-history-main time,
+#profile .pf-history-details {
+  color: var(--sf-dim);
+}
+#profile .pf-history-map {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pf-player-link {
   font: inherit;
@@ -91,32 +178,60 @@
   background: var(--sf-panel);
   box-shadow: var(--sf-shadow);
 }
-#profile .ps-stage {
+.ps-stage {
   position: relative;
   aspect-ratio: 1;
   background: radial-gradient(ellipse at 50% 22%, #334b60 0%, #162739 53%, #0b1826 100%);
   overflow: hidden;
 }
-#profile .ps-portrait {
+.ps-stage > .ps-portrait {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
-#profile .ps-cloth {
+/* Portrait and magnified preview share the same rectangular tunic coordinates. */
+.ps-cloth {
   position: absolute;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0 1.5%;
+  left: var(--rack-x);
+  top: var(--rack-y);
+  width: var(--rack-width);
+  transform: rotate(var(--rack-angle)) skewX(-1.5deg);
   transform-origin: top left;
+  filter: brightness(1.09) saturate(1.04);
+  container-type: inline-size;
 }
-#profile .ps-pin {
-  display: block;
-  aspect-ratio: 3/4;
-  min-width: 0;
-  transform: rotate(-0.5deg);
+.ps-pins,
+.ps-ribbons {
+  display: flex;
+  align-items: flex-start;
 }
-#profile .ps-medal {
+.ps-pin {
+  position: relative;
+  width: 20%;
+  aspect-ratio: 1 / 1.57;
+  filter: drop-shadow(0.32cqi 0.65cqi 0.28cqi #000e) drop-shadow(0.75cqi 1.4cqi 1cqi #010103bc);
+}
+.ps-ribbons {
+  gap: 0.45%;
+  margin-bottom: 1.3%;
+  filter: drop-shadow(0.45cqi 0.9cqi 0.4cqi #010409ed);
+}
+.ps-ribbons:has(+ .ps-pins) {
+  margin-bottom: 3.5%;
+}
+.ps-ribbon {
+  width: 19.45%;
+  aspect-ratio: 3.04;
+  background:
+    linear-gradient(#fff5, transparent 17%, #0001 68%, #0007 92%, #000a),
+    repeating-linear-gradient(90deg, transparent 0 0.58cqi, #01031448 0.68cqi 1.12cqi),
+    linear-gradient(90deg, var(--cloth) 0 9%, var(--edge-thread) 9% 15%, var(--cloth) 15% 44%,
+      var(--stripe) 44% 56%, var(--cloth) 56% 85%, var(--edge-thread) 85% 91%, var(--cloth) 91%);
+  box-shadow: inset 0 0.32cqi #b3a58177, inset 0.26cqi 0 #fce4b967, inset -0.4cqi 0 #0006;
+}
+.ps-stage .ps-medal,
+:is(#profile, #medal-rewards, #profile-award) .ps-medal {
   position: relative;
   display: inline-block;
   width: 34px;
@@ -125,7 +240,7 @@
   background-repeat: no-repeat;
   flex: none;
 }
-#profile .ps-medal i {
+:is(#profile, #medal-rewards, #profile-award) .ps-medal i {
   position: absolute;
   top: 11%;
   left: 32%;
@@ -135,7 +250,7 @@
   align-items: center;
   justify-content: center;
   font:
-    600 7px Georgia,
+    600 12px Georgia,
     serif;
   color: #e9d8ad;
   background: linear-gradient(#b6a780, #706246);
@@ -143,14 +258,14 @@
   text-shadow: 0 0.5px 0.3px #18120a;
   box-shadow: 0 0.4px 0.5px #0008;
 }
-#profile .ps-pin .ps-medal {
-  display: block;
-  width: 100%;
-  height: 100%;
-  filter: drop-shadow(0.3px 0.55px 0.25px #01050ac9) drop-shadow(0.55px 1.1px 0.65px #050b12a6);
-}
-#profile .ps-pin .ps-medal i {
-  font-size: clamp(2px, 0.45vw, 4px);
+/* The tiny numeral belongs to the original 34px badge on the tunic. */
+:is(#profile, #medal-rewards) .ps-medal i { font-size: 7px; }
+/* Hang from the ribbon hook, not the differently padded centres of the atlas cells. */
+:is(#profile, .ps-stage) .ps-pin .ps-medal {
+  position: absolute;
+  width: 115%;
+  left: calc(50% - var(--rx) * 115%);
+  top: calc(-1 * var(--ry) * 98%);
 }
 /* A narrow card drops the count under the callsign instead of breaking the callsign. */
 #profile .ps-caption {
@@ -220,7 +335,7 @@
   color: var(--sf-hi);
   box-shadow: inset 0 0 0 1px var(--sf-accent);
 }
-/* Uniform slots, 5 × 3: the chosen one glows, a medal just put in it pops. */
+/* Only occupied positions appear, in order from the clasp. */
 #profile .ps-slots {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -235,23 +350,65 @@
   display: grid;
   place-items: center;
 }
-#profile .ps-slots button > span:not(.ps-medal) {
-  font-size: 22px;
-  color: var(--sf-dim);
-}
 #profile .ps-slots small {
-  position: absolute;
-  right: 6px;
-  bottom: 3px;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--sf-dim);
 }
 #profile .ps-studio .ps-slots button[aria-pressed='true'] {
   box-shadow: var(--sf-glow);
 }
-#profile .ps-studio [data-ps='remove'] {
-  margin-bottom: 6px;
-  font-weight: 600;
+#profile .ps-order {
+  padding: 10px;
+  border: 1px solid var(--sf-edge);
+  border-radius: 12px;
+  background: var(--sf-card);
+  scroll-margin-block: 70px 12px;
+}
+#profile .ps-zoom {
+  position: relative;
+  overflow: hidden;
+  max-width: 360px;
+  aspect-ratio: 1.94;
+  margin: 0 auto;
+  border: 1px solid var(--sf-edge);
+  border-radius: 9px;
+}
+#profile .ps-zoom .ps-stage {
+  position: absolute;
+  width: 275%;
+  left: calc(50% - 2.75 * (var(--rack-x) + var(--rack-width) / 2));
+  /* Centre the rack in a 1.94:1 window even on the lower-cut season tunic.
+     One pin row is 31.4% of the rack width. Each ribbon row adds about 9%. */
+  top: calc(50% - 2.75 * 1.94 * (var(--rack-y) + var(--rack-width) * var(--half-rack, 0.157)));
+}
+#profile .ps-zoom .ps-stage:has(.ps-ribbons) {
+  --half-rack: 0.206;
+}
+#profile .ps-zoom .ps-stage:has(.ps-ribbons + .ps-ribbons) {
+  --half-rack: 0.245;
+}
+#profile .ps-selection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  color: var(--sf-dim);
+  font-size: 14px;
+}
+#profile .ps-selection b {
+  display: block;
+  color: var(--sf-hi);
+  font-size: 16px;
+}
+#profile .ps-order-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+#profile .ps-order-actions button {
+  padding: 4px 2px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 /* Portraits as a grid without an inner scroll; the chosen one has a frame and a tick. */
 #profile .ps-portraits {
@@ -353,20 +510,94 @@
 #profile .ps-collection .locked::after {
   background: linear-gradient(90deg, var(--sf-dim) var(--p, 0%), var(--sf-edge) var(--p, 0%));
 }
+/* Public profile and owner preview share the Arsenal's square art well.
+   Equal tracks keep the art and grade aligned even with wrapped names. */
 #profile .ps-public-medals {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr));
+  grid-auto-rows: 1fr;
   gap: 10px;
 }
-#profile .ps-public-medals > div {
-  display: flex;
+#profile .ps-public-medals > p { grid-column: 1 / -1; }
+#profile .ps-public-medals .ps-award {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--sf-edge);
-  border-radius: 12px;
-  background: var(--sf-card);
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 6px 9px;
+  text-align: center;
   font-size: 14px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+#profile .ps-award .ar-art { --rar: var(--cyan-dim); }
+#profile .ps-season-medal .ar-art { --rar: var(--cur-sovereigns); }
+#profile .ps-award .ps-medal {
+  position: absolute;
+  width: 69%;
+  filter: drop-shadow(0 4px 5px #0008);
+}
+#profile .ps-award b {
+  align-self: start;
+  color: var(--sf-hi);
+  font-size: clamp(12px, 10.5cqi, 14px);
+  text-wrap: balance;
+}
+#profile .ps-award small { font-size: 13px; color: #ffda92; }
+#profile .ps-award .ps-medal i { font-size: 12px; }
+#profile-award {
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 28px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  margin: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--sf-edge-hi);
+  border-radius: 18px;
+  background: radial-gradient(ellipse at 50% 0%, #163848, #081822 65%);
+  color: var(--sf-text);
+  font: 15px/1.4 var(--sf-font);
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-shadow: 0 16px 54px #000a;
+}
+#profile-award::backdrop { background: #010812ba; }
+#profile-award > div { padding: 16px 18px 20px; }
+#profile-award .btn-x {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 18px;
+}
+#profile-award .ps-medal { width: min(94px, 23dvh); }
+#profile-award h3 { margin: 4px 0 14px; color: var(--sf-hi); font-size: 18px; }
+#profile-award h3 small { display: block; margin-top: 2px; color: #ffda92; font-size: 14px; }
+#profile-award strong { color: var(--sf-accent); font-size: 14px; }
+#profile-award p { margin: 4px 0 0; }
+#profile-award .ps-goals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 16px;
+  font-size: 14px;
+}
+#profile-award .ps-goals span {
+  padding: 7px 2px;
+  border-radius: 8px;
+  background: var(--sf-inset);
+  color: var(--sf-dim);
+}
+#profile-award .ps-goals .earned {
+  box-shadow: inset 0 0 0 1px #ffda92;
+  color: #ffda92;
+  font-weight: bold;
 }
 /* Save and Cancel: a bar under the dossier, aligned with its column. */
 #profile .ps-savebar {
@@ -461,11 +692,12 @@
     grid-template-columns: 1fr;
     gap: 14px;
   }
-  /* On the phone the card scrolls away: the tabs need the screen more than the portrait. */
+  /* On the phone the card scrolls away: the tabs need the screen more than the portrait.
+     It takes the full width, up to the PC card's 380 px, so the medals on the chest read. */
   #profile .ps-card {
     position: relative;
     top: auto;
-    max-width: 300px;
+    max-width: 380px;
     width: 100%;
     margin: 0 auto;
   }
@@ -516,3 +748,190 @@
     font-size: 14px;
   }
 }
+
+/* Account-backed career and the corporation door share the dossier's existing tiles. */
+.pf-account-level {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+.pf-account-level progress {
+  flex: 1;
+  min-width: 80px;
+  accent-color: var(--cyan, #29d5e8);
+}
+.pf-corp-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.pf-corporation,
+[data-profile-corp-back] {
+  min-height: 44px;
+  padding: 8px 14px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.pf-career-details {
+  margin: 16px 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pf-career-details summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.pf-career-details ul {
+  padding-left: 20px;
+}
+
+/* Confirmed module receipts share the medal dialog's top layer and palette. */
+:is(#module-reward, .hero-reward-dialog) { padding:0; border:1px solid #6bc7af66; border-radius:24px; width:min(460px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:auto; background:#091721; color:#edf2ed; box-shadow:0 30px 100px #000b; font-family:inherit; }
+:is(#module-reward, .hero-reward-dialog)::backdrop { background:#020a14c9; backdrop-filter:blur(7px); }
+.module-reveal { --reward:#87d9ca; position:relative; overflow:hidden; padding:30px 28px 24px; text-align:center; background:radial-gradient(ellipse at 50% 35%,#23465388,transparent 65%); }
+.module-reveal.rarity-unique { --reward:#73b9ff; }
+.module-reveal.rarity-mythic { --reward:#c09aff; }
+.module-reveal.rarity-legendary { --reward:#f3c777; }
+:is(#module-reward, .hero-reward-dialog) .mr-close { position:absolute; z-index:2; right:8px; top:8px; width:44px; height:44px;  font:inherit; font-size:28px; cursor:pointer; }
+:is(#module-reward, .hero-reward-dialog) .mr-eyebrow { margin:0 0 10px; color:#9bb9b9; font-size:12px; }
+:is(#module-reward, .hero-reward-dialog) h2 { margin:0; font-size:clamp(24px,5vw,30px); line-height:1.25; }
+:is(#module-reward, .hero-reward-dialog) .mr-stage { position:relative; width:220px; height:220px; margin:10px auto 0; display:grid; place-items:center; }
+:is(#module-reward, .hero-reward-dialog) .mr-ring { position:absolute; inset:8px; border:1px solid var(--reward); border-radius:50%; opacity:.35; box-shadow:0 0 25px color-mix(in srgb,var(--reward) 18%,transparent),inset 0 0 25px color-mix(in srgb,var(--reward) 18%,transparent); }
+:is(#module-reward, .hero-reward-dialog) .mr-ring-inner { inset:29px; border-style:dashed; opacity:.2; }
+:is(#module-reward, .hero-reward-dialog) .mr-module { position:relative; width:116px; height:116px; display:grid; place-items:center; border:1px solid var(--reward); border-radius:28px; background:linear-gradient(145deg,#294652,#0b202c); box-shadow:0 0 44px color-mix(in srgb,var(--reward) 25%,transparent),inset 0 1px 0 #fff3; font-size:64px; line-height:1; }
+:is(#module-reward, .hero-reward-dialog) .mr-spark { position:absolute; inset:50%; width:3px; height:11px; border-radius:50%; background:var(--reward); opacity:0; transform:rotate(calc(var(--i)*30deg)) translateY(-90px); }
+:is(#module-reward, .hero-reward-dialog) .mr-rarity { margin:0 0 8px; color:var(--reward); font-size:12px; }
+:is(#module-reward, .hero-reward-dialog) h3 { margin:0 auto; font-size:23px; line-height:1.3; overflow-wrap:anywhere; }
+:is(#module-reward, .hero-reward-dialog) .mr-stars { display:flex; justify-content:center; gap:9px; margin:14px 0 0; color:#f3c777; font-size:34px; line-height:1; }
+:is(#module-reward, .hero-reward-dialog) .mr-stars:empty { display:none; }
+:is(#module-reward, .hero-reward-dialog) .mr-stars span { display:inline-block; text-shadow:0 0 18px #eab85155; }
+:is(#module-reward, .hero-reward-dialog) .mr-grade { color:#f3c777; margin:12px 0 0; font-size:15px; }
+:is(#module-reward, .hero-reward-dialog) .mr-receipt { margin:16px 0 22px; color:#b9cdcf; font-size:14px; }
+:is(#module-reward, .hero-reward-dialog) .mr-continue { width:100%; min-height:48px; padding:12px 16px; border:1px solid #c8ebd9; border-radius:12px; color:#102e31; background:#b7decc; font:inherit; font-weight:600; cursor:pointer; }
+:is(#module-reward, .hero-reward-dialog) .mr-remaining { margin:10px 0 0; color:#9bb9b9; font-size:12px; }
+:is(#module-reward, .hero-reward-dialog) button:focus-visible { outline:2px solid #e3f6b5; outline-offset:3px; }
+@media (prefers-reduced-motion:no-preference) {
+  :is(#module-reward, .hero-reward-dialog)[open] .mr-module { animation:module-arrive .75s cubic-bezier(.16,1,.3,1) both; }
+  :is(#module-reward, .hero-reward-dialog)[open] .mr-ring { animation:module-ring 1.1s ease-out both; }
+  :is(#module-reward, .hero-reward-dialog)[open] .mr-ring-inner { animation-delay:.12s; }
+  :is(#module-reward, .hero-reward-dialog)[open] .mr-spark { animation:module-spark .85s .25s ease-out both; }
+  :is(#module-reward, .hero-reward-dialog)[open] .mr-new { animation:module-star .55s calc(.4s + var(--i)*.18s) cubic-bezier(.18,.9,.32,1.35) both; }
+  @keyframes module-arrive { from { opacity:0; transform:translateY(26px) scale(.55) rotate(-12deg); } to { opacity:1; transform:none; } }
+  @keyframes module-ring { from { opacity:0; transform:scale(.55) rotate(-35deg); } 35% { opacity:.7; } to { opacity:.25; transform:scale(1) rotate(0deg); } }
+  @keyframes module-spark { 0% { opacity:0; transform:rotate(calc(var(--i)*30deg)) translateY(-60px) scale(.4); } 25% { opacity:.85; } 100% { opacity:0; transform:rotate(calc(var(--i)*30deg)) translateY(-110px) scale(.2); } }
+  @keyframes module-star { from { opacity:0; transform:scale(.2) rotate(-35deg); } 70% { opacity:1; transform:scale(1.3) rotate(5deg); } to { opacity:1; transform:none; } }
+}
+@media (max-height:660px) {
+  .module-reveal { padding:24px 20px 18px; }
+  :is(#module-reward, .hero-reward-dialog) .mr-stage { width:160px; height:160px; }
+  :is(#module-reward, .hero-reward-dialog) .mr-module { width:90px; height:90px; font-size:50px; }
+}
+
+.hero-reward-dialog .mr-module { overflow: hidden; }
+.hero-reward-dialog .mr-module .hero-portrait { width: 100%; height: 100%; }
+
+#profile .pf-friend {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  color: var(--cyan);
+}
+#profile .pf-friend-state {
+  color: var(--sf-dim);
+  font-size: var(--fs-caption);
+}
+#profile .pf-friend, #profile .pf-friend-state {
+  flex: 0 1 auto;
+  text-align: center;
+}
+
+/* Season looks (owner 2026-11-26): the portrait frame on the card and the header avatar,
+   the banner across the header, and season medals among the public ones. */
+#profile .pf-av { position: relative; }
+#hub .hub-av::after { z-index: 2; }
+:is(#hub, #profile) :is(.look-frame, .premium-frame)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 1;
+  pointer-events: none;
+}
+:is(#hub, #profile) .look-frame::before {
+  box-shadow: inset 0 0 0 2px var(--cur-sovereigns), inset 0 0 0 4px #36898e;
+}
+:is(#hub, #profile) .premium-frame::before { border: 3px solid #eaba59; }
+@supports (mask-composite: exclude) {
+  :is(#hub, #profile) .premium-frame::before {
+    border: 0;
+    padding: 3px;
+    background: linear-gradient(115deg, #ab7028 0%, #efc96b 27%, #fff4bf 38%, #d89c38 49%, #ab7028 65%) 0 0 / 240% 100%;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    box-shadow: none;
+  }
+  :is(#hub, #profile) .premium-frame.look-frame::before {
+    border: 3px solid transparent;
+    box-shadow: inset 0 0 0 1px var(--cur-sovereigns), inset 0 0 0 3px #36898e;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.holo-still) :is(#hub, #profile) .premium-frame::before {
+    animation: portrait-gold-glint 7s ease-in-out infinite alternate;
+  }
+}
+@keyframes portrait-gold-glint {
+  to { background-position: 100% 0; }
+}
+#profile .pf-top.look-banner {
+  background:
+    linear-gradient(100deg, color-mix(in srgb, var(--cur-sovereigns) 22%, transparent), transparent 55%),
+    repeating-linear-gradient(135deg, rgba(53, 214, 230, 0.07) 0 2px, transparent 2px 14px),
+    var(--sf-card, transparent);
+  border-bottom-color: color-mix(in srgb, var(--cur-sovereigns) 55%, transparent);
+}
+#profile .ps-looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+#profile .ps-looks button[aria-pressed='true'] {
+  border-color: var(--cur-sovereigns);
+  color: var(--cur-sovereigns);
+}
+#profile .ps-public-medals > .ps-season-medal {
+  border-color: color-mix(in srgb, var(--cur-sovereigns) 55%, transparent);
+}
+
+#profile .ps-achievements summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--sf-edge);
+  border-radius: 10px;
+  background: var(--sf-card);
+  color: var(--sf-head);
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+#profile .ps-achievements summary::-webkit-details-marker { display: none; }
+#profile .ps-achievements summary:focus-visible { outline: 2px solid var(--sf-accent); }
+#profile .ps-achievements summary::after {
+  content: ''; margin-left: auto; width: 8px; height: 8px;
+  border: solid var(--sf-accent); border-width: 0 2px 2px 0; transform: rotate(-45deg);
+}
+#profile .ps-achievements [open] > summary::after,
+#profile .ps-achievements[open] > summary::after { transform: rotate(45deg); }
+#profile .ps-medal-section, #profile .ps-medal-section .ps-public-medals { margin-top: 10px; }
+#profile .ps-medal-section summary { margin-left: 12px; }

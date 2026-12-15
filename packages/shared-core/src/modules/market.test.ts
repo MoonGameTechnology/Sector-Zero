@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { visibleState } from '../state/visibility';
 import { createKernel } from '../kernel/kernel';
 import { marketModule, MARKET_COMMISSION, type MarketEmbargoCapability } from './market';
 import { createInitialState, type GameState, type Player } from '../state/gameState';
@@ -99,6 +100,14 @@ describe('market — обе стороны книги кладут эскроу'
     s = ok(kernel.applyAction(s, act('market.take', 'b', { id: firstId(s), amount: 15 }), ctx)).state;
     expect(s.market![0]!.amount).toBe(25);
     expect(s.players.b!.resources.metal).toBe(115);
+    s = ok(kernel.applyAction(s, act('market.take','b',{id:firstId(s),amount:5},2),ctx)).state;
+    s = ok(kernel.applyAction(s,act('market.cancel','a',{id:firstId(s)},2),ctx)).state;
+    expect(s.marketHistory).toEqual([
+      { at:0,resource:'metal',buyer:'b',seller:'a',amount:15,price:5,fee:11.25 },
+      { at:0,resource:'metal',buyer:'b',seller:'a',amount:5,price:5,fee:3.75 },
+    ]);
+    for (const id of ['a','b']) expect(visibleState(s,id,data).marketHistory).toEqual(s.marketHistory);
+    expect(visibleState(s,'observer',data).marketHistory).toBeUndefined();
   });
 });
 

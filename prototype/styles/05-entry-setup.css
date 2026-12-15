@@ -1,0 +1,819 @@
+/* connect overlay — entry screen (sign in, then join a live session) */
+/* Identity is its OWN page, not an overlay: an OPAQUE full-screen backdrop so the live
+   map/skirmish never shows through behind the welcome / registration / browser cards. */
+/* align-items:flex-start + margin:auto on .cwrap (NOT align-items:center): a centered
+   flex item that outgrows its container is clipped at the TOP with no way to scroll to
+   it, and the welcome card is taller than a laptop viewport once the browser's own
+   chrome (tab strip + bookmarks bar) eats the height. Auto margins center it while it
+   fits and collapse to a scrollable overflow when it does not. */
+#connect{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-start;justify-content:center;
+  overflow-y:auto;-webkit-overflow-scrolling:touch;
+  padding:20px;background:radial-gradient(125% 105% at 50% 38%,#04141c 0%,#02080e 58%,#01040a 100%);}
+#connect .cbox{width:100%;background:var(--glass);border:1px solid var(--line-hi);
+  border-radius:12px;padding:22px 20px;box-shadow:0 0 40px rgba(0,0,0,.6),inset 0 0 0 1px rgba(53,214,230,.06);}
+#connect .ctitle{display:flex;align-items:center;gap:10px;font-size:18px;color:var(--cyan);}
+#connect .ctitle .dia{width:12px;height:12px;transform:rotate(45deg);background:var(--cyan);box-shadow:0 0 10px var(--cyan);}
+#connect .csub{margin:8px 0 18px;color:var(--dim);font-size:var(--fs-body);line-height:1.5;}
+#connect .cfield{display:block;margin:0 0 12px;color:var(--dim);font-size:var(--fs-caption);}
+/* Пояснение под полем — размером подписи: `<small>` сам ужимает его до 10 px. */
+#connect .cfield small{font-size:var(--fs-caption);}
+#setup .inp,#setup-bot-count{display:block;width:100%;margin:6px 0 10px;padding:10px 12px;
+  color:var(--ink);background:#0a1b23;border:1px solid var(--line-hi);border-radius:6px;font:inherit;min-height:44px;}
+#setup .inp:focus-visible,#setup-bot-count:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;}
+#setup-bot-count{max-width:140px;}
+/* «Создать сетевую игру» — вторичная кнопка (.btn-second): здесь только размер и место. */
+#setup-network-create{display:block;width:100%;min-height:44px;padding:0 16px;border-radius:12px;font-size:16px;}
+#connect .cfield input,#connect .cfield select{display:block;width:100%;margin-top:5px;padding:11px 12px;
+  background:rgba(2,10,14,.9);border:1px solid var(--line-hi);border-radius:7px;color:var(--ink);
+  font:var(--fs-body)/1.4 var(--sf-font);font-variant-numeric:tabular-nums;}
+#connect .cfield input:focus,#connect .cfield select:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 2px rgba(53,214,230,.2);}
+#connect .crow{display:flex;gap:10px;margin-top:18px;}
+/* Вид кнопок входа и обозревателя партий — классами .btn-main/.btn-second/.btn-quiet (UIX-11.2);
+   правила .cnew, .cbtn, .mbtn, .cback и .clink задают только размер и место. */
+#connect .cbtn{flex:1;padding:13px 10px;border-radius:8px;font-size:var(--fs-body);min-height:46px;}
+/* Credential fields must sit inside a form element, or the browser refuses to
+   pair login+password for its password manager (Chrome warns «Password field is
+   not contained in a form»). display:contents makes the wrapper layout-invisible,
+   so the existing flex/label rules below keep applying unchanged.
+   (No backticks in this comment — the whole stylesheet is a JS template literal.) */
+#connect .authform{display:contents;}
+#connect .cwlogin{display:flex;gap:8px;margin-top:10px;}
+#connect .cwlogin input{flex:1;min-width:0;padding:11px 12px;background:rgba(2,10,14,.9);border:1px solid var(--line-hi);
+  border-radius:7px;color:var(--ink);font:var(--fs-body)/1.4 var(--sf-font);font-variant-numeric:tabular-nums;}
+#connect .cwlogin input:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 2px rgba(53,214,230,.2);}
+#connect .cwlogin .cbtn{flex:0 0 auto;min-width:92px;}
+#connect .password-field{position:relative;margin-top:5px;}
+#connect .password-field input{margin-top:0;padding-right:52px;min-height:46px;}
+#connect .cpass-toggle{position:absolute;right:2px;top:50%;transform:translateY(-50%);display:grid;place-items:center;
+  width:44px;height:44px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dim);cursor:pointer;}
+#connect .cpass-toggle:hover{color:var(--cyan);}
+#connect .cpass-toggle:focus-visible{outline:2px solid var(--cyan);outline-offset:-3px;}
+#connect .cpass-slash{display:none;}
+#connect .cpass-toggle[data-visible="true"] .cpass-slash{display:block;}
+#connect .authform input[aria-invalid="true"]{border-color:#ff6b78;box-shadow:0 0 0 1px #ff6b78;}
+#connect .authform input[aria-invalid="true"]:focus{border-color:#ff6b78;box-shadow:0 0 0 2px rgba(255,107,120,.3);}
+#connect .cstat{margin-top:14px;min-height:16px;font-size:var(--fs-body);color:var(--amber);text-align:center;}
+/* The status line reserves its row so an appearing message doesn't shove the card's
+   buttons down. On a freshly opened welcome card there IS no message, and the reserved
+   row read as a dead strip under the last button — collapse it while it is empty. */
+#connect .cstat:empty{margin-top:0;min-height:0;}
+#connect .clink{display:block;width:100%;margin-top:14px;padding:4px;font-size:var(--fs-body);text-align:center;}
+/* «Матчи» (UIX-17.1, заказ владельца 2026-10-16) — страница в палитре хаба, как настройка схватки
+   (UIX-15.1/16.1): на телефоне весь экран без рамки, на ПК окно (bridge-shell.css). Шапка и вкладки
+   стоят на месте, листается середина, «Новый матч» — у нижнего края. Язык, версия и ссылки подвала
+   живут на приветственном шаге и в хабе, здесь их нет. Строка статуса встаёт под вкладки:
+   «загрузка» — над списком, «неверный адрес» — у карточки сервера. */
+#connect[data-stage="browse"]{padding:0;align-items:stretch;background:var(--sf-panel),#030b14;}
+#connect[data-stage="browse"] .cwrap{display:flex;flex-direction:column;width:100%;margin:0;padding:0;}
+#connect[data-stage="browse"] :is(.clang,.cfoot,.cver,.cupd,.tm-open){display:none;}
+#connect[data-stage="browse"] .cbox{flex:1 1 auto;display:flex;flex-direction:column;gap:8px;width:100%;min-height:0;margin:0;
+  border:0;border-radius:0;background:none;box-shadow:none;color:var(--sf-text);
+  font-family:var(--sf-font);font-variant-numeric:tabular-nums;
+  padding:calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+    calc(12px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));}
+#connect[data-stage="browse"] #cbrowse{display:contents;}
+#connect[data-stage="browse"] .cstat{order:3;margin:0;}
+#connect[data-stage="browse"] .cstat:empty{display:none;}
+#connect .mhead{order:1;display:flex;align-items:center;gap:14px;}
+#connect .mhead .cback{flex:none;min-height:44px;margin:0;padding:0 4px;}
+#connect .mhead .ctitle{min-width:0;font-size:20px;font-weight:700;line-height:1.3;color:var(--sf-hi);}
+/* Повёрнутый квадрат выступает за свою коробку на ~2px: отступ ставит угол вровень с краем вкладок. */
+#connect .mhead .ctitle .dia{flex:none;width:10px;height:10px;margin-left:3px;background:var(--sf-accent);box-shadow:0 0 10px var(--sf-accent);}
+#connect .mtabs{order:2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
+#connect .mtab{flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0 10px;
+  border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-card-off);color:var(--sf-dim);
+  font:600 14px var(--sf-font);cursor:pointer;}
+#connect .mtab span{min-width:0;}
+@media (min-width:700px){#connect .mtabs{grid-template-columns:repeat(4,minmax(0,1fr));}}
+#connect .mtab:hover{border-color:var(--sf-edge-hi);}
+#connect .mtab.active{color:var(--sf-hi);background:var(--sf-sel);border-color:var(--sf-accent);box-shadow:inset 0 -2px 0 var(--sf-accent);}
+/* Число на вкладке — сколько строк она покажет (decisions/matchesPage.ts, правило 1); ленты нет — числа нет. */
+#connect .mcount{min-width:22px;padding:1px 7px;border-radius:999px;background:var(--sf-inset);color:var(--sf-text);
+  font:600 12px/1.4 var(--sf-font);font-style:normal;text-align:center;}
+#connect .mcount:empty{display:none;}
+#connect .mtab.active .mcount{background:color-mix(in srgb,var(--sf-accent) 22%,transparent);color:var(--sf-hi);}
+/* The session number is the copy action; legacy UUIDs never dictate the card width. */
+:is(#hub,#connect) .mnumber{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:36px;
+  padding:6px 10px;border:1px solid var(--sf-edge);border-radius:8px;
+  background:var(--sf-inset);color:var(--sf-accent);font:600 13px/1.4 var(--sf-font);
+  font-variant-numeric:tabular-nums;cursor:pointer;text-align:left;}
+:is(#hub,#connect) .mnumber-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+:is(#hub,#connect) .mnumber svg{flex:0 0 16px;}
+:is(#hub,#connect) .mnumber-check{display:none;}
+:is(#hub,#connect) .mnumber.copied .mnumber-copy{display:none;}
+:is(#hub,#connect) .mnumber.copied .mnumber-check{display:initial;}
+:is(#hub,#connect) .mnumber:hover,:is(#hub,#connect) .mnumber.copied{border-color:var(--sf-accent);background:var(--sf-sel);}
+:is(#hub,#connect) .mnumber:focus-visible{outline:2px solid var(--sf-accent);outline-offset:3px;}
+:is(#hub,#connect) .mnumber.manual .mnumber-label{white-space:normal;overflow-wrap:anywhere;
+  user-select:all;-webkit-user-select:all;}
+@media (pointer:coarse){:is(#hub,#connect) .mnumber{min-height:44px;}}
+/* Середина листается целиком: карточка сервера, фильтр и список. */
+#connect .mbody{order:4;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  display:flex;flex-direction:column;gap:8px;}
+/* «Сервер не отвечает» — адрес виден, только когда он нужен (decisions/browserFallback.ts, правило 4). */
+#connect .msrv{flex:none;display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px;padding:14px 16px;
+  border:1px solid color-mix(in srgb,var(--amber) 55%,transparent);border-radius:12px;background:var(--sf-card);}
+#connect .msrv > b{flex:1 0 100%;font-size:16px;font-weight:600;line-height:1.35;color:var(--amber);}
+#connect .msrv .cfield{flex:1 1 220px;margin:0;font-size:14px;color:var(--sf-dim);}
+#connect .msrv .cfield input{min-height:46px;border-color:var(--sf-edge);border-radius:12px;background:var(--sf-inset);font-size:16px;}
+#connect .msrv .cbtn{flex:1 0 auto;min-height:46px;padding:0 18px;border-radius:12px;font-size:15px;}
+#connect .msrv-wait{flex:1 1 220px;margin:0;align-self:center;font-size:14px;line-height:1.4;color:var(--sf-dim);}
+#connect .msrv-other{flex:1 0 100%;font-size:13px;color:var(--sf-dim);}
+#connect .msrv-other summary{cursor:pointer;width:max-content;min-height:32px;display:flex;align-items:center;}
+#connect .msrv-other .cfield{display:block;margin-top:6px;}
+/* Фильтр «Доступных» (BRW-3) одной полосой: вид, карты, число игроков. Контрол без выбора не
+   показывается (decisions/matchesPage.ts, правило 3). */
+#connect .mfilter{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;}
+#connect .mfseg{display:flex;gap:4px;}
+#connect .mfbtn{min-height:44px;padding:0 14px;border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-card-off);
+  color:var(--sf-dim);font:600 14px var(--sf-font);cursor:pointer;}
+#connect .mfbtn:hover{border-color:var(--sf-edge-hi);}
+#connect .mfbtn.active{color:var(--sf-hi);background:var(--sf-sel);border-color:var(--sf-accent);box-shadow:inset 0 -2px 0 var(--sf-accent);}
+#connect .mfdrop{position:relative;flex:1 1 150px;min-width:0;}
+#connect .mfwide{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;white-space:nowrap;}
+#connect .mfwide::after{content:'▾';flex:none;color:var(--sf-dim);}
+/* Список карт — по ширине имён, от правого края кнопки: в ширину кнопки «2 на 2 · Разорванный
+   предел» ломался на три строки. */
+#connect .mfmenu{position:absolute;right:0;top:calc(100% + 4px);z-index:5;width:max-content;min-width:100%;
+  max-width:min(360px,calc(100vw - 32px));max-height:38vh;overflow-y:auto;padding:6px;
+  border:1px solid var(--sf-edge-hi);border-radius:12px;background:#06141f;box-shadow:var(--sf-shadow);}
+#connect .mfmenu label{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border-radius:8px;
+  color:var(--sf-text);font-size:15px;cursor:pointer;}
+#connect .mfmenu label:hover{background:var(--sf-sel);}
+#connect .mfmenu input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--sf-accent);}
+/* Число игроков — два бегунка на одной дорожке; между ними выбранный диапазон (--lo/--hi ставит
+   matchBrowser.ts). Концы могут меняться местами (matchFilter.ts, правило 4). */
+#connect .mfplayers{flex:1 1 100%;display:flex;align-items:center;gap:10px;min-width:0;}
+#connect .mflabel{flex:none;font-size:14px;color:var(--sf-dim);}
+#connect .mfval{flex:none;min-width:44px;font-size:14px;font-weight:600;color:var(--sf-text);}
+#connect .mfdual{--lo:0;--hi:1;position:relative;flex:1 1 auto;min-width:120px;height:44px;}
+#connect .mfdual::before{content:'';position:absolute;left:11px;right:11px;top:50%;height:4px;margin-top:-2px;border-radius:2px;
+  background:linear-gradient(90deg,var(--sf-edge) calc(var(--lo) * 100%),var(--sf-accent) calc(var(--lo) * 100%),
+    var(--sf-accent) calc(var(--hi) * 100%),var(--sf-edge) calc(var(--hi) * 100%));}
+#connect .mfrange{position:absolute;inset:0;width:100%;height:100%;margin:0;background:none;pointer-events:none;
+  -webkit-appearance:none;appearance:none;}
+#connect .mfrange:focus-visible{outline:none;}
+#connect .mfrange::-webkit-slider-runnable-track{height:100%;border:0;background:none;}
+#connect .mfrange::-moz-range-track{height:100%;border:0;background:none;}
+#connect .mfrange::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;pointer-events:auto;width:22px;height:22px;margin-top:11px;
+  border:2px solid var(--sf-accent);border-radius:50%;background:var(--sf-hi);cursor:pointer;
+  box-shadow:0 0 8px color-mix(in srgb,var(--sf-accent) 60%,transparent);}
+#connect .mfrange::-moz-range-thumb{pointer-events:auto;width:18px;height:18px;border:2px solid var(--sf-accent);border-radius:50%;
+  background:var(--sf-hi);cursor:pointer;}
+#connect .mfrange:focus-visible::-webkit-slider-thumb{outline:2px solid var(--sf-hi);outline-offset:2px;}
+#connect .mfrange:focus-visible::-moz-range-thumb{outline:2px solid var(--sf-hi);outline-offset:2px;}
+#connect .mlist{flex:none;display:flex;flex-direction:column;gap:6px;}
+#connect .mnum{flex:none;display:flex;gap:8px;}
+#connect .mnum input{flex:1;min-width:0;min-height:44px;padding:0 12px;background:rgba(2,10,14,.9);
+  border:1px solid var(--line-hi);border-radius:7px;color:var(--ink);font:var(--fs-body)/1.4 var(--sf-font);
+  font-variant-numeric:tabular-nums;}
+#connect .mnum input:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 2px rgba(53,214,230,.2);}
+#connect .mnum .mbtn{flex:none;}
+#connect .mnum-err{margin:-4px 0 0;color:var(--red);font-size:var(--fs-caption);}
+#connect .mnum-err[hidden]{display:none;}
+#connect .mempty{padding:18px 8px 4px;text-align:center;font-size:15px;line-height:1.45;color:var(--sf-dim);}
+#connect .msolo{display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px 8px 16px;text-align:center;}
+#connect .msolo .mbtn{min-height:46px;padding:0 20px;}
+#connect .msolo-sub{font-size:14px;line-height:1.45;color:var(--sf-dim);}
+/* Карточка партии (UIX-10.4, decisions/matchCard.ts) — одна у «Доступных», своих вкладок и «Моих
+   партий» хаба. Сверху имя карты с пометками того, чего в имени нет (PvE, режим, столицы,
+   «завершён»), и день: у своей партии он справа в той же строке, на «Доступных» под именем идут
+   места, скорость и окно входа. Снизу ряд: главная кнопка и номер; «Описание» (в нём и архив) —
+   значок «i» в углу. С 700px всё в одну строку, «Описание» — подписью. */
+:is(#hub,#connect) .mcard{position:relative;display:flex;flex-direction:column;gap:8px;padding:10px 12px;
+  border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-card);}
+:is(#hub,#connect) .mcard:hover{border-color:var(--sf-edge-hi);}
+:is(#hub,#connect) .minfo{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px;min-width:0;}
+:is(#hub,#connect) .mname{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;font-size:16px;line-height:1.35;}
+:is(#hub,#connect) .mname b{font-weight:600;color:var(--sf-text);}
+:is(#hub,#connect) .mmodename{font-size:14px;color:var(--sf-dim);}
+:is(#hub,#connect) :is(.mmode,.mtag,.mended){padding:0 8px;border-radius:999px;font-size:12px;line-height:1.6;white-space:nowrap;}
+:is(#hub,#connect) :is(.mmode,.mtag){border:1px solid currentColor;font-weight:700;}
+:is(#hub,#connect) .mmode.pve{color:var(--amber,#e0a942);}
+:is(#hub,#connect) .mtag{color:var(--sf-accent);}
+:is(#hub,#connect) .mended{background:var(--sf-inset);color:var(--sf-dim);}
+:is(#hub,#connect) .mmeta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;font-size:14px;line-height:1.4;color:var(--sf-dim);}
+:is(#hub,#connect) .mmeta > *{white-space:nowrap;}
+:is(#hub,#connect) .mcard.available .mmeta{flex-basis:100%;}
+:is(#hub,#connect) .mseats{display:inline-flex;align-items:center;gap:3px;}
+:is(#hub,#connect) .mseats i{width:9px;height:9px;border:1px solid var(--sf-accent);border-radius:50%;}
+:is(#hub,#connect) .mseats i.on{background:var(--sf-accent);}
+:is(#hub,#connect) .mseats b{margin-left:4px;font-weight:600;color:var(--sf-text);}
+:is(#hub,#connect) .mwin{color:var(--sf-accent);}
+:is(#hub,#connect) .mwin.soon{color:var(--amber,#e0a942);}
+:is(#hub,#connect) .mwin.shut{color:var(--sf-dim);text-decoration:line-through;}
+/* Ряд кнопок: главная растягивается, номер — по содержимому; не влез (длинный номер битвы
+   корпораций на узком телефоне) — уходит вторым рядом. «Описание» на телефоне — значок «i» в правом
+   верхнем углу карточки: подписью в этом ряду оно не помещалось. */
+:is(#hub,#connect) .mbtns{display:flex;flex-wrap:wrap;gap:6px;}
+:is(#hub,#connect) .mcard .mbtn{min-height:44px;padding:0 14px;border-radius:12px;font-size:15px;white-space:nowrap;}
+:is(#hub,#connect) .mcard .mgo{flex:1 1 auto;}
+:is(#hub,#connect) .mcard .mnumber{margin:0;min-height:44px;}
+:is(#hub,#connect) .mcard .mdescription{display:inline-flex;align-items:center;justify-content:center;}
+:is(#hub,#connect) .mcard .mdescription svg{flex:none;width:22px;height:22px;}
+@media (max-width:699px){
+  :is(#hub,#connect) .mcard .minfo{padding-right:26px;}
+  /* У своей партии с пометками имя занимает первый ряд, а пометки делят второй с днём. */
+  :is(#hub,#connect) .mcard.own .minfo:has(.mname > span){justify-content:flex-start;padding-right:32px;}
+  :is(#hub,#connect) .mcard.own .mname:has(> span){display:contents;}
+  :is(#hub,#connect) .mcard.own .mname:has(> span) > b{flex-basis:100%;overflow-wrap:anywhere;}
+  :is(#hub,#connect) .mcard.own .mname:has(> span) + .mmeta{margin-left:auto;justify-content:flex-end;}
+  :is(#hub,#connect) .mcard .mdescription{position:absolute;top:0;right:0;width:44px;height:44px;padding:0;}
+  :is(#hub,#connect) .mcard .mdescription .mlabel{display:none;}
+}
+@media (min-width:700px){
+  :is(#hub,#connect) .mcard{flex-direction:row;align-items:center;gap:16px;padding:8px 8px 8px 14px;}
+  :is(#hub,#connect) .mcard .minfo{flex:1 1 auto;justify-content:flex-start;column-gap:16px;}
+  :is(#hub,#connect) .mcard.available .mmeta{flex-basis:auto;}
+  :is(#hub,#connect) .mcard .mbtns{flex:none;flex-wrap:nowrap;}
+  :is(#hub,#connect) .mcard .mgo{flex:none;min-width:140px;}
+  :is(#hub,#connect) .mcard .mdescription svg{display:none;}
+}
+#connect .mbtn{min-height:44px;padding:0 16px;border-radius:12px;font-size:15px;white-space:nowrap;}
+/* The browser and home hub share one native, keyboard-accessible details dialog. */
+#match-description{box-sizing:border-box;width:min(520px,calc(100% - 32px));max-width:none;max-height:calc(100dvh - 48px);
+  margin:auto;padding:22px;color:var(--sf-text);background:var(--sf-panel),#07121d;border:1px solid var(--sf-edge-hi);
+  border-radius:16px;font:16px/1.5 var(--sf-font);box-shadow:var(--sf-shadow);overflow-y:auto;overflow-wrap:anywhere;}
+#match-description::backdrop{background:rgba(2,8,14,.82);backdrop-filter:blur(3px);}
+#match-description h2{margin:0;font-size:20px;line-height:1.3;color:var(--sf-hi);}
+#match-description dl{margin:12px 0 18px;}
+#match-description dl > div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:12px;
+  padding:9px 0;border-bottom:1px solid var(--sf-edge);}
+#match-description dt{color:var(--sf-dim);}
+#match-description dd{margin:0;}
+#match-description .mdesc-btns{display:flex;gap:10px;}
+#match-description .mbtn{flex:1 1 0;min-height:44px;border-radius:12px;font:inherit;}
+/* «Настройки матча» (окно перед созданием сетевой партии) — в стиле окна описания. */
+#match-create-dialog{box-sizing:border-box;width:min(560px,calc(100% - 32px));max-width:none;max-height:calc(100dvh - 48px);
+  margin:auto;padding:22px;color:var(--sf-text);background:var(--sf-panel),#07121d;border:1px solid var(--sf-edge-hi);
+  border-radius:16px;font:16px/1.5 var(--sf-font);box-shadow:var(--sf-shadow);overflow-y:auto;overflow-wrap:anywhere;}
+#match-create-dialog::backdrop{background:rgba(2,8,14,.82);backdrop-filter:blur(3px);}
+#match-create-dialog h2{margin:0 0 14px;font-size:20px;color:var(--sf-hi);}
+#match-create-dialog .mcd-maps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+#match-create-dialog .mcd-chip{min-width:0;min-height:44px;padding:6px 12px;border-radius:12px;font:14px/1.3 var(--sf-font);
+  overflow-wrap:anywhere;}
+.mcd-map{box-sizing:border-box;width:100%;height:180px;display:block;margin-top:14px;border:1px solid var(--sf-edge);border-radius:12px;
+  background:radial-gradient(circle at 50% 40%,color-mix(in srgb,var(--sf-accent) 8%,transparent),transparent 70%),var(--sf-inset);}
+.mcd-map .lane{stroke:#1d3640;stroke-width:3;}
+.mcd-map .node{fill:#2c5460;}
+.mcd-map .start{fill:color-mix(in srgb,var(--sf-accent) 30%,transparent);stroke:var(--sf-accent);stroke-width:4;}
+#match-description .mcd-map{height:clamp(116px,24dvh,180px);margin-top:10px;}
+#match-description .mcd-map .lane{vector-effect:non-scaling-stroke;stroke-width:.75px;stroke:#345461;}
+#match-description .mcd-map .node{fill:#81b2be;}
+#match-create-dialog .mcd-info{margin:10px 0 0;color:var(--sf-dim);font-size:14px;}
+#match-create-dialog dl{margin:10px 0 18px;}
+#match-create-dialog dl > div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:12px;
+  padding:9px 0;border-bottom:1px solid var(--sf-edge);}
+#match-create-dialog dt{color:var(--sf-dim);}
+#match-create-dialog dd{margin:0;}
+#match-create-dialog .mcd-field{margin:4px 0 12px;}
+#match-create-dialog .mcd-name{display:block;}
+#match-create-dialog .mcd-name input{box-sizing:border-box;width:100%;min-height:44px;padding:8px 12px;
+  border:1px solid var(--sf-edge);border-radius:8px;background:var(--sf-inset);color:var(--sf-hi);font:inherit;}
+#match-description h2,.mcard .mname b{overflow-wrap:anywhere;}
+#match-create-dialog .mcd-label{display:block;margin-bottom:8px;color:var(--sf-dim);}
+#match-create-dialog .mcd-segs{display:flex;flex-wrap:wrap;gap:8px;}
+#match-create-dialog .mcd-segs .mcd-chip{flex:1 1 0;min-width:56px;}
+#match-create-dialog .mcd-speed{display:grid;grid-template-columns:repeat(auto-fit,minmax(44px,1fr));}
+#match-create-dialog .mcd-speed .mcd-chip{min-width:0;padding:6px 4px;}
+#match-create-dialog .mcd-hint{margin:-4px 0 12px;color:var(--sf-dim);font-size:14px;}
+#match-create-dialog .mcd-actions{display:flex;gap:10px;}
+#match-create-dialog .mcd-actions .mbtn{flex:1 1 0;min-height:48px;border-radius:12px;font:inherit;}
+/* «Новый матч» — у нижнего края, только над загруженными «Доступными». */
+#connect .mcreate{order:5;flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;
+  padding-top:12px;border-top:1px solid var(--sf-edge);}
+#connect .mcreate .mclabel{flex:1 1 auto;font-size:14px;font-weight:600;color:var(--sf-head);}
+#connect .mcreate .mbtn{flex:0 0 auto;min-height:48px;padding:0 22px;font-size:16px;}
+/* Узкий телефон: три вкладки с числами должны встать в строку. */
+@media (max-width:360px){
+  #connect .mtabs{gap:4px;}
+  #connect .mtab{gap:4px;padding:0 8px;font-size:13px;}
+}
+/* welcome stage — first-launch identity screen (new commander / sign-in) */
+/* The chip above the card and the legal footer below it are absolutely positioned, so
+   they carry no height of their own — the padding here RESERVES their strip inside the
+   wrap. Without it they hang outside the scroll area and get cut off (the chip slid
+   under the browser's bookmarks bar). Same pixels as the old top:-46px / bottom:-50px. */
+#connect .cwrap{position:relative;width:min(520px,100%);min-width:0;margin:auto;padding:46px 0 50px;}
+#connect .clang{position:absolute;top:0;right:0;display:flex;align-items:center;gap:7px;
+  padding:7px 13px;background:rgba(3,12,16,.72);border:1px solid var(--line-hi);border-radius:7px;
+  color:var(--dim);font:var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+#connect .clang:hover{border-color:var(--cyan-dim);color:var(--ink);}
+#connect .clang .lm-car{font-size:var(--fs-caption);opacity:.7;}
+/* Список языков (localeMenu.ts): висит над всем, под кнопкой, что его открыла. */
+.locmenu{position:fixed;z-index:200;display:flex;flex-direction:column;padding:5px;border-radius:9px;
+  background:rgba(4,14,20,.97);border:1px solid var(--line-hi,#2c5866);box-shadow:0 10px 28px rgba(0,0,0,.55),0 0 0 1px rgba(53,214,230,.06);}
+.locmenu .lm-item{display:flex;align-items:center;gap:9px;min-height:40px;padding:8px 14px 8px 10px;border:0;border-radius:6px;
+  background:transparent;color:#cfe7ec;font:600 var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;text-align:left;cursor:pointer;}
+.locmenu .lm-item:hover,.locmenu .lm-item:focus-visible{background:rgba(53,214,230,.12);color:#fff;outline:none;}
+.locmenu .lm-item.on{color:var(--cyan,#35d6e6);}
+.locmenu .lm-tick{width:12px;text-align:center;}
+.lm-globe{font-size:var(--fs-body);letter-spacing:0;}
+#connect .ccrest{display:flex;flex-direction:column;align-items:center;gap:9px;margin:4px 0 24px;}
+#connect .ccrest .ring{position:relative;width:62px;height:62px;display:grid;place-items:center;}
+#connect .ccrest .ring .dia{width:32px;height:32px;transform:rotate(45deg);border:2px solid var(--cyan);
+  background:rgba(53,214,230,.12);box-shadow:0 0 22px rgba(53,214,230,.5),inset 0 0 12px rgba(53,214,230,.3);}
+#connect .ccrest .ring::before{content:"";position:absolute;inset:-8px;border:1px solid var(--line-hi);
+  border-radius:50%;opacity:.55;}
+#connect .ccrest .wm{font-size:clamp(20px,6.5vw,26px);letter-spacing:clamp(3px,2vw,8px);color:var(--cyan);
+  font-weight:700;text-shadow:0 0 18px rgba(53,214,230,.45);text-align:center;white-space:nowrap;}
+#connect .ccrest .wtag{font-size:var(--fs-caption);letter-spacing:clamp(2px,1.4vw,5px);color:var(--dim);text-transform:uppercase;}
+#connect .cnew{width:100%;padding:16px;border-radius:10px;font-size:15px;min-height:54px;}
+#connect .cdiv{display:flex;align-items:center;gap:10px;margin:18px 0 14px;color:var(--dim);
+  font-size:var(--fs-caption);}
+#connect .cdiv::before,#connect .cdiv::after{content:"";flex:1;height:1px;background:var(--line-hi);}
+#connect .csocial{display:flex;gap:12px;justify-content:center;}
+#connect .csoc{width:52px;height:52px;border-radius:50%;border:1px solid var(--line-hi);background:rgba(3,12,16,.72);
+  display:grid;place-items:center;cursor:pointer;color:var(--ink);font:700 17px system-ui,sans-serif;}
+#connect .csoc:hover{border-color:var(--cyan);box-shadow:0 0 12px rgba(53,214,230,.3);color:var(--cyan);}
+/* «VK ID» — одной строкой: в круглой кнопке перенос давал «VK» над «ID» (аудит 2026-12-09, находка 3). */
+#connect #cvk{white-space:nowrap;font-size:12px;font-weight:700;letter-spacing:0;}
+#connect .capk{display:inline-flex;align-items:center;justify-content:center;gap:7px;margin-top:16px;
+  color:var(--dim);font-size:var(--fs-body);text-decoration:none;}
+#connect .capk:hover{color:var(--cyan);}
+#connect .capk svg{width:16px;height:16px;}
+#connect .cstack{display:flex;flex-direction:column;gap:10px;margin-top:18px;}
+#connect .cback{align-self:flex-start;padding:0;margin-bottom:8px;font-size:var(--fs-body);}
+#connect .cfoot{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;
+  justify-content:center;gap:6px 16px;padding:0 8px;}
+#connect .cfoot a{color:var(--dim);font-size:var(--fs-caption);text-decoration:none;cursor:pointer;opacity:.85;}
+#connect .cfoot a:hover{color:var(--cyan);opacity:1;}
+#setup{position:fixed;inset:0;z-index:58;display:none;align-items:center;justify-content:center;
+  background:rgba(2,8,11,.72);}
+/* Настройка схватки и выбор места — в палитре хаба (UIX-15.1, заказ владельца 2026-10-01): окно,
+   карточки и главная кнопка из токенов --sf-*; текст пропорциональным шрифтом, числа ровными
+   столбцами, подписи разделов без КАПС с разрядкой. */
+:is(#setup,#seatpick) .sbox{font-family:var(--sf-font);font-variant-numeric:tabular-nums;color:var(--sf-text);}
+:is(#setup,#seatpick) :is(button,select,input):focus-visible{outline:2px solid var(--sf-accent);outline-offset:2px;}
+/* Окно — колонкой: шапка и ряд кнопок стоят на месте, листается середина (UIX-16.1).
+   На телефоне это весь экран, а не окно поверх него: рамка, скругления и поля вокруг
+   отнимали ширину у карты и карточек (заказ владельца 2026-10-14). Кнопки — у нижнего
+   края, отступы учитывают вырез и полосу жестов. Окном с рамкой экран становится на ПК. */
+#setup .sbox{display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;background:var(--sf-panel);
+  padding:calc(14px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+    calc(12px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));}
+:is(#setup,#seatpick) .stitle{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:700;line-height:1.3;color:var(--sf-hi);}
+:is(#setup,#seatpick) .stitle .dia{width:10px;height:10px;transform:rotate(45deg);background:var(--sf-accent);
+  box-shadow:0 0 10px var(--sf-accent);border:none;}
+/* Сетевой режим прячет решения сервера (.solo-only), одиночный — шапку партии (.net-only). */
+#setup.net .solo-only,#setup:not(.net) .net-only{display:none;}
+/* Шапка сетевой партии: карта, номер партии и свободные места — как строка обозревателя. */
+#setup .ssub{display:flex;flex-wrap:wrap;gap:2px 12px;margin:6px 0 0;font-size:14px;line-height:1.45;color:var(--sf-dim);}
+#setup .ssub b{font-weight:600;color:var(--sf-text);}
+#setup .ssub .mid{max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Телефон: одна лента. Колонки ПК растворяются (display:contents), и порядок задают разделы:
+   карта и старт, потом дом, совет и соперники, темп в конце. */
+#setup .spane{flex:1 1 auto;min-height:0;overflow:hidden auto;display:flex;flex-direction:column;gap:12px;margin-top:14px;}
+#setup .scol{display:contents;}
+#setup .smaps{order:1;}
+#setup .sinfo{order:2;}
+#setup .smap{order:3;}
+#setup .slegend{order:4;}
+#setup .shint{order:5;}
+#setup .sfactions{order:6;}
+#setup .scouncilrow{order:7;}
+#setup .sslots{order:8;}
+#setup .sspeedsec{order:9;}
+#setup .snetnew{order:10;}
+#setup .sbx-check{order:11;}
+/* Выбор карты — сегментами: карт две, и выбор виден целиком (.btn-second, .on — выбранная). */
+/* Карты — сеткой: четыре кнопки в ряд не вмещали «2 на 2 · Разорванный предел», длинное
+   слово вылезало на соседку и раздувало ленту вбок. Две в ряд читаются и на телефоне, и в колонке ПК. */
+#setup .smaps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+#setup .smapchip{min-width:0;min-height:44px;padding:6px 12px;border-radius:12px;font-size:14px;line-height:1.3;
+  overflow-wrap:anywhere;}
+/* Карта — главное на экране: на ней выбирают старт и видят, где уже сидят. */
+#setup .smap{width:100%;height:220px;display:block;flex:none;border:1px solid var(--sf-edge);border-radius:12px;
+  background:radial-gradient(circle at 50% 40%,color-mix(in srgb,var(--sf-accent) 8%,transparent),transparent 70%),var(--sf-inset);}
+#setup .smap .cand{cursor:pointer;outline:none;}
+#setup .smap .cand.taken{cursor:not-allowed;}
+/* Свободный мир светится акцентом; твой — твоим цветом карты; занятый — цветом соперника.
+   Цвет приходит переменной --c (настройка «свой цвет» и палитра соперников). */
+#setup .smap .cand .ring{fill:color-mix(in srgb,var(--sf-accent) 18%,transparent);stroke:var(--sf-accent);}
+#setup .smap .cand .halo{fill:color-mix(in srgb,var(--sf-accent) 12%,transparent);stroke:none;}
+#setup .smap .cand.you .halo{fill:color-mix(in srgb,var(--c) 24%,transparent);}
+#setup .smap .cand.you .core{fill:var(--c);stroke:var(--sf-hi);}
+#setup .smap .cand.taken .core{fill:color-mix(in srgb,var(--c) 55%,transparent);stroke:var(--c);}
+#setup .smap .cand.free:hover .ring{stroke:var(--sf-hi);}
+#setup .smap .cand:focus-visible :is(.ring,.core){stroke:var(--sf-hi);}
+/* Свечение дышит прозрачностью, а не размером: рамка кружка стоит на месте, и палец
+   (и робот смоука) попадает в неподвижную цель. */
+@media (prefers-reduced-motion:no-preference){
+  #setup .smap .cand.free .halo{animation:setuphalo 1.8s ease-in-out infinite;}}
+@keyframes setuphalo{0%,100%{opacity:.35;}50%{opacity:1;}}
+/* Легенда карты: что значат цвета кружков. */
+#setup .slegend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:var(--fs-caption);line-height:1.4;color:var(--sf-dim);}
+#setup .slegend span{display:inline-flex;align-items:center;gap:6px;}
+#setup .slegend i{width:10px;height:10px;flex:none;border-radius:50%;}
+#setup .slegend .lg-you{background:var(--c);}
+#setup .slegend .lg-free{border:2px solid var(--sf-accent);box-shadow:0 0 6px var(--sf-accent);}
+#setup .slegend .lg-taken{border:1px solid var(--c);background:color-mix(in srgb,var(--c) 55%,transparent);}
+#setup .smaphint{margin:0;font-size:14px;line-height:1.45;color:var(--sf-dim);}
+#setup .shint{color:var(--sf-text);}
+/* Подписи разделов: «Фракция…», «Скорость времени». */
+#setup :is(.fph,.sspeedlabel){display:block;margin:0 0 8px;font-size:14px;font-weight:600;line-height:1.3;color:var(--sf-head);}
+#setup :is(.inp,#setup-bot-count){min-height:48px;margin:0;padding:0 14px;border:1px solid var(--sf-edge);border-radius:12px;
+  background:var(--sf-inset);color:var(--sf-text);font-size:16px;}
+#setup .sslots{display:flex;flex-direction:column;gap:6px;}
+/* Фронтир: вместо строк мест — число ботов. */
+#setup #setupslots > label{display:block;font-size:14px;font-weight:600;line-height:1.3;color:var(--sf-head);}
+#setup #setupslots > label > input{margin-top:8px;}
+/* H3 faction picker: four houses, each a pure passive bonus (economy or units).
+   Две колонки — только где карточке хватает 200 px: в узкой колонке (телефон, планшет стоя)
+   «владычество» шире половины, и карточка вылезала за край. */
+#setup .fpick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+#setup .fchip{position:relative;display:flex;flex-direction:column;gap:4px;min-height:60px;padding:10px 12px;
+  border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-card);text-align:left;cursor:pointer;font:inherit;
+  overflow-wrap:anywhere;}
+#setup .fchip b{padding-right:22px;font-size:14px;font-weight:600;line-height:1.3;color:var(--sf-text);}
+#setup .fchip span{font-size:14px;line-height:1.35;color:var(--grn);}
+#setup .fchip:hover{border-color:var(--sf-edge-hi);}
+#setup .fchip.on{border-color:var(--sf-accent);background:var(--sf-sel);}
+#setup .fchip.on b{color:var(--sf-hi);}
+/* Выбранный дом — ещё и галочкой: на ПК одна рамка не отличает выбор от наведения. */
+#setup .fchip.on::after{content:'✓';position:absolute;top:8px;right:8px;display:grid;place-items:center;width:18px;height:18px;
+  border-radius:50%;background:var(--sf-accent);color:var(--void);font-size:var(--fs-body);font-weight:800;}
+/* Совет учёных строкой: подпись над именами, «изменить» справа. */
+#setup .scouncil{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"h go" "n go";gap:2px 12px;
+  width:100%;min-height:60px;margin:0;padding:10px 14px;border:1px solid var(--sf-edge);border-radius:12px;
+  background:var(--sf-card);cursor:pointer;font:inherit;text-align:left;}
+#setup .scouncil:hover{border-color:var(--sf-edge-hi);}
+#setup .scouncil .sc-h{grid-area:h;font-size:14px;color:var(--sf-dim);}
+#setup .scouncil .sc-n{grid-area:n;min-width:0;overflow-wrap:anywhere;hyphens:auto;font-size:16px;font-weight:600;color:var(--sf-text);}
+#setup .scouncil .sc-go{grid-area:go;align-self:center;font-size:14px;font-weight:600;color:var(--sf-accent);}
+/* Неполный совет должен ЧИТАТЬСЯ как незаконченный: Back закрывает окно мимо запертого
+   подтверждения, и без этой пометки потеря выбора выглядит как норма. */
+#setup .scouncil.partial{border-color:var(--amber);}
+#setup .scouncil.partial .sc-n{color:var(--amber);}
+/* Над местами — «Соперники: N» и одна строка правила; подробности — под «?» (UIX-8.2). */
+#setup .srivals{display:flex;align-items:flex-start;gap:12px;margin:0 0 10px;}
+#setup .srivals > div{flex:1;min-width:0;}
+#setup .srivals b{display:block;font-size:14px;font-weight:600;line-height:1.3;color:var(--sf-head);}
+#setup .srivals span{display:block;margin-top:4px;font-size:14px;line-height:1.45;color:var(--sf-dim);}
+#setup .srivals button{flex:none;width:44px;height:44px;border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-card);
+  color:var(--sf-text);font:inherit;font-size:16px;font-weight:700;cursor:pointer;}
+#setup .srivals button[aria-expanded="true"]{border-color:var(--sf-accent);background:var(--sf-sel);color:var(--sf-hi);}
+#setup .shelp{margin:0 0 10px;padding:10px 14px;border-radius:12px;background:var(--sf-inset);font-size:14px;line-height:1.5;
+  color:var(--sf-dim);}
+#setup .srow{display:flex;align-items:center;gap:12px;min-height:52px;padding:6px 6px 6px 14px;border:1px solid var(--sf-edge);
+  border-radius:12px;background:var(--sf-card);font-size:16px;color:var(--sf-text);}
+#setup .srow .dot{width:12px;height:12px;border-radius:50%;flex:none;box-shadow:0 0 0 2px rgba(0,0,0,.45),0 0 8px currentColor;}
+#setup .srow .nm{flex:1;}
+#setup .srow .you{margin-right:6px;padding:4px 12px;border:1px solid color-mix(in srgb,var(--sf-accent) 50%,transparent);
+  border-radius:999px;background:var(--sf-sel);color:var(--sf-hi);font-size:14px;font-weight:600;}
+/* Пустое место — пунктиром, а не полупрозрачностью: имя и кнопка остаются читаемыми. */
+#setup .srow.off{border-style:dashed;background:var(--sf-card-off);color:var(--sf-dim);}
+#setup .srow.off .dot{opacity:.5;box-shadow:none;}
+#setup .srow .stog{min-width:104px;min-height:40px;padding:0 12px;border:1px solid var(--sf-edge);border-radius:10px;
+  background:transparent;color:var(--sf-dim);font:inherit;font-size:14px;font-weight:600;cursor:pointer;}
+#setup .srow .stog:hover{border-color:var(--sf-edge-hi);}
+#setup .srow .stog.ai{border-color:var(--sf-accent);color:var(--sf-hi);background:var(--sf-sel);}
+#setup .srow .stog.strong{border-color:var(--amber);color:var(--amber);background:color-mix(in srgb,var(--amber) 14%,transparent);}
+#setup .tmrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;}
+#setup .tmtog{flex:1;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--sf-edge);background:var(--sf-card);
+  color:var(--sf-text);font:inherit;font-size:14px;font-weight:600;cursor:pointer;text-align:left;}
+#setup .tmtog.on{border-color:var(--amber);color:var(--amber);background:color-mix(in srgb,var(--amber) 12%,transparent);}
+/* Сложность забега (PVR-2.1) — спутник кнопки запуска, а не вторая кнопка запуска:
+   тише по контрасту, тот же размер, чтобы на телефоне пара читалась как одна строка. */
+#setup .pve-diff{flex:0 0 auto;padding:9px 12px;border-radius:8px;border:1px solid rgba(53,214,230,.35);background:transparent;color:var(--dim);}
+/* Третья кнопка в строке не влезает в узкий экран: строка переносится (flex-wrap выше),
+   а подпись сложности не ломается посередине. */
+#setup .pve-diff{white-space:nowrap;}
+#setup .tmhint{font-size:14px;color:var(--sf-dim);}
+#setup .srow .tmchip{width:36px;height:36px;flex:none;border-radius:9px;border:1px solid var(--sf-edge);
+  background:transparent;font:800 14px var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;color:var(--sf-dim);}
+#setup .srow .tmchip.sA{border-color:#4fe0b0;color:#4fe0b0;background:rgba(79,224,176,.14);}
+#setup .srow .tmchip.sB{border-color:#e5884a;color:#e5884a;background:rgba(229,136,74,.14);}
+#setup .srow .tmchip.lock{cursor:default;opacity:.85;}
+#setup .sspeedhint{margin:0;font-size:14px;line-height:1.45;color:var(--sf-dim);}
+/* Скорость — одним переключателем: дорожка, на ней подсвечен выбранный множитель. */
+#setup .sspeed{display:flex;gap:4px;margin:8px 0 0;padding:4px;border:1px solid var(--sf-edge);border-radius:12px;
+  background:var(--sf-inset);}
+#setup .sspeed .spdchip{flex:1;min-height:40px;padding:0 4px;border:0;border-radius:9px;background:transparent;
+  color:var(--sf-dim);font:inherit;font-size:16px;font-weight:600;cursor:pointer;}
+#setup .sspeed .spdchip:hover{color:var(--sf-text);background:color-mix(in srgb,var(--sf-accent) 6%,transparent);}
+#setup .sspeed .spdchip.on{color:var(--sf-hi);background:var(--sf-sel);box-shadow:inset 0 0 0 1px var(--sf-accent);}
+@media (prefers-reduced-motion:no-preference){
+  #setup :is(.fchip,.scouncil,.srow .stog,.sspeed .spdchip){transition:background-color .15s,border-color .15s,color .15s;}}
+/* Низ окна — одна главная кнопка (.btn-main: «Начать», «Занять место») и тихое «Назад»
+   (.btn-quiet) слева: по весу они больше не равны. Вид даёт класс, здесь размер и место. */
+:is(#setup,#seatpick) .sfoot{display:flex;align-items:center;gap:10px;flex:none;margin-top:14px;}
+:is(#setup,#seatpick) .sgo{flex:1 1 auto;min-height:52px;padding:0 20px;border-radius:12px;font-size:16px;}
+:is(#setup,#seatpick) .scancel{flex:none;min-height:48px;padding:0 14px;border-radius:12px;font-size:16px;}
+/* REL-7: seat/faction picker for multiplayer — reuses #setup styles */
+#seatpick{position:fixed;inset:0;z-index:58;display:none;align-items:center;justify-content:center;
+  background:rgba(2,8,12,.86);backdrop-filter:blur(6px);}
+#seatpick .sbox{width:min(440px,95vw);max-height:92vh;overflow:auto;background:var(--sf-panel);
+  border:1px solid var(--sf-panel-edge);border-radius:18px;padding:22px;box-shadow:var(--sf-shadow);}
+#seatpick .sstatus{margin:14px 0 0;font-size:14px;line-height:1.5;}
+#seatpick-list{display:flex;flex-direction:column;gap:8px;}
+.seat-row{display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid var(--line-hi);
+  border-radius:8px;background:rgba(2,9,13,.5);cursor:pointer;transition:border-color .15s,background .15s;}
+.seat-row:hover:not(.taken){border-color:var(--cyan);background:rgba(53,214,230,.06);}
+.seat-row.selected{border-color:var(--cyan);background:rgba(53,214,230,.12);}
+.seat-row.taken{opacity:.35;cursor:not-allowed;}
+.seat-dot{width:14px;height:14px;border-radius:50%;flex:0 0 auto;border:2px solid rgba(255,255,255,.2);}
+.seat-info{flex:1 1 auto;}
+.seat-name{font:700 var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;color:#eafffb;}
+.seat-faction{font:var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--dim);}
+.seat-status{font:var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--red);}
+.seat-status.free{color:var(--grn);}
+/* setup tabs (Старт / Дивизии) + division designer */
+#setup .stabs{display:flex;gap:6px;margin:12px 0 14px;}
+#setup .stabs button{flex:1;padding:9px;border:1px solid var(--line-hi);border-radius:8px;background:transparent;
+  color:var(--dim);font:600 var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+#setup .stabs button.on{border-color:var(--cyan);color:var(--cyan);background:rgba(53,214,230,.12);}
+#setup .tpl-tabs{display:flex;gap:6px;margin-bottom:12px;}
+#setup .tpl-tabs button{flex:1;padding:8px 6px;border:1px solid var(--line-hi);border-radius:7px;background:transparent;
+  color:var(--ink);font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#setup .tpl-tabs button.on{border-color:var(--cyan);color:var(--cyan);background:rgba(53,214,230,.12);}
+#setup .tpl-slots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px;}
+#setup .tslot{padding:12px 6px;border:1px dashed var(--line-hi);border-radius:8px;background:rgba(255,255,255,.02);
+  text-align:center;cursor:pointer;min-height:64px;display:flex;flex-direction:column;justify-content:center;gap:3px;}
+#setup .tslot .ic{font-size:20px;line-height:1;}
+#setup .tslot .nm{font:var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--ink);}
+#setup .tslot.empty{opacity:.5;}
+#setup .tslot.empty .nm{color:var(--dim);}
+#setup .tpl-stats{border:1px solid var(--line-hi);border-radius:8px;padding:12px;margin-bottom:6px;font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;}
+#setup .tpl-stats .row{display:flex;gap:14px;color:var(--ink);margin-bottom:8px;flex-wrap:wrap;}
+#setup .tpl-stats .syn{display:block;color:var(--cyan);font-size:var(--fs-caption);margin-top:4px;line-height:1.5;}
+#setup .tpl-stats .syn.none{color:var(--dim);}
+#setup .tpl-cost{color:var(--dim);font-size:var(--fs-caption);margin-top:6px;}
+/* polished live stat preview — labelled rows with base→derived + a track bar (the
+   approved loadout-menu look). Shared by the ship / hero / shuttle fitting panes. */
+.lstats{border:1px solid var(--line-hi);border-radius:10px;padding:13px 14px;margin-bottom:8px;background:rgba(255,255,255,.02);}
+.lstats .lhd{font-size:var(--fs-caption);color:var(--dim);font-weight:800;margin-bottom:11px;}
+.lstats .lsum{font-size:var(--fs-body);color:var(--ink);line-height:1.7;}
+.lstats .lsum b{color:#eafffb;}
+.lstats .lsum .lpl{color:var(--amber);}
+.lstat{margin-bottom:11px;}
+.lstat:last-child{margin-bottom:0;}
+.lstat .lrow{display:flex;justify-content:space-between;align-items:baseline;font-size:var(--fs-body);margin-bottom:4px;}
+.lstat .lnm{color:var(--dim);font-weight:700;}
+.lstat .lval{font-weight:800;color:#eafffb;}
+.lstat .lval .lb{color:var(--dim);font-weight:600;}
+.lstat .lval .lup{color:var(--grn);}
+.lstat .lval .ldn{color:var(--amber);}
+.lstat .ltrack{height:7px;border-radius:4px;background:rgba(255,255,255,.06);overflow:hidden;display:flex;}
+.lstat .ltrack .lbar{background:var(--cyan-dim);}
+.lstat .ltrack .ldelta{background:var(--grn);}
+.synlist{border:1px solid var(--line);border-radius:10px;padding:11px 13px;}
+.synlist .syn{display:block;color:var(--cyan);font-size:var(--fs-caption);line-height:1.55;margin-bottom:4px;}
+.synlist .syn:last-child{margin-bottom:0;}
+.synlist .syn em{color:var(--amber);font-style:normal;}
+.synlist .syn.none{color:var(--dim);}
+/* hero fitting — Minecraft-inventory style: equip "bays" + a module inventory grid you
+   grab from (tap to pick onto the cursor, tap a bay to place; a ghost trails the pointer) */
+.fitpane .heroslots{grid-template-columns:repeat(2,1fr);}
+.fitpane .tslot.drop{border-style:solid;border-color:var(--amber);box-shadow:0 0 12px rgba(255,180,58,.35);}
+.fitpane .hpal-h{font-size:var(--fs-caption);color:var(--dim);margin:12px 0 7px;}
+.fitpane .mheld{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:10px 0 4px;padding:9px 11px;
+  border:1px dashed var(--line-hi);border-radius:8px;color:var(--dim);font-size:var(--fs-body);line-height:1.4;min-height:40px;}
+.fitpane .mheld.active{border-style:solid;border-color:var(--amber);color:var(--amber);cursor:pointer;background:rgba(255,180,58,.06);}
+.fitpane .mheld b{color:#eafffb;}
+.fitpane .minv{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+.fitpane .mcell{position:relative;padding:11px 4px;border:1px solid var(--line-hi);border-radius:9px;
+  background:rgba(255,255,255,.02);text-align:center;cursor:pointer;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:4px;min-height:64px;}
+.fitpane .mcell:active{background:rgba(53,214,230,.08);}
+.fitpane .mcell .ic{font-size:21px;line-height:1;color:var(--cyan);}
+.fitpane .mcell .nm{font:var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--ink);}
+.fitpane .mcell.equip{border-color:var(--cyan);background:rgba(53,214,230,.1);}
+.fitpane .mcell.held{border-color:var(--amber);box-shadow:0 0 12px rgba(255,180,58,.45);}
+.fitpane .mcell.planned{opacity:.55;}
+.fitpane .mcell .badge{position:absolute;top:3px;right:6px;font:700 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--cyan);}
+/* hero grade (rarity) line — colour by tier */
+.fitpane .hgradeline{font:600 var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;margin:2px 0 10px;}
+.fitpane .hgradeline.g-common{color:#8fa6ad;}
+.fitpane .hgradeline.g-rare{color:#5fd0ff;}
+.fitpane .hgradeline.g-legendary{color:var(--amber);}
+.fitpane .hgradeline.g-main{color:var(--grn);}
+
+#ub-status{font-size:var(--fs-caption);color:var(--amber);margin:8px 0 0;}
+#ub-status:empty{display:none;}
+
+/* in-app APK update banner + manual check (APK only; updater.ts toggles visibility).
+   GLOBAL fixed banner — floats over ANY screen (welcome / hub / match), z above the
+   window overlays (47) and testmode (59): an update prompt is deliberately on top. */
+#updbar{display:none;position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:50%;
+  transform:translateX(-50%);z-index:96;width:min(440px,calc(100vw - 20px));
+  padding:12px 14px;border:1px solid var(--cyan);border-radius:10px;
+  background:rgba(4,20,26,.94);box-shadow:0 6px 28px rgba(0,0,0,.55),0 0 22px rgba(53,214,230,.16);}
+#updbar .ub-t{font-size:var(--fs-body);color:var(--dim);line-height:1.5;}
+#updbar .ub-row{display:flex;gap:10px;margin-top:10px;}
+#updbar .ub-go{flex:1;text-align:center;padding:11px 10px;border-radius:8px;border:1px solid var(--cyan);
+  background:rgba(53,214,230,.18);color:var(--cyan);font-size:var(--fs-body);text-decoration:none;cursor:pointer;}
+#updbar .ub-go:active{background:rgba(53,214,230,.3);}
+#updbar .ub-later{flex:none;padding:11px 16px;border-radius:8px;border:1px solid var(--line-hi);
+  background:transparent;color:var(--dim);font-size:var(--fs-body);cursor:pointer;}
+#connect .cbuild{display:contents;}
+#connect .cupd{flex:none;width:100%;margin-top:10px;padding:9px 10px;border:1px dashed var(--line-hi);border-radius:8px;
+  background:transparent;color:var(--dim);font-size:var(--fs-body);cursor:pointer;}
+#connect .cupd:active{background:rgba(53,214,230,.12);}
+#connect .cver{margin-top:8px;text-align:center;font-size:var(--fs-caption);color:var(--dim);opacity:.8;}
+/* === DEV TEST MODE — self-contained; delete this whole block to cut the styles === */
+#connect .tm-open{flex:none;width:100%;margin-top:10px;border:1px dashed var(--line-hi);background:transparent;color:var(--dim);
+  font:600 var(--fs-body) var(--sf-font);}
+#connect .tm-open:active{background:rgba(53,214,230,.12);}
+#testmode{position:fixed;inset:0;z-index:59;display:none;align-items:center;justify-content:center;padding:18px;
+  background:radial-gradient(120% 100% at 50% 30%,rgba(4,20,28,.94),rgba(1,4,10,.98));
+  -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}
+#testmode .tmbox{width:min(620px,96vw);max-height:92vh;overflow:auto;background:var(--glass);border:1px solid var(--cyan);
+  border-radius:12px;padding:20px 20px 16px;box-shadow:0 0 40px rgba(0,0,0,.6),inset 0 0 0 1px rgba(53,214,230,.06);}
+#testmode .tm-title{display:flex;align-items:center;gap:10px;font-size:17px;color:var(--cyan);}
+#testmode .tm-title .dia{width:12px;height:12px;transform:rotate(45deg);background:var(--cyan);box-shadow:0 0 10px var(--cyan);}
+#testmode .tm-dev{margin-left:auto;font-size:var(--fs-caption);color:#0a0f12;background:var(--amber);padding:2px 7px;border-radius:3px;}
+#testmode .tm-sub{margin:8px 0 14px;color:var(--dim);font-size:var(--fs-body);line-height:1.5;}
+#testmode .tm-label{font-size:var(--fs-caption);color:var(--dim);margin:12px 0 7px;}
+#testmode .tm-row{display:flex;gap:8px;flex-wrap:wrap;}
+#testmode .tm-spd{min-width:54px;padding:9px 10px;border:1px solid var(--line-hi);border-radius:8px;background:transparent;
+  color:var(--dim);font:700 var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+#testmode .tm-spd.on{border-color:var(--cyan);color:var(--cyan);background:rgba(53,214,230,.14);box-shadow:0 0 10px rgba(53,214,230,.25);}
+#testmode .tm-scn{display:block;width:100%;text-align:left;margin:8px 0;padding:13px 14px;border:1px solid var(--line-hi);
+  border-radius:9px;background:rgba(53,214,230,.04);color:var(--ink);cursor:pointer;}
+#testmode .tm-scn:hover{border-color:var(--cyan);background:rgba(53,214,230,.1);}
+#testmode .tm-scn b{display:block;color:#eafffb;font-size:var(--fs-body);margin-bottom:4px;}
+#testmode .tm-scn span{color:var(--dim);font-size:var(--fs-caption);line-height:1.45;}
+#testmode .tm-back{width:100%;margin-top:10px;padding:10px;border-radius:8px;border:1px solid var(--line-hi);
+  background:transparent;color:var(--dim);cursor:pointer;font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;}
+#testmode .tm-sides{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;}
+#testmode .tm-side{border:1px solid var(--line-hi);border-radius:9px;padding:11px;}
+#testmode .tm-side-h{font:700 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--cyan);margin-bottom:9px;}
+#testmode .tm-slots{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;}
+#testmode .tm-slot{padding:9px 4px;border:1px dashed var(--line-hi);border-radius:7px;background:rgba(255,255,255,.02);
+  text-align:center;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;}
+#testmode .tm-slot:hover{border-color:var(--cyan);}
+#testmode .tm-slot .ic{font-size:17px;line-height:1;}
+#testmode .tm-slot .nm{font:var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--ink);}
+#testmode .tm-slot.empty{opacity:.5;}
+#testmode .tm-stats{margin-top:9px;font:var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--ink);}
+#testmode .tm-fight{width:100%;padding:13px;border-radius:9px;border:1px solid var(--cyan);background:rgba(53,214,230,.14);
+  color:var(--cyan);font:700 14px var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+#testmode .tm-fight:active{background:rgba(53,214,230,.26);}
+#testmode .tm-result{margin-top:12px;padding:12px 13px;border:1px solid var(--line-hi);border-radius:9px;
+  background:rgba(2,9,13,.5);font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;line-height:1.6;}
+#testmode .tm-result .win{color:var(--grn);}
+#testmode .tm-result .draw{color:var(--amber);}
+#testmode .tm-result .tm-surv{color:var(--dim);font-size:var(--fs-caption);margin-top:4px;}
+#testmode .tm-frow{display:flex;align-items:center;gap:8px;margin:7px 0;}
+#testmode .tm-fic{width:18px;text-align:center;color:var(--cyan);font-size:14px;}
+#testmode .tm-fnm{flex:1;color:var(--ink);font-size:var(--fs-body);}
+#testmode .tm-step{width:28px;height:28px;flex:none;border:1px solid var(--line-hi);border-radius:6px;background:transparent;
+  color:var(--cyan);font:700 15px var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+#testmode .tm-step:hover{border-color:var(--cyan);background:rgba(53,214,230,.12);}
+#testmode .tm-fn{min-width:22px;text-align:center;color:#eafffb;font:700 var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums;}
+#testmode .tm-fight:disabled{opacity:.4;cursor:not-allowed;border-color:var(--line);color:var(--dim);background:transparent;}
+@media (max-width:520px){#testmode .tm-sides{grid-template-columns:1fr;}}
+/* === /DEV TEST MODE === */
+/* === SANDBOX — self-contained; delete this whole block to cut the styles === */
+.sbx-check{display:flex;align-items:center;gap:9px;margin-top:12px;padding:10px 12px;border:1px solid var(--line-hi);
+  border-radius:9px;background:rgba(255,255,255,.02);cursor:pointer;color:var(--ink);font-size:var(--fs-body);line-height:1.4;}
+.sbx-check input{width:16px;height:16px;flex:none;accent-color:var(--amber);cursor:pointer;}
+#sandboxbtn{position:fixed;right:14px;bottom:96px;z-index:58;width:46px;height:46px;border-radius:50%;
+  border:1px solid var(--amber);background:var(--glass);color:var(--amber);font-size:20px;cursor:pointer;
+  box-shadow:0 0 14px rgba(0,0,0,.4);backdrop-filter:blur(6px);}
+#sandboxbtn:active{background:rgba(255,190,60,.16);}
+#sandbox{position:fixed;inset:0;z-index:59;display:none;align-items:center;justify-content:center;padding:18px;
+  background:rgba(3,10,14,.72);backdrop-filter:blur(3px);}
+#sandbox .sbx-box-w{width:min(440px,96vw);max-height:92vh;overflow:auto;background:var(--glass);border:1px solid var(--amber);
+  border-radius:14px;padding:15px 16px 13px;box-shadow:0 0 40px rgba(0,0,0,.5);}
+#sandbox .sbx-title{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--amber);}
+#sandbox .sbx-title .dia{width:11px;height:11px;transform:rotate(45deg);background:var(--amber);box-shadow:0 0 10px var(--amber);}
+#sandbox .sbx-dev{margin-left:auto;font-size:var(--fs-caption);color:#0a0f12;background:var(--amber);padding:2px 7px;border-radius:3px;}
+#sandbox .sbx-label{font-size:var(--fs-caption);color:var(--dim);margin:12px 0 6px;}
+/* Toggles reuse the «Настройки» switch look (.set-row / .set-switch, defined above);
+   the grid just stacks the rows. */
+#sandbox .sbx-compare{width:100%;border-collapse:collapse;font-size:var(--fs-body);margin-top:12px;}
+#sandbox .sbx-compare th,#sandbox .sbx-compare td{padding:6px;border-bottom:1px solid var(--line-hi);text-align:left;}
+#sandbox select{width:100%;min-width:0;background:var(--glass);color:var(--grn);padding:8px;}
+#sandbox .sbx-compare-picks{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+#sandbox .sbx-togs{display:grid;gap:2px;}
+#sandbox .sbx-cmd{width:100%;margin-top:7px;padding:11px 12px;border-radius:9px;border:1px solid var(--line-hi);
+  background:transparent;color:var(--ink);font-size:var(--fs-body);cursor:pointer;text-align:left;}
+#sandbox .sbx-cmd:hover{border-color:var(--amber);background:rgba(255,190,60,.08);}
+#sandbox .sbx-cmd i{display:inline-block;width:20px;color:var(--amber);font-style:normal;}
+#sandbox .sbx-cmds{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px;}
+#sandbox .sbx-cmds .sbx-cmd{margin-top:0;}
+#sandbox .sbx-close{width:100%;margin-top:14px;padding:11px;border-radius:9px;border:1px solid var(--amber);
+  background:rgba(255,190,60,.12);color:var(--amber);font-size:var(--fs-body);cursor:pointer;}
+@media (max-width:520px){#sandbox .sbx-cmds{grid-template-columns:1fr;}}
+/* === /SANDBOX === */
+/* --- wide landscape (tablets / large landscape): the build/asset panel docks to the
+   RIGHT as a full-height side panel instead of a short bottom sheet, so it uses the
+   width and keeps the map tall. Phones in landscape are too narrow/short → they keep
+   the bottom sheet. Panel overlays the right of the map the same way the sheet overlays
+   the bottom, so no camera reframe is needed. --- */
+@media (min-width:900px) and (orientation:landscape){
+  /* a floating card on the right whose HEIGHT fits its content (grows as rows are
+     added, shrinks for a sparse fleet) instead of a fixed full-height column — only
+     caps at the viewport, so ordinary panels never need an inner scrollbar */
+  #side{left:auto;right:12px;top:calc(var(--tbh) + 28px);bottom:auto;width:min(380px,40vw);height:auto;
+    max-height:calc(100vh - 88px);flex-direction:column;clip-path:none;
+    border:1px solid var(--cyan);border-radius:12px;
+    box-shadow:-8px 0 30px rgba(0,0,0,.55),inset 0 0 30px rgba(53,214,230,.04);}
+  /* content stacks: list on top, hovered-object dossier pinned below. The dossier gets
+     a FIXED reserved height (was content-sized, which changed the panel's height every
+     time a taller/shorter dossier — or none — was hovered, scrolling & jumping the list
+     rows the cursor was aiming for). A stable block keeps the list rock-steady; a long
+     dossier scrolls inside its own area instead of resizing the panel. */
+  #side .pscroll{flex:1 1 auto;min-height:0;}
+  #side .pdesc{flex:0 0 auto;width:auto;max-width:none;height:154px;overflow-y:auto;
+    border-left:0;border-radius:0;border-top:1px solid var(--line-hi);}
+  /* the panel is on the right now, not the bottom: don't lift the bars by a vh fraction,
+     just keep them clear of the panel's width */
+  body.sheet-open #cmdbar,body.sheet-open #speedbar{bottom:14px;}
+  #cmdbar{left:calc((100% - min(380px,40vw)) / 2);}
+  #speedbar,body.sheet-open #speedbar{right:calc(min(380px,40vw) + 14px);}
+}
+/* --- short viewports (landscape phones, split-screen): overlays scroll instead of
+   clipping off-screen (#connect already does, see its base rule) --- */
+@media (max-height:680px){
+  #setup,#codex,#playercard,#settings,#warprompt,#abandon,#pushask,#diplo,#coalwin,#splitdlg,#pingmenu,:is(#constructor,#heroes),#market,#trader,#ally{
+    align-items:flex-start;overflow-y:auto;-webkit-overflow-scrolling:touch;}
+}
+/* --- the welcome card is the tallest overlay we have: the roomy version needs ~930px
+   of viewport with its language chip and legal footer, which no laptop browser window
+   has (a 900px-tall Chrome leaves ~700px of page once the tab strip and bookmarks bar
+   take their cut). So it compacts far above the phone-sized breakpoint above — the
+   login screen is the first thing anyone sees and must not need scrolling. Below the
+   threshold the chip and the footer stack in-flow instead of hanging off the card. --- */
+@media (max-height:940px){
+  #connect{padding:14px 18px;}
+  /* chip + footer go back in-flow here, so drop the strip the base rule reserved for
+     their absolute boxes — otherwise it shows up as dead space above and below. */
+  #connect .cwrap{display:flex;flex-direction:column;margin:auto;padding:0;}
+  #connect .clang{position:static;align-self:flex-end;margin:0 0 10px;top:auto;right:auto;}
+  #connect .cfoot{position:static;bottom:auto;margin-top:14px;}
+  #connect .ccrest{margin:2px 0 14px;gap:6px;}
+  #connect .ccrest .ring{width:48px;height:48px;}
+  #connect .ccrest .ring .dia{width:25px;height:25px;}
+  #connect .ccrest .wtag{display:none;}
+  #connect .cnew{padding:13px;min-height:46px;}
+  #connect .cdiv{margin:13px 0 11px;}
+  #connect .csoc{width:46px;height:46px;}
+  #connect .cstack{margin-top:14px;}
+}
+
+/* Fit the welcome actions, APK build and legal links into a short portrait screen.
+   Longer forms and the keyboard can still use the entry screen's vertical scroll. */
+@media (max-width:600px) and (max-height:840px){
+  #connect[data-stage="welcome"]{padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right))
+    max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));}
+  #connect .clang{margin-bottom:6px;}
+  #connect[data-stage="welcome"] .cbox{padding:12px 14px;}
+  #connect .ccrest{flex-direction:row;flex-wrap:wrap;justify-content:center;gap:14px;margin:6px 0 12px;}
+  #connect .ccrest .ring{width:32px;height:32px;}
+  #connect .ccrest .ring::before{inset:-4px;}
+  #connect .ccrest .ring .dia{width:18px;height:18px;}
+  #connect .ccrest .wm{font-size:var(--fs-title);letter-spacing:3px;white-space:normal;}
+  #cwelcome .csub{margin:0 0 10px;}
+  #connect .cdiv{margin:8px 0;}
+  #connect .capk{margin-top:4px;min-height:44px;}
+  #connect .cstack,#connect .clink,#connect .cstat:not(:empty){margin-top:4px;}
+  #connect .cupd{margin-top:6px;min-height:44px;}
+  #connect .cver,#connect .cfoot{margin-top:4px;}
+}
+@media (max-width:600px) and (max-height:640px){
+  #connect[data-stage="welcome"] .cbox{padding-block:8px;}
+  #connect .cfoot{row-gap:2px;}
+  #connect .csignin-options{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;}
+  #connect .cdiv{display:block;margin:0;}
+  #connect .csocial{gap:6px;}
+  #connect .csoc{width:44px;height:44px;}
+  #connect[data-stage="welcome"] .cbuild{display:flex;align-items:center;justify-content:center;gap:8px;}
+  #connect .cupd{flex:1;min-width:0;padding:4px 8px;}
+  #connect .cver{overflow-wrap:anywhere;}
+}
+
+/* Native APK download: measured bytes, indeterminate while preparing/checking. */
+#ub-progress{display:block;width:100%;height:8px;margin:12px 0 4px;accent-color:var(--cyan);border:0;border-radius:4px;overflow:hidden;}
+#ub-progress[hidden]{display:none;}
+#ub-progress::-webkit-progress-bar{background:var(--line);}
+#ub-progress::-webkit-progress-value{background:var(--cyan);}
+#ub-progress::-moz-progress-bar{background:var(--cyan);}
+#updbar .ub-go[aria-disabled="true"]{opacity:.55;cursor:wait;}
+
+dialog.commander-setup{width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - 24px);box-sizing:border-box;
+  padding:0;border:1px solid #396975;border-radius:14px;background:#091b26;color:var(--ink);font-family:var(--sf-font);}
+.commander-setup::backdrop{background:#020811da;}
+.commander-setup form{display:grid;grid-template-rows:auto auto minmax(80px,1fr) auto auto;gap:10px;padding:16px;box-sizing:border-box;max-height:calc(100dvh - 28px);overflow:auto;}
+.commander-setup h2,.commander-setup p{margin:0;}
+.commander-identity{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:12px;}
+.commander-identity img{width:76px;height:76px;object-fit:cover;background:#102634;border:1px solid var(--line);border-radius:8px;}
+.commander-identity label{display:grid;gap:4px;}
+.commander-identity input{min-width:0;}
+.commander-setup input[name=login]{padding:10px;border:1px solid var(--line);border-radius:8px;background:#102634;color:inherit;font:inherit;}
+.commander-setup fieldset{display:flex;flex-direction:column;margin:0;padding:0;border:0;min-height:0;overflow:hidden;}
+.commander-setup legend{margin-bottom:6px;}
+.commander-faces{overflow-y:auto;overscroll-behavior:contain;min-height:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:7px;padding:3px;}
+.commander-faces label{position:relative;cursor:pointer;}
+.commander-faces input{position:absolute;opacity:0;}
+.commander-faces img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:7px;border:2px solid transparent;box-sizing:border-box;}
+.commander-faces input:checked+img{border-color:var(--cyan);}
+.commander-faces input:focus-visible+img{outline:2px solid white;}
+.commander-setup footer{grid-row:5;display:flex;justify-content:space-between;gap:8px;}
+.commander-setup footer button{min-height:44px;padding:6px 12px;}
+.commander-setup p:empty{display:none;}
+
+#cregister[data-provider="discord"] .password-registration { display: none; }
+#setup.random-spawn #setupmap, #setup.random-spawn #setuplegend { display: none; }

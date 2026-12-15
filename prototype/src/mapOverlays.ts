@@ -11,11 +11,18 @@
  * был бы циклом. Зовут его кадр `renderMap()` и прицелы `mapAim.ts`: круги и уголки у них
  * те же.
  */
+import { attackPathColor, strokeAttackPath } from './attackPath';
 import type { GameState, ShuttleStrike, Squadron } from '../../packages/shared-core/src/index';
-import { legT, rallyPointOf, roadAhead } from '../../packages/shared-core/src/index';
+import { getStance, journeyDestination, legT, rallyPointOf, roadAhead } from '../../packages/shared-core/src/index';
+import { rememberDrawnWing, resetDrawnWings } from './aircraftImpacts';
+import { patrolPose } from './patrolPose';
+import { queueFlightTag, flightEta } from './flightTag';
+import { fleetRouteArrival } from './fleetRouteTime';
+import { drawFlightFormation } from '../../packages/client/src/flightFormation';
 import { drawShipShape } from '../../packages/client/src/shipShapes';
 import { rgba } from '../../packages/client/src/holoDraw';
 import { patrolMarks } from '../../decisions/patrolMarks';
+import { seenSortieMarks } from '../../decisions/seenSortieMarks';
 import { routeShown, routeStroke } from '../../decisions/fleetRoute';
 import { swarmNetMarks } from '../../decisions/swarmNetMarks';
 import { abilityRings } from './abilityRings';
@@ -26,14 +33,14 @@ import { fleetOriginPx, fleetPos, selectedFleetIds, strikeBasePos, strikeWorldPo
 import { countdownHMS, fmtHrs } from './format';
 import { HOUR, data } from './game';
 import { fxBlur, fxBreath } from './graphicsPrefs';
-import { selFleet, selFleets, selPlanet, selStrike, strikeAim } from './interaction';
+import { rallyAim, selFleet, selFleets, selPlanet, selStrike, strikeAim } from './interaction';
 import { cam, visible, world, worldDist } from './mapCamera';
 import { known, vision } from './mapFog';
-import { ABILITY_RING, CORR_LIVE, CORR_ONCE, LOCK, R_AA, R_ARTY, R_WING, TAU, ownerColor } from './mapPalette';
+import { ABILITY_RING, CORR_LIVE, CORR_ONCE, HOSTILE, LOCK, R_AA, R_ARTY, RALLY, R_WING, TAU, ownerColor } from './mapPalette';
 import { bracketStrokes } from './mapShapes';
 import { squadronCallsignOf } from './squadronPanel';
 import { strikeTrails } from './strikeTrail';
-import { dominantUnit, unitShape } from './unitGlyphs';
+import { unitShape } from './unitGlyphs';
 
 /** Эскадра взведённого прицела удара: из ангара или в воздухе. */
 export interface AimedSquadron {
@@ -182,6 +189,10 @@ export function drawFleetRoutes() {
   const cx = game.ctx();
   const s = game.world();
   const ME = game.me();
+  const now = game.now();
+  const clock = performance.now();
+  const pursuits = new Set(Object.values(s.heroes ?? {}).flatMap((h) =>
+    h.pursuit && h.pursuit.until > now ? [h.pursuit.fleetId] : []));
   for (const f of Object.values(s.fleets)) {
     // Чей маршрут виден, где он кончается и как выглядит — `fleetRoute.ts` (REFM-95);
     // здесь остаётся проекция мировых точек на экран.
@@ -189,22 +200,35 @@ export function drawFleetRoutes() {
     const start = fleetOriginPx(f);
     if (!start) continue;
     const sel = selFleet === f.id || selFleets.has(f.id);
+    if ((cam.scale >= 0.9 || sel) && visible(start, 0)) {
+      const left = fleetRouteArrival(s, f, f.movement) - now;
+      if (left > 0) queueFlightTag({ at: start, colour: ownerColor(f.owner), eta: flightEta(left) });
+    }
     // Путь впереди — по ДОРОГАМ, тем же правилом развилок, что водит флот ядро
     // (`roadAhead`, ROADS-2): линия не обещает дорогу, по которой флот не полетит.
-    const ahead = roadAhead(s, f.movement, legT(f.movement, game.now())).slice(1);
+    const ahead = roadAhead(s, f.movement, legT(f.movement, now)).slice(1);
     const pts = [{ x: start.x, y: start.y }, ...ahead.map((p) => world(p))];
     if (pts.length < 2) continue;
     const stroke = routeStroke(sel);
+    // The chain driver consumes the move as soon as the fleet departs.
+    const steps = s.orders?.[f.id]?.steps;
+    const head = steps?.[0];
+    const assault = head?.kind === 'assault' ||
+      (head?.kind === 'move' && head.to === journeyDestination(f.movement) && steps?.[1]?.kind === 'assault');
+    const attack = f.movement.attackApproach || assault || pursuits.has(f.id);
     cx.save();
-    cx.setLineDash([4, 6]);
-    cx.strokeStyle = rgba(LOCK, stroke.alpha);
-    cx.lineWidth = stroke.width;
-    cx.shadowColor = LOCK;
+    cx.strokeStyle = attack ? attackPathColor(clock) : rgba(LOCK, stroke.alpha);
+    cx.lineWidth = attack && !sel ? 1.5 : stroke.width;
+    cx.shadowColor = attack ? HOSTILE : LOCK;
     cx.shadowBlur = fxBlur(stroke.blur);
-    cx.beginPath();
-    cx.moveTo(pts[0]!.x, pts[0]!.y);
-    for (let i = 1; i < pts.length; i++) cx.lineTo(pts[i]!.x, pts[i]!.y);
-    cx.stroke();
+    if (attack) strokeAttackPath(cx, pts, clock);
+    else {
+      cx.setLineDash([4, 6]);
+      cx.beginPath();
+      cx.moveTo(pts[0]!.x, pts[0]!.y);
+      for (let i = 1; i < pts.length; i++) cx.lineTo(pts[i]!.x, pts[i]!.y);
+      cx.stroke();
+    }
     const d = pts[pts.length - 1]!;
     cx.setLineDash([]);
     cx.beginPath();
@@ -214,34 +238,97 @@ export function drawFleetRoutes() {
   }
 }
 
-/**
- * Точка сбора ВЫБРАННОГО мира-верфи (RALLY-1): прямой пунктир от мира к цели и кольцо на
- * цели. Только у выбранного мира, как точка сбора здания в RTS: на большой карте линии
- * всех верфей разом читались бы шумом. Прямая, а не путь по дорогам: это назначение, а не
- * маршрут, — путь каждого вылета рисует `drawFleetRoutes`.
- */
-export function drawRallyPoint(): void {
-  if (!selPlanet) return;
+/** Флажок точки сбора стоит над целью, а не на ней: тап по самому миру выбирает мир,
+ *  а по флажку — точку (RALLY-2). Смещение — в пикселях экрана, при любом зуме. */
+export const RALLY_PIN_LIFT = 22;
+
+/** Где флажок точки сбора ВЫБРАННОГО мира на экране (`null` — точки нет). Его берут и
+ *  рисунок, и тап: палец ловит ровно то место, где флажок нарисован. */
+export function rallyPin(): { from: string; x: number; y: number } | null {
+  if (!selPlanet) return null;
   const s = game.world();
   const to = rallyPointOf(s, game.me(), selPlanet);
-  const from = s.planets[selPlanet];
   const dest = to ? s.planets[to] : undefined;
-  if (!from || !dest) return;
-  const a = world(from.position);
+  if (!dest) return null;
   const b = world(dest.position);
+  return { from: selPlanet, x: b.x, y: b.y - RALLY_PIN_LIFT };
+}
+
+/**
+ * Точка сбора ВЫБРАННОГО мира-верфи (RALLY-1): прямая от мира к цели и флажок над целью.
+ * Только у выбранного мира, как точка сбора здания в RTS: на большой карте линии всех
+ * верфей разом читались бы шумом. Прямая, а не путь по дорогам: это назначение, а не
+ * маршрут, — путь каждого вылета рисует `drawFleetRoutes`, а путь при выборе точки —
+ * `drawRallyAim`. Оранжевым (RALLY-2, заказ владельца 2026-11-12). Пока точку переносят,
+ * старую прямую не рисуем: на экране один ответ «куда полетят».
+ */
+export function drawRallyPoint(): void {
+  const pin = rallyPin();
+  if (!pin || rallyAim === pin.from) return;
+  const s = game.world();
+  const from = s.planets[pin.from];
+  if (!from) return;
+  const a = world(from.position);
+  const b = { x: pin.x, y: pin.y + RALLY_PIN_LIFT };
   const cx = game.ctx();
   cx.save();
-  cx.strokeStyle = rgba(LOCK, 0.8);
-  cx.lineWidth = 1.5;
-  cx.setLineDash([2, 6]);
+  cx.strokeStyle = rgba(RALLY, 0.85);
+  cx.fillStyle = rgba(RALLY, 0.9);
+  cx.lineWidth = 1.6;
   cx.beginPath();
   cx.moveTo(a.x, a.y);
   cx.lineTo(b.x, b.y);
   cx.stroke();
-  cx.setLineDash([]);
   cx.beginPath();
   cx.arc(b.x, b.y, 10, 0, TAU);
   cx.stroke();
+  cx.restore();
+  drawRallyFlag(pin.x, pin.y);
+}
+
+/** Флажок точки сбора: древко вниз к цели и полотнище вправо. `x, y` — верх древка над
+ *  целью (`rallyPin`); его же рисует перенос точки под пальцем (`drawRallyAim`). */
+export function drawRallyFlag(x: number, y: number): void {
+  const cx = game.ctx();
+  cx.save();
+  cx.strokeStyle = rgba(RALLY, 0.85);
+  cx.fillStyle = rgba(RALLY, 0.9);
+  cx.lineWidth = 2;
+  cx.beginPath();
+  cx.moveTo(x, y + RALLY_PIN_LIFT - 10);
+  cx.lineTo(x, y - 8);
+  cx.stroke();
+  cx.beginPath();
+  cx.moveTo(x, y - 8);
+  cx.lineTo(x + 11, y - 4);
+  cx.lineTo(x, y);
+  cx.closePath();
+  cx.fill();
+  cx.restore();
+}
+
+function drawAirFormation(
+  cx: CanvasRenderingContext2D, at: { x: number; y: number }, heading: number, colour: string,
+  alpha: number, units: readonly { unit: string; count: number }[], machines: number, faction?: string,
+): void {
+  cx.save();
+  cx.translate(at.x, at.y);
+  cx.rotate(heading);
+  cx.fillStyle = rgba(colour, 0.24);
+  cx.strokeStyle = rgba(colour, alpha);
+  let stack = 0;
+  let end = units[0]?.count ?? 0;
+  drawFlightFormation(cx, machines, (index) => {
+    while (index >= end && stack + 1 < units.length) end += units[++stack]!.count;
+    const id = units[stack]!.unit;
+    const def = data.units[id];
+    cx.save();
+    cx.rotate(Math.PI / 2);
+    cx.scale(0.68, 0.68);
+    cx.translate(-12, -12);
+    drawShipShape(cx, (def && unitShape(def, id, faction)) || 'fighter', cam.scale >= 0.9);
+    cx.restore();
+  });
   cx.restore();
 }
 
@@ -259,55 +346,51 @@ export function drawStrikeTrails(now: number): void {
   const cx = game.ctx();
   const s = game.world();
   const ME = game.me();
-  const trails = strikeTrails(s.strikes, { me: ME, now: game.now(), basePos: strikeBasePos });
+  const flightNow = game.now();
+  const trails = strikeTrails(s.strikes, {
+    me: ME, now: flightNow, basePos: strikeBasePos,
+    hostileLanding: (id) => {
+      if (!known(id)) return false;
+      const owner = s.planets[id]?.owner;
+      return owner === null || (!!owner && owner !== ME && getStance(s, ME, owner) === 'war');
+    },
+  });
+  resetDrawnWings();
   if (!trails.length) return;
   cx.save();
   for (const tr of trails) {
     const a = world(tr.from);
     const b = world(tr.to);
-    const m = world(tr.at);
-    if (!visible(a, 160) && !visible(b, 160)) continue;
+    const center = world(tr.at);
+    const pose = tr.patrolRadius ? patrolPose(center, tr.at, tr.patrolRadius, now) : null;
+    const m = pose ?? center;
+    if (!visible(m, 160) && !visible(a, 160) && !visible(b, 160)) continue;
     // Обратная нога БЛЕДНЕЕ: удар уже случился, и путь домой не требует внимания так,
     // как путь к цели, — иначе возвращающееся звено кричало бы громче летящего в бой.
     // Выбранная эскадра (SHU-6.14) ярче любой ноги: игрок смотрит на её курс.
     const picked = tr.id === selStrike;
     const alpha = picked ? 0.85 : tr.leg === 'back' ? 0.3 : 0.55;
-    cx.strokeStyle = rgba(R_WING, alpha);
-    cx.lineWidth = 1.1;
+    cx.lineWidth = tr.attack ? 1.6 : 1.1;
+    cx.shadowColor = tr.attack ? HOSTILE : R_WING;
+    cx.shadowBlur = fxBlur(6);
+    if (tr.attack) strokeAttackPath(cx, [m, b], now);
+    else {
+      cx.strokeStyle = rgba(R_WING, alpha);
+      cx.beginPath();
+      cx.moveTo(a.x, a.y);
+      cx.lineTo(b.x, b.y);
+      cx.stroke();
+    }
     cx.setLineDash([]);
     cx.shadowColor = R_WING;
-    cx.shadowBlur = fxBlur(6);
-    cx.beginPath();
-    cx.moveTo(a.x, a.y);
-    cx.lineTo(b.x, b.y);
-    cx.stroke();
     // Тот же корпус, что в ангаре: перехватчик, бомбардировщик или десантный челнок.
     // Фильтр своих вылетов уже выполнен в strikeTrails; чужой состав сюда не попадает.
-    const ang = Math.atan2(b.y - a.y, b.x - a.x);
-    const dom = dominantUnit(tr.units, data);
-    cx.save();
-    cx.translate(m.x, m.y);
-    cx.rotate(ang + Math.PI / 2);
-    cx.scale(0.68, 0.68);
-    cx.translate(-12, -12);
-    cx.fillStyle = rgba(R_WING, 0.24);
-    cx.strokeStyle = rgba(R_WING, tr.leg === 'back' ? 0.55 : 0.95);
-    drawShipShape(
-      cx,
-      (dom && unitShape(dom.def, dom.unit, s.players[ME]?.faction)) || 'fighter',
-      cam.scale >= 0.9,
-    );
-    cx.restore();
-    // Подпись — позывной и число бортов, ТОТ ЖЕ позывной, что у карточки в порту:
-    // игрок обязан узнать в летящем значке звено, которое отправлял.
-    if (cam.scale >= 0.9) {
-      cx.setLineDash([]);
-      cx.shadowBlur = 0;
-      cx.fillStyle = rgba(R_WING, tr.leg === 'back' ? 0.5 : 0.8);
-      cx.font = '10px ui-monospace, monospace';
-      cx.textAlign = 'center';
-      cx.fillText(`${squadronCallsignOf(tr.squadronId)} ·${tr.machines}`, m.x, m.y - 9);
-      cx.textAlign = 'start';
+    const ang = pose?.heading ?? Math.atan2(b.y - a.y, b.x - a.x);
+    rememberDrawnWing(tr, ang, s.players[ME]?.faction);
+    drawAirFormation(cx, m, ang, R_WING, tr.leg === 'back' ? 0.55 : 0.95, tr.units, tr.machines, s.players[ME]?.faction);
+    if (cam.scale >= 0.9 || picked) {
+      const eta = tr.leg === 'patrol' ? undefined : flightEta(tr.arrivesAt - flightNow);
+      queueFlightTag({ at: m, name: squadronCallsignOf(tr.squadronId), count: tr.machines, colour: R_WING, eta });
     }
     // Рамка выбора — та же, что у выбранного флота: эскадра в воздухе выделяется как он.
     if (picked) targetBrackets(m.x, m.y, 13, now);
@@ -395,7 +478,7 @@ export function drawPatrolCircle(
  * союзник, нейтрал — та же палитра, что у его флотов), в центре корпус ведущей машины и
  * число бортов. Отсчёта нет: срок висения чужого патруля наблюдателю не виден.
  */
-export function drawSeenPatrols(): void {
+export function drawSeenPatrols(now = performance.now()): void {
   const cx = game.ctx();
   const s = game.world();
   const seen = vision?.seenPatrols ?? [];
@@ -407,25 +490,49 @@ export function drawSeenPatrols(): void {
     if (!visible(c, r + 40)) continue;
     const tone = ownerColor(p.owner);
     drawPatrolCircle(c, r, 'live', tone);
-    const dom = dominantUnit(p.units, data);
-    cx.save();
-    cx.translate(c.x, c.y);
-    cx.scale(0.68, 0.68);
-    cx.translate(-12, -12);
-    cx.fillStyle = rgba(tone, 0.24);
-    cx.strokeStyle = rgba(tone, 0.95);
-    drawShipShape(
-      cx,
-      (dom && unitShape(dom.def, dom.unit, s.players[p.owner]?.faction)) || 'fighter',
-      cam.scale >= 0.9,
-    );
-    cx.restore();
+    const machines = p.units.reduce((n, u) => n + u.count, 0);
+    const pose = patrolPose(c, p.at, p.radius, now);
+    drawAirFormation(cx, pose, pose.heading, tone, 0.95, p.units, machines, s.players[p.owner]?.faction);
     if (cam.scale >= 0.9) {
-      const machines = p.units.reduce((n, u) => n + u.count, 0);
       cx.fillStyle = rgba(tone, 0.8);
       cx.font = '10px ui-monospace, monospace';
       cx.textAlign = 'center';
-      cx.fillText(`·${machines}`, c.x, c.y - 9);
+      cx.fillText(`·${machines}`, pose.x, pose.y - (machines > 1 ? 20 : 9));
+      cx.textAlign = 'start';
+    }
+  }
+  cx.restore();
+}
+
+/** Чужая авиация в моём обзоре: висящие патрули (круг и состав), затем эскадры в полёте. */
+export function drawSeenAircraft(now = performance.now()): void {
+  drawSeenPatrols(now);
+  drawSeenSorties();
+}
+
+/**
+ * ЧУЖИЕ ЭСКАДРЫ В ПОЛЁТЕ (резолюция владельца 2026-11-06) — кто летит через мой обзор.
+ *
+ * Кого видно и где он в этом кадре, решают ядро (`sortiesSeenBy`) и `seenSortieMarks.ts`;
+ * здесь только канва. Корпус ведущей машины цветом хозяина, носом по курсу, и число бортов.
+ * Трассы нет: база и цель чужой эскадры зрителю не видны, курс читается по носу.
+ */
+export function drawSeenSorties(): void {
+  const cx = game.ctx();
+  const s = game.world();
+  const marks = seenSortieMarks(vision?.seenSorties, s.time, game.now());
+  if (!marks.length) return;
+  cx.save();
+  for (const m of marks) {
+    const c = world(m.at);
+    if (!visible(c, 40)) continue;
+    const tone = ownerColor(m.owner);
+    drawAirFormation(cx, c, m.heading, tone, m.leg === 'back' ? 0.55 : 0.95, m.units, m.machines, s.players[m.owner]?.faction);
+    if (cam.scale >= 0.9) {
+      cx.fillStyle = rgba(tone, 0.8);
+      cx.font = '10px ui-monospace, monospace';
+      cx.textAlign = 'center';
+      cx.fillText(`·${m.machines}`, c.x, c.y - (m.machines > 1 ? 20 : 9));
       cx.textAlign = 'start';
     }
   }

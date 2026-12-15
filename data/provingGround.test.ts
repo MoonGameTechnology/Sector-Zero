@@ -22,6 +22,7 @@ import {
   type MatchMap,
 } from '../packages/shared-core/src/index';
 import { regionKey } from '../decisions/regionName';
+import { isCelestialRing, ringKindOf } from '../decisions/celestialRing';
 import { ru } from '../localization/ru';
 import { en } from '../localization/en';
 import { shippedGameData } from './bundle';
@@ -42,11 +43,11 @@ const ME = PROVING_GROUND_PLAYER;
 const capitalOf = (owner: string): string => ids.find((id) => map.sectors[id]!.owner === owner && map.sectors[id]!.kind === 'planet')!;
 
 /** Что игрок СТРОИТ — ворота ядра (`construction.ts`, `faction.ts`): не выдаваемое, не
- *  уникальное для фракции, не корабль героя. */
+ *  уникальное для фракции, не корабль героя (родной и флагманские, HPR-1.7.2). */
 function playerUnits(d: GameData): string[] {
   const factionOnly = new Set(Object.values(d.factions).flatMap((f) => f.uniqueUnits));
   return Object.keys(d.units).filter(
-    (id) => id !== 'hero' && !factionOnly.has(id) && !d.units[id]!.traits.includes('issued'),
+    (id) => !d.units[id]!.traits.includes('hero') && !factionOnly.has(id) && !d.units[id]!.traits.includes('issued'),
   );
 }
 
@@ -54,18 +55,33 @@ describe('полигон — полнота каталога', () => {
   it('проходит валидатор на шипнутом каталоге; соседство — из мозаики; 70–90 провинций', () => {
     expect(validateMatchMap(map, data)).toEqual([]);
     expect(map.paths).toBeUndefined();
-    expect(ids.length).toBeGreaterThanOrEqual(70);
-    expect(ids.length).toBeLessThanOrEqual(90);
+    // Кольца вокруг тел (владелец 2026-11-18/19) — стена из провинций, а не места на карте.
+    const places = ids.filter((id) => !isCelestialRing(map.sectors[id]!.kind));
+    expect(places.length).toBeGreaterThanOrEqual(70);
+    expect(places.length).toBeLessThanOrEqual(90);
   });
 
   it('на нём ВСЕ виды провинций, все среды и все типы миров каталога', () => {
     const has = (pick: (id: string) => string | undefined): string[] =>
       [...new Set(ids.map(pick).filter((v): v is string => v !== undefined))].sort();
-    // Площадка крепости на развилке (`fork_station`, FORT-6.1) провинцией не бывает: она
-    // появляется в игре, когда крепость ставят на развилку дороги.
-    const provinceKinds = Object.keys(data.sectorKinds).filter((k) => k !== 'fork_station');
+    // Обе крепости карта не кладёт — их строит игрок. Площадка на развилке (`fork_station`,
+    // FORT-6.1) появляется, когда крепость ставят на развилку дороги; `void_station` — когда
+    // её поднимают на своей провинции (`data/seededFortress.test.ts`).
+    // Кольцо — вид своего тела: здесь стоят кольца тех тел, что есть на карте, а кольца
+    // остальных классов звёзд несут большие карты, как и сами классы.
+    const rings = new Set(ids.map((id) => ringKindOf(map.sectors[id]!)));
+    const provinceKinds = Object.keys(data.sectorKinds).filter(
+      (k) =>
+        k !== 'station_site' && k !== 'fork_station' && k !== 'void_station' && (!isCelestialRing(k) || rings.has(k)),
+    );
     expect(has((id) => map.sectors[id]!.kind)).toEqual(provinceKinds.sort());
-    expect(has((id) => map.sectors[id]!.terrain)).toEqual(Object.keys(data.sectors).sort());
+    // Star classes are one family (`data/sectors.json`): one star shows the kind, its class
+    // is one of six — the big maps carry the rest.
+    const star = (t: string) => data.sectors[t]!.family === 'star';
+    expect(has((id) => map.sectors[id]!.terrain).filter((t) => !star(t)).sort()).toEqual(
+      Object.keys(data.sectors).filter((t) => !star(t)).sort(),
+    );
+    expect(has((id) => map.sectors[id]!.terrain).filter(star)).toHaveLength(1);
     expect(has((id) => map.sectors[id]!.planetType)).toEqual(Object.keys(data.planetTypes).sort());
   });
 });
@@ -163,6 +179,7 @@ describe('полигон — песочница игрока', () => {
       const roster = allowedBuildings(data, capital);
       return (
         isBuildable(data, capital) &&
+        !def.retired &&
         !def.traits.includes('infected') &&
         (def.onlyOn === undefined || def.onlyOn.includes(capital.kind ?? '')) &&
         (roster === undefined || roster.includes(id))
@@ -171,6 +188,11 @@ describe('полигон — песочница игрока', () => {
     expect(capital.buildings.map((b) => b.type).sort()).toEqual(allowed.sort());
     for (const b of capital.buildings)
       expect([b.type, b.level]).toEqual([b.type, 1 + (data.buildings[b.type]!.upgrades?.length ?? 0)]);
+  });
+
+  it('the starting bureau supplies a usable agent in the authored Capitol', () => {
+    expect(state.capital?.[ME]).toBe(capital.id);
+    expect(state.spies?.[ME]).toMatchObject([{ state: 'rest', location: capital.id }]);
   });
 
   it('все технологии открыты, ресурсов с запасом', () => {

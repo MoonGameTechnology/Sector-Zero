@@ -17,7 +17,7 @@
   background: rgba(3, 14, 22, 0.72);
   border-radius: 8px;
 }
-#herobody .hx-person > .hero-portrait {
+#herobody .hx-person > :is(.hero-portrait, .ps-stage) {
   width: 100%;
   align-self: start;
   border-bottom: 1px solid var(--cyan);
@@ -51,7 +51,7 @@
   #herobody .hx-person {
     grid-template-columns: 1fr;
   }
-  #herobody .hx-person > .hero-portrait {
+  #herobody .hx-person > :is(.hero-portrait, .ps-stage) {
     max-width: 190px;
     justify-self: center;
   }

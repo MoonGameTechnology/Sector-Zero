@@ -14,14 +14,19 @@ import {
   engagementOf,
   flashBattles,
   fleetRadarRange,
+  fleetSightBonus,
   identifiedNodes,
   isVisibleTo,
+  radarSignatures,
+  radarSources,
   sensorCoverage,
+  sensorCoverageOf,
   sightCircles,
   sightRulesOf,
   stackRadarRange,
   visibleState,
   visibleView,
+  viewCoverage,
   worldSightOf,
 } from './visibility';
 import type { VisibleState } from './visibility';
@@ -60,6 +65,12 @@ const data: GameData = parseGameData({
       tag: 'horizontal',
       effects: { stats: { radarRange: 180 } },
       allowed: { units: ['picket'] },
+    },
+    optics: {
+      name: 'Optics',
+      slot: 'utility',
+      tag: 'horizontal',
+      effects: { stats: { sightRange: 30 } },
     },
   },
 });
@@ -139,6 +150,53 @@ function scenario(): GameState {
   };
 }
 
+describe('finished-match map inspection', () => {
+  it('reveals every node and fleet only after the server decides the match, retaining private boundaries', () => {
+    const state = scenario();
+    state.fleets.travelling = {
+      ...fleet('travelling', 'p2', 'D', [['cruiser', 1]]), location: null,
+      movement: { from: 'D', to: 'E', departedAt: 0, arrivesAt: 1000 },
+    };
+    const special = { ...data, units: {
+      ...data.units,
+      mine: { ...data.units.cruiser!, traits: ['mine'] },
+      missile: { ...data.units.cruiser!, traits: ['missile'] },
+    } };
+    state.fleets.mine = fleet('mine', 'p2', 'D', [['mine', 1]]);
+    state.fleets.missile = fleet('missile', 'p2', 'D', [['missile', 1]]);
+    state.fog = { p1: {}, p2: {} };
+    state.planets.D!.buildQueue = [];
+    const live = visibleState(state, 'p1', special);
+    expect(live.planets.D!.owner).toBeNull();
+    expect(live.fleets['enemy-hidden']).toBeUndefined();
+    expect(live.fleets.mine).toBeUndefined();
+    expect(live.fleets.missile).toBeUndefined();
+    expect(isVisibleTo(state, 'p1', { planetId: 'D' }, special)).toBe(false);
+    state.match.status = 'ended';
+    state.match.endedAt = state.time;
+    const original = structuredClone(state);
+    const view = visibleState(state, 'p1', special);
+    expect(viewCoverage(state, 'p1', special).identify.size).toBe(5);
+    expect(sensorCoverage(state, 'p1', special).identify.has('D')).toBe(false);
+    expect(view.planets.D!.owner).toBe('p2');
+    expect(view.planets.D!.garrison).toEqual(state.planets.D!.garrison);
+    expect(Object.keys(view.fleets).sort()).toEqual(Object.keys(state.fleets).sort());
+    expect(view.remembered).toEqual([]);
+    expect(view.signatures).toEqual([]);
+    expect(isVisibleTo(state, 'p1', { planetId: 'D' }, special)).toBe(true);
+    expect(isVisibleTo(state, 'p1', { fleetId: 'mine' }, special)).toBe(true);
+    expect(isVisibleTo(state, 'p1', { fleetId: 'absent' }, special)).toBe(false);
+    expect(view.rng).toBeUndefined();
+    expect(view.fog).toBeUndefined();
+    expect(view.scheduleSeq).toBeUndefined();
+    expect(view.players.p2!.resources).toEqual({});
+    expect(view.players.p2!.technologies).toBeUndefined();
+    expect(view.planets.D!.buildQueue).toBeUndefined();
+    expect(view.scheduled).toEqual([]);
+    expect(state).toEqual(original);
+  });
+});
+
 describe('visibleState — diplomatic offers are private to the two parties', () => {
   it('keeps the viewer’s sent/received offers, strips everyone else’s negotiations', () => {
     const state = scenario();
@@ -187,6 +245,7 @@ describe('visibleState — order chains are the owner’s secret (future intent)
       id,
       units: [{ unit: 'cruiser', count: 1 }],
       hold,
+      readyAt: 5_000, // срок заправки — след недавнего вылета, тоже только свой
     });
     // B — опознанный узел (прыжок от A), и он же рядом с A: каждая сторона опознаёт базы
     // другой.
@@ -200,7 +259,10 @@ describe('visibleState — order chains are the owner’s secret (future intent)
         ...Object.values(view.planets).filter((pl) => pl.owner !== me).flatMap((pl) => pl.hangar ?? []),
         ...Object.values(view.fleets).filter((f) => f.owner !== me).flatMap((f) => f.hangar ?? []),
       ];
-      return { ids: all.map((q) => q.id), held: all.filter((q) => q.hold !== undefined).map((q) => q.id) };
+      return {
+        ids: all.map((q) => q.id),
+        held: all.filter((q) => q.hold !== undefined || q.readyAt !== undefined).map((q) => q.id),
+      };
     };
     for (const [me, other] of [['p1', 'sq:p2:2'], ['p2', 'sq:p1:2']] as const) {
       const view = visibleState(state, me, data);
@@ -213,6 +275,7 @@ describe('visibleState — order chains are the owner’s secret (future intent)
     const mine = visibleState(state, 'p1', data);
     expect(mine.planets.A?.hangar?.[0]?.hold).toEqual({ at: { x: 40, y: 0 } });
     expect(mine.fleets['mine-1']?.hangar?.[0]?.hold).toEqual({});
+    expect(mine.planets.A?.hangar?.[0]?.readyAt).toBe(5_000);
     // Проекция не трогает сам мир: туман режет копию.
     expect(state.planets.B?.hangar?.[0]?.hold).toEqual({ at: { x: 120, y: 5 } });
   });
@@ -226,6 +289,18 @@ describe('visibleState — order chains are the owner’s secret (future intent)
     expect(view.forcedMarch).toEqual({ 'mine-1': true }); // the enemy's march is his secret
     state.forcedMarch = { 'enemy-near': true };
     expect('forcedMarch' in visibleState(state, 'p1', data)).toBe(false);
+  });
+
+  it('заряд чужого флота — намерение: не виден; свой — виден (резолюция 2026-11-17)', () => {
+    const state = scenario();
+    const charge = { damage: 9, until: state.time + 1000 };
+    state.fleets['enemy-near'] = { ...state.fleets['enemy-near']!, overcharge: { ...charge } };
+    state.fleets['mine-1'] = { ...state.fleets['mine-1']!, overcharge: { ...charge } };
+    const view = visibleState(state, 'p1', data);
+    // Проверка не пустая: сам флот виден, вырезан только заряд.
+    expect(view.fleets['enemy-near']).toBeDefined();
+    expect(view.fleets['enemy-near']?.overcharge).toBeUndefined();
+    expect(view.fleets['mine-1']?.overcharge).toEqual(charge);
   });
 
   it('маршрут чужого флота — намерение: виден текущий участок, но не цель, прыжки и `resume`', () => {
@@ -393,6 +468,15 @@ describe('visibleState (fog of war as a security boundary)', () => {
     // status/winner stay public; the source state is untouched (purity)
     expect(view.match.status).toBe('ongoing');
     expect(state.match.scores.p2?.total).toBe(240);
+  });
+
+  it('fogs battle points (BAL-16): an enemy line would reveal a battle behind the fog', () => {
+    const state = scenario();
+    state.match.battlePoints = { p1: 16, p2: 40 };
+    expect(visibleState(state, 'p1', data).match.battlePoints).toEqual({ p1: 16 });
+    state.match.battlePoints = { p2: 40 };
+    expect(visibleState(state, 'p1', data).match.battlePoints).toBeUndefined();
+    expect(state.match.battlePoints).toEqual({ p2: 40 }); // source untouched (purity)
   });
 
   it('keeps the viewer own pending schedule, drops enemy timers (no future-intent leak)', () => {
@@ -1141,6 +1225,33 @@ describe('зрение — только круги (решение владел�
     expect([seen.has('POST'), seen.has('BY'), seen.has('BEYOND')]).toEqual([true, true, false]);
   });
 
+  it('оптика расширяет глаза флота, а не радар: лучший корабль, без множителя радара', () => {
+    const fleet: Fleet = {
+      id: 'f',
+      owner: 'p1',
+      location: 'POST',
+      movement: null,
+      units: [
+        { unit: 'cruiser', count: 3 },
+        { unit: 'picket', count: 1, modules: ['optics'] },
+        { unit: 'picket', count: 1, modules: ['optics'] },
+      ],
+      traits: [],
+    };
+    expect(fleetSightBonus(fleet, data)).toBe(30); // по флоту — максимум, не 60
+    expect(fleetSightBonus({ units: [{ unit: 'picket', count: 1, modules: ['optics', 'optics'] }] }, data)).toBe(60);
+    expect(fleetSightBonus({ units: [{ unit: 'picket', count: 0, modules: ['optics'] }] }, data)).toBe(0);
+    const st = circlesState({ fleets: { f: fleet }, sight: { world: 0, fleet: 40, radarScale: 2 } });
+    st.planets.POST = planet('POST', null, [], at(2000));
+    const eye = sightCircles(st, 'p1', data).find((c) => c.source.id === 'f')!;
+    // 40 + 30 = 70 глаз; радар пикета 60 × 2 = 120, его половина 60 < 70.
+    expect([eye.identify, eye.signature]).toEqual([70, 120]);
+    st.planets.SEEN = planet('SEEN', null, [], at(2000 + 69));
+    st.planets.DARK = planet('DARK', null, [], at(2000 + 71));
+    const seen = identifiedNodes(st, 'p1', data);
+    expect([seen.has('SEEN'), seen.has('DARK')]).toEqual([true, false]);
+  });
+
   it('числа режима: масштаб радара растягивает оба кольца', () => {
     const st = circlesState({ sight: { world: 0, fleet: 0, radarScale: 2.5 } });
     st.planets.HOME!.buildings = [{ type: 'radar', level: 1, hp: 0 }];
@@ -1164,6 +1275,75 @@ describe('зрение — только круги (решение владел�
       );
       expect([p.id, identify.has(p.id)]).toEqual([p.id, inside]);
     }
+  });
+
+  it('сетка миров не меняет ответа: опознаны и засечены ровно миры внутри кругов, в порядке карты', () => {
+    // Миры по всей карте, в том числе ровно на границах клеток сетки (кратно 256) и ровно на
+    // краю круга мира (обзор 120 включительно). У p2 радар ур. 3 под двумя множителями —
+    // его квадрат шире всей сетки, и такой круг перебирает все миры. p3 в союзе с p1.
+    const st = circlesState({
+      players: {
+        p1: player('p1'),
+        p2: { ...player('p2'), faction: 'farsight', technologies: { completed: ['long_scan'] } },
+        p3: player('p3'),
+      },
+      diplomacy: { [pairKey('p1', 'p3')]: 'alliance' },
+    });
+    let seed = 7;
+    const next = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let i = 0; i < 60; i++) {
+      const x = Math.round((next() - 0.5) * 6000);
+      const y = Math.round((next() - 0.5) * 6000);
+      st.planets[`R${i}`] = planet(`R${i}`, i % 9 === 0 ? 'p3' : null, [], at(x, y));
+    }
+    for (let k = -4; k <= 4; k++) st.planets[`EDGE${k}`] = planet(`EDGE${k}`, null, [], at(256 * k, -256 * k));
+    st.planets.RIM = planet('RIM', null, [], at(120, 0)); // ровно обзор мира HOME
+    st.planets.HOME!.buildings = [{ type: 'radar', level: 1, hp: 0 }];
+    st.planets.FORT = planet('FORT', 'p2', [], { ...at(-2100, 1800), buildings: [{ type: 'radar', level: 3, hp: 0 }] });
+    st.fleets = {
+      s1: fleet('s1', 'p1', 'R3', [['scout', 1]]),
+      s3: fleet('s3', 'p3', 'EDGE2', [['cruiser', 1]]),
+    };
+    const bruteForce = (viewer: string): [string[], string[]] => {
+      const circles = sightCircles(st, viewer, data);
+      const identify: string[] = [];
+      const radar: string[] = [];
+      for (const p of Object.values(st.planets)) {
+        const d2 = circles.map((c) => {
+          const dx = p.position.x - c.x;
+          const dy = p.position.y - c.y;
+          return dx * dx + dy * dy;
+        });
+        const sensed = circles.map((c, i) => d2[i]! <= c.signature * c.signature);
+        if (sensed.some(Boolean)) radar.push(p.id);
+        if (circles.some((c, i) => sensed[i] && d2[i]! <= c.identify * c.identify)) identify.push(p.id);
+      }
+      return [identify, radar];
+    };
+    const all = sensorCoverageOf(st, ['p1', 'p2', 'p3'], data);
+    for (const viewer of ['p1', 'p2', 'p3']) {
+      const batch = all.get(viewer)!;
+      const single = sensorCoverage(st, viewer, data);
+      expect([[...batch.identify], [...batch.radar]]).toEqual(bruteForce(viewer));
+      expect([[...single.identify], [...single.radar]]).toEqual(bruteForce(viewer));
+    }
+    expect(all.get('p1')!.identify.has('RIM')).toBe(true);
+    // 700 × (1 + 0,5 + 0,5): квадрат круга — 11 × 11 клеток, больше, чем занято миров.
+    expect(sightCircles(st, 'p2', data).find((c) => c.source.id === 'FORT')!.signature).toBe(1400);
+    expect([...all.get('p1')!.identify]).toEqual([...all.get('p3')!.identify]); // союз делит зрение
+  });
+
+  it('сетка прошлого вызова служит, пока миры те же: новый и заменённый мир видны сразу', () => {
+    const st = circlesState();
+    expect(sensorCoverage(st, 'p1', data).identify.has('NEAR_UNLINKED')).toBe(true);
+    // Станция ставит новый мир в запись посреди хода — в то же состояние.
+    st.planets.STATION = planet('STATION', null, [], at(50));
+    expect(sensorCoverage(st, 'p1', data).identify.has('STATION')).toBe(true);
+    // Мир заменён объектом на другом месте, число миров то же.
+    st.planets.NEAR_UNLINKED = planet('NEAR_UNLINKED', null, [], at(3000));
+    expect(sensorCoverage(st, 'p1', data).identify.has('NEAR_UNLINKED')).toBe(false);
+    st.planets.NEAR_UNLINKED = planet('NEAR_UNLINKED', null, [], at(100));
+    expect(sensorCoverage(st, 'p1', data).identify.has('NEAR_UNLINKED')).toBe(true);
   });
 
   it('сломанные числа читаются как общие целиком — карта не слепнет от опечатки', () => {
@@ -1393,10 +1573,38 @@ describe('свой бой виден целиком (баг владельца 2
     expect(flash.get('b9')).toEqual(['p2', null, 'p3']);
   });
 
-  it('бой кончился — враг снова прячется в тумане', () => {
+  it('бой кончился и свои ушли — враг снова прячется в тумане', () => {
     const after = laneBattle();
     after.battles = {};
+    delete after.fleets.mine;
     after.fleets.foe = { ...after.fleets.foe!, battleId: null };
     expect(visibleState(after, 'p1', data).fleets.foe).toBeUndefined();
+  });
+});
+
+describe('миры списком от вызывающего (W7): тот же ответ без своего обхода записи', () => {
+  it('полный список в порядке записи даёт ровно то же, что обход записи', () => {
+    const s = scenario();
+    const list = Object.values(s.planets);
+    expect(sightCircles(s, 'p1', data, list)).toEqual(sightCircles(s, 'p1', data));
+    expect(sensorCoverage(s, 'p1', data, list)).toEqual(sensorCoverage(s, 'p1', data));
+    expect(sensorCoverageOf(s, ['p1', 'p2'], data, list)).toEqual(
+      sensorCoverageOf(s, ['p1', 'p2'], data),
+    );
+    expect(radarSources(s, 'p1', data, list)).toEqual(radarSources(s, 'p1', data));
+    const identify = identifiedNodes(s, 'p1', data);
+    expect(radarSignatures(s, 'p1', data, identify, undefined, list)).toEqual(
+      radarSignatures(s, 'p1', data, identify),
+    );
+  });
+
+  it('читается список, а не запись: мира, которого нет в списке, нет и в ответе', () => {
+    const s = scenario();
+    const withoutA = Object.values(s.planets).filter((p) => p.id !== 'A');
+    // A — единственный мир p1 и его единственный радар; у крейсера на A радара нет.
+    expect(sensorCoverage(s, 'p1', data).radar.has('C')).toBe(true);
+    expect(sightCircles(s, 'p1', data, withoutA).map((c) => c.source.kind)).not.toContain('world');
+    expect(radarSources(s, 'p1', data, withoutA)).toEqual([]);
+    expect(sensorCoverage(s, 'p1', data, withoutA).radar.has('C')).toBe(false);
   });
 });

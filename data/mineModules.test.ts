@@ -23,7 +23,7 @@ const spaceHulls = Object.keys(data.units).filter((id) => data.units[id]!.domain
 describe('ракетная мина — только корабль героя', () => {
   it('встаёт на корабль героя и ни на один другой корпус, даже в универсальный отсек', () => {
     expect(fits('hero', 'rocket_mine_layer')).toBe(true);
-    expect(spaceHulls.filter((u) => fits(u, 'rocket_mine_layer'))).toEqual(['hero']);
+    expect(spaceHulls.filter((u) => fits(u, 'rocket_mine_layer'))).toEqual(['hero', 'hero_raider']); // системный отсек — у родного и рейдера
   });
 
   it('подготовка Sector Zero её показывает: корабль героя — корпус игрока', () => {

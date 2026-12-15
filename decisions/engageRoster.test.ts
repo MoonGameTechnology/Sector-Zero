@@ -1,3 +1,4 @@
+import { attacks } from '../packages/shared-core/src/state/battle';
 import { describe, it, expect } from 'vitest';
 import { engageRoster } from './engageRoster';
 import { battleHostility, type ForecastSide } from './battleForecast';
@@ -99,7 +100,7 @@ function liveBattle(s: GameState, fleetId: string, target: string, me = 'me') {
   );
   if (!r.ok) throw new Error(`engage failed: ${r.code}`);
   const battle = r.state.battles[r.state.fleets[fleetId]!.battleId!]!;
-  return battle.sides.map((x) => [x.ref.kind === 'fleet' ? x.ref.fleetId : '', x.role]).sort();
+  return battle.sides.map((x) => [x.ref.kind === 'fleet' ? x.ref.fleetId : '', attacks(x) ? 'attacker' : 'defender']).sort();
 }
 const keysAndRoles = (sides: readonly ForecastSide[]) => sides.map((x) => [x.key, x.role]).sort();
 
@@ -127,7 +128,7 @@ describe('состав боя «Атаки» для прогноза прице�
     expect(brief(sides)).toEqual([
       ['A', 'attacker', 'mine'],
       ['D', 'defender', 'other'],
-      ['E', 'attacker', 'other'],
+      ['E', 'defender', 'other'],
     ]);
     expect(keysAndRoles(sides)).toEqual(liveBattle(s, 'A', 'D'));
   });
@@ -145,9 +146,9 @@ describe('состав боя «Атаки» для прогноза прице�
     const sides = roster(s, ['A'], 'D');
     expect(brief(sides)).toEqual([
       ['A', 'attacker', 'mine'],
-      ['A2', 'attacker', 'mine'],
+      ['A2', 'defender', 'mine'],
       ['D', 'defender', 'other'],
-      ['F', 'attacker', 'ally'],
+      ['F', 'defender', 'ally'],
     ]);
     expect(keysAndRoles(sides)).toEqual(liveBattle(s, 'A', 'D'));
   });

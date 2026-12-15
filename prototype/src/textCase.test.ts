@@ -4,6 +4,7 @@
 // Сторож держит это в листах партии и хаба и в строках локали: регистр слова решает строка,
 // а не `text-transform`.
 import { readFileSync } from 'node:fs';
+import { gameCss } from '../gameSheets.mjs';
 import { describe, expect, it } from 'vitest';
 import { en } from '../../localization/en';
 import { LOCALE_LABEL } from '../../localization/index';
@@ -11,13 +12,18 @@ import { ru } from '../../localization/ru';
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const BUILD = read('../build.mjs');
-/** CSS-шаблон общего интерфейса; Sector Zero также имеет собственный лист. */
-const GAME = /const css = `([\s\S]*?)\n`;/.exec(BUILD)?.[1] ?? '';
-if (!GAME) throw new Error('Game CSS template not found');
+/** Листы игры (`prototype/styles/`) и разметка страницы из `build.mjs`; пульт администратора
+ *  (`admin.css`) — инструмент, не игра. Sector Zero — эталон со своим листом, его подписи и так
+ *  пишутся обычным регистром. */
+const GAME =
+  gameCss() + BUILD.slice(BUILD.indexOf('const css = '), BUILD.indexOf('const adminCss = '));
 
 const SHEETS: Record<string, string> = {
-  'build.mjs': GAME,
+  'styles/*.css': GAME,
   'holographic.css': read('../holographic.css'),
+  'pc-frame.css': read('../pc-frame.css'),
+  'production-presentation.css': read('../production-presentation.css'),
+  'production-lanes.css': read('../production-lanes.css'),
   'bridge-shell.css': read('../bridge-shell.css'),
   'mobile-console.css': read('../mobile-console.css'),
   'mobile-strategy.css': read('../mobile-strategy.css'),
@@ -26,8 +32,8 @@ const SHEETS: Record<string, string> = {
   'ship-art.css': read('../ship-art.css'),
 };
 
-/** Знак игры: «VOID DOMINION» на хабе и на входе и строка под ним — логотип, а не подпись. */
-const BRAND = ['.hub-bt', '.ccrest .wm', '.ccrest .wtag'];
+/** Знак игры на входе и строка под ним — логотип, а не подпись. */
+const BRAND = ['.ccrest .wm', '.ccrest .wtag'];
 /** Ряды значков (★★★ модуля, ●●○ слотов героя) и «⠿» за ручкой окна — рисунок из символов. */
 const GLYPHS = ['.hx-pips', '.sc-stars', '.holo-drag-handle::before'];
 
@@ -85,10 +91,10 @@ describe('без КАПС с разрядкой (UIX-11.1)', () => {
 /** Сокращения пишутся заглавными и в обычной строке; остальное слово целиком заглавными —
  *  это КАПС-лейбл. Название игры и Sector Zero — имена собственные. */
 const ACRONYMS: Record<'ru' | 'en', ReadonlySet<string>> = {
-  ru: new Set('ИИ ПКО ПВО ЛС ОП КД ЛКМ ПКМ ПК НПЗ ОЗ ПРО БЧ АТК ЗАЩ СКР'.split(' ')),
+  ru: new Set('ИИ ПКО ПВО КР ЛС ОП КД ЛКМ ПКМ ПК НПЗ ОЗ ПРО БЧ АТК ЗАЩ СКР МБ'.split(' ')),
   en: new Set([
-    ...'AI HP XP CD HQ DM AA PD PVE PVP FFA DEV FPS PC APK VPN'.split(' '),
-    ...'ATK DEF SPD II III IV VI VOID DOMINION SECTOR ZERO'.split(' '),
+    ...'AI HP XP CD HQ CM DM AA PD PVE PVP FFA DEV FPS PC APK VPN MB'.split(' '),
+    ...'ATK DEF SPD II III IV VI VII VIII IX AVERION SECTOR ZERO'.split(' '),
   ]),
 };
 const CAPS_WORD: Record<'ru' | 'en', RegExp> = {
@@ -102,7 +108,8 @@ describe('строки локали — обычным регистром (UIX-1
     ['en', en],
   ] as const)('%s: слов целиком заглавными нет, кроме сокращений', (lang, messages) => {
     const caps = Object.entries(messages).flatMap(([key, text]) =>
-      (text.match(CAPS_WORD[lang]) ?? [])
+      // VK ID is the provider’s name as printed on its consent screen.
+      (text.replace(/\bVK ID\b/g, '').match(CAPS_WORD[lang]) ?? [])
         .filter((w) => !ACRONYMS[lang].has(w))
         .map((w) => `${key}: ${w}`),
     );
@@ -120,7 +127,11 @@ describe('строки локали — обычным регистром (UIX-1
   });
 
   it('названия языков в меню — обычным регистром', () => {
-    const caps = Object.values(LOCALE_LABEL).filter((label) => label === label.toUpperCase());
+    // В письменностях без регистра (한국어, 日本語, 简体中文) toUpperCase — тождество:
+    // такая подпись не может быть «в верхнем регистре» по определению, её не считаем.
+    const caps = Object.values(LOCALE_LABEL).filter(
+      (label) => label === label.toUpperCase() && label !== label.toLowerCase(),
+    );
     expect(caps).toEqual([]);
   });
 });

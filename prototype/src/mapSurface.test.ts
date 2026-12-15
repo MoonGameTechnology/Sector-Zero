@@ -48,12 +48,13 @@ const VH = 900;
 const DPR = 2;
 const VIEW = { k: 2, tx: -100, ty: -60 };
 const FRAME = { kind: 'frame' };
-const PLACE = { kind: 'place' };
 const SIGHT = visibleInBake(VIEW, VW, VH);
+/** Экран в пространстве выпечки: за его пределами волну и рамку стекла кадр не рисует. */
+const SEEN = { x0: SIGHT.x, y0: SIGHT.y, x1: SIGHT.x + SIGHT.width, y1: SIGHT.y + SIGHT.height };
 
 /** Детализация карты: по умолчанию — крупная карта во всей красе. */
 const LOD = (over: Partial<MapLod> = {}): MapLod =>
-  ({ scale: 1, art: 1, detail: 1, provinceDetail: 0.7, markerRadius: 3, ...over }) as MapLod;
+  ({ scale: 1, art: 1, detail: 1, provinceDetail: 0.7, showFleetCounts: true, markerRadius: 3, ...over }) as MapLod;
 
 /** Поле рельефа по рамке. */
 const field = (x: number, y: number, width = 10, height = 10) => ({ box: { x, y, width, height } });
@@ -63,7 +64,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  for (const m of ['./mapLayer', './borderLayer', './holographicSurface', './mapEffects', '../../packages/client/src/livingBorder', '../../packages/client/src/provinceSelection'])
+  for (const m of ['./mapLayer', './borderLayer', './holographicSurface', './mapEffects', '../../packages/client/src/provinceSelection'])
     vi.doUnmock(m);
 });
 
@@ -72,9 +73,9 @@ function makeEnv() {
   return {
     holographic: true,
     clock: 777,
+    still: false,
     borders: { kind: 'borders' } as object | null,
     layered: false,
-    geometry: { place: PLACE } as object | null,
     fields: [] as Array<ReturnType<typeof field>>,
     polys: { C0R1: { kind: 'poly' } } as Record<string, object>,
   };
@@ -97,16 +98,17 @@ async function boot() {
   vi.doMock('./mapLayer', () => ({
     mapView: VIEW,
     holographicFrame: FRAME,
+    provinceGeometry: null,
     livingBorders: () => live.env.borders,
-    get provinceGeometry() {
-      return live.env.geometry;
-    },
     provincePolygon: (id: string) => live.env.polys[id],
     get terrainFields() {
       return live.env.fields;
     },
   }));
-  vi.doMock('./borderLayer', () => ({ blitBorderLayer: mark('blitBorderLayer', () => live.env.layered) }));
+  vi.doMock('./borderLayer', () => ({
+    blitBorderLayer: mark('blitBorderLayer', () => live.env.layered),
+    strokeLiveBorders: mark('strokeLiveBorders'),
+  }));
   vi.doMock('./holographicSurface', () => ({
     clipGlassSurface: mark('clipGlassSurface'),
     drawGlassRim: mark('drawGlassRim'),
@@ -114,7 +116,6 @@ async function boot() {
     drawTerrainField: mark('drawTerrainField'),
   }));
   vi.doMock('./mapEffects', () => ({ drawCaptureFlashes: mark('drawCaptureFlashes') }));
-  vi.doMock('../../packages/client/src/livingBorder', () => ({ drawLivingBorders: mark('drawLivingBorders') }));
   vi.doMock('../../packages/client/src/provinceSelection', () => ({
     drawProvinceSelection: mark('drawProvinceSelection'),
     selectionPulse: (ms: number, motion: boolean) => ({ ms, motion }),
@@ -126,6 +127,7 @@ async function boot() {
     vh: () => VH,
     dpr: () => DPR,
     clock: () => env.clock,
+    still: () => env.still,
     holographic: () => env.holographic,
   });
   const interaction = await import('./interaction');
@@ -144,7 +146,7 @@ describe('REFM-235 — поверхность карты', () => {
     surface.drawMapSurface(1000, LOD());
     expect(names()).toEqual([
       'save', 'setTransform', 'blitBorderLayer',
-      'save', 'clipGlassSurface', 'drawLivingBorders',
+      'save', 'clipGlassSurface', 'strokeLiveBorders',
       'save', 'drawTerrainField', 'restore',
       'drawGlassWave', 'drawProvinceSelection', 'drawCaptureFlashes',
       'restore', 'drawGlassRim', 'restore',
@@ -152,16 +154,13 @@ describe('REFM-235 — поверхность карты', () => {
     expect(find('setTransform')!.args).toEqual([DPR * VIEW.k, 0, 0, DPR * VIEW.k, DPR * VIEW.tx, DPR * VIEW.ty]);
     expect(find('blitBorderLayer')!.args).toEqual([0.7, env.borders]);
     expect(find('clipGlassSurface')!.args).toEqual([frame.ctx, FRAME]);
-    const living = find('drawLivingBorders')!.args;
-    expect(living[0]).toBe(frame.ctx);
-    expect(living[1]).toBe(env.borders);
-    expect(living[2]).toEqual({ ownerColor: palette.ownerColor, hideOwnedInner: true, provinceDetail: 0.7 });
-    expect(living.slice(3)).toEqual([FRAME, 777, SIGHT, PLACE]);
+    // Линии кадр обводит в пикселях экрана, их кладёт сам слой границ (правило 7).
+    expect(find('strokeLiveBorders')!.args).toEqual([0.7, env.borders]);
     expect(find('drawTerrainField')!.args).toEqual([frame.ctx, env.fields[0], 777, true]);
-    expect(find('drawGlassWave')!.args).toEqual([frame.ctx, FRAME, VW, VH, 777, prefs.glowOn()]);
+    expect(find('drawGlassWave')!.args).toEqual([frame.ctx, FRAME, VW, VH, 777, prefs.glowOn(), SEEN]);
     expect(find('drawProvinceSelection')!.args).toEqual([frame.ctx, env.polys.C0R1, { ms: 0, motion: prefs.motionOn() }, palette.LOCK]);
     expect(find('drawCaptureFlashes')!.args).toEqual([1000]);
-    expect(find('drawGlassRim')!.args).toEqual([frame.ctx, FRAME, 777, prefs.glowOn()]);
+    expect(find('drawGlassRim')!.args).toEqual([frame.ctx, FRAME, 777, prefs.glowOn(), SEEN]);
     // Свечение и движение выключены — стекло без свечения, пульс выделения без движения.
     frame.calls.length = 0;
     prefs.setGlowFx(false);
@@ -172,24 +171,30 @@ describe('REFM-235 — поверхность карты', () => {
     expect(find('drawProvinceSelection')!.args[2]).toEqual({ ms: 0, motion: false });
   });
 
-  it('слой границ готов — живые границы не рисуются второй раз; без границ и без геометрии — тоже', async () => {
+  it('движение выключено: стоящие волну и рамку стекла держит выпечка карты, кадр их не рисует', async () => {
+    const { surface, env, names } = await boot();
+    env.still = true;
+    surface.drawMapSurface(0, LOD());
+    expect(names()).toEqual([
+      'save', 'setTransform', 'blitBorderLayer',
+      'save', 'clipGlassSurface', 'strokeLiveBorders',
+      'save', 'restore',
+      'drawCaptureFlashes', 'restore', 'restore',
+    ]);
+  });
+
+  it('слой границ готов — живые границы не рисуются второй раз; без границ — тоже', async () => {
     const { surface, env, frame, names } = await boot();
     env.layered = true;
     surface.drawMapSurface(0, LOD());
     expect(names()).toContain('blitBorderLayer');
-    expect(names()).not.toContain('drawLivingBorders');
+    expect(names()).not.toContain('strokeLiveBorders');
     frame.calls.length = 0;
     env.layered = false;
     env.borders = null;
     surface.drawMapSurface(0, LOD());
     expect(names()).not.toContain('blitBorderLayer');
-    expect(names()).not.toContain('drawLivingBorders');
-    frame.calls.length = 0;
-    env.borders = { kind: 'borders' };
-    env.geometry = null;
-    surface.drawMapSurface(0, LOD());
-    expect(names()).toContain('blitBorderLayer');
-    expect(names()).not.toContain('drawLivingBorders');
+    expect(names()).not.toContain('strokeLiveBorders');
   });
 
   it('блики рельефа — только у видимых полей и с прозрачностью детализации; на схеме их нет', async () => {
@@ -261,7 +266,7 @@ describe('REFM-235 — стык поверхности с main.ts', () => {
 
   it('хуки — кадр, экран, плотность, часы и вид голограммы', () => {
     const init = MAIN.slice(MAIN.indexOf('initMapSurface({'), MAIN.indexOf('});', MAIN.indexOf('initMapSurface({')));
-    for (const hook of ['ctx: () => cx', 'vw: () => VW', 'vh: () => VH', 'dpr: () => DPR', 'clock: () => hologramTime', 'holographic: holographicMapOn'])
+    for (const hook of ['ctx: () => cx', 'vw: () => VW', 'vh: () => VH', 'dpr: () => DPR', 'clock: () => hologramTime', 'still: hologramStill', 'holographic: holographicMapOn'])
       expect(init, hook).toContain(hook);
   });
 

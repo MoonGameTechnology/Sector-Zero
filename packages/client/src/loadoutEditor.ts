@@ -12,6 +12,7 @@
  */
 import type {
   GameData,
+  MatchPricing,
   Rarity,
   ResourceBag,
   ShipBayType,
@@ -24,8 +25,9 @@ import {
   effectiveStats,
   loadoutBays,
   loadoutCost,
-  moduleRarityBonus,
-  moduleStarMultiplier,
+  matchCost,
+  matchUnitCost,
+  moduleContribution,
   RARITIES,
   withBonusSlots,
 } from '@void/shared-core';
@@ -102,6 +104,9 @@ export interface LoadoutModel {
   /** The seat's extra slots on this hull (`Player.arsenal.slots[unit]`), carried through the
    *  reducer like `ownedModules`. Absent = the catalog's slots (regular matches). */
   bonusSlots?: Partial<SlotCounts>;
+  /** Цены партии (`GameState.pricing`), с которыми построена модель, — несутся через
+   *  редьюсер, как `ownedModules`. Нет поля — цены каталога (Sector Zero). */
+  pricing?: MatchPricing;
   /** Live per-ship stats: base vs with the current modules. */
   preview: LoadoutStatLine[];
   /** Per-order costs (×count): hull, modules, and their sum. */
@@ -127,6 +132,7 @@ const PREVIEW_STATS = [
   'speed',
   'cargoCapacity',
   'radarRange',
+  'sightRange',
 ] as const;
 
 /** Display labels, from `/localization` (LOC-3). `attack` and `defense` are the
@@ -140,6 +146,7 @@ const STAT_LABELS: Record<string, string> = {
   speed: t('loadout.stat.speed'),
   cargoCapacity: t('loadout.stat.cargo'),
   radarRange: t('loadout.stat.radar'),
+  sightRange: t('loadout.stat.sight'),
   siegeDamage: t('loadout.stat.siege'),
 };
 
@@ -183,21 +190,6 @@ function rarityOn(id: string, data: GameData, boosts: ModuleBoosts): Rarity {
   return raised !== undefined && RARITIES.indexOf(raised) > RARITIES.indexOf(base) ? raised : base;
 }
 
-/** What one module adds to a ship on this seat — the same sum `effectiveStats` makes:
- *  catalog deltas plus raised-rarity parameters, both times the star multiplier. */
-function contributionOn(id: string, data: GameData, boosts: ModuleBoosts): Record<string, number> {
-  const m = data.modules[id];
-  if (!m) return {};
-  const star = boosts.moduleStars?.[id] ?? 0;
-  const mult = star > 0 ? moduleStarMultiplier(star, data) : 1;
-  const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(m.effects.stats)) out[k] = v * mult;
-  const raised = boosts.moduleRarity?.[id];
-  if (raised !== undefined)
-    for (const [k, v] of Object.entries(moduleRarityBonus(m, raised))) out[k] = (out[k] ?? 0) + v * mult;
-  return out;
-}
-
 function affordable(cost: ResourceBag, resources: ResourceBag): boolean {
   return Object.entries(cost).every(([res, amt]) => (resources[res] ?? 0) >= amt);
 }
@@ -213,7 +205,9 @@ function buildModel(
   resources: ResourceBag,
   ownedModules?: ReadonlySet<string>,
   boosts: ModuleBoosts = {},
+  pricing?: MatchPricing,
 ): LoadoutModel | null {
+  const match = pricing ? { pricing } : {};
   const def: UnitDef | undefined = data.units[unit];
   if (!def) return null;
   // The hull as the build gate sees it on this seat: catalog slots plus the bought ones.
@@ -247,7 +241,8 @@ function buildModel(
   }
 
   const palette: LoadoutOption[] = Object.entries(data.modules)
-    .filter(([id]) => !ownedModules || ownedModules.has(id))
+    // Battery equipment is issued by fortress buildings, never picked by a player.
+    .filter(([id]) => !id.startsWith('station_battery_') && (!ownedModules || ownedModules.has(id)))
     .map(([id, m]) => {
       const check = canEquip(unit, hull, modules, id, data);
       return {
@@ -255,10 +250,10 @@ function buildModel(
         name: m.name,
         slot: m.slot,
         tag: m.tag,
-        effect: contributionOn(id, data, boosts),
+        effect: moduleContribution(id, starOf(id), data, boosts.moduleRarity?.[id]),
         rarity: rarityOn(id, data, boosts),
         star: starOf(id),
-        cost: m.cost,
+        cost: matchCost(match, m.cost),
         installable: check.ok,
         ...(check.ok ? {} : { code: check.code }),
       };
@@ -278,6 +273,7 @@ function buildModel(
   );
   const preview: LoadoutStatLine[] = [];
   for (const stat of PREVIEW_STATS) {
+    if (def.domain === 'ground' && stat === 'speed') continue;
     const b = base[stat] ?? 0;
     const e = eff[stat] ?? 0;
     if (ALWAYS_SHOWN.has(stat) || b !== 0 || e !== b) {
@@ -285,8 +281,9 @@ function buildModel(
     }
   }
 
-  const hullCost = scaleBag(def.cost, count);
-  const modulesCost = scaleBag(loadoutCost(modules, data), count);
+  // Цена партии по частям, как у ядра (`orderSpec`): корпус и модули отдельно.
+  const hullCost = scaleBag(matchUnitCost(match, def), count);
+  const modulesCost = scaleBag(matchCost(match, loadoutCost(modules, data)), count);
   const totalCost = addBags(hullCost, modulesCost);
 
   return {
@@ -305,6 +302,7 @@ function buildModel(
     ...(boosts.moduleStars ? { moduleStars: { ...boosts.moduleStars } } : {}),
     ...(boosts.moduleRarity ? { moduleRarity: { ...boosts.moduleRarity } } : {}),
     ...(boosts.bonusSlots ? { bonusSlots: { ...boosts.bonusSlots } } : {}),
+    ...(pricing ? { pricing } : {}),
   };
 }
 
@@ -315,7 +313,12 @@ export function createLoadoutEditor(
   unit: string,
   data: GameData,
   resources: ResourceBag,
-  opts?: { modules?: string[]; count?: number; ownedModules?: ReadonlySet<string> } & ModuleBoosts,
+  opts?: {
+    modules?: string[];
+    count?: number;
+    ownedModules?: ReadonlySet<string>;
+    pricing?: MatchPricing;
+  } & ModuleBoosts,
 ): LoadoutEditorResult {
   const model = buildModel(
     unit,
@@ -325,6 +328,7 @@ export function createLoadoutEditor(
     resources,
     opts?.ownedModules,
     boostsOf(opts),
+    opts?.pricing,
   );
   if (!model) return { ok: false, code: 'E_UNKNOWN_UNIT' };
   return { ok: true, ...model };
@@ -381,6 +385,7 @@ export function applyLoadoutAction(
     resources,
     model.ownedModules ? new Set(model.ownedModules) : undefined,
     boostsOf(model),
+    model.pricing,
   );
   if (!next) return { ok: false, code: 'E_UNKNOWN_UNIT' };
   return { ok: true, ...next };

@@ -28,6 +28,7 @@ describe('SHU-6.3 — метки патрулей', () => {
         radius: 60,
         active: true,
         leftMs: 3000,
+        until: 5000,
         hold: false,
       },
     ]);
@@ -37,6 +38,7 @@ describe('SHU-6.3 — метки патрулей', () => {
     const [m] = patrolMarks([patrol({ leg: 'out' })], { me: 'p1', now: 2000 });
     expect(m?.active).toBe(false);
     expect(m?.leftMs).toBeNull();
+    expect(m?.until).toBeNull();
   });
 
   it('ОБРАТНАЯ НОГА МЕТКИ НЕ ДАЁТ: круг обещал бы прикрытие, которого уже нет', () => {
@@ -97,6 +99,13 @@ describe('SHU-6.6 — «Держать патруль» глазами игро�
     const back = patrol({ leg: 'back', patrol: { hours: 4, radius: 60, hold: true } });
     expect(patrolMarks([back], { me: 'p1', now: 2000 })).toEqual([]);
     expect(holdsPatrol([back], [], { kind: 'planet', id: 'A' }, 'p1')).toBe(true);
+  });
+
+  it('БАЗА ДЕРЖИТ ПАТРУЛЬ, ПОКА УДЕРЖИВАЕМЫЙ ПАТРУЛЬ БРОСИЛСЯ НА ФЛОТ (SHU-6.18)', () => {
+    const dive = patrol({ target: { kind: 'fleet', id: 'F1' }, leg: 'out', rejoin: { at: { x: 80, y: 30 } } });
+    delete dive.patrol;
+    expect(patrolMarks([dive], { me: 'p1', now: 2000 })).toEqual([]);
+    expect(holdsPatrol([dive], [], { kind: 'planet', id: 'A' }, 'p1')).toBe(true);
   });
 
   it('БАЗА ДЕРЖИТ ПАТРУЛЬ, ПОКА ЭСКАДРА С УДЕРЖАНИЕМ ЖДЁТ ДОМА ПЕРЕЗАРЯДКИ', () => {

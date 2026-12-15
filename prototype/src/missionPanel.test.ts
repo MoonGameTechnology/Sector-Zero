@@ -1,3 +1,4 @@
+import { currencyIcon } from './currencyIcons';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { setLocale } from '../../localization/runtime';
 import type { MissionRow } from '../../decisions/missionView';
@@ -26,7 +27,7 @@ describe('панель задач забега (REFM-203)', () => {
     expect(html).toContain('опознать весь полигон — 5 провинций');
     expect(html).toContain('<b class="mp-prog">2/5</b>');
     expect(html).toContain('◇ +30');
-    expect(html).toContain('⌖ +4');
+    expect(html).toContain(`${currencyIcon('warrants')} +4`);
     expect(html).not.toContain('data-mission-go');
   });
 

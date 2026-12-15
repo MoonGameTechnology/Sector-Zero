@@ -16,9 +16,11 @@
  * заградителя и звук отправки модуль получает хуками `initCmdActions(host)`.
  */
 import type { Fleet, GameState } from '../../packages/shared-core/src/index';
-import { shipsEngaged } from '../../packages/shared-core/src/index';
+import { laneRoad, pointAlong, shipsEngaged } from '../../packages/shared-core/src/index';
+import { prepareArmy } from '../../decisions/actions';
 import { t } from '../../localization/runtime';
 import { assaultTargetOk } from '../../decisions/aimTargets';
+import { fleetCombatOrdersEnabled } from './matchRulesCatalog';
 import { engageOrders } from '../../decisions/engageOrders';
 import {
   chainMode,
@@ -32,11 +34,11 @@ import {
 } from './chainComposer';
 import { draftFinish, undoGesture } from './chainPlanner';
 import { invalidateCmdBar, renderCmdBar } from './cmdBar';
-import { fleetAnchor, selectedFleetIds } from './fleetGeometry';
+import { fleetAnchor, fleetLanePoint, selectedFleetIds } from './fleetGeometry';
 import {
   MAX_CHAIN_STEPS,
   RETREAT_THRESHOLDS,
-  assaultFleet,
+  bombardFleet,
   canOrder,
   capitalOf,
   castHeroAbility,
@@ -52,6 +54,7 @@ import {
 } from './game';
 import { pcUi } from './graphicsPrefs';
 import {
+  bombardFleetsFor,
   isAutoAssault,
   mergeGroup,
   orderMerge,
@@ -89,6 +92,7 @@ import {
 } from './mobileOrders';
 import { playerOrder } from './orderPipeline';
 import { maxPlan, planOrders, stepPlan, troopsModel } from './troopsMenu';
+import { initCmdMemo } from './cmdMemo';
 
 /** Что нажатиям и черновику нужно от игры. */
 export interface CmdActionsHost {
@@ -123,7 +127,9 @@ let game: CmdActionsHost;
 /** Подключить модуль к игре и повесить делегат на ряд команд. */
 export function initCmdActions(host: CmdActionsHost): void {
   game = host;
-  document.getElementById('cmdbar')!.addEventListener('click', onCommandClick);
+  const bar = document.getElementById('cmdbar')!;
+  bar.addEventListener('click', onCommandClick);
+  initCmdMemo(bar); // удержание плитки на телефоне — памятка вместо приказа
 }
 
 const sumUnits = (stacks: { count: number }[]): number => stacks.reduce((a, s) => a + s.count, 0);
@@ -171,6 +177,10 @@ export function mobileDraftPoint(): { x: number; y: number } | null {
     mobileDraft.target,
     (id) => (s.planets[id] ? world(s.planets[id]!.position) : null),
     (id) => (s.fleets[id] ? fleetAnchor(s.fleets[id]!) : null),
+    (target) => {
+      const road = laneRoad(s, target.from, target.to);
+      return road ? world(pointAlong(road, target.t)) : null;
+    },
   );
 }
 
@@ -182,7 +192,7 @@ export function mobileTargetLabel(target: MobileOrderTarget): string {
 }
 
 /** Same existing engage/march actions for mouse and confirmed phone targeting. Кому какой
- *  приказ — `engageOrders.ts` (ATK-3): у цели приказ получает один флот, остальных втянет бой. */
+ *  приказ — `engageOrders.ts` (ATK-3): у цели флот открывает огонь, издалека — идёт к её узлу. */
 export function engageTarget(target: Fleet): void {
   const s = game.world();
   const ME = game.me();
@@ -190,10 +200,18 @@ export function engageTarget(target: Fleet): void {
     const f = s.fleets[id];
     return f ? [{ id, location: f.location ?? null, engaged: shipsEngaged(s, f) }] : [];
   });
-  const plan = engageOrders(fleets, target.location ?? null);
-  for (const id of plan.engage) if (playerOrder(engageFleet(ME, id, target.id))) break;
-  for (const id of plan.march) playerOrder(moveFleet(ME, id, target.location!));
-  if (plan.adrift) game.note(t('hint.engage-in-flight'));
+  const individual = fleetCombatOrdersEnabled();
+  const plan = engageOrders(fleets, target.location ?? null, individual);
+  for (const id of plan.engage) {
+    const accepted = playerOrder(engageFleet(ME, id, target.id));
+    if (accepted && !individual) break;
+  }
+  for (const id of plan.march) playerOrder(moveFleet(ME, id, target.location!, true));
+  if (plan.adrift) {
+    const point = fleetLanePoint(target);
+    if (point) tryMoveEdgeGroup(fleets.map(f => f.id), point, true, true);
+    else game.note(t('hint.engage-in-flight'));
+  }
 }
 
 /** Снять черновик и взведённый приказ. */
@@ -228,10 +246,10 @@ function sendMobileOrder(): void {
 
 /** Нажатие командной кнопки (`data-cmd`). Слушает ряд команд, а окно флота на ПК
  *  зовёт сюда же кнопки своей колонки «Десант» — ⇅-меню живёт в ней, а не в ряду. */
-export function onCommandClick(ev: MouseEvent): void {
+export function onCommandClick(ev: Event): void {
   const ME = game.me();
   const MOBILE = game.mobile();
-  const bEl = (ev.target as HTMLElement).closest('button') as HTMLButtonElement | null;
+  const bEl = (ev.target as HTMLElement).closest('button,input[data-cmd="tset"]') as HTMLButtonElement | HTMLInputElement | null;
   if (!bEl || bEl.disabled) return;
   // Серая кнопка с причиной (`cmdBtn`, `why`): приказа нет — есть объяснение.
   if (bEl.getAttribute('aria-disabled') === 'true') {
@@ -278,15 +296,13 @@ export function onCommandClick(ev: MouseEvent): void {
     for (const id of ids)
       if (canOrder(game.world(), stopFleet(ME, id)) === null) playerOrder(stopFleet(ME, id));
   } else if (cmd === 'attack') {
-    if (pcUi() || MOBILE) {
-      // PC: ШТУРМ aims like «Курс» — the next click on someone else's world sends
-      // the fleet there and it storms on arrival (valid targets ring up on the map).
-      toggle('assaultAim');
-      if (assaultAim && !MOBILE) game.note(t('hint.pick-assault'));
-    } else {
-      for (const id of ids)
-        if (game.world().fleets[id]?.orbit === 'near') playerOrder(assaultFleet(ME, id));
-    }
+    toggle('assaultAim');
+    if (assaultAim && !MOBILE) game.note(t('hint.pick-assault'));
+  } else if (cmd === 'bombard') {
+    // Переключатель: кто бомбардирует — прекращает, иначе начинают все, кому ядро разрешит.
+    const stop = bombardFleetsFor(ids, false);
+    const ids2 = stop.length ? stop : bombardFleetsFor(ids, true);
+    for (const id of ids2) playerOrder(bombardFleet(ME, id, stop.length === 0));
   } else if (cmd === 'split') {
     const id = ids[0];
     if (id) {
@@ -300,40 +316,58 @@ export function onCommandClick(ev: MouseEvent): void {
     if (id) {
       // toggle the popover
       if (troopsPlan) drop('troopsPlan');
-      else arm('troopsPlan', { fleetId: id, plan: {} });
+      else {
+        playerOrder(prepareArmy(ME, id));
+        arm('troopsPlan', { fleetId: id, plan: {} });
+      }
     }
-  } else if (cmd === 'tstep' || cmd === 'tmax') {
+  } else if (cmd === 'trefresh') {
+    if (troopsPlan) playerOrder(prepareArmy(ME, troopsPlan.fleetId));
+  } else if (cmd === 'tdirection' || cmd === 'tclear') {
+    if (troopsPlan) {
+      if (cmd === 'tdirection') troopsPlan.direction = bEl.dataset.direction === 'unload' ? 'unload' : 'load';
+      troopsPlan.plan = {};
+      delete troopsPlan.asking;
+    }
+  } else if (cmd === 'tstep' || cmd === 'tmax' || cmd === 'tset') {
     // Набор количества. Шаг КЛАМПИТСЯ моделью, а не блокируется — как «+10» в
     // диалоге разделения флота: «+5» при трёх доступных даст +3, а не откажет.
     const inp = troopsPlan ? troopsInputFor(troopsPlan.fleetId) : null;
     if (troopsPlan && inp) {
-      const unit = bEl.dataset.unit ?? '';
+      const unit = bEl.dataset.group ?? bEl.dataset.unit ?? '';
+      const current = troopsModel(inp).rows.find((r) => (r.key ?? r.unit) === unit)?.delta ?? 0;
+      const value = Number(bEl.value);
+      if (cmd === 'tset' && !Number.isFinite(value)) return;
       troopsPlan.plan =
         cmd === 'tmax'
           ? maxPlan(inp, unit, Number(bEl.dataset.dir) > 0 ? 1 : -1)
-          : stepPlan(inp, unit, Number(bEl.dataset.n));
+          : stepPlan(inp, unit, cmd === 'tset'
+            ? Math.max(0, Math.trunc(value)) * (Number(bEl.dataset.dir) < 0 ? -1 : 1) - current
+            : Number(bEl.dataset.n));
+      delete troopsPlan.asking; // план поменялся — вопрос задаётся заново
     }
-  } else if (cmd === 'tok') {
+  } else if (cmd === 'tok' || cmd === 'tfirst') {
     const st = troopsPlan;
     const inp = st ? troopsInputFor(st.fleetId) : null;
     const at = st ? game.world().fleets[st.fleetId]?.location : undefined;
-    if (st && inp && at) {
-      const { load, unload } = planOrders(troopsModel(inp));
-      // Выгрузка мгновенна и уходит в ядро ОДНИМ действием на тип (count оно
-      // принимает атомарно). Погрузка ложится в часовую очередь БЕЗ повторной
-      // проверки места: модель уже посчитала её ровно на тот трюм, который
-      // освободит эта выгрузка, а реальный `army.load` уйдёт лишь через игровой
-      // час — к тому времени выгрузка применена и в соло, и по сети.
-      for (const o of unload) playerOrder(unloadArmy(ME, st.fleetId, o.unit, o.count));
+    const model = inp ? troopsModel(inp) : null;
+    const first = bEl.dataset.first === 'wounded' || bEl.dataset.first === 'healthy' ? bEl.dataset.first : undefined;
+    // В гарнизоне есть и раненые, и целые — спросить, кого грузить первыми (2026-11-02).
+    const ask = !!st && cmd === 'tok' && !!model?.askFirst;
+    if (st && ask) st.asking = true;
+    else if (st && inp && at && model) {
+      const { load, unload } = planOrders(model, first);
+      // Both directions take an hour; only currently free bays can be reserved.
+      for (const o of unload) playerOrder(unloadArmy(ME, st.fleetId, o.unit, o.count, o.group));
       // ALLY-LAND. Идущий наземный бой запирает ТОЛЬКО погрузку (ядро: `E_UNDER_ASSAULT`
       // на `army.load` — иначе защитник уплыл бы небитым). Высадку он не запирает, и
       // раньше один общий гейт резал обе половины: подкрепить осаждённый мир было
       // нельзя — ровно то, ради чего союзная высадка и нужна.
       if (load.length && troopsLiftable(at)) {
-        for (const o of load) playerOrder(loadArmy(ME, st.fleetId, o.unit, o.count));
+        for (const o of load) playerOrder(loadArmy(ME, st.fleetId, o.unit, o.count, o.group ?? first));
       }
     }
-    drop('troopsPlan');
+    if (!ask) drop('troopsPlan');
   } else if (cmd === 'target') {
     // CHAIN-UX: вход в режим «Приказ» — карта становится рабочей поверхностью,
     // тапы по точкам собирают план (CC-1 цепочка), полоска заменяет ряд команд.
@@ -379,7 +413,7 @@ export function onCommandClick(ev: MouseEvent): void {
     const heroId = bEl.dataset.hero ?? '';
     const abilityId = bEl.dataset.ab ?? '';
     drop('castMenu');
-    if ((data.heroAbilities[abilityId]?.range ?? 0) > 0) {
+    if (abilityId === 'pursuit' || (data.heroAbilities[abilityId]?.range ?? 0) > 0) {
       arm('heroAim', { heroId, abilityId });
       game.note(t('yard.pick.target'));
     } else {

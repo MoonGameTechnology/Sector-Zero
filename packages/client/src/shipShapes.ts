@@ -53,6 +53,26 @@ export const SHIP_SHAPES = {
       'M3.5 6H20.5M6 4H18M7 8 6 14V19M17 8 18 14V19M9 8H15V16H9ZM10.5 10H13.5V14H10.5ZM8 17H16M12 3V6',
     engines: 'M5 20H7M10.5 21H11.5M12.5 21H13.5M17 20H19',
   },
+  flagshipCommand: {
+    hull: 'M12 1 15 9 22.5 18 23 21 16 17 14.5 21 12 23 9.5 21 8 17 1 21 1.5 18 9 9Z',
+    detail: 'M12 4 14 12 12 16 10 12ZM3 18 9 14 10 17M21 18 15 14 14 17M11 17V20M13 17V20',
+    engines: 'M9 20H10.5M11 22H13M13.5 20H15',
+  },
+  flagshipAssault: {
+    hull: 'M6 1 9 5 10 12H14L15 5 18 1 19 11 21 15 19 22H15L14 20H10L9 22H5L3 15 5 11Z',
+    detail: 'M6.5 5 7 12 5.5 16M17.5 5 17 12 18.5 16M8 14 12 12 16 14 14 18H10ZM6 17V20M18 17V20',
+    engines: 'M5.5 21H8.5M10.5 19.5H13.5M15.5 21H18.5',
+  },
+  flagshipBastion: {
+    hull: 'M8 2H16L22 7 23 14 20 20 16 22H8L4 20 1 14 2 7Z',
+    detail: 'M9 5H15L18 9 17 15 14 18H10L7 15 6 9ZM3 9 4.5 15 7 18M21 9 19.5 15 17 18M10 9H14V13H10Z',
+    engines: 'M5.5 19H8M10 21H14M16 19H18.5',
+  },
+  flagshipRaider: {
+    hull: 'M12 0.8 14 10 15 13 21 10 18 17 15 18 14 22H10L9 18 6 17 3 10 9 13 10 10Z',
+    detail: 'M12 5V13M10.5 15 12 12 13.5 15 12 18ZM5 12.5 8 16M19 12.5 16 16',
+    engines: 'M10.5 21H13.5M6.5 16.5H8M16 16.5H17.5',
+  },
   transport: {
     hull: 'M9 2H15V5H19V8H17V10H19V13H17V15H20V22H16V19H8V22H4V15H7V13H5V10H7V8H5V5H9Z',
     detail:
@@ -102,8 +122,10 @@ export const UNIT_SHAPE: Readonly<Record<string, ShipShapeId>> = {
   cruiser: 'cruiser',
   heavy_cruiser: 'heavyCruiser',
   siege: 'dreadnought',
-  siege_lance: 'dreadnought',
-  hero: 'dreadnought',
+  hero: 'flagshipCommand',
+  hero_assault: 'flagshipAssault',
+  hero_bastion: 'flagshipBastion',
+  hero_raider: 'flagshipRaider',
   // Owner decision 2026-09-26: the carrier and the landing ship are one hull, the
   // Carrier; the freighter is its picture and the dropship art belongs to the landing
   // shuttle alone.
@@ -129,13 +151,17 @@ export const SWARM_UNIT_SHAPE: Readonly<Record<string, ShipShapeId>> = {
   frigate: 'swarmFlock',
   picket_frigate: 'swarmFlock',
   cruiser: 'swarmHunter',
-  heavy_cruiser: 'swarmHunter',
+  // SIEGE-2: the Destroyer form passed from the removed siege lance to the heavy cruiser,
+  // so every form of the owner's Swarm sheet still has a hull.
+  heavy_cruiser: 'swarmDestroyer',
   landing_shuttle: 'swarmDevourer',
   siege: 'swarmDestroyer',
-  siege_lance: 'swarmDestroyer',
   shuttle_carrier: 'swarmSporeCarrier',
   swarm_brood_mother: 'swarmMatriarch',
   hero: 'swarmLeviathan',
+  hero_assault: 'swarmLeviathan',
+  hero_bastion: 'swarmLeviathan',
+  hero_raider: 'swarmLeviathan',
 };
 
 type ShipPaths = { hull: Path2D; detail: Path2D; engines: Path2D };

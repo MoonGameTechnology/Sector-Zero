@@ -15,9 +15,11 @@ import type { GameData } from '../../packages/shared-core/src/index';
 /** Producer buildings echo their resource's glyph (`TECH_CUR` in `format.ts`) — keep
  *  the two in sync when the resource family changes. */
 export const BUILD_ICON: Record<string, string> = {
+  capitol: '★',
   mine: '❒',
   refinery: '◇',
   tax_office: '⛁',
+  counterintel: '⌖', // бюро контрразведки: прицел на чужого агента (SPY-7)
   farm: '⚘',
   power_plant: 'ϟ',
   fabricator: '▣',
@@ -27,19 +29,29 @@ export const BUILD_ICON: Record<string, string> = {
   radar: '⊚',
   orbital_aa: '⌁',
   zonal_aa: '✳', // зональное ПВО: разрыв зенитного снаряда — контрмера ЧЕЛНОКАМ
+  missile_silos: '⋀',
   spaceport: '⊞', // космопорт: ангар челноков (YARD-1) — корабли закладывает верфь
   void_hangar: '⊟', // ангар КРЕПОСТИ (FORT-5.7): её собственный причал под челноки
   void_shield: '◌', // щитовой контур КРЕПОСТИ (FORT-5.10): оболочка поля вокруг неё
   metal_station: '⛏', // утилизационная станция — металл из обломков
   hospital: '✚', // полевой госпиталь: единственный источник лечения гарнизона
   factory: '⌬', // завод техники: постройка наземной техники и эскадрилий
+  station_shipyard: '⊟',
+  station_sensor: '⊚',
+  station_reactor: 'ϟ',
+  station_fabricator: '▣',
+  station_hangar: '⊟',
+  station_medbay: '✚',
+  station_shield: '◌',
+  station_defense: '⌁',
   shipyard: '⊟', // верфь: без неё корабль на мире не заложить (YARD-1)
   swarm_hive: '⬢', // PVR-4.4: наземный орган выращивания
   swarm_synapse: '▣',
   swarm_datacenter: '⊛', // центр данных Роя: узел сети, хранит знание своей части
   biomass_pit: '❀', // биомасса бандла
-  mine_t1: '❒', // те же шахты бандла, что и `mine` прототипа
+  mine_t1: '❒', // те же шахты бандла, что и `mine` в клиенте
   mine_t2: '❒',
+  star_forge: '⚒', // капстоун индустрии (TT-5.2): кузня — молот и кирка
 };
 
 /** Text glyph per unit — the fallback for ground units and for anything the poster
@@ -62,6 +74,7 @@ export const UNIT_ICON: Record<string, string> = {
   heavy_infantry: '◆', // the armoured line
   special_forces: '✱', // the elite few
   tank: '▮', // the heavy armour block
+  airborne_ifv: '▰',
   drop_infantry: '⇓', // сброшенная с орбиты пехота — стрелка вниз, а не ещё один клин
   garrison: '⊓', // гарнизон форта: не клин и не строй — укрытие, из которого не выходят
   pirate_boarder: '▿',
@@ -80,6 +93,14 @@ export const KIND_ICON: Record<string, string> = {
   asteroid: '⬡',
   asteroid_cluster: '⬢',
   rift: '⋈',
+  accretion_disk: '◎',
+  star: '☀',
+  corona: '✺',
+  dust_shell: '◌',
+  stellar_wind: '≈',
+  planetary_nebula: '❂',
+  pulsar_wind: '⌇',
+  circumbinary_disk: '◍',
   nebula: '≋',
   dense_nebula: '❋',
   graveyard: '⊘',
@@ -108,11 +129,6 @@ export function unitIconHtml(
   if (def && def.domain !== 'ground') return unitGlyphSvg(def, { unitId: unit, ownerFaction, color, px });
   return unitIcon(unit, data);
 }
-
-// Sovereigns (donate currency): faceted-gem line icon per the mock — worn GOLD with a
-// soft halo (the mock capsule is lavender; the brief keeps the game's gold identity).
-export const SOV_SVG =
-  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 1.8 11.8 6 8 14.2 4.2 6 8 1.8Z"/><path d="M4.2 6h7.6M8 1.8 6.3 6l1.7 8.2M8 1.8 9.7 6"/></svg>';
 
 // The five session resources: inline-SVG line art traced from the mock (two coin
 // rings, isometric cube, sprout, bolt, IC chip), stroke=currentColor so ONE

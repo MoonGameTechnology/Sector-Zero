@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, parseGameData, type Fleet, type GameState, type Planet } from '@void/shared-core';
+import { MIN_SCALE } from './camera';
 import { renderMap } from './mapRender';
 import { drawMineShape } from './mineShape';
 import { drawShipShape } from './shipShapes';
@@ -45,7 +46,7 @@ const data = parseGameData({
       signature: 0.1,
       traits: ['immobile', 'issued', 'mine', 'rocketMine'],
     },
-    missile: {
+    nuclear_missile: {
       faction: 'neutral',
       stats: { hp: 12, attack: 0, defense: 0, speed: 0 },
       signature: 13,
@@ -71,7 +72,7 @@ function world(): GameState {
       edge: { from: 'A', to: 'B', t: 0.5 },
     }),
     ships: fleet('ships', [{ unit: 'ship', count: 5 }], { location: 'B' }),
-    missile: fleet('missile', [{ unit: 'missile', count: 1 }], {
+    missile: fleet('missile', [{ unit: 'nuclear_missile', count: 1 }], {
       location: null,
       flight: { from: { x: 200, y: 200 }, to: { x: 400, y: 200 }, departedAt: 0, arrivesAt: 1000 },
     }),
@@ -84,12 +85,21 @@ describe('новый клиент рисует мину знаком мины, �
     const g = new Proxy({ globalAlpha: 1 }, {
       get: (target, key) => Reflect.get(target, key) ?? (() => {}),
     }) as unknown as CanvasRenderingContext2D;
-    renderMap(g, world(), { x: 0, y: 0, scale: 1 }, { left: 0, top: 0, right: 800, bottom: 600 },
-      { minX: 0, minY: 0, maxX: 700, maxY: 400 }, { data, now: 0, dpr: 1 });
+    const state = world();
+    const viewport = { left: 0, top: 0, right: 800, bottom: 600 };
+    const bounds = { minX: 0, minY: 0, maxX: 700, maxY: 400 };
+    const opts = { data, now: 0, dpr: 1 };
+    renderMap(g, state, { x: 0, y: 0, scale: MIN_SCALE + 0.05 }, viewport, bounds, opts);
     expect(drawMineShape).toHaveBeenCalledTimes(2);
     // Ракета (SM-3.7b) — тоже отряд, но стрелка с курсом к точке цели, а не корпус.
-    expect(drawMissile).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(drawMissile).mock.calls.map((call) => call[4])).toEqual(['nuclear_missile']);
     expect(drawShipShape).toHaveBeenCalledTimes(1);
     expect(vi.mocked(drawFleetCount).mock.calls.map((call) => call[3])).toEqual([5]);
+
+    vi.mocked(drawFleetCount).mockClear();
+    vi.mocked(drawShipShape).mockClear();
+    renderMap(g, state, { x: 0, y: 0, scale: MIN_SCALE }, viewport, bounds, opts);
+    expect(drawShipShape).toHaveBeenCalledTimes(1);
+    expect(drawFleetCount).not.toHaveBeenCalled();
   });
 });

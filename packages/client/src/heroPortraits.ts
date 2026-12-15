@@ -25,7 +25,9 @@ function portraitImage(url: string): HTMLImageElement | undefined {
 /** Where the hero's face lives: an atlas cell, or a whole loose file. */
 function portraitSource(
   archetype: string | undefined,
-): { url: string; cell?: number } | undefined {
+  commander?: string,
+): { url: string; cell?: number; closeUp?: boolean } | undefined {
+  if (archetype === 'commander' && commander) return { url: commander, closeUp: true };
   const identity = heroIdentity(archetype);
   if (!identity) return undefined;
   if (identity.cell !== undefined) return { url: atlasUrl, cell: identity.cell };
@@ -33,9 +35,9 @@ function portraitSource(
   return loose !== undefined ? { url: loose } : undefined;
 }
 
-export function heroPortraitHtml(archetype: string | undefined): string {
-  const src = portraitSource(archetype);
-  return src ? portraitMarkup(src.url, src.cell) : '';
+export function heroPortraitHtml(archetype: string | undefined, commander?: string): string {
+  const src = portraitSource(archetype, commander);
+  return src ? portraitMarkup(src.url, src.cell, src.closeUp) : '';
 }
 
 /**
@@ -44,13 +46,70 @@ export function heroPortraitHtml(archetype: string | undefined): string {
  * SVG as a `data:` URL that keeps its double quotes, and a raw `"` would end `src` early —
  * the image arrives broken while every string check still passes.
  */
-export function portraitMarkup(url: string, cell?: number): string {
-  const frame =
-    cell === undefined
+export function portraitMarkup(url: string, cell?: number, closeUp = false): string {
+  const frame = closeUp
+    ? 'width:160%;max-width:none;height:160%;left:-30%;top:-2%'
+    : cell === undefined
       ? 'width:100%;max-width:none;height:100%;left:0;top:0'
       : `width:200%;max-width:none;height:200%;left:-${(cell % 2) * 100}%;top:-${Math.floor(cell / 2) * 100}%`;
   const src = url.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   return `<span class="hero-portrait" aria-hidden="true" style="display:inline-block;overflow:hidden;position:relative;aspect-ratio:1"><img src="${src}" alt="" draggable="false" decoding="async" style="position:absolute;${frame}"></span>`;
+}
+
+function drawPortraitCell(
+  cx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  src: { cell?: number; closeUp?: boolean },
+  x: number,
+  y: number,
+  size: number,
+): void {
+  // The account portrait includes the tunic. Match the 160% face crop of the HUD.
+  if (src.closeUp) {
+    const w = img.naturalWidth / 1.6;
+    const h = img.naturalHeight / 1.6;
+    cx.drawImage(img, 0.3 * w, 0.02 * h, w, h, x, y, size, size);
+    return;
+  }
+  // An atlas cell is a quarter of the sheet; a loose portrait is the whole image.
+  const cells = src.cell === undefined ? 1 : 2;
+  const cell = src.cell ?? 0;
+  const sw = img.naturalWidth / cells,
+    sh = img.naturalHeight / cells;
+  cx.drawImage(
+    img,
+    (cell % cells) * sw,
+    Math.floor(cell / cells) * sh,
+    sw,
+    sh,
+    x,
+    y,
+    size,
+    size,
+  );
+}
+
+export function drawMobilizationPortrait(
+  cx: CanvasRenderingContext2D,
+  archetype: string | undefined,
+  x: number,
+  y: number,
+  radius: number,
+  commander?: string,
+): void {
+  const src = portraitSource(archetype, commander);
+  const img = src && portraitImage(src.url);
+  cx.save();
+  cx.beginPath();
+  cx.arc(x, y, radius, 0, Math.PI * 2);
+  cx.fillStyle = '#13202d';
+  cx.fill();
+  cx.strokeStyle = '#c398fa';
+  cx.lineWidth = 1.5;
+  cx.stroke();
+  cx.clip();
+  if (img && src) drawPortraitCell(cx, img, src, x - radius, y - radius, 2 * radius);
+  cx.restore();
 }
 
 /** Returns exactly the screen-space box used for clicks. Portraits stay upright. */
@@ -60,8 +119,9 @@ export function drawHeroPortrait(
   anchor: { x: number; y: number },
   color: string,
   occupied: readonly PortraitHit[] = [],
+  commander?: string,
 ): PortraitHit | null {
-  const src = portraitSource(hero.archetype);
+  const src = portraitSource(hero.archetype, commander);
   const img = src ? portraitImage(src.url) : undefined;
   if (!src || !img) return null;
   const width = 58,
@@ -93,22 +153,7 @@ export function drawHeroPortrait(
   cx.moveTo(anchor.x, anchor.y - 14);
   cx.lineTo(box.x + width / 2, box.y + height);
   cx.stroke();
-  // An atlas cell is a quarter of the sheet; a loose portrait is the whole image.
-  const cells = src.cell === undefined ? 1 : 2;
-  const cell = src.cell ?? 0;
-  const sw = img.naturalWidth / cells,
-    sh = img.naturalHeight / cells;
-  cx.drawImage(
-    img,
-    (cell % cells) * sw,
-    Math.floor(cell / cells) * sh,
-    sw,
-    sh,
-    box.x,
-    box.y,
-    width,
-    width,
-  );
+  drawPortraitCell(cx, img, src, box.x, box.y, width);
   // Рамки вокруг портрета на карте НЕТ (заказ владельца 2026-09-23 снял обводку HERO-12):
   // редкость читается значком на щитке ниже. Выноска и щиток — цвета ВЛАДЕЛЬЦА.
   cx.fillStyle = '#081823';

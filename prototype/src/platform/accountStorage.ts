@@ -2,7 +2,7 @@
  * A first login can bring guest progress; a different account never inherits it. */
 const OWNER = 'sector-zero.cloudflare.owner.v1';
 const BACKUP = 'sector-zero.cloudflare.local.v1:';
-const KEYS = ['sector-zero.progress.v1', 'sector-zero.progress.shadow.v1', 'sector-zero.cloud.v1', 'void.run.v1', 'void.run.portable.v1', 'void.pveMission', 'void.pveDifficulty'];
+const KEYS = ['sector-zero.progress.unverified.v1', 'sector-zero.progress.v1', 'sector-zero.progress.shadow.v1', 'sector-zero.cloud.v1', 'void.run.v1', 'void.run.portable.v1', 'void.pveMission', 'void.pveDifficulty'];
 type Snapshot = Record<string, string | null>;
 
 export function switchLocalAccount(storage: Storage, target: string): void {

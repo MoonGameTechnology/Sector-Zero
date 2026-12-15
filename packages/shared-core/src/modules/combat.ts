@@ -1,37 +1,26 @@
 import type { GameModule, HandlerContext, ActionHandler } from '../kernel/module';
 import type {
   Battle,
-  BattleSide,
   CombatantRef,
   Fleet,
   Planet,
   PlanetId,
-  PlayerId,
   UnitStack,
 } from '../state/gameState';
 import type { GameData } from '../data/schemas';
-import { hoursToMs, type Context } from '../action/types';
+import { hoursToMs } from '../action/types';
 import { MS_PER_HOUR } from '../util/time';
 import { requireOwnedIdleFleet } from '../util/fleet';
 import { effectiveStats } from '../util/loadout';
-import { isCapturable } from '../state/sectorKind';
-import { attacks, combatantKey, attackerOf, defenderOf, landingBattleOf, shipsEngaged } from '../state/battle';
+import { peekValues } from '../util/draft';
+import { isCapturable, requiresAssaultLanding } from '../state/sectorKind';
+import { attacks, attackerOf, defenderOf, landingBattleOf, shipsEngaged } from '../state/battle';
 import type { FleetCourse } from './movement';
-import { splitVolley, volleyShare } from '../util/volley';
+import { roundImpact, roundVitals } from '../util/roundImpact';
+import { battleExchanges, dischargeOvercharges } from '../util/battleExchanges';
+import { orderBattleAttack, roundIntervalMs, scheduleTick } from '../util/battleClocks';
+import { queueBattleClockRestore, restoreBattleClocks, retainBattleAfterRetreat, roadBattleSides } from '../util/battleContinuity';
 import {
-  addPools,
-  hasGroundTargets,
-  poolsTotal,
-  splitDealt,
-  targetedVolley,
-  type ClassPools,
-  type FireRole,
-} from '../util/groundTargets';
-import type { StackContribution } from '../util/stacks';
-import {
-  addHooked,
-  applyDamageToSide,
-  hookedDamage,
   INTERCEPT_TOL,
   isAllied,
   isHostile,
@@ -42,30 +31,28 @@ import {
   removeIfWiped,
   sideAlive,
   creditBattle,
-  creditVolley,
   earnsMerit,
-  sideDamageBreakdown,
   sideUnits,
   trunkOccupancies,
   trunkPosAt,
-  type HookedDamage,
 } from '../util/combat';
 import { legT } from '../state/fleetPosition';
 import { fleetHoldFree } from '../state/shuttle';
 import { crossingT } from '../state/roads';
 import { isMineFleet } from '../state/minefields';
+import { isReconFleet } from '../state/recon';
+import { STAND_UP_EVENTS, standingFleet, standsAt, type BattleStandUp } from '../util/standUp';
 
 /** Keep a pinned crossing point off the lane's endpoints (avoids a degenerate
  *  node-equivalent edge); mirrors movement's own EPS. */
 const EDGE_EPS = 1e-4;
 
-const roundIntervalMs = (ctx: Context): number => hoursToMs(ctx, 1);
-
 /**
  * Сколько идёт высадка штурмом на чужой мир (решение владельца 2026-09-26: «высадка
  * занимает чуть больше времени, чем погрузка»; погрузка — `LOAD_HOURS`, час). Всё это время
- * флот стоит на орбите и приказов не берёт; по сроку десант ступает на землю плацдармом, и
- * флот свободен. Прилёт вражеского флота высадку прерывает — десант остаётся на борту.
+ * флот стоит на орбите и других приказов не берёт; по сроку десант ступает на землю
+ * плацдармом, и флот свободен. Прилёт вражеского флота высадку прерывает, а вылет самого флота
+ * отменяет (заказ владельца 2026-11-01: «так же, как с погрузкой») — десант остаётся на борту.
  */
 export const ASSAULT_LANDING_HOURS = 1.5;
 
@@ -116,28 +103,6 @@ function applyRetreatToll(fleet: Fleet, data: GameData, toll = RETREAT_TOLL): vo
 
 // --- battle lifecycle --------------------------------------------------------
 
-/** Schedule only the earliest personal clock. A stale event is harmless: the
- * handler fires only participants whose clock is due. Equal instants share one
- * pre-damage snapshot, independent of the order in which they were scheduled. */
-function scheduleTick(h: HandlerContext, battleId: string, immediate = false): void {
-  const battle = h.state.battles[battleId];
-  if (!battle) return;
-  for (const side of battle.sides) {
-    if (!attacks(side)) continue;
-    if (side.nextAttackAt === undefined) {
-      const at = battle.nextRoundAt ?? (immediate ? h.ctx.now : h.ctx.now + roundIntervalMs(h.ctx));
-      side.attackStartedAt = Math.min(h.ctx.now, at);
-      side.nextAttackAt = at;
-    }
-  }
-  const times = battle.sides.flatMap((s) => attacks(s) && s.nextAttackAt !== undefined ? [s.nextAttackAt] : []);
-  if (!times.length) { delete battle.nextRoundAt; return; }
-  const at = Math.min(...times);
-  if (battle.nextRoundAt === at) return;
-  battle.nextRoundAt = at;
-  h.schedule(at, 'combat.tick', { battleId });
-}
-
 /** Lowest-id hostile, alive, unengaged fleet sitting at node `at`.
  *
  *  `except` — тот, с кем сцепляться НЕЛЬЗЯ (CMB-6): им называют напарника по только что
@@ -185,7 +150,8 @@ function ceasefired(h: HandlerContext, battle: Battle): boolean {
     for (let j = i + 1; j < sides.length; j++) {
       const a = sides[i]!.owner;
       const b = sides[j]!.owner;
-      if (a === null || b === null) continue; // стойки нет — спрашивать не у кого
+      // A neutral garrison cannot agree to peace with allied attackers.
+      if (a === null || b === null) { if (a !== b) return false; continue; }
       comparable += 1;
       if (isHostile(h, a, b)) return false;
     }
@@ -195,21 +161,6 @@ function ceasefired(h: HandlerContext, battle: Battle): boolean {
   // означало бы «неизвестно ⇒ мир» и разводило бы бой с ничейным гарнизоном — ровно то,
   // что запрещает правило «любая неопределённость → отказ, а не тихий проход».
   return comparable > 0;
-}
-
-/**
- * ASSAULT-1. Враждебны ли две стороны боя — для залпа.
- *
- * Ничейный гарнизон (`owner === null`) — враг всякому, кто пришёл его брать: стойки у
- * него нет, и мира с ним не бывает (см. `ceasefired`). Залп спрашивал только стойку
- * пары и ничейную сторону отбрасывал целиком — десант и гарнизон ничейного мира не
- * стреляли друг в друга вовсе, и штурм стоял до предохранителя `MAX_COMBAT_ROUNDS`
- * (240 раундов — полтора часа забега) с запертым над миром флотом. Двое ничейных друг
- * другу не враги: такого боя модель не заводит.
- */
-function sidesHostile(h: HandlerContext, a: string | null, b: string | null): boolean {
-  if (a === null || b === null) return a !== b;
-  return isHostile(h, a, b);
 }
 
 /** Pulls a fleet out of transit and pins it at a node (it now fights/holds). */
@@ -246,6 +197,7 @@ function rememberMarch(fleet: Fleet): void {
     mv.parkT !== undefined && mv.parkT < 1
       ? { toEdge: { from: lastFrom, to: destination, t: mv.parkT } }
       : { to: destination };
+  if (mv.attackApproach) fleet.resume.attackApproach = true;
 }
 
 /**
@@ -334,26 +286,24 @@ function runningBattleFor(h: HandlerContext, at: string, owner: string): Battle 
  * Втянуть флот в идущий бой (MSB-3, решение владельца 2026-09-11 «втягивать
  * АВТОМАТИЧЕСКИ»).
  *
- * РОЛЬ новому не назначается заново: правило уже есть и одно на все конструкторы боя —
- * **кто вступает, тот атакующий; кого нашли — обороняющийся.** Так устроены прибытие,
- * перехват, штурм и высадка, и отсюда же ответ на неочевидный случай: летящий выручать
- * союзника вступает АТАКУЮЩИМ, потому что атакует агрессора, и бьёт своим `attack`.
- * Побочное следствие, на которое опирается MSB-2: обороняющийся в бою остаётся ОДИН,
- * значит `dmgToDefender` в `combat.round` по-прежнему сумма всего, что в него прилетело.
+ * Прибывшее подкрепление получает свои часы залпа. Флот, который уже стоял
+ * здесь, отвечает на попадания, пока игрок не отдаст приказ открыть огонь.
+ * Для сводки боя исходный защитник остаётся её единственной опорной стороной.
  */
-function joinBattle(h: HandlerContext, fleet: Fleet, battle: Battle, at: string): void {
+function joinBattle(h: HandlerContext, fleet: Fleet, battle: Battle, at: string, responding = false): void {
   pinToNode(fleet, at);
-  enlist(h, fleet, battle);
+  enlist(h, fleet, battle, responding);
 }
 
 /** Записать флот стороной в идущий бой — общее у вступления на узле и на дороге. */
-function enlist(h: HandlerContext, fleet: Fleet, battle: Battle): void {
+function enlist(h: HandlerContext, fleet: Fleet, battle: Battle, responding: boolean): void {
   fleet.battleId = battle.id;
   battle.sides.push({
     ref: { kind: 'fleet', fleetId: fleet.id },
     owner: fleet.owner,
     role: 'attacker',
-    attackStartedAt: h.ctx.now, nextAttackAt: h.ctx.now, attackCount: 0,
+    stance: responding ? 'defense' : 'attack',
+    ...(!responding && { attackStartedAt: h.ctx.now, nextAttackAt: h.ctx.now, attackCount: 0 }),
   });
   scheduleTick(h, battle.id, true);
   h.emit('battle.joined', {
@@ -384,9 +334,10 @@ function joinRoadBattle(h: HandlerContext, fighter: Fleet, mover: Fleet): boolea
     (side) => side.owner !== null && isHostile(h, mover.owner, side.owner) && sideAlive(h.state, side.ref),
   );
   if (!hostile) return false;
+  const responding = !mover.movement;
   rememberMarch(mover);
   pinToEdge(mover, at.from, at.to, at.t);
-  enlist(h, mover, battle);
+  enlist(h, mover, battle, responding);
   return true;
 }
 
@@ -401,7 +352,7 @@ function joinRoadBattle(h: HandlerContext, fighter: Fleet, mover: Fleet): boolea
  * прошлым проходом врагов в бою не имел. Число проходов ограничено числом свободных флотов
  * на узле — каждый проход либо втягивает хотя бы одного, либо заканчивает цикл.
  */
-function pullInBystanders(h: HandlerContext, at: string): void {
+function pullInBystanders(h: HandlerContext, at: string, attacker?: string): void {
   for (;;) {
     let joined = false;
     // Порядок обхода фиксирован сортировкой: кто вступит раньше, не должно зависеть от
@@ -412,7 +363,7 @@ function pullInBystanders(h: HandlerContext, at: string): void {
       if (!f.units.some((st) => st.count > 0) || isMineFleet(f, h.ctx.data)) continue;
       const battle = runningBattleFor(h, at, f.owner);
       if (!battle) continue;
-      joinBattle(h, f, battle, at);
+      joinBattle(h, f, battle, at, f.id !== attacker);
       joined = true;
     }
     if (!joined) return;
@@ -426,7 +377,7 @@ function pullInBystanders(h: HandlerContext, at: string): void {
  * шва бой «Атаки» обходил правило S3, которое держит бой прибытия. Нет модуля боя — нет
  * возможности, и бой «Атаки» остаётся парой.
  */
-export type BattlePullIn = (at: string, h: HandlerContext) => void;
+export type BattlePullIn = (at: string, h: HandlerContext, attacker?: string) => void;
 
 function engageFleets(
   h: HandlerContext,
@@ -460,8 +411,8 @@ function engageFleets(
     location: at,
     phase: 'orbital',
     sides: [
-      { ref: { kind: 'fleet', fleetId: fleet.id }, owner: fleet.owner, role: 'attacker' },
-      { ref: { kind: 'fleet', fleetId: enemy.id }, owner: enemy.owner, role: 'defender' },
+      { ref: { kind: 'fleet', fleetId: fleet.id }, owner: fleet.owner, role: 'attacker', stance: 'attack' },
+      { ref: { kind: 'fleet', fleetId: enemy.id }, owner: enemy.owner, role: 'defender', stance: 'defense' },
     ],
     round: 0,
   });
@@ -529,9 +480,12 @@ function assaultPlanet(h: HandlerContext, fleet: Fleet): string | null {
   // вступает в бой тем же путём, что десантный челнок (`beachhead.landed`), а флот
   // свободен. Прежде десант дрался ИЗ ТРЮМА, и флот был заперт в наземном бою до конца.
   const defended = (planet.garrison ?? []).some((s) => s.count > 0);
-  if (joined || defended) {
+  // Разведчик провинцию не берёт (решение владельца 2026-10-16): флот из одних
+  // разведчиков занимает пустой мир только десантом из трюма — высадкой, как защищённый.
+  const recon = isReconFleet(fleet, h.ctx.data);
+  if (joined || defended || recon || requiresAssaultLanding(planet)) {
     if (!(fleet.landing ?? []).some((s) => s.count > 0)) {
-      return 'E_NO_TROOPS'; // a defended world needs a landing force
+      return recon && !joined && !defended ? 'E_RECON_NO_CAPTURE' : 'E_NO_TROOPS';
     }
     beginAssaultLanding(h, fleet, at);
     return null;
@@ -542,8 +496,8 @@ function assaultPlanet(h: HandlerContext, fleet: Fleet): string | null {
 
 /** Стоит ли на узле `at` враждебный `fleet` флот с кораблями — хоть свободный, хоть в бою. */
 function hostileFleetAt(h: HandlerContext, fleet: Fleet, at: string): boolean {
-  for (const id of Object.keys(h.state.fleets)) {
-    const f = h.state.fleets[id];
+  // Только чтение: проверка штурма не копирует в черновике приказа каждый флот карты.
+  for (const f of peekValues(h.state.fleets)) {
     if (!f || f.id === fleet.id || f.location !== at || isMineFleet(f, h.ctx.data)) continue;
     if (f.units.some((s) => s.count > 0) && isHostile(h, fleet.owner, f.owner)) return true;
   }
@@ -799,6 +753,7 @@ function releaseOrDestroyFleet(h: HandlerContext, ref: CombatantRef, battleId: s
     h.emit('fleet.destroyed', { fleetId: fleet.id, owner: fleet.owner });
     delete h.state.fleets[fleet.id];
   } else {
+    fleet.lastCombatExitAt = h.ctx.now;
     fleet.battleId = null; // released, free to move again
   }
 }
@@ -816,9 +771,8 @@ function releaseOrDestroyFleet(h: HandlerContext, ref: CombatantRef, battleId: s
 type BattleEnd = 'decided' | 'stalemate' | 'ceasefire';
 
 function finishBattle(h: HandlerContext, battle: Battle, end: BattleEnd = 'decided'): void {
-  // MSB-1: роли спрашиваются у СПИСКА сторон. Сегодня каждый бой ровно парный (кирпич
-  // меняет форму, не правила), поэтому обе роли на месте всегда; их отсутствие означало
-  // бы повреждённое состояние — fail-secure закрываем бой и уходим, не гадая.
+  // Report anchors come from the side list, including a retreat continuation where
+  // every survivor attacks. Fewer than two participants is invalid here.
   const attacker = attackerOf(battle);
   const defender = defenderOf(battle);
   if (!attacker || !defender) {
@@ -834,6 +788,7 @@ function finishBattle(h: HandlerContext, battle: Battle, end: BattleEnd = 'decid
   // Правило то же самое, произнесённое без двойки: победитель есть, только когда выжил
   // РОВНО ОДИН. На двух сторонах это дословно прежняя таблица.
   const aliveSides = battle.sides.filter((side) => sideAlive(h.state, side.ref));
+  if (!stalemate && battle.phase === 'ground') queueBattleClockRestore(h, battle);
   const winner = stalemate || aliveSides.length !== 1 ? null : (aliveSides[0]?.owner ?? null);
 
   // ПЕРЕЖИТОЕ СРАЖЕНИЕ (VET-2) — по ЖИВЫМ сторонам, и ровно раз на бой. Не «победитель»:
@@ -844,26 +799,26 @@ function finishBattle(h: HandlerContext, battle: Battle, end: BattleEnd = 'decid
   for (const side of aliveSides)
     if (earnsMerit(h.state, side.owner, h.ctx.data)) creditBattle(h.state, side.ref);
 
-  // The battle is over. GROUND survivors (a planet garrison or a fleet's landing
-  // troops) return "at rest": clear their transient combat HP pool (a UnitStack with
-  // `hp` undefined = full health out of combat, gameState.ts §30-32). This must stay
-  // for ground because `findHealthyStack` only matches `hp === undefined`, so stale
-  // partial `hp` would make army.load/unload skip those stacks forever.
+  // The battle is over. GROUND survivors (a planet garrison, a beachhead, a fleet's
+  // landing troops) KEEP their wounds, exactly like ships keep hull damage. They used
+  // to come back "at rest" — `hp` cleared, full health the instant the fight ended —
+  // and that was the bug the owner reported (2026-11-01: «после боя гарнизон сразу
+  // восстанавливает себе хп»): a defender who barely held stood at full strength for
+  // the next assault, and a hospital had nothing left to heal. Wounds now mend only in
+  // a hospital (`construction`'s `time.advanced`, owner's decision: no hospital — the
+  // wound stays). Until a stack is whole again `findHealthyStack` passes it over, so a
+  // wounded stack does not MERGE with a whole one — but it still embarks and lands,
+  // wounds and all (`army.ts`, owner's decision 2026-11-02: survivors must be able to
+  // reach a hospital). A stack the fight never dented never got an `hp` pool.
   //
-  // SHIPS (a fleet's `units`) deliberately KEEP their `hp`: hull damage is persistent
-  // now — a battered fleet limps (route.ts speed drag) and only mends at a friendly
-  // repair base (construction.ts). `applyDamage` reads `stack.hp ?? full`, so a
-  // damaged ship simply re-enters its next battle at its current hull.
+  // Shields still reset — they recharge for free by design, and no ground unit carries
+  // one today. SHIPS (a fleet's `units`) keep `hp` AND `shieldHp`: a battered fleet
+  // limps (route.ts speed drag) and only mends at a friendly repair base (construction.ts).
   for (const side of battle.sides) {
     const ref = side.ref;
     if (ref.kind === 'fleet') continue; // ships carry hull + shield damage out of combat
     const survivors = sideUnits(h.state, ref);
-    if (survivors) {
-      for (const stack of survivors) {
-        delete stack.hp;
-        delete stack.shieldHp; // ground returns at rest: full hull AND full shield
-      }
-    }
+    if (survivors) for (const stack of survivors) delete stack.shieldHp;
   }
 
   // Ground capture must happen BEFORE releaseOrDestroyFleet — a fleet whose
@@ -952,6 +907,9 @@ function finishBattle(h: HandlerContext, battle: Battle, end: BattleEnd = 'decid
   for (const owner of resumeAssaultFor) {
     h.emit('beachhead.landed', { planetId: battle.location, owner });
   }
+  const winners = stalemate
+    ? []
+    : [...new Set(aliveSides.map((x) => x.owner).filter((o): o is string => o !== null))].sort();
   h.emit('battle.resolved', {
     battleId: battle.id,
     location: battle.location,
@@ -963,9 +921,20 @@ function finishBattle(h: HandlerContext, battle: Battle, end: BattleEnd = 'decid
     // молча не начислит ничего. Поэтому рядом едет полный список: мир по-прежнему
     // достаётся ПЕРВОМУ (§0.0 №4), а вот трофеи делятся — иначе помощь не окупалась бы
     // вовсе и совместный штурм не имел бы смысла.
-    winners: stalemate
+    winners,
+    // Проигравшие — владельцы сторон решённого боя, у которых не уцелело ни одной стороны
+    // (BAL-16: очки за бой платит победителю и снимает с проигравшего модуль победы, а
+    // список сторон боя к этому событию уже удалён вместе с боем). Ничья и перемирие
+    // проигравших не имеют, как не имеют и победителей.
+    losers: stalemate
       ? []
-      : [...new Set(aliveSides.map((x) => x.owner).filter((o): o is string => o !== null))].sort(),
+      : [
+          ...new Set(
+            battle.sides
+              .map((x) => x.owner)
+              .filter((o): o is string => o !== null && !winners.includes(o)),
+          ),
+        ].sort(),
     rounds: battle.round,
     end,
     // Флоты-участники: бой ПРИОСТАНАВЛИВАЕТ их намерения (слияние), и тому, кто их
@@ -1044,12 +1013,22 @@ function finishBattle(h: HandlerContext, battle: Battle, end: BattleEnd = 'decid
     }
   }
 
+  if (end === 'decided' && battle.phase === 'orbital') {
+    for (const sides of roadBattleSides(h, battle)) startBattle(h, {
+      id: `battle:${h.state.battleSeq++}`, location: battle.location, phase: 'orbital', sides, round: 0,
+    });
+    restoreBattleClocks(h, battle);
+  }
+
   // ROADS-8: whoever a road battle pulled off its march carries on — after a decided
   // fight and after a ceasefire alike. Not after a STALEMATE: both sides are alive on
   // the same point of the road, and marching on would re-meet them at once, restarting
   // the very fight the `MAX_COMBAT_ROUNDS` valve just closed (the CMB-6 livelock).
   for (const side of battle.sides) {
-    if (side.ref.kind === 'fleet') settleMarch(h, side.ref.fleetId, end !== 'stalemate');
+    if (side.ref.kind === 'fleet') {
+      const id = side.ref.fleetId;
+      settleMarch(h, id, end !== 'stalemate' || !!h.state.fleets[id]?.resume?.ordered);
+    }
   }
 }
 
@@ -1075,59 +1054,6 @@ function finishBattle(h: HandlerContext, battle: Battle, end: BattleEnd = 'decid
  * (AA / bombardment) lives in `orbital`, and the
  * lane-crossing detector in `intercept` — each degrades gracefully on its own.
  */
-/**
- * ЗАЛП ПО НАЗЕМНЫМ ВОЙСКАМ (решение владельца 2026-09-25, `util/groundTargets.ts`). Та же
- * одновременность и тот же делёж, что у раунда флотов (MSB-2), с одним отличием: залп
- * зависит от ЦЕЛИ. Против каждого врага он считается под его состав — доля пехоты бьётся
- * уроном по пехоте, доля техники уроном по технике, — и ложится на врага раздельно по родам.
- *
- * Хук зовётся по-прежнему ОДИН раз на пару: разложение по родам идёт после него, в той же
- * пропорции (`splitDealt`), так что технологии, укрепления и ауры усиливают залп целиком,
- * а не одну его часть. Заслуга ветерана (VET-2) пишется по тем же строкам, из которых
- * сложен залп, — сумма залпов по всем врагам делится на их число, ровно как делится урон.
- */
-function groundVolleys(
-  h: HandlerContext,
-  battle: Battle,
-  side: BattleSide,
-  enemies: readonly BattleSide[],
-  role: FireRole,
-  incoming: Map<BattleSide, HookedDamage>,
-  byClass: Map<BattleSide, ClassPools>,
-): void {
-  const data = h.ctx.data;
-  const shooters = sideUnits(h.state, side.ref) ?? [];
-  const credit = new Map<number, StackContribution>();
-  let creditTotal = 0;
-  let landed = 0;
-  for (const target of enemies) {
-    const shot = targetedVolley(shooters, sideUnits(h.state, target.ref) ?? [], data, role);
-    const dealt = hookedDamage(h, volleyShare(shot.total, enemies.length), {
-      battleId: battle.id,
-      phase: battle.phase,
-      location: battle.location,
-      attacker: side.owner,
-      defender: target.owner,
-      ...(side.ref.kind === 'fleet' ? { attackerFleet: side.ref.fleetId } : {}),
-      ...(target.ref.kind === 'fleet' ? { defenderFleet: target.ref.fleetId } : {}),
-    });
-    const running = incoming.get(target);
-    incoming.set(target, running === undefined ? dealt : addHooked(running, dealt));
-    const pools = splitDealt(shot.pools, shot.total, dealt);
-    const had = byClass.get(target);
-    byClass.set(target, had === undefined ? pools : addPools(had, pools));
-    landed += dealt;
-    for (const row of shot.rows) {
-      const part = row.damage / enemies.length;
-      const prev = credit.get(row.index);
-      credit.set(row.index, prev ? { ...prev, damage: prev.damage + part } : { ...row, damage: part });
-      creditTotal += part;
-    }
-  }
-  if (earnsMerit(h.state, side.owner, data))
-    creditVolley(h.state, side.ref, { total: creditTotal, rows: [...credit.values()] }, landed);
-}
-
 export const combatModule: GameModule = {
   id: 'combat',
   // 3.0.0: личные часы атакующих; защита отвечает на полученные залпы.
@@ -1139,9 +1065,39 @@ export const combatModule: GameModule = {
   // враги нового хозяина вступают в новый бой; посадка на борт не уводит трюм в минус
   // (замечания Codex на #1409).
   // 3.6.0: бой «Атаки» втягивает ждавших у мира — возможность `battle.pullIn` (ATK-3).
-  version: '3.6.0',
+  // 3.7.0: `battle.resolved` называет проигравших — `losers` (BAL-16).
+  // 3.8.0: флот из одних разведчиков пустой мир с орбиты не занимает — только высадкой.
+  // 3.9.0: вылет флота отменяет его высадку — `assault.cancelled`, десант на борту.
+  // 3.10.0: наземные выжившие уходят из боя с ранами; лечит их госпиталь, а не сам бой.
+  // 3.11.0: флот, вставший у мира не прилётом (верфь, взлёт, раскол, герой), сходится с врагом.
+  // 3.12.0: separate fortress hull/internal-system damage routing.
+  // 4.1.0: остаток залпа уходит в живые цели; доля без цели — заряд флота на пять игровых
+  // минут, разряжается в первом бою (резолюция владельца 2026-11-17, `util/overflow.ts`).
+  // 4.2.0: одна линия на державу — N в `min(1, L/N)` по всем кораблям державы в бою
+  // (резолюция владельца 2026-11-18, `util/battleLine.ts`).
+  // 4.3.0: линия флотов вместо линии кораблей — N снова по кораблям флота, а сверх пяти
+  // флотов державы каждый бьёт на 5/M (резолюция владельца 2026-11-19, MSB-13).
+  version: '4.6.0',
   setup(api) {
-    api.provideCapability<BattlePullIn>('battle.pullIn', (at, h) => pullInBystanders(h, at));
+    // Заряд флота разряжается, как только перед ним появился враг: бой начался или флот в
+    // него вступил. Раньше первого залпа — это хвост прошлого выстрела, а не новый.
+    for (const type of ['battle.started', 'battle.joined'] as const) {
+      api.on(type, (event, h) => {
+        const { battleId } = event.payload as { battleId?: unknown };
+        if (typeof battleId === 'string') dischargeOvercharges(h, battleId);
+      });
+    }
+    api.provideCapability<BattlePullIn>('battle.pullIn', (at, h, attacker) => pullInBystanders(h, at, attacker));
+    // Встал у мира без прилёта — бой, как у прибывшего (`util/standUp.ts`, баг 2026-11-02).
+    api.provideCapability<BattleStandUp>('battle.standUp', (fleetId, at, h) => {
+      if (standsAt(h.state, fleetId, at)) engageFleets(h, fleetId, at);
+    });
+    for (const type of Object.keys(STAND_UP_EVENTS)) {
+      api.on(type, (event, h) => {
+        const stood = standingFleet(h.state, type, event.payload);
+        if (stood) engageFleets(h, stood.fleetId, stood.at);
+      });
+    }
 
     api.on('fleet.arrived', (event, h) => {
       const { fleetId, at } = event.payload as { fleetId: string; at: string };
@@ -1348,6 +1304,24 @@ export const combatModule: GameModule = {
       if (fleet) landAssault(h, fleet);
     });
 
+    /**
+     * Вылет отменяет высадку — так же, как погрузку (`army.ts`, заказ владельца
+     * 2026-11-01). Десант не сходил, он всё это время в трюме и улетает с флотом. Снимается
+     * сразу, а не по сроку: иначе флот, уже ушедший к другому миру, числился бы
+     * высаживающимся на прежний. Отложенный `assault.landed` по старому сроку потом найдёт
+     * флот без заявки и ничего не сделает (`landAssault`). Отмена не молчит:
+     * `assault.cancelled` попадает в журнал игрока.
+     */
+    api.on('fleet.departed', (event, h) => {
+      const { fleetId } = event.payload as { fleetId?: unknown };
+      if (typeof fleetId !== 'string') return;
+      const fleet = h.state.fleets[fleetId];
+      const claim = fleet?.assaultLanding;
+      if (!fleet || !claim) return;
+      delete fleet.assaultLanding;
+      h.emit('assault.cancelled', { fleetId, planetId: claim.planetId, owner: fleet.owner });
+    });
+
     api.on('beachhead.landed', (event, h) => {
       const { planetId } = event.payload as { planetId?: string };
       if (typeof planetId !== 'string') return;
@@ -1462,6 +1436,7 @@ export const combatModule: GameModule = {
         const toll = Number.isFinite(hooked)
           ? Math.min(RETREAT_TOLL_MAX, Math.max(RETREAT_TOLL, hooked)) : RETREAT_TOLL;
         applyRetreatToll(f, h.ctx.data, toll);
+        f.lastCombatExitAt = h.ctx.now;
         f.battleId = null;
         delete f.resume;
         f.retreatHasteUntil = h.ctx.now + RETREAT_HASTE_MS;
@@ -1470,7 +1445,7 @@ export const combatModule: GameModule = {
         if (side.ref.kind !== 'fleet' || !leavingIds.has(side.ref.fleetId))
           releaseOrDestroyFleet(h, side.ref, battleId);
       }
-      delete h.state.battles[battleId];
+      if (!retainBattleAfterRetreat(h, battle, leavingIds)) delete h.state.battles[battleId];
       for (const side of battle.sides) {
         if (side.ref.kind === 'fleet' && !leavingIds.has(side.ref.fleetId))
           settleMarch(h, side.ref.fleetId, true);
@@ -1494,22 +1469,10 @@ export const combatModule: GameModule = {
     api.onAction('battle.retreat', retreat);
 
     // Missing/foreign participant has one opaque refusal; allies cannot be ordered.
-    api.onAction('battle.attack', (action, h) => {
-      const p = action.payload as { battleId?: unknown; side?: unknown } | null;
-      if (!p || typeof p.battleId !== 'string' || (p.side !== undefined && typeof p.side !== 'string'))
-        return h.reject('E_BAD_PAYLOAD');
-      const battle = Object.hasOwn(h.state.battles, p.battleId) ? h.state.battles[p.battleId] : undefined;
-      const own = battle?.sides.filter((s) => s.owner === action.playerId && sideAlive(h.state, s.ref)
-        && (p.side === undefined || combatantKey(s.ref) === p.side)) ?? [];
-      if (!battle || !own.length) return h.reject('E_NO_BATTLE');
-      for (const side of own) {
-        if (attacks(side)) continue; // repeated/bulk orders never restart an attacker's clock
-        side.stance = 'attack';
-        side.attackCount = 0;
-        side.attackStartedAt = h.ctx.now;
-        side.nextAttackAt = h.ctx.now + roundIntervalMs(h.ctx);
-      }
-      scheduleTick(h, battle.id);
+    api.onAction('battle.attack', orderBattleAttack);
+
+    api.on('combat.clocks.restore', (event, h) => {
+      restoreBattleClocks(h, (event.payload as { previous: Battle }).previous);
     });
 
     api.on('combat.tick', (event, h) => {
@@ -1518,7 +1481,6 @@ export const combatModule: GameModule = {
       if (!battle) {
         return; // already resolved
       }
-      const data = h.ctx.data;
       // MSB-1: гибель ЛЮБОЙ стороны закрывает бой — на двух это прежнее правило, а при N
       // это выбор владельца «цепочка: каждая смерть — конец боя» (§0.0 №5 роадмапа).
       if (battle.sides.some((side) => !sideAlive(h.state, side.ref))) {
@@ -1551,7 +1513,8 @@ export const combatModule: GameModule = {
           side.nextAttackAt = h.ctx.now;
         }
       }
-      const due = battle.sides.filter((s) => attacks(s) && s.nextAttackAt! <= h.ctx.now);
+      const due = battle.sides.filter((s) => attacks(s) && s.nextAttackAt! <= h.ctx.now)
+        .sort((a, b) => a.nextAttackAt! - b.nextAttackAt!);
       if (!due.length) return; // superseded event, never an extra volley
       delete battle.nextRoundAt;
       for (const side of due) {
@@ -1566,113 +1529,10 @@ export const combatModule: GameModule = {
         return;
       }
 
-      // РАУНД НА N СТОРОН (MSB-2, решение владельца §0.0 №1: «урон дробится на всех
-      // врагов»). Одновременный, из ПРЕДРАУНДОВОГО снимка: сперва считаются ВСЕ залпы, и
-      // только потом наносятся. Иначе сторона, обсчитанная первой, била бы по уже
-      // подбитым, и исход зависел бы от порядка обхода списка — то есть от порядка
-      // вступления в бой, который к силе залпа отношения не имеет.
-      //
-      // Роль принадлежит СТОРОНЕ, а не паре (MSB-1): атакующий бьёт `attack`,
-      // обороняющийся отвечает `defense`. При N участниках атакующими могут быть сразу
-      // несколько, и «атакующий ↔ обороняющийся» перестаёт описывать бой целиком.
-      const live = battle.sides.filter((side) => sideAlive(h.state, side.ref));
-      const incoming = new Map<BattleSide, HookedDamage>();
-      // Урон по роду войск (решение владельца 2026-09-25): против наземных войск залп
-      // считается под СОСТАВ цели и ложится по родам — пехоте своё, технике своё. Разложение
-      // живёт рядом с суммой: сумма идёт в `combat.round`, разложение — в `applyDamageToSide`.
-      const byClass = new Map<BattleSide, ClassPools>();
-      // Чей огонь добил сторону: кто положил в неё больше всех за раунд (PVR-6.20 —
-      // боевой счёт экспедиции засчитывает павших ему). Равный вклад решает меньший id,
-      // а не порядок сторон: иначе засчитанная победа зависела бы от того, кто вошёл первым.
-      const topShooter = new Map<BattleSide, { owner: PlayerId; dealt: number }>();
-      const noteShooter = (target: BattleSide, side: BattleSide, dealt: number): void => {
-        const top = topShooter.get(target);
-        if (
-          side.owner !== null &&
-          dealt > 0 &&
-          (!top || dealt > top.dealt || (dealt === top.dealt && side.owner < top.owner))
-        )
-          topShooter.set(target, { owner: side.owner, dealt });
-      };
-      // Attackers fire on their own clocks. Each defender answers EACH attacker
-      // that strikes it, with a full defensive volley aimed only at that attacker.
-      const exchanges: { side: BattleSide; enemies: BattleSide[]; role: FireRole }[] = [];
-      for (const side of due) {
-        const enemies = live.filter((other) => other !== side && sidesHostile(h, side.owner, other.owner));
-        exchanges.push({ side, enemies, role: 'attack' });
-        for (const defender of enemies) {
-          if (!attacks(defender)) exchanges.push({ side: defender, enemies: [side], role: 'defense' });
-        }
-      }
-      for (const { side, enemies, role } of exchanges) {
-        const ground = enemies.some((e) => hasGroundTargets(sideUnits(h.state, e.ref) ?? [], data));
-        if (ground) {
-          // Наземный залп пишет в `incoming` сам; вклад этой стороны в каждую цель — прирост.
-          const before = new Map(enemies.map((e) => [e, incoming.get(e) ?? 0]));
-          groundVolleys(h, battle, side, enemies, role, incoming, byClass);
-          for (const target of enemies)
-            noteShooter(target, side, (incoming.get(target) ?? 0) - before.get(target)!);
-          continue;
-        }
-        const shot = sideDamageBreakdown(h.state, side.ref, data, role);
-        const volley = shot.total;
-        let landed = 0; // сколько РЕАЛЬНО легло на врагов после хука — это и есть заслуга
-        for (const [i, share] of splitVolley(volley, enemies).entries()) {
-          const target = enemies[i]!;
-          // Хук зовётся НА ПАРУ (кто бьёт → кого бьёт), а не на весь залп: его
-          // подписчики — местность, укрепления, пассивы фракции и ауры героя — меряют
-          // именно отношение двух конкретных владельцев. Один вызов на всех врагов
-          // сделал бы их вклад неразличимым.
-          const dealt = hookedDamage(h, share.damage, {
-            battleId,
-            phase: battle.phase,
-            location: battle.location,
-            attacker: side.owner,
-            defender: target.owner,
-            // CORE-DMG-3: сторона боя и есть ответ на «кто стреляет». Гарнизон остаётся
-            // без `attackerFleet` — ауры и пассивы героя усиливают флоты, не гарнизоны,
-            // и это правило ближнего боя здесь ровно то же, что было.
-            ...(side.ref.kind === 'fleet' ? { attackerFleet: side.ref.fleetId } : {}),
-            // Зеркально — КОГО бьют: прикрытие бывает у одного флота (орудия крепости).
-            ...(target.ref.kind === 'fleet' ? { defenderFleet: target.ref.fleetId } : {}),
-          });
-          const running = incoming.get(target);
-          incoming.set(target, running === undefined ? dealt : addHooked(running, dealt));
-          landed += dealt;
-          noteShooter(target, side, dealt);
-        }
-        // Пишется ДО применения урона — по тому же ПРЕДРАУНДОВОМУ снимку, из которого
-        // считался залп. Иначе развеска шла бы по составу, уже подбитому этим раундом.
-        if (earnsMerit(h.state, side.owner, h.ctx.data)) creditVolley(h.state, side.ref, shot, landed);
-      }
-      for (const [side, dmg] of incoming) {
-        if (!(dmg > 0)) continue;
-        // Сторону могли бить и по составу (наземный залп), и одним телом (залп флота по
-        // флоту в том же бою). Разложение покрывает только первое; всё, что сверх него,
-        // ложится как всегда — родом `other`, то есть на весь состав без разбора.
-        const pools = byClass.get(side);
-        const split = pools
-          ? { ...pools, other: pools.other + Math.max(0, dmg - poolsTotal(pools)) }
-          : undefined;
-        applyDamageToSide(
-          h,
-          side.ref,
-          dmg,
-          data,
-          battle.location,
-          battle.id,
-          split,
-          topShooter.get(side)?.owner,
-        );
-      }
+      const before = battle.sides.map(side => roundVitals(h, side.ref));
+      const incoming = battleExchanges(h, battle, due);
 
-      // Полезная нагрузка события — единственная двойственность боя, которая уезжает ПО
-      // ШИНЕ наружу, и у неё есть чужой потребитель: `construction.ts` берёт
-      // `dmgToDefender` и стачивает им постройки штурмуемого мира. Поэтому число это —
-      // СУММА всего, что легло на обороняющегося, а не вклад одного нападающего из пяти:
-      // иначе форт крошился бы по одной пятой урона, и разошлось бы это МОЛЧА.
-      // Пары `attacker`/`defender` тут хватает ровно потому, что обороняющийся в бою
-      // один; полный расклад по сторонам едет рядом, в `sides` (его читает MSB-6).
+      // Construction consumes the defender's total incoming damage. Impact describes actual pool losses.
       h.emit('combat.round', {
         battleId,
         round: battle.round,
@@ -1682,7 +1542,9 @@ export const combatModule: GameModule = {
         defender: defender.owner,
         dmgToAttacker: incoming.get(attacker) ?? 0,
         dmgToDefender: incoming.get(defender) ?? 0,
-        sides: battle.sides.map((side) => ({
+        structuresApplied: true,
+        sides: battle.sides.map((side, index) => ({
+          impact: roundImpact(before[index]!, roundVitals(h, side.ref)),
           owner: side.owner,
           role: attacks(side) ? 'attacker' : 'defender',
           damage: incoming.get(side) ?? 0,

@@ -105,13 +105,12 @@ describe('память разведки — снимок НЕ следует з�
 
   it('скрытая смена среды не меняет снимок до нового опознания', () => {
     const mem = createScanMemory();
-    const live = world('A');
-    mem.remember(['A'], worlds(live));
-    live.kind = 'pirate_base';
-    live.terrain = 'asteroid_field';
-    mem.remember([], worlds(live));
+    mem.remember(['A'], worlds(world('A')));
+    // Мир не правят на месте, а заменяют: сменившаяся среда — новый объект мира.
+    const changed = world('A', { kind: 'pirate_base', terrain: 'asteroid_field' });
+    mem.remember([], worlds(changed));
     expect(mem.get('A')!.environment).toEqual({ kind: 'planet', terrain: 'nebula' });
-    mem.remember(['A'], worlds(live));
+    mem.remember(['A'], worlds(changed));
     expect(mem.get('A')!.environment).toEqual({ kind: 'pirate_base', terrain: 'asteroid_field' });
   });
 
@@ -141,5 +140,97 @@ describe('память разведки — владелец и срок жиз�
     expect(mem.has('A')).toBe(false);
     expect(mem.get('A')).toBeUndefined();
     expect(mem.ownerOf('A')).toBeNull();
+  });
+});
+
+describe('память разведки — номер правки', () => {
+  it('растёт с записью, очисткой и восстановлением, а чтение его не трогает', () => {
+    const mem = createScanMemory();
+    const fresh = mem.version();
+    mem.remember(['A'], worlds(world('A')));
+    const written = mem.version();
+    expect(written).toBeGreaterThan(fresh);
+    mem.get('A');
+    mem.has('A');
+    mem.ownerOf('A');
+    const saved = mem.dump();
+    expect(mem.version()).toBe(written);
+    mem.clear();
+    const cleared = mem.version();
+    expect(cleared).toBeGreaterThan(written);
+    mem.restore(saved);
+    expect(mem.version()).toBeGreaterThan(cleared);
+  });
+});
+
+describe('память разведки — тот же объект мира не переснимается (W8)', () => {
+  it('тот же объект — тот же снимок, новый объект — новый снимок', () => {
+    const mem = createScanMemory();
+    const a = world('A');
+    mem.remember(['A'], worlds(a));
+    const first = mem.get('A');
+    mem.remember(['A'], worlds(a));
+    expect(mem.get('A')).toBe(first);
+    mem.remember(['A'], worlds(world('A', { owner: 'p3' })));
+    expect(mem.get('A')).not.toBe(first);
+    expect(mem.ownerOf('A')).toBe('p3');
+  });
+
+  it('вернувшийся прежний объект снимается заново, а не остаётся снимком другого', () => {
+    const mem = createScanMemory();
+    const before = world('A');
+    mem.remember(['A'], worlds(before));
+    mem.remember(['A'], worlds(world('A', { owner: 'p3' })));
+    mem.remember(['A'], worlds(before));
+    expect(mem.ownerOf('A')).toBe('p2');
+  });
+
+  it('мир, правленный на месте, снимается заново только после retake()', () => {
+    const mem = createScanMemory();
+    const live = world('A');
+    mem.remember(['A'], worlds(live));
+    live.owner = 'p9';
+    mem.remember(['A'], worlds(live));
+    expect(mem.ownerOf('A')).toBe('p2');
+    mem.retake();
+    mem.remember(['A'], worlds(live));
+    expect(mem.ownerOf('A')).toBe('p9');
+  });
+
+  it('после очистки и восстановления узел снимается заново с того же объекта', () => {
+    const mem = createScanMemory();
+    const a = world('A');
+    mem.remember(['A'], worlds(a));
+    mem.clear();
+    mem.remember(['A'], worlds(a));
+    expect(mem.has('A')).toBe(true);
+
+    const saved = mem.dump();
+    const now = world('A', { owner: 'p3' });
+    mem.remember(['A'], worlds(now));
+    mem.restore(saved);
+    expect(mem.ownerOf('A')).toBe('p2');
+    mem.remember(['A'], worlds(now));
+    expect(mem.ownerOf('A')).toBe('p3');
+  });
+});
+
+describe('память разведки — время опознания (UIX-10.12)', () => {
+  it('снимок помнит, когда мир видели последний раз, даже если сам мир не менялся', () => {
+    const mem = createScanMemory();
+    const a = world('A');
+    mem.remember(['A'], worlds(a), 1000);
+    expect(mem.get('A')?.at).toBe(1000);
+    mem.remember(['A'], worlds(a), 5000);
+    expect(mem.get('A')?.at).toBe(5000);
+  });
+
+  it('запись без времени (память с сервера) не стирает известное время', () => {
+    const mem = createScanMemory();
+    mem.remember(['A'], worlds(world('A')), 1000);
+    mem.remember(['A'], worlds(world('A', { owner: 'p3' })));
+    expect(mem.get('A')).toMatchObject({ owner: 'p3', at: 1000 });
+    mem.remember(['B'], worlds(world('B')));
+    expect(mem.get('B')?.at).toBeUndefined();
   });
 });

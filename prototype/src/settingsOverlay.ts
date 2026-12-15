@@ -11,6 +11,7 @@
  * разметка полностью чистая — её можно проверить, не открывая браузер.
  */
 import { t } from '../../localization/runtime';
+import { LOCALE_IDS, LOCALE_LABEL, type LocaleId } from '../../localization/index';
 import { controlsFor } from '../../decisions/controls';
 import {
   DEFAULT_PHONE_BAR,
@@ -20,6 +21,14 @@ import {
   type PhoneItemId,
 } from '../../decisions/phoneNav';
 import { phoneIcon } from './phoneIcons';
+import { esc } from './format';
+import { CHAT_LANGUAGES, type TranslationTarget } from './chatTranslationPrefs';
+import { PUSH_KIND_LABEL, PUSH_KINDS, type PushKind } from '../../decisions/pushNotice';
+import { RATE_UNITS, RATE_WORD_KEY, type RateUnit } from '../../decisions/rateUnit';
+
+import type { PushView } from './pushSetup';
+import { matchNumberText } from '../../decisions/matchNumber';
+import { FRAME_RATES, isFrameRate, type FrameRate } from '../../decisions/frameRate';
 
 /** Снимок всех настроек на момент отрисовки. */
 export interface SettingsView {
@@ -27,7 +36,11 @@ export interface SettingsView {
   sweepOpacity: number;
   /** Показывать ли СВОИ метки на карте (чужие видны всегда). */
   ownPings: boolean;
+  regionNames: boolean;
   glow: boolean;
+  /** Чёткая карта (`decisions/mapSharpness.ts`). Нет — нет и тумблера: экрану с плотностью в
+   *  пиксель на точку понижать нечего. */
+  mapSharp?: boolean;
   starfield: boolean;
   /** Непрерывное «дыхание» слоёв карты. Выкл замораживает их, но не прячет. */
   motion: boolean;
@@ -36,9 +49,13 @@ export interface SettingsView {
   renderCompatibilityActive?: boolean;
   renderCompatibilitySupported?: boolean;
   fps: boolean;
+  frameRate: FrameRate;
+  musicOn: boolean;
+  effectsOn: boolean;
   soundOn: boolean;
   /** Громкость звука, 0..1. */
   volume: number;
+  musicVolume: number;
   youColor: string;
   neutralColor: string;
   /** Выбранная палитра соперников (`classic` | `warm` | `cvd`). */
@@ -56,6 +73,19 @@ export interface SettingsView {
   uiScale?: number;
   /** Окна на местах нижней панели телефона (UIX-3.3). Нет — нет и редактора: у ПК панели нет. */
   phoneBar?: readonly PhoneItemId[];
+  /** Push-уведомления (UIX-4.4). Отсутствует в сборке без сетевой игры. */
+  push?: PushView;
+  /** Доход ресурсов в час или в сутки (`decisions/rateUnit.ts`). Нет — нет и вкладки «Игра»:
+   *  в сборке одного Sector Zero скорость всегда читается за минуту забега. */
+  rateUnit?: RateUnit;
+  /** Номер партии, в которой игрок сейчас (FRIENDS-2). Нет — вне сетевой партии, и строки
+   *  с кнопкой «Скопировать номер» нет: копировать нечего. */
+  matchId?: string;
+  locale?: LocaleId;
+  translation?: { target: TranslationTarget; mobileData?: boolean };
+  news?: string;
+  account?: boolean;
+  webAds?: boolean;
 }
 
 /** Палитры соперников: id и ключ подписи. Порядок — порядок кнопок. */
@@ -108,7 +138,7 @@ function rangeRow(
 /** Вкладки окна (UX-SET-1, заказ владельца 2026-09-23: «разнеси по вкладкам звук,
  *  графику и т. д.»). Справка по управлению жила отдельно и раньше — таблица клавиш
  *  длинная и в общем списке прятала под собой кнопку «Готово» (UX-KEYS-1). */
-export type SettingsTab = 'sound' | 'graphics' | 'map' | 'controls';
+export type SettingsTab = 'sound' | 'graphics' | 'map' | 'controls' | 'game' | 'push' | 'news' | 'account';
 
 /** Вкладки по порядку кнопок; первая — та, на которой окно открывается. Каждая настройка
  *  живёт ровно в одной вкладке (сторож в тесте), иначе её было бы две правды на экране. */
@@ -121,9 +151,26 @@ export const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; key: string }> = [
 
 const DEFAULT_TAB: SettingsTab = SETTINGS_TABS[0]!.id;
 
+/** «Игра» — единица дохода ресурсов; есть там, где есть {@link SettingsView.rateUnit}. */
+export const GAME_TAB: { id: SettingsTab; key: string } = { id: 'game', key: 'settings.tab.game' };
+
+/** «Уведомления» (UIX-4.4) в сетевой игре. */
+export const PUSH_TAB: { id: SettingsTab; key: string } = { id: 'push', key: 'settings.tab.push' };
+
+/** Вкладки этого окна: постоянные плюс «Игра» и «Уведомления», когда они есть. */
+export function tabsFor(view: SettingsView): ReadonlyArray<{ id: SettingsTab; key: string }> {
+  return [
+    ...SETTINGS_TABS,
+    ...(view.rateUnit || view.matchId || view.locale ? [GAME_TAB] : []),
+    ...(view.news !== undefined ? [{ id: 'news' as const, key: 'news.title' }] : []),
+    ...(view.push ? [PUSH_TAB] : []),
+    ...(view.account ? [{ id: 'account' as const, key: 'settings.tab.account' }] : []),
+  ];
+}
+
 /** Вкладка по её id из разметки; чужое значение — вкладка по умолчанию. */
-function tabOf(id: string | undefined): SettingsTab {
-  return SETTINGS_TABS.find((x) => x.id === id)?.id ?? DEFAULT_TAB;
+function tabOf(id: string | undefined, tabs = SETTINGS_TABS): SettingsTab {
+  return tabs.find((x) => x.id === id)?.id ?? DEFAULT_TAB;
 }
 
 /** «Управление» (UX-KEYS-1): что нажать → что будет. Таблица и её сторож —
@@ -180,17 +227,17 @@ export function settingsBoxHtml(
 ): string {
   // Кнопки вкладок — по образцу WAI-ARIA «tabs»: в Tab-обходе только выбранная
   // (остальные — стрелками), панель подписана своей вкладкой.
-  const tabs = SETTINGS_TABS.map(
+  const tabs = tabsFor(view).map(
     ({ id, key }) =>
       `<button type="button" role="tab" id="set-tab-${id}" data-settab="${id}" aria-controls="set-panel"` +
       ` aria-selected="${tab === id}" tabindex="${tab === id ? 0 : -1}"${tab === id ? ' class="on"' : ''}>${t(key)}</button>`,
   ).join('');
   return (
     `<div class="setbox">` +
-    `<div class="pc-head"><span class="pc-dia" style="background:var(--cyan)"></span><b>${t('settings.title')}</b><span class="pc-tag">${t('settings.tag')}</span></div>` +
+    `<div class="pc-head"><span class="pc-dia" style="background:var(--cyan)"></span><b>${t('settings.title')}</b><span class="pc-tag">${t('settings.tag')}</span>` +
+    `<button class="set-close btn-x" id="set-close" type="button" aria-label="${t('card.close')}">✕</button></div>` +
     `<div class="set-tabs" role="tablist" aria-label="${t('settings.title')}">${tabs}</div>` +
     `<div class="set-panel" id="set-panel" role="tabpanel" aria-labelledby="set-tab-${tab}">${tabHtml(view, tab, renderingReportAvailable, barSlot)}</div>` +
-    `<button class="pc-close" id="set-close" type="button">${t('settings.done')}</button>` +
     `</div>`
   );
 }
@@ -210,13 +257,87 @@ function tabHtml(
       return mapHtml(view);
     case 'controls':
       return controlsHtml(view, barSlot);
+    case 'game':
+      return gameHtml(view);
+    case 'push':
+      return pushHtml(view.push);
+    case 'news':
+      return view.news ?? '';
+    case 'account':
+      return `<div class="set-row"><button type="button" class="btn-second" id="set-change-password">${t('welcome.reset.go')}</button>` +
+        `<button type="button" class="btn-second" id="set-delete-account" hidden>${t('account.delete.title')}</button></div>` +
+        (view.webAds ? switchRow('web-ads', t('shop.ads.title'), `<span id="set-web-ads-hint">${t('shop.ads.agree')}</span>`, false,
+          `<a href="/ad-consent.txt" target="_blank" rel="noopener">${t('shop.ads.details')}</a><span id="set-web-ads-status" role="status"></span>`) : '');
   }
+}
+
+/** «Игра»: в чём читать скорость ресурсов — в час или в сутки. Выбор из двух кнопок, а не
+ *  тумблер: у тумблера «вкл/выкл», а здесь оба положения — значения. */
+function gameHtml(view: SettingsView): string {
+  // Язык, номер сетевой партии и единица дохода.
+  const language = view.locale ? `<label class="set-row set-language"><span class="set-lbl">${t('settings.language')}<span class="set-sub">${t('settings.language.reload')}</span></span>` +
+    `<select id="set-language">${LOCALE_IDS.map(id => `<option value="${id}"${id === view.locale ? ' selected' : ''}>${LOCALE_LABEL[id]}</option>`).join('')}</select></label>` : '';
+  let translation = '';
+  if (view.locale && view.translation) {
+    const names = new Intl.DisplayNames([view.locale], { type: 'language' });
+    translation = `<label class="set-row set-language"><span class="set-lbl">${t('translate.target')}</span>` +
+      `<select id="set-translation-target"><option value="">${t('translate.interface')}</option>` +
+      CHAT_LANGUAGES.map(id => `<option value="${id}"${id === view.translation?.target ? ' selected' : ''}>${esc(names.of(id) ?? id)}</option>`).join('') +
+      '</select></label>';
+    if (view.translation.mobileData !== undefined)
+      translation += switchRow('translation-mobile', t('translate.mobile'), '', view.translation.mobileData);
+  }
+  const match = view.matchId
+    ? `<div class="set-row">` +
+      `<div class="set-lbl">${t('settings.match.number')}<span class="set-sub">${esc(matchNumberText(view.matchId))}</span></div>` +
+      `<div class="set-ctl"><button type="button" class="set-pal" id="set-copy-match">${t('hub.mine.copy')}</button></div>` +
+      `</div>`
+    : '';
+  if (!view.rateUnit) return language + translation + match;
+  const units = RATE_UNITS.map(
+    (u) =>
+      `<button type="button" class="set-pal${view.rateUnit === u ? ' on' : ''}" data-rate="${u}"` +
+      ` aria-pressed="${view.rateUnit === u}">${t(RATE_WORD_KEY[u])}</button>`,
+  ).join('');
+  return (
+    language + translation + match +
+    `<div class="set-row">` +
+    `<div class="set-lbl">${t('settings.rate')}<span class="set-sub">${t('settings.rate.hint')}</span></div>` +
+    `<div class="set-ctl set-pals set-rate" role="group" aria-label="${t('settings.rate')}">${units}</div>` +
+    `</div>`
+  );
+}
+
+/** «Уведомления» (UIX-4.4): общий выключатель и четыре вида. Без входа и при запрете в
+ *  браузере выключателей нет — есть только то, что игроку сделать. */
+function pushHtml(push: PushView | undefined): string {
+  if (!push) return '';
+  if (push.state === 'unsupported')
+    return `<p class="set-bar-hint">${t('settings.push.unsupported', { site: location.hostname })}</p>`;
+  if (push.state === 'guest') return `<p class="set-bar-hint">${t('settings.push.guest')}</p>`;
+  if (push.state === 'blocked') return `<p class="set-bar-hint">${push.android ? t('settings.push.android-blocked') : t('settings.push.blocked')}</p>`;
+  const on = push.state === 'on';
+  const failed = push.failed
+    ? `<p class="set-bar-hint" role="alert">${push.android ? t('settings.push.android-failed') : t('settings.push.failed')}</p>`
+    : '';
+  const kinds = on
+    ? `<div class="pc-sec">${t('settings.push.kinds')}</div>` +
+      PUSH_KINDS.map((k) =>
+        switchRow(`push-${k}`, t(PUSH_KIND_LABEL[k]), '', push.kinds.includes(k)),
+      ).join('')
+    : '';
+  return (
+    switchRow('push', t('settings.push.on'), t('settings.push.on.hint'), on) + failed + kinds
+  );
 }
 
 /** «Звук» (SND-1): тумблер синтезированных откликов и громкость. */
 function soundHtml(view: SettingsView): string {
   return (
     switchRow('snd', t('settings.snd.ui'), t('settings.snd.ui.hint'), view.soundOn) +
+    switchRow('music-on', t('settings.snd.music'), '', view.musicOn) +
+    rangeRow('music-vol', t('settings.snd.music'), '', view.musicVolume) +
+    switchRow('effects-on', t('settings.snd.vol'), '', view.effectsOn) +
     rangeRow('snd-vol', t('settings.snd.vol'), '', view.volume)
   );
 }
@@ -238,6 +359,7 @@ function mapHtml(view: SettingsView): string {
       t('settings.sweep.opacity'),
     ) +
     switchRow('ownpings', t('settings.own-pins'), t('settings.own-pins.hint'), view.ownPings) +
+    switchRow('region-names', t('settings.region-names'), t('settings.region-names.hint'), view.regionNames) +
     `<div class="pc-sec">${t('settings.colors.title')}</div>` +
     `<div class="set-row">` +
     `<div class="set-lbl">${t('settings.colors.own')}<span class="set-sub">${t('settings.colors.own.hint')}</span></div>` +
@@ -254,8 +376,8 @@ function mapHtml(view: SettingsView): string {
   );
 }
 
-/** «Графика»: размер интерфейса, стекло окон, свечение, звёзды, движение, счётчик кадров,
- *  совместимость отрисовки. */
+/** «Графика»: размер интерфейса, стекло окон, чёткость карты, свечение, звёзды, движение,
+ *  счётчик кадров, совместимость отрисовки. */
 function graphicsHtml(view: SettingsView, renderingReportAvailable: boolean): string {
   return (
     (view.uiScale !== undefined
@@ -276,6 +398,14 @@ function graphicsHtml(view: SettingsView, renderingReportAvailable: boolean): st
           view.windowOpacity,
         )
       : '') +
+    (view.mapSharp !== undefined
+      ? switchRow(
+          'map-sharp',
+          t('settings.gfx.map-sharp'),
+          t('settings.gfx.map-sharp.hint'),
+          view.mapSharp,
+        )
+      : '') +
     switchRow('glow', t('settings.gfx.glow'), t('settings.gfx.glow.hint'), view.glow) +
     switchRow(
       'starfield',
@@ -284,6 +414,10 @@ function graphicsHtml(view: SettingsView, renderingReportAvailable: boolean): st
       view.starfield,
     ) +
     switchRow('motion', t('settings.gfx.motion'), t('settings.gfx.motion.hint'), view.motion) +
+    `<div class="set-row"><label class="set-lbl" for="set-frame-rate">${t('settings.gfx.frame-rate')}<span id="set-frame-rate-hint" class="set-sub">${t('settings.gfx.frame-rate.hint')}</span></label>` +
+    `<div class="set-ctl"><select id="set-frame-rate" class="set-frame-rate" aria-describedby="set-frame-rate-hint">` +
+    FRAME_RATES.map((mode) => `<option value="${mode}"${view.frameRate === mode ? ' selected' : ''}>${mode === 'auto' ? t('settings.gfx.frame-rate.auto') : t('settings.gfx.frame-rate.value', { n: Number(mode) })}</option>`).join('') +
+    `</select></div></div>` +
     switchRow('fps', t('settings.gfx.fps'), t('settings.gfx.fps.hint'), view.fps) +
     (view.renderCompatibilitySupported
       ? switchRow(
@@ -309,32 +443,52 @@ export interface SettingsHost {
   /** Снимок всех настроек на момент отрисовки. */
   view(): SettingsView;
   setSweepOpacity(v: number): void;
+  setTranslationTarget?(value: string): void;
+  setTranslationMobileData?(on: boolean): void;
+  setLocale?(locale: LocaleId): void;
+  mountNews?(root: HTMLElement): void;
+  mountAccount?(): void;
   /** Непрозрачность окон, 0..1 (есть только там, где есть {@link SettingsView.windowOpacity}). */
   setWindowOpacity?(v: number): void;
   /** Размер интерфейса, доля 0,8..1,5 (есть только там, где есть {@link SettingsView.uiScale}). */
   setUiScale?(v: number): void;
   setOwnPings(v: boolean): void;
+  setRegionNames(v: boolean): void;
   setGlow(v: boolean): void;
+  /** Чёткая карта (есть там, где есть {@link SettingsView.mapSharp}). */
+  setMapSharp?(v: boolean): void;
   setStarfield(v: boolean): void;
   setMotion(v: boolean): void;
   setRenderCompatibility?(on: boolean): void;
   /** Локальный технический отчёт; читается только по запросу игрока. */
   renderingReport?(): string;
   setFps(v: boolean): void;
+  setFrameRate(mode: FrameRate): void;
+  setMusicEnabled(v: boolean): void;
+  setEffectsEnabled(v: boolean): void;
   setSound(v: boolean): void;
   setVolume(v: number): void;
+  setMusicVolume(v: number): void;
   /** Короткий отклик: включил звук или двигаешь громкость — слышно, что именно вышло. */
   previewSound(): void;
   /** Цвета сторон меняются втроём (свой / нейтральный / палитра) — одним вызовом. */
   setColors(you: string, neutral: string, palette: string): void;
   /** Вернуть цвета к заводским. */
   resetColors(): void;
+  /** Доход ресурсов в час или в сутки (есть там, где есть {@link SettingsView.rateUnit}). */
+  setRateUnit?(unit: RateUnit): void;
+  /** Скопировать номер партии в буфер обмена; `false` — буфер недоступен. */
+  copyMatchId?(): Promise<boolean>;
   /** Новая раскладка нижней панели телефона (есть там, где есть {@link SettingsView.phoneBar}). */
   setPhoneBar?(bar: readonly PhoneItemId[]): void;
+  /** Включить или выключить push (есть там, где есть {@link SettingsView.push}). */
+  setPush?(on: boolean): Promise<void>;
+  /** Выключатель одного вида push. */
+  setPushKind?(kind: PushKind, on: boolean): Promise<void>;
 }
 
 /** Собрать оверлей. `open()` зовут и хаб, и рельса матча. */
-export function initSettings(host: SettingsHost): { open: () => void; render: () => void } {
+export function initSettings(host: SettingsHost): { open: (tab?: SettingsTab) => void; render: () => void } {
   const q = <T extends HTMLElement>(id: string): T | null => host.root().querySelector<T>(`#${id}`);
 
   /** Подписать значение рядом с контролом, если оно на месте. */
@@ -356,18 +510,28 @@ export function initSettings(host: SettingsHost): { open: () => void; render: ()
 
   function render(): void {
     const v = host.view();
+    tab = tabOf(tab, tabsFor(v));
     host.root().innerHTML = settingsBoxHtml(
       v,
       typeof host.renderingReport === 'function',
       tab,
       barSlot,
     );
+    host.mountNews?.(host.root());
+    if (tab === 'account') host.mountAccount?.();
+    q<HTMLSelectElement>('set-language')?.addEventListener('change', e => {
+      const locale = LOCALE_IDS.find(id => id === (e.target as HTMLSelectElement).value);
+      if (locale && locale !== v.locale) host.setLocale?.(locale);
+    });
+    const target = q<HTMLSelectElement>('set-translation-target');
+    target?.addEventListener('change', () => host.setTranslationTarget?.(target.value));
     for (const b of Array.from(host.root().querySelectorAll<HTMLElement>('[data-settab]'))) {
-      b.addEventListener('click', () => select(tabOf(b.dataset.settab)));
+      b.addEventListener('click', () => select(tabOf(b.dataset.settab, tabsFor(host.view()))));
       // Стрелки ходят по кругу, Home/End — к краям (образец WAI-ARIA «tabs»).
       b.addEventListener('keydown', (e: KeyboardEvent) => {
-        const at = SETTINGS_TABS.findIndex((x) => x.id === tab);
-        const n = SETTINGS_TABS.length;
+        const list = tabsFor(host.view());
+        const at = list.findIndex((x) => x.id === tab);
+        const n = list.length;
         const to =
           e.key === 'ArrowRight' ? (at + 1) % n
           : e.key === 'ArrowLeft' ? (at + n - 1) % n
@@ -376,7 +540,7 @@ export function initSettings(host: SettingsHost): { open: () => void; render: ()
           : -1;
         if (to < 0) return;
         e.preventDefault();
-        select(SETTINGS_TABS[to]!.id);
+        select(list[to]!.id);
       });
     }
 
@@ -390,11 +554,32 @@ export function initSettings(host: SettingsHost): { open: () => void; render: ()
         after?.(el.checked);
       });
     };
+    toggle('translation-mobile', on => host.setTranslationMobileData?.(on));
     toggle('ownpings', host.setOwnPings);
+    toggle('region-names', host.setRegionNames);
     toggle('glow', host.setGlow);
+    toggle('map-sharp', (on) => host.setMapSharp?.(on));
     toggle('starfield', host.setStarfield);
     toggle('motion', host.setMotion);
     toggle('fps', host.setFps);
+    const frameRate = q<HTMLSelectElement>('set-frame-rate');
+    frameRate?.addEventListener('change', () => {
+      if (isFrameRate(frameRate.value)) host.setFrameRate(frameRate.value);
+    });
+    // Push: ответ приходит после разрешения браузера и сервера — перерисовка по нему, а
+    // не по галочке (отказ браузера оставляет выключатель выключенным).
+    const pushToggle = q<HTMLInputElement>('set-push');
+    pushToggle?.addEventListener('change', () => {
+      pushToggle.disabled = true;
+      (host.setPush?.(pushToggle.checked) ?? Promise.resolve()).then(render, render);
+    });
+    for (const k of PUSH_KINDS) {
+      toggle(`push-${k}`, (on) => {
+        host.setPushKind?.(k, on).catch(() => undefined); // отказ сервера покажет перерисовка
+      });
+    }
+    toggle('music-on', host.setMusicEnabled);
+    toggle('effects-on', host.setEffectsEnabled);
     toggle('snd', host.setSound, (on) => {
       if (on) host.previewSound(); // включил — сразу слышно, ЧТО включил
     });
@@ -402,7 +587,9 @@ export function initSettings(host: SettingsHost): { open: () => void; render: ()
     const compatibility = q<HTMLInputElement>('set-render-compat');
     if (host.setRenderCompatibility) {
       compatibility?.addEventListener('change', () => {
-        host.setRenderCompatibility?.(compatibility.checked);
+        if (compatibility.checked || window.confirm(t('settings.gfx.render-compat.disable-confirm'))) {
+          host.setRenderCompatibility?.(compatibility.checked);
+        }
         // Хранилище может отклонить запись: показываем фактически сохранённый выбор.
         const current = host.view();
         compatibility.checked = current.renderCompatibility ?? false;
@@ -445,6 +632,13 @@ export function initSettings(host: SettingsHost): { open: () => void; render: ()
     const scale = q<HTMLInputElement>('set-ui-scale');
     scale?.addEventListener('input', () => label('set-ui-scale', `${scale.value}%`));
     scale?.addEventListener('change', () => host.setUiScale?.(Number(scale.value) / 100));
+
+    const music = q<HTMLInputElement>('set-music-vol');
+    music?.addEventListener('input', () => {
+      const value = Number(music.value) / 100;
+      host.setMusicVolume(value);
+      label('set-music-vol', `${pct(value)}%`);
+    });
 
     const vol = q<HTMLInputElement>('set-snd-vol');
     vol?.addEventListener('input', () => {
@@ -501,6 +695,23 @@ export function initSettings(host: SettingsHost): { open: () => void; render: ()
       host.setPhoneBar?.(DEFAULT_PHONE_BAR);
       refocus(`[data-barslot="${barSlot}"]`);
     });
+    // Единица дохода: выбранная кнопка подсвечивается — перерисовка с фокусом на ней.
+    for (const b of Array.from(host.root().querySelectorAll<HTMLElement>('[data-rate]'))) {
+      b.addEventListener('click', () => {
+        const unit = RATE_UNITS.find((u) => u === b.dataset.rate);
+        if (!unit) return;
+        host.setRateUnit?.(unit);
+        refocus(`[data-rate="${unit}"]`);
+      });
+    }
+    q('set-copy-match')?.addEventListener('click', () => {
+      // Не вышло — номер остаётся написанным в строке, его можно выделить вручную.
+      const said = (ok: boolean): void => {
+        const btn = q('set-copy-match');
+        if (btn) btn.textContent = ok ? t('hub.mine.copied') : t('hub.mine.copy-manual');
+      };
+      (host.copyMatchId?.() ?? Promise.resolve(false)).then(said, () => said(false));
+    });
     q('set-close')?.addEventListener('click', () => host.root().classList.remove('show'));
   }
 
@@ -509,8 +720,8 @@ export function initSettings(host: SettingsHost): { open: () => void; render: ()
   });
 
   return {
-    open: () => {
-      tab = DEFAULT_TAB; // окно открывается на первой вкладке, а не там, где его закрыли
+    open: (requested) => {
+      tab = tabOf(requested, tabsFor(host.view())); // окно открывается на первой вкладке, а не там, где его закрыли
       barSlot = 0;
       render();
       host.root().classList.add('show');

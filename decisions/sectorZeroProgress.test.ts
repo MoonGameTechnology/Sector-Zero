@@ -17,8 +17,8 @@ import {
   hullStarCost,
   sectorModuleIds,
   sectorModulesFor,
-  sectorSkillOpenTo,
   sovereignRepairCost,
+  TRAINING_REWARD,
   WARRANTS_PER_KILL,
   WARRANTS_PER_REWARD,
   type SectorZeroProgress,
@@ -85,88 +85,21 @@ describe('Sector Zero persistent preparation', () => {
     expect(changeSectorZeroProgress(c, { kind: 'fit', hull: 'cruiser', id: 'shield_booster', replace: 'ion_engine' }, data)).toBeNull();
   });
 
-  it('persists a hero upgrade and skill chain, rejecting missing prerequisites', () => {
+  it('persists a hero upgrade and the abilities it equips', () => {
     // Звезда героя стоит его жетоны (`heroTokens.ts`): 10 за ★2.
     let p: SectorZeroProgress = { ...fresh(), research: 40, heroTokens: { commander: 12 } };
-    expect(
-      changeSectorZeroProgress(
-        p,
-        { kind: 'skill', hero: 'commander', id: 'corridor_sustained' },
-        data,
-      ),
-    ).toBeNull();
-    // Раньше здесь же проверялась ЧУЖАЯ ветка: `void_attunement` (psionic) на
-    // `commander` (transhuman) не покупался. Ветки припаркованы (HERO-11) — чужих узлов
-    // в каталоге больше нет. Проверяем, что корень без `requires` покупается, а всё, что
-    // ниже по лестнице, по-прежнему закрыто родителями (выше). Корень — `wreck_rig`:
-    // `void_attunement` Командиру не продаётся вовсе, его «Маяк сбора» у героя со старта
-    // (AUD-22, `sectorZeroSkillNodes.test.ts`).
-    expect(
-      changeSectorZeroProgress(p, { kind: 'skill', hero: 'commander', id: 'wreck_rig' }, data),
-    ).not.toBeNull();
     const research = p.research;
     p = change(p, { kind: 'upgrade-hero', id: 'commander' });
     expect(p.heroTokens).toEqual({ commander: 2 });
     expect(p.research).toBe(research);
-    p = change(p, { kind: 'skill', hero: 'commander', id: 'neural_lace' });
-    p = change(p, { kind: 'skill', hero: 'commander', id: 'overclocked_helm' });
-    p = change(p, { kind: 'skill', hero: 'commander', id: 'corridor_sustained' });
-    p = change(p, { kind: 'ability', hero: 'commander', id: 'corridor' });
+    p = change(p, { kind: 'ability', hero: 'commander', id: 'scan' });
     const roundtrip = parseSectorZeroProgress(JSON.stringify(p), data);
     expect(roundtrip).toEqual(p);
     expect(sectorHeroSlots(roundtrip.heroes.commander!, data)).toBe(2);
+    // Чужая способность не надевается: дерева, которое её выдавало, больше нет (HPR-1.7.1).
     expect(
-      changeSectorZeroProgress(p, { kind: 'ability', hero: 'commander', id: 'scan' }, data),
+      changeSectorZeroProgress(p, { kind: 'ability', hero: 'commander', id: 'corridor' }, data),
     ).toBeNull();
-    expect(
-      changeSectorZeroProgress(
-        p,
-        { kind: 'skill', hero: 'commander', id: 'overclocked_helm' },
-        data,
-      ),
-    ).toBeNull();
-  });
-
-  it('общий узел покупается в подготовке — правило ветки то же, что в ядре', () => {
-    // Сторож над расхождением, которое парковка веток (HERO-11) СКРЫЛА бы: здесь стояло
-    // строгое равенство `node.branch === def.branch`, и безветочный узел
-    // (`undefined !== 'transhuman'`) в подготовке не покупался, хотя ядро на настоящей
-    // карте его пускало — восемь узлов из девятнадцати, треть дерева.
-    //
-    // Пока ветки припаркованы, обе стороны `undefined`, и строгое равенство случайно
-    // даёт верный ответ, поэтому проверять надо на каталоге С ВЕТКАМИ — иначе тест
-    // молчал бы ровно до дня распарковки. Каталог здесь распаркован вручную.
-    const unparked = {
-      ...data,
-      heroes: { ...data.heroes, commander: { ...data.heroes.commander!, branch: 'transhuman' as const } },
-      heroSkillTrees: {
-        ...data.heroSkillTrees,
-        // общий узел без ветки, без родителей — ядро пускает такой любому герою
-        command_relay: { ...data.heroSkillTrees.command_relay!, branch: undefined },
-        // чужой узел — по-прежнему закрыт
-        void_attunement: { ...data.heroSkillTrees.void_attunement!, branch: 'psionic' as const },
-      },
-    };
-    const p = { ...fresh(), research: 40 };
-    expect(
-      changeSectorZeroProgress(
-        p,
-        { kind: 'skill', hero: 'commander', id: 'command_relay' },
-        unparked,
-      ),
-    ).not.toBeNull();
-    expect(
-      changeSectorZeroProgress(
-        p,
-        { kind: 'skill', hero: 'commander', id: 'void_attunement' },
-        unparked,
-      ),
-    ).toBeNull();
-    // Академия раскладывает дерево тем же правилом (ревью Sector Zero): общий узел виден
-    // любому герою, чужой — нет. Иначе купить можно было бы то, чего на экране нет.
-    const trees = unparked.heroSkillTrees;
-    expect(sectorSkillOpenTo(trees.command_relay!, 'commander', unparked)).toBe(true);
-    expect(sectorSkillOpenTo(trees.void_attunement!, 'commander', unparked)).toBe(false);
   });
 
   it('купленный герой сразу идёт в забег (замечание владельца 2026-09-25)', () => {
@@ -182,18 +115,16 @@ describe('Sector Zero persistent preparation', () => {
     expect(change(bought, { kind: 'select-hero', id: 'commander' }).selectedHero).toBe('commander');
   });
 
-  it('chooses another acquired hero and carries their own skills into the real map', () => {
+  it('chooses another acquired hero and carries their own kit into the real map', () => {
     let p = { ...fresh(), research: 30 };
     p = change(p, { kind: 'unlock-hero', id: 'warden' });
     p = change(p, { kind: 'select-hero', id: 'warden' });
-    p = change(p, { kind: 'skill', hero: 'warden', id: 'void_attunement' });
     const s = prepareSectorZeroRun(pveState(data), p, data);
     const own = Object.values(s.heroes ?? {}).filter((h) => h.owner === 'p1');
     expect(own).toHaveLength(1);
     expect(own[0]).toMatchObject({
       archetype: 'warden',
-      skills: ['void_attunement'],
-      passives: ['rally_beacon'],
+      passives: [],
       equipped: ['bulwark'],
       alive: true,
     });
@@ -294,6 +225,21 @@ describe('Sector Zero persistent preparation', () => {
     expect(doubled.research - settled.research).toBe(settled.lastReward);
   });
 
+  it('стартовый пакет полигона платится один раз на профиль и переживает сохранение', () => {
+    const before = fresh();
+    const paid = change(before, { kind: 'training-reward' });
+    expect(paid.research - before.research).toBe(TRAINING_REWARD.research);
+    expect(paid.warrants - before.warrants).toBe(TRAINING_REWARD.warrants);
+    expect(paid.trainingRewarded).toBe(true);
+    expect(changeSectorZeroProgress(paid, { kind: 'training-reward' }, data)).toBeNull();
+    const saved = parseSectorZeroProgress(JSON.stringify(paid), data);
+    expect(saved.trainingRewarded).toBe(true);
+    expect(changeSectorZeroProgress(saved, { kind: 'training-reward' }, data)).toBeNull();
+    // Правленое значение не закрывает пакет: отметку ставит только `true`.
+    const forged = parseSectorZeroProgress(JSON.stringify({ ...before, trainingRewarded: 'yes' }), data);
+    expect(forged.trainingRewarded).toBeUndefined();
+  });
+
   it('мусорный счёт в состоянии не платит: отрицательное и дробное — ноль', () => {
     const s = pveState(data);
     s.pve = { waveNumber: 0, totalWaves: 10, npcPlayerId: 'p3', tally: { p1: { lost: 0, destroyed: -5.5 } } };
@@ -336,7 +282,7 @@ describe('Sector Zero persistent preparation', () => {
     expect(second.research).toBe(first.research * 2);
   });
 
-  it('repairs invalid progress without granting unknown skills or impossible sets', () => {
+  it('repairs invalid progress without granting unknown items or impossible sets', () => {
     expect(parseSectorZeroProgress('{broken', data)).toEqual(fresh());
     const p = parseSectorZeroProgress(
       JSON.stringify({
@@ -355,7 +301,9 @@ describe('Sector Zero persistent preparation', () => {
       data,
     );
     expect(p.research).toBe(0);
-    expect(p.heroes.commander).toEqual({ level: 3, skills: [], equipped: ['rally'] });
+    expect(p.heroes.commander).toEqual({ level: 3, equipped: ['rally'] });
+    // Узлы убранного дерева (HPR-1.7.1) не выдаются герою, а ждут на полке.
+    expect(p.shelf?.skills?.commander).toEqual(['corridor_open', 'ghost']);
     expect(p.loadouts.cruiser).toEqual(['ion_engine']);
   });
 });
@@ -982,14 +930,14 @@ describe('AUD-30 — служебные имена JavaScript в профиле'
     expect(p.research).toBe(7);
   });
 
-  it('один битый id навыка не обнуляет профиль целиком', () => {
+  it('один битый id узла не обнуляет профиль целиком', () => {
     const p = parseSectorZeroProgress(
       raw({ heroes: { commander: { level: 2, skills: ['constructor', 'toString'] } } }),
       data,
     );
     expect(p.research).toBe(7);
     expect(p.heroes.commander?.level).toBe(2);
-    expect(p.heroes.commander?.skills).toEqual([]);
+    expect(p.heroes.commander).toEqual({ level: 2, equipped: [] });
   });
 
   it('«Новый забег» и Мастерская работают на профиле, принёсшем служебные имена', () => {
@@ -1013,8 +961,6 @@ describe('AUD-30 — служебные имена JavaScript в профиле'
         { kind: 'unlock-hero', id },
         { kind: 'select-hero', id },
         { kind: 'upgrade-hero', id },
-        { kind: 'skill', hero: 'commander', id },
-        { kind: 'skill', hero: id, id: Object.keys(data.heroSkillTrees)[0]! },
         { kind: 'ability', hero: id, id: 'x' },
       ];
       for (const action of actions)
@@ -1044,8 +990,6 @@ describe('AUD-31 — откат версии не стирает купленн�
       { kind: 'forge', id: 'shield_booster' },
       { kind: 'unlock-hero', id: hero },
       { kind: 'upgrade-hero', id: hero },
-      { kind: 'skill', hero: 'commander', id: 'command_relay' },
-      { kind: 'skill', hero: 'commander', id: 'command_grid' },
     ];
     for (const a of acts) p = change(p, a);
     return { ...p, moduleCopies: { shield_booster: 2 }, moduleRarity: { shield_booster: 'mythic' } };
@@ -1054,7 +998,6 @@ describe('AUD-31 — откат версии не стирает купленн�
     const old = structuredClone(data);
     delete (old.modules as Record<string, unknown>).shield_booster;
     delete (old.heroes as Record<string, unknown>)[hero];
-    delete (old.heroSkillTrees as Record<string, unknown>).command_relay;
     return old;
   }
 
@@ -1063,10 +1006,8 @@ describe('AUD-31 — откат версии не стирает купленн�
     const back = parseSectorZeroProgress(JSON.stringify(p), olderCatalog());
     expect(back.modules).not.toContain('shield_booster');
     expect(back.heroes[hero]).toBeUndefined();
-    expect(back.heroes.commander?.skills).toEqual([]);
     expect(back.shelf?.modules).toEqual(['shield_booster']);
     expect(back.shelf?.heroes?.[hero]?.level).toBe(2);
-    expect(back.shelf?.skills?.commander).toEqual(['command_relay', 'command_grid']);
     // Жетоны героя куплены за Варранты — они едут на полку вместе с героем.
     expect(back.heroTokens[hero]).toBeUndefined();
     expect(back.shelf?.heroTokens).toEqual({ [hero]: 3 });
@@ -1085,17 +1026,17 @@ describe('AUD-31 — откат версии не стирает купленн�
     expect(again.moduleRarity).toEqual(p.moduleRarity);
     expect(again.heroes[hero]).toEqual(p.heroes[hero]);
     expect(again.heroTokens).toEqual({ [hero]: 3 });
-    expect(again.heroes.commander?.skills).toEqual(p.heroes.commander?.skills);
     expect(again.shelf).toBeUndefined();
   });
 
-  it('врождённый узел (AUD-22) — не незнакомое: из профиля уходит, на полку не едет', () => {
+  it('купленные узлы убранного дерева (HPR-1.7.1) едут на полку и с неё не теряются', () => {
     const legacy = parseSectorZeroProgress(
-      JSON.stringify({ v: 1, heroes: { commander: { level: 1, skills: ['void_attunement', 'psi_veil'] } } }),
+      JSON.stringify({ v: 1, heroes: { commander: { level: 1, skills: ['command_relay', 'command_grid'] } } }),
       data,
     );
-    expect(legacy.heroes.commander?.skills).toEqual([]);
-    expect(legacy.shelf).toBeUndefined();
+    expect(legacy.heroes.commander).toEqual({ level: 1, equipped: [] });
+    expect(legacy.shelf?.skills?.commander).toEqual(['command_relay', 'command_grid']);
+    expect(parseSectorZeroProgress(JSON.stringify(legacy), data)).toEqual(legacy);
   });
 
   it('обычный профиль полки не носит, и разбор остаётся идемпотентным', () => {

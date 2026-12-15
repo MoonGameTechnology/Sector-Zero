@@ -1,13 +1,12 @@
 // Охота отстающего (снежный ком, 2026-09-28): флот места, которое ОТСТАЁТ по очкам
 // провинций на войне, выбирает цель по «расстояние ÷ ценность», а не ближайшую. Лидер
-// идёт к ближайшему, как раньше. Замер и довод — у `huntWeight` в `ai.ts`.
+// идёт к ближайшему, как раньше. Замер и довод — у `huntWeight` в `aiTurn/fleets.ts`.
 import { describe, expect, it } from 'vitest';
 import { newGame, aiOrders, START_CANDIDATES } from './game';
-import { NEUTRAL_PLANET_MILITIA } from './matchSetup';
 import { data } from './gameData';
 import { huntWeight } from './ai';
 import { provinceScore } from '../../packages/shared-core/src/state/sectorKind';
-import type { Fleet, GameState, Planet } from '../../packages/shared-core/src/index';
+import { NEUTRAL_PLANET_MILITIA, type Fleet, type GameState, type Planet } from '../../packages/shared-core/src/index';
 import { atWeakTurn } from './weakTurnFixture';
 
 const capturable = (p: Planet): boolean => data.sectorKinds[p.kind ?? '']?.capturable ?? false;
@@ -110,8 +109,8 @@ describe('охота отстающего', () => {
   });
 });
 
-// Ударный резерв (`STRIKE_RESERVE` в `ai.ts`): столица, у которой запас в 8 голов целиком
-// уходит в пол гарнизона, продолжает строить войска, пока в десант нечего отдать.
+// Ударный резерв (`STRIKE_RESERVE` в `aiTurn/campaign.ts`): столица, у которой запас в 8 голов
+// целиком уходит в пол гарнизона, продолжает строить войска, пока в десант нечего отдать.
 describe('ударный резерв', () => {
   function capital(garrison: Array<{ unit: string; count: number }>): {
     s: GameState;
