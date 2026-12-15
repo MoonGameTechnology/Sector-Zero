@@ -45,7 +45,7 @@
  */
 
 /** Тир зенитного огня. */
-export type FlakTier = 'orbital' | 'close' | 'intercept' | 'pointDefense' | 'strike';
+export type FlakTier = 'orbital' | 'close' | 'intercept' | 'pointDefense' | 'strike' | 'missileDefense';
 
 /** Как выглядит этот тир (правила 1–2). */
 export interface FlakLook {
@@ -69,6 +69,7 @@ export interface FlakLook {
 
 /** Жизнь трассы в миллисекундах — одна на все тиры. */
 export const FLAK_LIFE_MS = 700;
+export const INTERCEPT_ARRIVAL = 0.45;
 /** Делитель хода штриха: чем меньше, тем быстрее ползёт трасса (правило 4). */
 const DASH_SPEED = 12;
 
@@ -119,6 +120,16 @@ const LOOKS: Record<FlakTier, FlakLook> = {
     burstColor: '#e2fbd2',
     burstFrom: 1.5,
     burstGrow: 3,
+  },
+  missileDefense: {
+    color: '#78b5ff',
+    alpha: 0.95,
+    width: 2,
+    dash: [12, 3],
+    blur: 8,
+    burstColor: '#eaf5ff',
+    burstFrom: 2,
+    burstGrow: 7,
   },
   // Удар самих челноков по цели (SHU-6.11, правило 7): вес перехвата, хлопок крупнее всех.
   strike: {

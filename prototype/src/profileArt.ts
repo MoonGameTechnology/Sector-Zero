@@ -39,6 +39,25 @@ import p38 from '../../docs/mockups/player-profile/assets/portrait-38.webp';
 import p39 from '../../docs/mockups/player-profile/assets/portrait-39.webp';
 import p40 from '../../docs/mockups/player-profile/assets/portrait-40.webp';
 import medals from '../../docs/mockups/player-profile/assets/medals.webp';
+import contribution from '../assets/contribution-medal.svg';
+import tutorial from '../assets/tutorial-medal.svg';
+import seasonPortrait from '../assets/season-portrait.svg';
+import seasonMedal from '../assets/season-medal.svg';
+import respect from '../assets/respect-medal.svg';
+// The build inlines an SVG as a percent-encoded data URL that keeps its quote marks, and
+// these URLs go into HTML attributes and CSS url('…'): both quotes are encoded as well.
+const quoteSafe = (url: string): string => url.replace(/"/g, '%22').replace(/'/g, '%27');
+export const CONTRIBUTION_MEDAL = quoteSafe(contribution);
+export const TUTORIAL_MEDAL = quoteSafe(tutorial);
+/** «Слово чести» (likes, owner 2026-12-02). Temporary art like the season medal. */
+export const RESPECT_MEDAL = quoteSafe(respect);
+/** Season-track portraits by cosmetic id. Temporary art until the generated portrait
+ *  replaces `season-portrait.svg` (owner 2026-12-01). */
+export const LOOK_PORTRAITS: Readonly<Partial<Record<string, string>>> = {
+  frontier_officer_portrait: quoteSafe(seasonPortrait),
+};
+/** The season medal; its degree is drawn over it. Temporary art, like the portrait. */
+export const SEASON_MEDAL = quoteSafe(seasonMedal);
 export const PORTRAITS = [
   p1,
   p2,

@@ -1,3 +1,4 @@
+import { currencyIcon } from './currencyIcons';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { setLocale } from '../../localization/runtime';
@@ -27,7 +28,7 @@ describe('карточка ресурса — пакет снабжения (р�
 
   it('можно купить — кнопка с ценой, состав пакета и остаток на забег', () => {
     const html = card(supply({ left: 2 }));
-    expect(html).toMatch(/<button class="rc-buy" data-rc-supply>Купить за 5 ◆<\/button>/);
+    expect(html).toContain(`<button class="rc-buy" data-rc-supply>Купить за 5 ${currencyIcon('sovereigns')}</button>`);
     expect(html).toContain('Осталось 2 из 3 на экспедицию');
     expect(html).toContain('rc-credits');
     expect(html).toContain('+150');
@@ -36,7 +37,7 @@ describe('карточка ресурса — пакет снабжения (р�
   it('не хватает Суверенов — кнопка погашена, цена и причина видны', () => {
     const html = card(supply({ affordable: false }));
     expect(html).toContain('data-rc-supply disabled');
-    expect(html).toContain('Нужно 5 ◆ — Суверенов не хватает');
+    expect(html).toContain(`Нужно 5 ${currencyIcon('sovereigns')} — Суверенов не хватает`);
   });
 
   it('лимит забега исчерпан — кнопка погашена', () => {
@@ -59,5 +60,31 @@ describe('снабжение — проводка у хоста', () => {
     expect(order).toBeGreaterThan(check);
     expect(save).toBeGreaterThan(order);
     expect(fn.match(/saveSectorProgress\(/g)).toHaveLength(1);
+  });
+});
+
+describe('карточка ресурса — покупка за ◆ в сетевой партии (TEC-4)', () => {
+  const buy = (purchase: Parameters<typeof resourceCardHtml>[7]) =>
+    resourceCardHtml(state, 'p1', 'metal', {}, false, null, false, purchase);
+
+  it('нечего купить — нет и блока', () => {
+    expect(buy(null)).not.toContain('data-rc-buyres');
+  });
+
+  it('кнопка несёт часы, подпись — сколько ресурса и почём, под ней — остаток бюджета', () => {
+    const html = buy({ amount: 33, price: 11, hours: 1, leftHours: 12 });
+    expect(html).toContain('data-rc-buyres="1"');
+    expect(html).toContain(`+33 за 11 ${currencyIcon('sovereigns')}`);
+    expect(html).toContain('можно ещё');
+  });
+});
+
+describe('карточка ресурса — карточки ресурсов из инвентаря (TEC-6)', () => {
+  it('по кнопке на номинал: сколько даст, имя и сколько таких карточек', () => {
+    const html = resourceCardHtml(state, 'p1', 'metal', {}, false, null, false, null, [
+      { id: 'card_resources_1h', kind: 'resources', hours: 1, count: 3, units: 500, amount: 500 },
+    ]);
+    expect(html).toContain('data-rc-card="card_resources_1h"');
+    expect(html).toContain('+500 · Универсальная карточка ×3');
   });
 });

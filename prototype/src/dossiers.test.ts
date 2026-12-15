@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
-import { setLocale } from '../../localization/runtime';
+import { setLocale, t } from '../../localization/runtime';
 import { newGame, data } from './game';
 import { buildingLevel, type GameState } from '../../packages/shared-core/src/index';
 import {
@@ -162,7 +162,7 @@ describe('dossiers — карточка стройки (порог 50%)', () => 
   it('заказ юнитов озаглавлен «сколько× кого»', () => {
     const d = taskDossier(s, homeId, 'unit', undefined, 'cruiser', 3, undefined, 0, 1);
     expect(d.name).toContain('3×');
-    expect(d.name).toContain('крейсер');
+    expect(d.name).toContain('Крейсер');
   });
 
   it('незнакомое здание и пустой заказ отдают заголовок, а не падают', () => {
@@ -214,7 +214,6 @@ describe('dossiers — маршрутизация objDossier', () => {
 
   it('ключи-чипы отдают свои статьи', () => {
     expect(objDossier('fleet')?.name).toBeTruthy();
-    expect(objDossier('tab:ground')?.name).toBeTruthy();
   });
 
   it('статьи снесённых дивизий не воскресают', () => {
@@ -256,7 +255,9 @@ describe('dossiers — маршрутизация objDossier', () => {
   it('фишки шапки мира открывают досье; защита построек — с правилом', () => {
     expect(objDossier('fact:cover')).toEqual(objDossier('stat:mitigation'));
     expect(objDossier('fact:cover')?.body).toBeTruthy();
-    for (const k of ['capital', 'vp', 'output']) expect(objDossier(`fact:${k}`)?.name, k).toBeTruthy();
+    for (const k of ['capital', 'vp', 'output', 'uncontrolled', 'integrating', 'reclaim'])
+      expect(objDossier(`fact:${k}`)?.name, k).toBeTruthy();
+    expect(objDossier('fact:integrating')?.body).toContain('3 дня');
     expect(objDossier('fact:nope')).toBeNull();
   });
 
@@ -331,6 +332,10 @@ describe('codex — карточка полной информации', () => {
     expect(codexHtml('m', 'nonesuch')).toBe('');
     expect(codexHtml('md', 'nonesuch')).toBe('');
     expect(codexHtml('hf', 'nonesuch')).toBe('');
+  });
+
+  it('карточка дальней оптики указывает оба совместимых корпуса', () => {
+    expect(codexHtml('md', 'long_range_optics')).toContain(cxRow(t('arsenal.fits'), [t('data.scout'), t('data.picket-frigate')].join(', ')));
   });
 
   it('карточка здания: имя, цена, срок и уровни', () => {

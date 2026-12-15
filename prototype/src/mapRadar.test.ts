@@ -106,6 +106,7 @@ async function boot(w: GameState = base(), opts: { conic?: boolean; net?: boolea
     world: w,
     sources: { worlds: [], fleets: [] } as RadarSources,
     sight: [] as SightCircle[],
+    planets: null as Planet[] | null,
     contacts: [] as SignatureContact[],
     notes: [] as Array<[string, string | undefined]>,
     pings: 0,
@@ -130,13 +131,14 @@ async function boot(w: GameState = base(), opts: { conic?: boolean; net?: boolea
     net: () => opts.net ?? false,
     contacts: () => env.contacts,
     sight: () => env.sight,
+    planets: () => Object.values(env.world.planets),
   });
   const geo = await import('./fleetGeometry');
   geo.initFleetGeometry({
     world: () => env.world,
     me: () => 'p1',
     now: () => 0,
-    lod: () => ({ scale: 2, art: 1, detail: 1, provinceDetail: 1, markerRadius: 3 }),
+    lod: () => ({ scale: 2, art: 1, detail: 1, provinceDetail: 1, showFleetCounts: true, markerRadius: 3 }),
     forkMarks: () => [],
     orbits: () => new Map() as never,
   });
@@ -149,6 +151,7 @@ async function boot(w: GameState = base(), opts: { conic?: boolean; net?: boolea
     vh: () => 900,
     sources: () => env.sources,
     sight: () => env.sight,
+    planets: () => env.planets ?? Object.values(env.world.planets),
     note: (text, at) => env.notes.push([text, at]),
     placeName: (id) => `«${id}»`,
     ping: () => env.pings++,
@@ -194,12 +197,22 @@ describe('REFM-239 — дальность и источники', () => {
       };
     });
     const { radar } = await boot(w);
-    const own = radar.ownRadarSources();
+    const own = radar.radarSweepSources();
     expect(own.worlds.map((v) => v.at)).toEqual([{ x: 0, y: 0 }]);
     expect(own.worlds[0]!.reach).toBe(radar.planetRadar(w.planets.A!));
     expect(own.fleets.map((v) => v.fleet.id)).toEqual(['s']);
     expect(own.fleets[0]!.reach).toBe(radar.fleetRadar(w.fleets.s!));
     expect(own.fleets[0]!.reach).toBeGreaterThan(0);
+  });
+
+  it('миры источники берут списком из кэша кадра (W7), а не обходом записи', async () => {
+    const w = base((st) => {
+      st.planets.A!.buildings = [{ type: 'radar', level: 1, hp: 18 }];
+    });
+    const { radar, env } = await boot(w);
+    expect(radar.radarSweepSources().worlds).toHaveLength(1);
+    env.planets = Object.values(w.planets).filter((p) => p.id !== 'A');
+    expect(radar.radarSweepSources().worlds).toEqual([]);
   });
 
   it('чужому миру — только масштаб режима; мир без массива слуха не имеет', async () => {
@@ -217,13 +230,13 @@ describe('REFM-239 — дальность и источники', () => {
 });
 
 describe('REFM-239 — развёртка', () => {
-  it('без конического градиента развёртки нет: ни лучей, ни засветки', async () => {
-    const { radar, env } = await boot(base(), { conic: false });
+  it('без конического градиента продолжает сканировать, пропуская только отрисовку луча', async () => {
+    const { radar, env, canvas } = await boot(base(), { conic: false });
     env.sources = { worlds: [{ at: { x: 0, y: 0 }, reach: 500 }], fleets: [] };
     radar.drawScanSweep(1000);
-    expect(radar.sweepOn).toBe(false);
-    expect(radar.sweepArms).toEqual([]);
-    expect(radar.sweepGlow({ x: 0, y: 0 })).toBe(0);
+    expect(radar.sweepOn).toBe(true);
+    expect(radar.sweepArms).toHaveLength(1);
+    expect(canvas.named('createConicGradient')).toHaveLength(0);
   });
 
   it('луч на источник; совпавшие по месту сливаются в дальний, флот несёт луч с собой', async () => {
@@ -390,6 +403,8 @@ describe('REFM-239 — картины дальности', () => {
 
 describe('REFM-239 — стык с main.ts', () => {
   const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  // Установка партии — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+  const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
   const RADAR = readFileSync(new URL('./mapRadar.ts', import.meta.url), 'utf8');
   const init = /initMapRadar\(\{([\s\S]*?)\n\}\);/.exec(MAIN)?.[1] ?? '';
 
@@ -400,8 +415,9 @@ describe('REFM-239 — стык с main.ts', () => {
       'ctx: () => cx,',
       'vw: () => VW,',
       'vh: () => VH,',
-      "sources: () => perWorld('radar', ownRadarSources),",
-      "sight: () => perWorld('sight', () => sightCircles(s, ME, data)),",
+      "sources: () => perWorld('radar', radarSweepSources),",
+      "sight: () => perWorld('sight', () => viewSightCircles(s, ME, data, worldPlanets())),",
+      'planets: worldPlanets,',
       'note,',
       'placeName,',
       "ping: () => snd.play('radar'),",
@@ -412,12 +428,12 @@ describe('REFM-239 — стык с main.ts', () => {
 
   it('состояние радара меняют только двери владельца', () => {
     expect(MAIN).not.toMatch(
-      /\bfunction (sweepGlow|ownRadarSources|drawScanSweep|updateRadarContacts|drawRadarContacts|fleetRadar|planetRadar|drawSignatureAt|drawUnionTier|drawRadarCoverage|drawRadarRange|setSweepOpacity)\(/,
+      /\bfunction (sweepGlow|radarSweepSources|drawScanSweep|updateRadarContacts|drawRadarContacts|fleetRadar|planetRadar|drawSignatureAt|drawUnionTier|drawRadarCoverage|drawRadarRange|setSweepOpacity)\(/,
     );
     expect(MAIN).not.toMatch(/\bradarMemory\.|\b(sweepArms|sweepAng|sweepPrevAng|SWEEP_DIV)\b/);
     expect(MAIN).not.toMatch(/^\s*(netSignatures|sweepOn|sweepOpacity) = /m);
     // Смена матча забывает контакты, снимок сервера кладёт свои — дверями.
-    expect(MAIN).toMatch(/resetFogMemory\(\);[^\n]*\n\s*worldMemo = null;\n\s*forgetRadarContacts\(\);/);
+    expect(LIFE).toMatch(/resetFogMemory\(\);[^\n]*\n\s*forgetRadarContacts\(\);/);
     expect(MAIN).toContain('takeNetSignatures(radarContacts(snap.signatures));');
     // Туман берёт сигнатуры сервера у радара тем же хуком.
     expect(MAIN).toContain('contacts: () => netSignatures,');
@@ -425,5 +441,45 @@ describe('REFM-239 — стык с main.ts', () => {
 
   it('модуль не тянет `main.ts`', () => {
     expect(RADAR).not.toMatch(/from '\.\/main'/);
+  });
+});
+
+describe('общий обзор радара', () => {
+  it('shared radar contacts must be painted even without an own radar', async () => {
+    const w = base(st => {
+      st.planets.B!.position.x = 2300;
+      st.planets.C!.buildings = [{ type: 'radar', level: 3, hp: 38 }];
+      st.players.p3 = player('p3');
+      st.diplomacy = { 'p1|p2': 'alliance' };
+      st.fleets.target = fleet('target', 'p3', 'scout_drone', 'B');
+    });
+    const { visibleState } = await import('../../packages/shared-core/src/index');
+    const { data } = await import('./gameData');
+    const view = visibleState(w, 'p1', data);
+    expect(view.signatures).toHaveLength(1);
+    const { radar, env, fog } = await boot(view, { net: true });
+    env.contacts = view.signatures;
+    env.sources = radar.radarSweepSources();
+    fog.refreshVision();
+    for (let i = 0; i <= 120; i++) {
+      radar.drawScanSweep(i * radar.SWEEP_PERIOD / 60);
+      radar.updateRadarContacts(i * radar.SWEEP_PERIOD / 60);
+    }
+    expect(radar.paintedContacts.size).toBe(1);
+  });
+  it('client must keep a world identified through allied radar technology', async () => {
+    const w = base(st => {
+      st.planets.B!.position.x = 2230;
+      st.planets.C!.buildings = [{ type: 'radar', level: 3, hp: 38 }];
+      st.players.p2!.technologies = { completed: ['deep_survey'] };
+      st.diplomacy = { 'p1|p2': 'alliance' };
+    });
+    const { visibleState, identifiedNodes } = await import('../../packages/shared-core/src/index');
+    const { data } = await import('./gameData');
+    expect(identifiedNodes(w, 'p1', data).has('B')).toBe(true);
+    const view = visibleState(w, 'p1', data);
+    const { fog } = await boot(view, { net: true });
+    fog.refreshVision();
+    expect(fog.known('B')).toBe(true);
   });
 });

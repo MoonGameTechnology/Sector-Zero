@@ -1,0 +1,121 @@
+/* Колонка быстрого доступа ПК и кнопка «↩» телефона (quickDock.ts, заказ владельца 2026-11-21).
+   ПК: колонка у правого края посередине высоты — пара левой колонки инструментов: те же 44 px
+   кнопки, стекло окна, подписи под курсором. Списки «Авиация» и «Шпионы» открываются рядом. */
+#qdock{display:none;}
+#pick-back{display:none;}
+body.holo-ui #qdock:not([hidden]){position:fixed;right:18px;top:50%;transform:translateY(-50%);z-index:31;
+  display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:6px;
+  max-height:calc(var(--vph) - var(--tbh) - 180px);overflow-y:auto;overflow-x:hidden;scrollbar-width:none;}
+#qdock button{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;flex:0 0 auto;
+  width:44px;height:44px;padding:0;border:1px solid rgba(124,212,230,.3);border-radius:6px;
+  background:rgba(10,30,36,.6);color:var(--cyan);font:inherit;cursor:pointer;}
+#qdock button:hover{border-color:var(--line-hi);background:rgba(53,214,230,.1);}
+#qdock button.on{border-color:var(--cyan);background:rgba(53,214,230,.16);box-shadow:inset 0 0 12px rgba(53,214,230,.3);}
+#qdock button > svg,#qdock button > .holo-icon svg{width:20px;height:20px;flex:0 0 auto;}
+#qdock .qd-badge{position:absolute;top:-5px;left:-5px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;
+  border:1px solid var(--cyan);background:#0b2a30;color:var(--cyan);font:600 var(--fs-caption)/16px var(--sf-font);text-align:center;
+  font-variant-numeric:tabular-nums;}
+#qdock .qd-badge.qd-amber{border-color:var(--amber);background:#2a1f0b;color:var(--amber);}
+#qdock .qd-sep{display:flex;align-items:center;gap:4px;height:14px;color:var(--dim);}
+#qdock .qd-sep::before,#qdock .qd-sep::after{content:'';flex:1;height:1px;background:rgba(124,212,230,.25);}
+#qdock .qd-sep svg{width:12px;height:12px;}
+/* Слот флота: силуэт над номером, полоса корпуса по низу; бой — красный, полёт — янтарная точка */
+#qdock .qd-fleet{flex-direction:column;gap:1px;}
+#qdock .qd-fleet > svg{width:17px;height:17px;}
+#qdock .qd-num{color:var(--ink);font:600 var(--fs-caption)/1 var(--sf-font);}
+#qdock .qd-hp{position:absolute;left:6px;right:6px;bottom:3px;height:2px;background:rgba(255,255,255,.12);}
+#qdock .qd-hp i{display:block;height:100%;background:var(--grn);}
+#qdock .qd-battle{border-color:var(--red,#ff5d5d);color:var(--red,#ff7a7a);}
+#qdock .qd-battle .qd-hp i{background:var(--red,#ff5d5d);}
+#qdock .qd-moving::after{content:'';position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;
+  background:var(--amber);box-shadow:0 0 6px var(--amber);}
+#qdock .qd-add{border-style:dashed;background:transparent;color:var(--dim);}
+#qdock .qd-add[aria-disabled]{opacity:.6;cursor:default;}
+#qdock .qd-plus{font-size:20px;line-height:1;}
+#qdock .qd-lbl{display:none;}
+/* Под курсором и с клавиатуры — подписи полными словами и значок клавиши, как у левой колонки */
+@media (hover:hover){
+  body.holo-ui #qdock:is(:hover,:focus-within){box-shadow:0 14px 36px rgba(0,0,0,.55),0 0 0 1px rgba(124,212,230,.3);}
+  body.holo-ui #qdock:is(:hover,:focus-within) button{width:auto;min-width:230px;justify-content:flex-start;
+    flex-direction:row;padding:0 10px 0 12px;}
+  body.holo-ui #qdock:is(:hover,:focus-within) .qd-lbl{display:flex;flex-direction:column;align-items:flex-start;min-width:0;
+    color:var(--ink);font-size:var(--fs-body);font-weight:500;line-height:1.15;white-space:nowrap;}
+  body.holo-ui #qdock:is(:hover,:focus-within) .qd-lbl small{max-width:170px;overflow:hidden;text-overflow:ellipsis;
+    color:var(--dim);font-size:var(--fs-caption);font-weight:400;}
+  body.holo-ui #qdock:is(:hover,:focus-within) .qd-num{display:none;}
+  body.holo-ui #qdock:is(:hover,:focus-within) .qd-hp{left:12px;right:auto;width:22px;}
+  body.holo-ui #qdock:is(:hover,:focus-within) button[data-kbd]::after{content:attr(data-kbd);margin-left:auto;padding:0 5px;
+    border:1px solid var(--line);border-radius:4px;color:var(--dim);font-size:var(--fs-caption);}
+  body.holo-ui #qdock:is(:hover,:focus-within) .qd-moving::after{position:static;width:auto;height:auto;border-radius:4px;
+    background:none;box-shadow:none;}
+}
+
+/* Списки рядом с колонкой: «Авиация» (aviationPanel.ts) и короткий список шпионов */
+body.holo-ui #aviapanel{right:84px;}
+#qd-spies{position:fixed;right:84px;top:calc(var(--tbh) + 96px);z-index:44;display:none;
+  width:min(340px,92vw);max-height:calc(100vh - var(--tbh) - 200px);overflow:auto;background:rgba(6,16,20,.97);
+  border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.6);}
+body.holo-ui #qd-spies.show{display:block;}
+#qd-spies .qd-spyrows{padding:6px 8px 2px;}
+/* Строки — разметка окна шпионов (spyWindow.ts rowHtml), скошенные плашки 12-spies.css, но уже:
+   фото · имя над «занятие · место» и шкалой хода · таймер над кнопкой. */
+#qd-spies :is(.sp-row,.sp-ph){--edge:var(--sf-edge);--fill:var(--sf-card);border:1px solid var(--edge);border-radius:0;
+  background:linear-gradient(135deg,var(--edge) calc(var(--cut) * .7071 + 1px),transparent 0) border-box,
+    linear-gradient(315deg,var(--edge) calc(var(--cut) * .7071 + 1px),transparent 0) border-box,var(--fill) padding-box;
+  clip-path:polygon(var(--cut) 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%,0 var(--cut));}
+#qd-spies .sp-row{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr) auto;
+  grid-template-areas:'photo name time' 'photo line act' 'photo bar act';align-items:center;column-gap:8px;row-gap:2px;
+  padding:6px 8px;margin-bottom:5px;--cut:10px;--st:var(--dim);}
+#qd-spies .sp-row:hover{--edge:var(--sf-edge-hi);}
+#qd-spies .sp-ph{grid-area:photo;--cut:6px;--edge:var(--st,var(--cyan));--fill:var(--sf-inset);display:block;width:40px;height:40px;padding:1px;}
+#qd-spies .sp-ph .spy-photo{display:block;width:100%;height:100%;
+  clip-path:polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px);}
+#qd-spies .sp-ico{flex:0 0 auto;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}
+#qd-spies .sp-ship{flex:0 0 auto;width:16px;height:16px;transform:rotate(90deg);color:var(--cyan);}
+#qd-spies .sp-ship .h{fill:color-mix(in srgb,currentColor 22%,transparent);stroke:currentColor;stroke-width:1.2;stroke-dasharray:1.6 1.1;}
+#qd-spies .sp-ship :is(.d,.e){fill:none;stroke:currentColor;stroke-width:.8;opacity:.8;}
+#qd-spies .sp-name{grid-area:name;display:flex;align-items:center;gap:5px;min-width:0;color:var(--sf-hi);font-size:var(--fs-body);}
+#qd-spies .sp-name>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#qd-spies .sp-line{grid-area:line;display:flex;align-items:center;gap:6px;min-width:0;font-size:var(--fs-caption);}
+#qd-spies .sp-doing{color:var(--st);white-space:nowrap;}
+#qd-spies .sp-place{min-width:0;color:var(--sf-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#qd-spies .sp-place::before{content:'· ';color:var(--dim);}
+#qd-spies .sp-time{grid-area:time;justify-self:end;display:flex;align-items:center;gap:3px;color:var(--amber);
+  font-size:var(--fs-caption);font-variant-numeric:tabular-nums;white-space:nowrap;}
+#qd-spies .sp-act{grid-area:act;justify-self:end;display:inline-flex;align-items:center;gap:5px;margin:0;min-height:30px;
+  padding:0 10px;font-size:var(--fs-caption);white-space:nowrap;}
+#qd-spies .sp-track{grid-area:bar;position:relative;display:block;width:100%;height:3px;
+  background:color-mix(in srgb,var(--st) 22%,transparent);
+  -webkit-mask:repeating-linear-gradient(90deg,currentColor 0 14px,transparent 14px 17px);
+  mask:repeating-linear-gradient(90deg,currentColor 0 14px,transparent 14px 17px);}
+#qd-spies .sp-bar{position:absolute;left:0;top:0;bottom:0;background:var(--st);}
+#qd-spies .sp-st-rest,#qd-spies .sp-st-wait{--st:var(--grn);}
+#qd-spies .sp-st-travel{--st:var(--cyan);}
+#qd-spies .sp-st-work{--st:var(--amber);}
+#qd-spies .sp-st-return,#qd-spies .sp-st-recruit{--st:var(--sf-dim);}
+#qd-spies .sp-row.sp-st-hidden{opacity:.45;filter:grayscale(1);}
+#qd-spies .qd-all{display:block;width:100%;padding:10px 12px;border:0;border-top:1px solid var(--line);background:transparent;
+  color:var(--cyan);font:inherit;font-size:var(--fs-body);cursor:pointer;}
+#qd-spies .qd-all:hover{background:rgba(53,214,230,.08);}
+
+/* 📌 в шапке окна флота: справа, у крестика */
+body.holo-ui #cmdbar .holo-command-head .qd-pinbtn{display:inline-flex;align-items:center;justify-content:center;margin-left:auto;
+  width:26px;min-width:26px;height:26px;min-height:26px;padding:0;border:1px solid var(--line);border-radius:4px;
+  background:rgba(10,30,36,.6);color:var(--dim);}
+body.holo-ui #cmdbar .holo-command-head .qd-pinbtn:hover{border-color:var(--line-hi);color:var(--cyan);}
+/* Консоль флота: 📌 размером с крестик, полоса «Корпус · Щит» отступает ещё на одну кнопку */
+body.holo-ui #holo-selection-window.fleet-console #cmdbar .holo-command-head .qd-pinbtn{width:40px;min-width:40px;
+  height:40px;min-height:40px;border-radius:6px;}
+body.holo-ui #holo-selection-window.fleet-console:has(.qd-pinbtn) .fc-vitals{margin-right:114px;}
+body.holo-ui #cmdbar .holo-command-head .qd-pinbtn.on{color:var(--cyan);border-color:var(--cyan);background:rgba(53,214,230,.16);}
+body.holo-ui #cmdbar .holo-command-head .qd-pinbtn .holo-icon{display:inline-flex;margin:0;color:inherit;}
+body.holo-ui #cmdbar .holo-command-head .qd-pinbtn svg{width:17px;height:17px;}
+
+/* Телефон: «↩ имя» над «◇ N» у правого края, пока ничего не выделено */
+body.mobile-ui #pick-back:not([hidden]){display:inline-flex;position:fixed;right:max(8px,env(safe-area-inset-right));
+  bottom:var(--phone-map-action-bottom);z-index:28;align-items:center;max-width:62vw;height:44px;padding:0 14px;
+  border:1px solid rgba(95,224,208,.7);border-radius:22px;background:rgba(6,18,24,.92);color:var(--cyan);
+  font:600 15px/1 var(--sf-font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  box-shadow:0 4px 16px rgba(0,0,0,.5);}
+body.mobile-ui #avia-fab:not([hidden]) ~ #pick-back{bottom:calc(var(--phone-map-action-bottom) + 48px + 8px);}
+body.mobile-ui:is(.aim-mode,.chain-mode,.sheet-open,:has(#mobile-sheet.choosing)) #pick-back{display:none;}

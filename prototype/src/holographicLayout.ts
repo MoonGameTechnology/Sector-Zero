@@ -56,30 +56,59 @@ export function selectionThread(anchor: HoloPoint, box: HoloRect): { from: HoloP
 /** Сколько места снизу оставляет пристыкованная панель: под ней полоса скорости. */
 export const DOCK_BOTTOM = 72;
 
+/**
+ * Поля экрана, на которые окно не встаёт (аудит ПК владельца 2026-11-24): сверху — хром HUD
+ * (ресурсы, вкладки), слева — колонка инструментов, справа — ряд закреплённых флотов, снизу —
+ * полоса скорости и памятка клавиш. Окно своей планеты вставало на колонку инструментов и
+ * памятку, «Хранитель» — на ряд флотов. Число — старая форма: только верх, остальные поля 12.
+ */
+export interface WindowInsets {
+  top: number;
+  left: number;
+  right: number;
+  bottom: number;
+}
+
+/** Поля из числа (только верх) или из частичного набора; недостающие — 12 px. */
+export function windowInsets(v: number | Partial<WindowInsets> = 12): WindowInsets {
+  const base = { top: 12, left: 12, right: 12, bottom: 12 };
+  return typeof v === 'number' ? { ...base, top: v } : { ...base, ...v };
+}
+
 /** Place the compact command window beside the object once, without covering its marker.
  *
  *  Горизонтальное окно (шире половины экрана, решение владельца 2026-09-26) рядом с объектом
  *  не встаёт — оно закрыло бы середину карты вместе с самим объектом и местом, куда целиться.
  *  Оно пристыковано к низу, как консоль: над полосой скорости, по центру. */
+/** Зазор окна выбора от объекта: `reach` — радиус того, что видно вокруг него, в px. */
+export function selectionGap(reach: number): number {
+  return Math.max(30, Math.round(reach) + 16);
+}
+
 export function selectionWindowPosition(
   anchor: HoloPoint, size: { width: number; height: number },
-  viewport: { width: number; height: number }, chromeBottom: number,
+  viewport: { width: number; height: number }, chrome: number | Partial<WindowInsets>, reach = 0,
 ): HoloPoint {
+  const inset = windowInsets(chrome);
   if (size.width > viewport.width / 2) {
+    // По центру свободного поля между колонкой инструментов и правым краем.
+    const room = viewport.width - inset.left - inset.right;
     return {
-      x: Math.max(12, Math.round((viewport.width - size.width) / 2)),
-      y: Math.max(chromeBottom, viewport.height - size.height - DOCK_BOTTOM),
+      x: Math.max(inset.left, Math.round(inset.left + (room - size.width) / 2)),
+      y: Math.max(inset.top, viewport.height - size.height - Math.max(DOCK_BOTTOM, inset.bottom)),
     };
   }
-  const gap = 30;
+  // Зазор — от края того, что рисуется вокруг объекта (кольцо орбиты с флотами), а не от
+  // его центра: окно в 30 px от центра планеты закрывало её флот (аудит 2026-11-20).
+  const gap = selectionGap(reach);
   const right = anchor.x + gap;
   const left = anchor.x - size.width - gap;
-  const x = right + size.width <= viewport.width - 12 ? right : left;
+  const x = right + size.width <= viewport.width - inset.right ? right : left;
   // The chrome wins over the bottom edge: a window too tall for the room below the chrome
   // opens at the chrome and scrolls, rather than being pushed up underneath it.
   return {
-    x: Math.max(12, Math.min(x, viewport.width - size.width - 12)),
-    y: Math.max(chromeBottom, Math.min(anchor.y - 48, viewport.height - size.height - 12)),
+    x: Math.max(inset.left, Math.min(x, viewport.width - size.width - inset.right)),
+    y: Math.max(inset.top, Math.min(anchor.y - 48, viewport.height - size.height - inset.bottom)),
   };
 }
 

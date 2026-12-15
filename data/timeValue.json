@@ -1,0 +1,9 @@
+{
+  "referenceHour": { "metal": 22, "credits": 51, "food": 5, "energy": 18, "microelectronics": 5 },
+  "weights": { "metal": 0.54, "credits": 0.15, "microelectronics": 0.1, "food": 0.05, "energy": 0.16 },
+  "sovereignsPerHour": 10,
+  "warrantsPerHour": 4,
+  "speedupCap": 1.5,
+  "escalation": 0.1,
+  "freeFinishMinutes": 5
+}

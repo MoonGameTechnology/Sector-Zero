@@ -1,0 +1,103 @@
+/* The corporation hub's existing surfaces, type scale and action buttons. */
+.cb-battles,.cb-battle-body,.cb-battle-group{display:flex;flex-direction:column;gap:14px;min-width:0;}
+.cb-battle-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:4px;border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-inset);}
+.cb-battle-tabs button{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:44px;padding:6px 2px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--sf-dim);font:600 var(--fs-caption)/1.2 var(--sf-font);white-space:normal;overflow-wrap:anywhere;cursor:pointer;}
+.cb-battle-tabs button:hover{color:var(--sf-hi);}
+.cb-battle-tabs button.on{border-color:var(--sf-edge-hi);color:var(--cyan);background:var(--sf-sel);}
+.cb-tab-icon{display:inline-flex;align-items:center;position:relative;gap:4px;}
+.cb-tab-icon svg,.cb-next svg{width:20px;height:20px;flex:none;}
+.cb-tab-short{display:none;}
+.cb-tab-icon small{color:var(--sf-hi);font-size:var(--fs-caption);}
+.cb-battles :is(button,summary):focus-visible{outline:2px solid var(--cyan);outline-offset:-2px;}
+.cb-alert{flex:0 0 auto;width:9px;height:9px;border-radius:50%;background:#ff5f65;box-shadow:0 0 0 2px #06161e;}
+.cb-battle-body .cb-card h3,.cb-battle-group>h3{margin:0;color:var(--sf-hi);font-size:var(--fs-heading);font-weight:600;}
+.cb-battle-card>header,.cb-battle-identity{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;}
+.cb-battle-identity{justify-content:flex-start;}
+.cb-battle-card>header h3,.cb-battle-card>header h4{margin:0;min-width:0;overflow-wrap:anywhere;color:var(--sf-hi);}
+.cb-battle-card>header>b{flex:none;color:var(--cyan);font-size:var(--fs-caption);}
+.cb-battle-hint{margin:0;color:var(--sf-dim);font-size:var(--fs-caption);line-height:1.5;overflow-wrap:anywhere;}
+.cb-battle-tag{display:inline-flex;align-items:center;flex:none;max-width:100%;padding:4px 8px;border:1px solid var(--sf-edge);border-radius:7px;color:var(--sf-dim);font-size:var(--fs-caption);}
+.cb-battle-tag.war,.cb-battle-tag.loss{color:var(--red);border-color:var(--red);}
+.cb-battle-tag.peace,.cb-battle-tag.win{color:var(--cyan);border-color:var(--sf-edge-hi);}
+.cb-battle-tag.roster{color:var(--amber);}
+.cb-battle-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.cb-battle-stats.four{grid-template-columns:repeat(4,minmax(0,1fr));}
+.cb-battle-stat{display:flex;flex-direction:column;gap:5px;min-width:0;padding:14px;border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-inset);}
+.cb-battle-stat b{font-size:var(--fs-heading);color:var(--sf-hi);overflow-wrap:anywhere;}
+.cb-battle-stat span{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-battle-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+.cb-battle-actions small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-battle-body .btn-second,.cb-battle-roster .btn-second{min-height:44px;padding:8px 14px;white-space:normal;}
+.cb-battle-filter{display:flex;flex-wrap:wrap;gap:6px;}
+.cb-battle-filter button{min-height:44px;min-width:44px;padding:8px 12px;border:1px solid var(--sf-edge);border-radius:9px;background:var(--sf-inset);color:var(--sf-dim);font:600 var(--fs-caption) var(--sf-font);}
+.cb-battle-filter button.on{color:var(--cyan);border-color:var(--sf-edge-hi);background:var(--sf-card);}
+.cb-battle-formats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.cb-battle-formats button{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-height:44px;min-width:0;padding:12px;border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-inset);color:var(--sf-dim);text-align:left;font-family:var(--sf-font);}
+.cb-battle-formats button[aria-pressed="true"]{border-color:var(--cyan);box-shadow:inset 0 0 0 1px var(--sf-edge-hi);}
+.cb-battle-formats button[aria-pressed="true"] b::after{content:"✓";margin-inline-start:8px;color:var(--cyan);}
+.cb-battle-formats b{font-size:var(--fs-heading);color:var(--sf-hi);}
+.cb-battle-formats :is(span,small){font-size:var(--fs-caption);line-height:1.4;overflow-wrap:anywhere;}
+.cb-battle-formats button:disabled{opacity:.55;}
+.cb-battle-roster h4{margin:0;color:var(--sf-hi);font-size:var(--fs-caption);}
+.cb-battle-roster h4>span,.cb-battle-group>h3>span{color:var(--sf-dim);font-size:var(--fs-caption);}
+.cb-battle-roster ul{list-style:none;margin:6px 0 0;padding:0;}
+.cb-battle-roster li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--sf-edge);font-size:var(--fs-caption);color:var(--sf-hi);}
+.cb-battle-roster li:last-child{border-bottom:0;}
+.cb-battle-roster li>span:first-child,.cb-battle-roster li>div{min-width:0;overflow-wrap:anywhere;}
+.cb-battle-roster li>div small{display:block;margin-top:3px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-battle-best{margin:0;padding-left:24px;}
+.cb-battle-best li{padding:6px 0;color:var(--sf-hi);overflow-wrap:anywhere;}
+.cb-battle-best span{display:block;margin-top:4px;color:var(--sf-dim);font-size:var(--fs-caption);}
+@media(max-width:599px){.cb-battle-stats.four{grid-template-columns:repeat(2,minmax(0,1fr));}.cb-battle-formats{grid-template-columns:repeat(2,minmax(0,1fr));}.cb-battle-card>header{flex-wrap:wrap;}}
+
+/* Artwork stays in the briefing header. No text or controls on the ships. */
+.cb-prep{display:grid;gap:14px;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;}
+.cb-prep .cb-card{--pad:16px;padding:var(--pad);overflow-wrap:anywhere;}
+.cb-plan{overflow:hidden;}
+.cb-briefing{display:grid;grid-template-columns:minmax(0,1fr) 44%;align-items:center;gap:4px;isolation:isolate;
+  margin:calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0;padding-left:var(--pad);overflow:hidden;
+  background:radial-gradient(ellipse at 87% 90%,#124362,transparent 58%),linear-gradient(112deg,#0c2838,#071522 66%);border-bottom:1px solid var(--sf-edge);}
+.cb-briefing>div:first-child{padding:14px 0;}
+.cb-briefing span{display:block;color:var(--sf-dim);font-size:var(--fs-caption);line-height:1.45;margin-top:6px;}
+.cb-battle-body .cb-briefing h3{line-height:1.15;font-size:clamp(20px,4cqw,26px);font-weight:700;text-wrap:balance;}
+.cb-wing{position:relative;aspect-ratio:1.42;max-width:250px;width:100%;justify-self:end;}
+.cb-wing img{position:absolute;width:82%;height:auto;right:9%;top:10%;filter:contrast(1.25);mix-blend-mode:screen;pointer-events:none;}
+.cb-wing img+img{width:26%;opacity:.8;}
+.cb-wing img:nth-child(2){right:67%;top:5%;}
+.cb-wing img:nth-child(3){right:8%;top:64%;width:32%;}
+.cb-squad header,.cb-squad li,.cb-consent{display:flex;align-items:center;gap:10px;}
+.cb-squad header{justify-content:space-between;}
+.cb-squad header>b{flex:none;color:var(--cyan);font-size:var(--fs-heading);font-variant-numeric:tabular-nums;}
+.cb-squad ul{list-style:none;padding:0;margin:0;}
+.cb-squad li+li{margin-top:7px;padding-top:7px;border-top:1px solid var(--sf-edge);}
+.cb-squad li>b{flex:1;min-width:0;color:var(--sf-hi);font-weight:600;}
+.cb-squad li small{font-size:var(--fs-caption);color:var(--sf-dim);font-weight:400;}
+.cb-squad .cb-mav{width:32px;height:32px;border-radius:8px;}
+.cb-consent{gap:5px;font-size:var(--fs-caption);color:var(--sf-dim);max-width:43%;}
+.cb-consent svg{width:15px;height:15px;flex:none;stroke-width:2.4;}
+.cb-consent.yes{color:var(--grn);}
+#hp-corp .cb-prep :is(.btn-main,.btn-second){width:100%;padding:8px 12px;white-space:normal;line-height:1.3;}
+#hp-corp .cb-prep :is(.cb-next,[data-corpact="ava-ready-save"]:enabled){color:#03161d;background:var(--cyan);border-color:var(--cyan);font-weight:700;}
+#hp-corp .cb-squad [data-corpact="ready-player"]{border-color:var(--sf-edge-hi);color:var(--cyan);background:var(--sf-sel);}
+.cb-prep summary{color:var(--cyan);}
+@container corp (max-width:849px){
+  .cb-prep{grid-template-columns:minmax(0,1fr);gap:12px;}
+  .cb-battles{gap:12px;}
+  .cb-battle-tabs button{flex-direction:column;gap:4px;}
+  .cb-tab-icon small{position:absolute;left:100%;bottom:45%;padding:0 3px;font-size:11px;}
+  .cb-tab-icon .cb-alert{position:absolute;right:98%;top:0;}
+  .cb-battle-formats{grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));}
+}
+@container corp (max-width:649px){
+  .cb-tab-full{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+  .cb-tab-short{display:block;}
+  .cb-prep .cb-card{--pad:12px;gap:8px;}
+  .cb-briefing>div:first-child{padding:10px 0;}
+  .cb-prep .cb-battle-hint{line-height:1.4;}
+  .cb-battle-tabs button{font-size:12px;letter-spacing:0;padding:6px 0;}
+}
+@container corp (max-width:339px){
+  .cb-battle-tabs{gap:0;padding:3px;}
+  .cb-battle-tabs button{font-size:11px;}
+  .cb-squad li{gap:6px;}
+}

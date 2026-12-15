@@ -1,3 +1,4 @@
+import { isRouteJunction } from '../packages/shared-core/src/state/forkSite';
 /**
  * Чем рисовать сеть дорог (ROADS-2, `docs/roads-roadmap.md` §0.3).
  *
@@ -121,6 +122,9 @@ export function forkMarks(planets: Readonly<Record<string, NetPlanet>>): ForkMar
   for (const id of Object.keys(planets).sort()) {
     const p = planets[id]!;
     const links = new Set(p.links ?? []);
+    if (isRouteJunction(id) && links.size >= 3) {
+      out.push({ province: id, trail: -1, at: p.position, exits: [...links] });
+    }
     for (const [index, trail] of (p.roads?.trails ?? []).entries()) {
       if (!trail.fork) continue;
       const exits = trail.exits.filter(

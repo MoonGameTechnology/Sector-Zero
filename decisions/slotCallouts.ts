@@ -128,6 +128,34 @@ export const SLOT_ANCHORS: Readonly<Record<string, readonly SlotAnchor[]>> = {
   ],
   // Корабль героя (подготовка Сектора Зеро, 2026-10-11): пять точек — на 1★ три отсека,
   // звёзды героя добавляют защиту и оружие (`HERO_SHIP_STAR_SLOTS`).
+  flagshipCommand: [
+    { type: 'weapon', a: [74, 24], t: [64, 9] },
+    { type: 'weapon', a: [55, 38], t: [92, 47] },
+    { type: 'defense', a: [33, 33], t: [8, 76] },
+    { type: 'defense', a: [65, 63], t: [72, 89] },
+    { type: 'utility', a: [47, 47], t: [29, 12] },
+  ],
+  flagshipAssault: [
+    { type: 'weapon', a: [68, 26], t: [64, 9] },
+    { type: 'weapon', a: [79, 32], t: [92, 47] },
+    { type: 'defense', a: [25, 66], t: [8, 76] },
+    { type: 'defense', a: [45, 59], t: [72, 89] },
+    { type: 'utility', a: [58, 38], t: [29, 12] },
+  ],
+  flagshipBastion: [
+    { type: 'weapon', a: [63, 34], t: [64, 9] },
+    { type: 'weapon', a: [32, 64], t: [92, 47] },
+    { type: 'defense', a: [21, 42], t: [8, 76] },
+    { type: 'defense', a: [70, 62], t: [72, 89] },
+    { type: 'utility', a: [46, 50], t: [29, 12] },
+  ],
+  flagshipRaider: [
+    { type: 'weapon', a: [81, 22], t: [64, 9] },
+    { type: 'weapon', a: [65, 37], t: [92, 47] },
+    { type: 'defense', a: [36, 59], t: [8, 76] },
+    { type: 'defense', a: [51, 63], t: [72, 89] },
+    { type: 'utility', a: [47, 44], t: [29, 12] },
+  ],
   dreadnought: [
     { type: 'weapon', a: [67, 15], t: [40, 8] },
     { type: 'weapon', a: [81, 36], t: [93, 14] },

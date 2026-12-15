@@ -8,7 +8,7 @@ import {
   type FlakTier,
 } from './flakTiers';
 
-const ТИРЫ: FlakTier[] = ['orbital', 'close', 'intercept', 'pointDefense', 'strike'];
+const ТИРЫ: FlakTier[] = ['orbital', 'close', 'intercept', 'pointDefense', 'strike', 'missileDefense'];
 
 describe('зенитный огонь — какой тир', () => {
   it('признак «ближняя» выбирает тир, а не отдельные свойства', () => {

@@ -49,7 +49,7 @@ const ARCHETYPE_SHAPE: Record<ShipArchetype, ShipShapeId> = {
   scout: 'fighter',
   combat: 'cruiser',
   transport: 'transport',
-  flagship: 'dreadnought',
+  flagship: 'flagshipCommand',
   swarm: 'swarmHunter',
 };
 export const ARCHETYPE_PATH = Object.fromEntries(

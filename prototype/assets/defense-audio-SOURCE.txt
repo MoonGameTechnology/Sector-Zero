@@ -1,0 +1,25 @@
+Averion defense recordings
+
+The game embeds three mono 24 kHz signed 16-bit little-endian PCM clips in
+defense-audio.json. The keys are game cue IDs. Base64 permits synchronous local
+playback in the single-file web build and the Android client.
+
+Source recordings are CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+rubberduck — 25 CC0 bang / firework SFX
+https://opengameart.org/content/25-cc0-bang-firework-sfx
+shot_01, shot_02, shot_03, cannon_01, cannon_02, cannon_04, bang_04,
+bang_09 and fw_03
+
+rubberduck — 50 CC0 Sci-Fi SFX
+https://opengameart.org/content/50-cc0-sci-fi-sfx
+rocket_01
+
+Kenney — Sci-Fi Sounds
+https://opengameart.org/content/sci-fi-sounds
+impactMetal_004, thrusterFire_001, explosionCrunch_001 and explosionCrunch_002
+
+Editorial mix: three individual reports and mechanical returns for the burst,
+an ignition impact and filtered exhaust for launch, and a layered report,
+fracture and debris tail for the terminal impact.

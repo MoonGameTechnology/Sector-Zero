@@ -43,6 +43,9 @@ function effectToken(value: number): string {
   return Math.abs(value) < 5 ? `${Math.round(Math.abs(value) * 100)}%` : String(value);
 }
 
+/** Эффекты-штуки, а не доли: слоты героев, планеты под управлением. */
+const COUNT_EFFECTS = new Set(['heroSlots', 'controlLimit']);
+
 /** Узлы с числовым эффектом, чей текст не называет величину. */
 export function missingEffectNumbers(messages: Messages, techs: Record<string, TechDef>): string[] {
   const out: string[] = [];
@@ -50,7 +53,8 @@ export function missingEffectNumbers(messages: Messages, techs: Record<string, T
     if (!def.description || !def.effects) continue;
     const text = messages[def.description] ?? '';
     for (const [effect, value] of Object.entries(def.effects)) {
-      if (!text.includes(effectToken(value))) out.push(`${id}.${effect}: ${effectToken(value)}`);
+      const token = COUNT_EFFECTS.has(effect) ? String(value) : effectToken(value);
+      if (!text.includes(token)) out.push(`${id}.${effect}: ${token}`);
     }
   }
   return out;
@@ -74,8 +78,6 @@ export const LENGTH_CEILINGS: { domain: string; pattern: RegExp; max: number }[]
 
 /** Ключ → почему ему можно быть длиннее потолка домена. Пустой причины не бывает. */
 export const LENGTH_EXCEPTIONS: Record<string, string> = {
-  'hero.ability.corridor.desc':
-    'три ступени коридора и проход для противника на последней; текст утверждён владельцем 2026-10-07',
   'dossier.unit.landing-shuttle.desc':
     'механика высадки: боец при заказе, захват пустого мира, наземный бой, ПВО; утверждён владельцем 2026-10-06',
   'tech.node.ai-stewardship.desc':

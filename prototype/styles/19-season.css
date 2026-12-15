@@ -1,0 +1,107 @@
+/* «Сезон» хаба (макет владельца 2026-11-26): шапка с уровнем, дверь в «Флотский пропуск»,
+   дорожка из двух рядов с наградой на каждом уровне, контракты и откуда опыт. На телефоне
+   дорожка идёт сверху вниз (бесплатно — слева, пропуск — справа), на широкой вкладке —
+   слева направо и прокручивается вбок. Раскладку решает ширина вкладки (контейнер season). */
+#hp-supply{overflow-y:auto;gap:12px;padding-bottom:16px;container:season / inline-size;}
+.ss-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;}
+.ss-title{display:flex;flex-direction:column;gap:2px;flex:none;}
+.ss-title small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.ss-title h2{margin:0;font-size:var(--fs-title);font-weight:700;color:var(--sf-hi);}
+.ss-lvl{flex:1 1 260px;display:flex;align-items:center;gap:12px;min-width:0;padding:8px 12px;border:1px solid var(--line);
+  border-radius:12px;background:var(--sf-inset);}
+.ss-badge{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:12px;border:1px solid var(--cyan);
+  background:rgba(53,214,230,.14);font-size:var(--fs-title);font-weight:800;color:var(--sf-hi);font-variant-numeric:tabular-nums;}
+.ss-lvl-t{flex:1;min-width:0;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 10px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.ss-lvl-t span{white-space:nowrap;}
+.ss-lvl-t span:nth-child(2){color:var(--sf-text);font-variant-numeric:tabular-nums;}
+.ss-lvl-t .ss-bar{flex:1 0 100%;}
+.ss-bar{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden;}
+.ss-bar i{display:block;height:100%;background:var(--cyan);}
+#hp-supply .ss-pass{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 14px;border:1px solid var(--cur-sovereigns);
+  border-radius:12px;background:linear-gradient(120deg,color-mix(in srgb,var(--cur-sovereigns) 16%,transparent),transparent 70%);
+  color:var(--sf-text);text-align:left;font:inherit;cursor:pointer;}
+.ss-pass svg{flex:none;width:20px;height:20px;fill:none;stroke:var(--cur-sovereigns);stroke-width:1.6;stroke-linejoin:round;}
+.ss-pass span{display:flex;flex-direction:column;gap:2px;}
+.ss-pass span b{font-size:var(--fs-body);color:var(--sf-hi);}
+.ss-pass small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.ss-pass .ss-price{margin-left:6px;color:var(--cur-sovereigns);font-variant-numeric:tabular-nums;}
+.ss-pass.on{cursor:default;color:var(--cur-sovereigns);font-weight:600;}
+.ss-choice{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--cyan);border-radius:12px;
+  background:rgba(53,214,230,.08);}
+.ss-choice span{flex:1 1 200px;}
+.ss-choice select{flex:1 1 160px;width:auto;}
+
+/* Дорожка. */
+.ss-trackbox{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--sf-card);}
+.ss-legend{display:grid;grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr);gap:6px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.ss-legend-p{display:flex;align-items:center;gap:4px;grid-column:3;color:var(--cur-sovereigns);}
+.ss-legend-p svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;}
+.ss-track{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;}
+.ss-lv{display:grid;grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr);align-items:center;gap:6px;}
+.ss-n{display:grid;place-items:center;justify-self:center;width:34px;height:26px;border-radius:8px;border:1px solid var(--line-hi);
+  background:var(--sf-inset);font-size:var(--fs-caption);font-weight:700;color:var(--sf-dim);font-variant-numeric:tabular-nums;}
+.ss-lv.past .ss-n{border-color:var(--cyan-dim);color:var(--cyan);}
+.ss-lv.now .ss-n{border-color:var(--cyan);background:rgba(53,214,230,.18);color:var(--sf-hi);box-shadow:0 0 0 3px rgba(53,214,230,.15);}
+.ss-lv.big .ss-n{border-color:color-mix(in srgb,var(--cur-sovereigns) 70%,transparent);color:var(--cur-sovereigns);}
+.ss-cell{position:relative;display:flex;align-items:center;gap:8px;min-height:52px;box-sizing:border-box;padding:4px 10px;
+  border:1px solid var(--line);border-radius:10px;background:var(--glass);color:var(--sf-text);}
+.ss-cell.premium{grid-column:3;}
+.ss-cell.big{border-color:color-mix(in srgb,var(--cur-sovereigns) 55%,transparent);
+  background:linear-gradient(90deg,color-mix(in srgb,var(--cur-sovereigns) 12%,transparent),var(--glass) 75%);}
+.ss-cell.claimed{opacity:.5;}
+.ss-cell.ready{border-color:var(--cyan);background:rgba(53,214,230,.12);}
+.ss-ic{display:grid;place-items:center;flex:none;width:30px;height:30px;color:var(--rc-metal);}
+.ss-ic svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}
+.ss-cell.big .ss-ic{color:var(--cur-sovereigns);}
+.ss-war{font-size:20px;font-weight:800;line-height:1;color:var(--cur-warrants);}
+.ss-ic .ar-face{width:26px;height:32px;margin:0;padding:1px;border-width:1px;border-radius:4px;}
+.ss-ic .ar-face b{display:none;}
+.ss-amt{min-width:0;font-size:var(--fs-caption);font-weight:600;color:var(--sf-hi);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.ss-mk{position:absolute;top:-6px;right:-6px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;
+  background:var(--sf-inset);border:1px solid var(--line-hi);color:var(--sf-dim);}
+.ss-mk svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;}
+.ss-cell.claimed .ss-mk{color:var(--up);border-color:color-mix(in srgb,var(--up) 50%,transparent);}
+
+/* Контракты и откуда опыт. */
+.ss-bottom{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;}
+.ss-panel{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--sf-card);}
+.ss-panel h3{margin:0;font-size:var(--fs-heading);font-weight:600;color:var(--sf-hi);}
+.ss-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 12px;padding:10px 12px;
+  border:1px solid var(--line);border-radius:10px;background:var(--sf-inset);}
+.ss-row-t{display:flex;justify-content:space-between;gap:8px;font-size:var(--fs-body);}
+.ss-row-t b{font-variant-numeric:tabular-nums;}
+.ss-row .ss-bar{grid-column:1;}
+.ss-row .ss-xp{grid-column:2;grid-row:1 / span 2;font-weight:700;color:var(--cyan);}
+.ss-row.done{border-color:color-mix(in srgb,var(--up) 40%,transparent);}
+.ss-row.done .ss-row-t b,.ss-row.done .ss-xp{color:var(--up);}
+.ss-row.done .ss-bar i{background:var(--up);}
+.ss-src{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;padding:0 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--sf-inset);font-size:var(--fs-body);}
+.ss-src b{white-space:nowrap;}
+
+/* Карточка сезона на главном экране хаба. */
+#hub-season:empty{display:none;}
+#hub-season .ss-home{display:flex;flex-direction:column;gap:8px;width:100%;margin:8px 0;padding:12px;border:1px solid var(--cyan);
+  border-radius:14px;background:linear-gradient(120deg,rgba(53,214,230,.12),transparent 70%),var(--sf-card);color:var(--sf-text);
+  text-align:left;font:inherit;cursor:pointer;}
+.ss-home-top{display:flex;align-items:center;gap:10px;}
+.ss-home-top span{display:flex;flex-direction:column;gap:2px;}
+.ss-home-top b{font-size:var(--fs-heading);color:var(--sf-hi);}
+.ss-home small{font-size:var(--fs-caption);color:var(--sf-dim);}
+:is(#hp-supply .ss-pass,#hub-season .ss-home):focus-visible{outline:2px solid var(--cyan);outline-offset:2px;}
+
+/* Широкая вкладка: дорожка слева направо, уровни столбиками, прокрутка вбок. */
+@container season (min-width:700px){
+  .ss-trackbox{flex-direction:row;align-items:stretch;}
+  .ss-legend{display:flex;flex-direction:column;gap:6px;flex:none;width:120px;padding:8px 0 6px;}
+  .ss-legend::before{content:"";height:26px;}
+  .ss-legend span{display:flex;align-items:center;height:64px;}
+  .ss-legend-p{grid-column:auto;}
+  .ss-track{flex-direction:row;gap:6px;overflow-x:auto;padding:8px 2px 6px;overscroll-behavior-x:contain;}
+  .ss-lv{display:flex;flex-direction:column;align-items:center;gap:6px;flex:none;width:64px;}
+  .ss-lv .ss-n{order:0;}
+  .ss-lv .ss-cell.free{order:1;}
+  .ss-lv .ss-cell.premium{order:2;}
+  .ss-cell{flex-direction:column;justify-content:center;gap:2px;width:60px;height:64px;padding:4px;}
+  .ss-bottom{grid-template-columns:repeat(2,minmax(0,1fr));}
+}

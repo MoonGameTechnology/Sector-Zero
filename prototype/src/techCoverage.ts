@@ -4,9 +4,9 @@
  *
  * Две разные поправки, обе про честность отчёта:
  *
- *   • **грант-узлы.** Мета-прокачка командира выдаёт скрытые технологии как `completed`
- *     на старте матча (`meta.ts`, `metaGrant`) — они не исследуются и узлами сессии не
- *     являются. Окно дерева технологий это знало и показывало только настоящие узлы, но
+ *   • **грант-узлы.** Усиления забега выдаются как скрытые технологии `completed` —
+ *     они не исследуются и узлами сессии не являются.
+ *     Окно дерева технологий это знало и показывало только настоящие узлы, но
  *     правило жило ровно там; харнес считал знаменатель «не исследовано ни разу» по
  *     всему каталогу и занижал долю мёртвого дерева.
  *   • **слой `has_scientist`.** Ноль у такого узла значит ТРИ разных вещи, и лечатся они
@@ -21,13 +21,11 @@
 import type { TechnologyCondition } from '../../packages/shared-core/src/index';
 
 /**
- * Узел, который в сессии исследовать нельзя: его только ВЫДАЮТ — мета-прокачка
- * командира или усиление забега (PVR-1.4).
+ * Узел, который в сессии исследовать нельзя: усиление забега (PVR-1.4).
  *
  * Признак — флаг `grantOnly` в самих данных, а не префикс имени. Префикс `meta_`
- * остаётся запасным ответом для вызова, у которого определения под рукой нет: он
- * держал это правило до того, как у правила появился дом, и снимать его отдельно
- * незачем. Настоящий запор — в ядре (`E_GRANT_ONLY`): прятать узел из окна мало,
+ * остаётся запасным ответом для старых сохранений и вызовов без определения.
+ * Настоящий запор — в ядре (`E_GRANT_ONLY`): прятать узел из окна мало,
  * окно не единственный отправитель приказа.
  */
 export function isGrantOnlyTech(id: string, def?: { grantOnly?: boolean }): boolean {
@@ -47,6 +45,8 @@ export interface ScientistGateRow {
   id: string;
   /** Требуемая ветка учёного; `null` — годится любой. */
   branch: string | null;
+  /** Требуемый учёный по id (своя линия, BAL-19); `null` — годится любой ветки `branch`. */
+  scientist: string | null;
   minLevel: number;
   dayGate: number;
   /** Сколько раз узел исследован за прогон. */
@@ -75,14 +75,17 @@ export function scientistGatedNodes(
     for (const cond of def.conditions ?? []) {
       if (cond.type !== 'has_scientist') continue;
       const branch = cond.branch ?? null;
+      const scientist = cond.scientist ?? null;
       rows.push({
         id,
         branch,
+        scientist,
         minLevel: cond.minLevel,
         dayGate: def.dayGate,
         researched: researched.get(id) ?? 0,
-        hasLeader: Object.values(scientists).some(
-          (sci) => branch === null || sci.branch === branch,
+        hasLeader: Object.entries(scientists).some(
+          ([sid, sci]) =>
+            (scientist === null || sid === scientist) && (branch === null || sci.branch === branch),
         ),
         outsideWindow: def.dayGate > sessionDays,
       });

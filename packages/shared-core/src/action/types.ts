@@ -27,6 +27,8 @@ export interface Action {
 
 /** Victory rules pinned with the match; absent fields fall back to base rules. */
 export interface VictoryConfig {
+  /** Capture every enemy capital; score, domination and the session cap do not end this mode. */
+  capitalCapture?: boolean;
   /** Owned planet share required to end by domination. Default: 0.6 (60%). */
   dominationPercent?: number;
   /** Aggregate scoreboard points required to end by score. */
@@ -38,6 +40,10 @@ export interface VictoryConfig {
   coalitionFactor?: number;
   /** Authoritative timestamp when the highest score wins. */
   endsAt?: number;
+  /** A scripted scenario decides the outcome, not a race (TRN-3, the training ground):
+   *  no elimination, domination or score ending, and a seat that lost its last world
+   *  keeps its fleets. Only the session-cap backstop still ends the match. */
+  scripted?: boolean;
 }
 
 /** Match-pinned configuration, versioned with the match (GDD §3.1 / §5.2). */
@@ -58,6 +64,10 @@ export interface MatchConfig {
    *  Zero runs at ×5 (docs/sector-zero-roadmap.md PVR-2.3), while an online match on the
    *  same `pve_waves` mode keeps ×1. Absent ⇒ ×1 — every match created before it. */
   travelSpeedFactor?: number;
+  /** Province-dependent fleet travel, enabled in new Galactic War rulesets. */
+  territoryMovementSpeed?: boolean;
+  /** False when previewing a match pinned before oversized fleets slowed down. */
+  formationTravelPenalty?: boolean;
   /** Whether surviving battles makes a force stronger in combat — more damage and a
    *  tougher hull (VET-6, `state/veterancy.ts`). Set by the host, never by a mode, for
    *  the same reason as `travelSpeedFactor`: the owner's resolution of 2026-09-24 gives

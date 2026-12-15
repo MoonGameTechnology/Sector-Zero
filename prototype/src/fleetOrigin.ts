@@ -36,6 +36,8 @@
  * не перевело флот в узел, и без зажима точка уехала бы за конец дороги.
  */
 
+import { legT, type FleetMovement } from '../../packages/shared-core/src/index';
+
 /** Точка в МИРОВЫХ координатах (экранная проекция — забота рисующего). */
 export interface OriginPoint {
   x: number;
@@ -43,14 +45,7 @@ export interface OriginPoint {
 }
 
 /** Нога пути: отрезок лейна `from`→`to`, пройденный между двумя отметками времени. */
-export interface OriginMovement {
-  from: string;
-  to: string;
-  departedAt: number;
-  arrivesAt: number;
-  startT?: number;
-  endT?: number;
-}
+export type OriginMovement = Pick<FleetMovement, 'from' | 'to' | 'departedAt' | 'arrivesAt' | 'startT' | 'endT' | 'border'>;
 
 /** Стоянка в точке НА лейне: доля `t` от `from` к `to`. */
 export interface OriginEdge {
@@ -120,7 +115,5 @@ export function fleetOrigin(
   // Правило 2: в пути — доля внутри границ ноги.
   const m = f.movement;
   if (!m) return null; // правило 4
-  const s0 = m.startT ?? 0;
-  const e0 = m.endT ?? 1;
-  return along(m.from, m.to, s0 + (e0 - s0) * progress(m.departedAt, m.arrivesAt, now));
+  return along(m.from, m.to, legT(m, now));
 }

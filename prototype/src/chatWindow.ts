@@ -17,6 +17,7 @@ import { t } from '../../localization/runtime';
 import { esc } from './format';
 import { skinIcon } from './holographicIcons';
 import { motionOn } from './graphicsPrefs';
+import { readLocal, writeLocal } from './localStore';
 
 /** Сообщение сессии в том виде, в каком его читает окно (структурно — `SessionMsg`
  *  из `main.ts`; здесь описано узко, чтобы модуль не зависел от хоста). */
@@ -97,6 +98,11 @@ export const DEFAULT_CHAT_CFG: ChatCfg = {
   showReal: false,
 };
 
+/** A font colour the window accepts: the colour input's own format. */
+const CHAT_COLOR = /^#[0-9a-f]{6}$/i;
+/** The feed's own text colour (`.dp-line` in prototype/styles/), the picker's starting value. */
+const CHAT_INK = '#cfe7e3';
+
 export const DEFAULT_CHAT_GEOM: ChatGeom = { x: 12, y: 0, w: 360, h: 300 };
 
 /**
@@ -117,12 +123,12 @@ function reEscape(word: string): string {
 
 // Компилируется один раз на модуль, а не на каждое сообщение в каждой перерисовке.
 const BADWORD_RE = CHAT_BADWORDS.map(
-  (w) => new RegExp(`(?<![\\p{L}\\p{N}])${reEscape(w)}(?![\\p{L}\\p{N}])`, 'giu'),
+  (w) => new RegExp(`(^|[^\\p{L}\\p{N}])(${reEscape(w)})(?![\\p{L}\\p{N}])`, 'giu'),
 );
 
 export function censorText(text: string): string {
   let out = text;
-  for (const re of BADWORD_RE) out = out.replace(re, (m) => '*'.repeat(m.length));
+  for (const re of BADWORD_RE) out = out.replace(re, (_, prefix: string, word: string) => prefix + '*'.repeat(word.length));
   return out;
 }
 
@@ -148,11 +154,33 @@ export function clampGeom(geom: ChatGeom, vw: number, vh: number): ChatGeom {
   };
 }
 
-/** Геометрия окна при первом открытии: паркуемся в левый нижний угол. */
-export function initialGeom(vw: number, vh: number): ChatGeom {
+/** Геометрия окна при первом открытии: паркуемся в левый нижний угол. `left` и `bottom` —
+ *  что у этого угла уже занято на ПК (колонка инструментов, памятка клавиш): окно встаёт
+ *  рядом, а не на них (аудит ПК 2026-11-24). */
+export function initialGeom(vw: number, vh: number, { left, bottom } = { left: 12, bottom: 12 }): ChatGeom {
   const w = Math.min(DEFAULT_CHAT_GEOM.w, Math.max(CHAT_MIN_W, Math.floor(vw / 2)));
   const h = Math.min(DEFAULT_CHAT_GEOM.h, Math.max(CHAT_MIN_H, Math.floor(vh / 2)));
-  return { w, h, x: 12, y: Math.max(CHAT_TOP_Y, vh - h - 12) };
+  return { w, h, x: Math.min(left, Math.max(0, vw - w)), y: Math.max(CHAT_TOP_Y, vh - h - bottom) };
+}
+
+/** Что занято у левого нижнего угла на ПК: правый край колонки инструментов (свёрнутой —
+ *  под курсором она раскрыта подписями) и верх памятки клавиш. На телефоне — ничего. */
+function parkingInsets(): { left: number; bottom: number } {
+  if (typeof document === 'undefined' || !document.body.classList.contains('holo-ui')) return { left: 12, bottom: 12 };
+  const tools = document.getElementById('railtools');
+  const rail = tools?.getBoundingClientRect();
+  // Первая видимая кнопка колонки (скрытые — нулевой высоты): по ней ширина свёрнутой колонки.
+  const button = Array.from(tools?.querySelectorAll?.('button') ?? [])
+    .map((b) => b.getBoundingClientRect())
+    .find((r) => r.height > 0);
+  const left = !rail || rail.width <= 0
+    ? 12
+    : typeof tools?.matches === 'function' && tools.matches(':hover, :focus-within') && button
+      ? Math.ceil(rail.left + button.height + 20)
+      : Math.ceil(rail.right + 10);
+  const memo = document.getElementById('key-memo')?.getBoundingClientRect();
+  const bottom = memo && memo.height > 0 ? Math.ceil(window.innerHeight - memo.top + 10) : 12;
+  return { left, bottom };
 }
 
 /** Разобранный кэш настроек. `placed` = в кэше была геометрия, значит первое
@@ -208,7 +236,8 @@ export function parseChatCache(raw: string | null): ChatCache | null {
       ),
       transparency: Math.max(0, Math.min(100, finiteOr(c.transparency, DEFAULT_CHAT_CFG.transparency))),
       censor: boolOr(c.censor, DEFAULT_CHAT_CFG.censor),
-      color: typeof c.color === 'string' ? c.color : DEFAULT_CHAT_CFG.color,
+      // Only a plain #rrggbb reaches the style: the cache is player-editable storage.
+      color: typeof c.color === 'string' && CHAT_COLOR.test(c.color) ? c.color : DEFAULT_CHAT_CFG.color,
       showDay: boolOr(c.showDay, DEFAULT_CHAT_CFG.showDay),
       showTime: boolOr(c.showTime, DEFAULT_CHAT_CFG.showTime),
       showReal: boolOr(c.showReal, DEFAULT_CHAT_CFG.showReal),
@@ -296,8 +325,8 @@ export interface ChatHost {
   messages(): ChatMessage[];
   /** Место, за которым играешь. */
   me(): string;
-  /** Есть ли такое место в матче прямо сейчас. */
-  seatExists(id: string): boolean;
+  /** Можно ли сейчас написать этому месту в личку. */
+  canMessageSeat(id: string): boolean;
   /** Имя и значок места. */
   seatLabel(id: string): string;
   seatIcon(id: string): string;
@@ -320,12 +349,14 @@ export interface ChatHost {
    * канал, куда пинги и падают, так что задет основной сценарий.
    */
   jumpToPing(planetId: string): void;
+  /** Premium is running: the font colour is open. */
+  premium?(): boolean;
 }
 
 /** Вкладки окна: постоянные комнаты, затем по вкладке на каждую существующую личку
  *  (плюс открытая — чтобы только что начатая переписка не пропала из ряда). */
 export function discoverTabs(
-  host: Pick<ChatHost, 'groupTabs' | 'isGroup' | 'messages' | 'me' | 'seatExists' | 'seatLabel' | 'seatIcon'>,
+  host: Pick<ChatHost, 'groupTabs' | 'isGroup' | 'messages' | 'me' | 'canMessageSeat' | 'seatLabel' | 'seatIcon'>,
   openTab: string,
 ): ChatTab[] {
   const base = [...host.groupTabs()];
@@ -338,7 +369,7 @@ export function discoverTabs(
   }
   if (!host.isGroup(openTab)) dm.add(openTab);
   for (const id of dm) {
-    if (host.seatExists(id)) base.push({ key: id, label: host.seatLabel(id), icon: host.seatIcon(id) });
+    if (host.canMessageSeat(id)) base.push({ key: id, label: host.seatLabel(id), icon: host.seatIcon(id) });
   }
   return base;
 }
@@ -373,8 +404,14 @@ export function chatArrivalStart(tail: ChatMessage | undefined, msgs: ChatMessag
 }
 
 /** Всплывающая панель настроек, вылетающая вправо: размер (в одну строку), шрифт,
- *  цвет (пока по подписке), цензура, прозрачность и тумблеры штампов. */
-export function settingsHtml(geom: ChatGeom, cfg: ChatCfg, vw: number, vh: number): string {
+ *  цвет (открыт премиум-аккаунту), цензура, прозрачность и тумблеры штампов. */
+export function settingsHtml(
+  geom: ChatGeom,
+  cfg: ChatCfg,
+  vw: number,
+  vh: number,
+  premium = false,
+): string {
   const { maxW, maxH } = chatBounds(vw, vh);
   const chk = (on: boolean): string => (on ? ' checked' : '');
   return (
@@ -384,7 +421,9 @@ export function settingsHtml(geom: ChatGeom, cfg: ChatCfg, vw: number, vh: numbe
     `<input type="number" data-cset="h" min="${CHAT_MIN_H}" max="${maxH}" value="${geom.h}">` +
     `<input type="number" data-cset="w" min="${CHAT_MIN_W}" max="${maxW}" value="${geom.w}"></div>` +
     `<div class="cw-srow"><label>${t('chat.win.font')}</label><input type="number" data-cset="font" min="${CHAT_FONT_MIN}" max="${CHAT_FONT_MAX}" value="${cfg.fontPx}"></div>` +
-    `<div class="cw-srow"><label>${t('chat.win.color')}</label><input type="color" data-cset="color" value="#7fe7ff" disabled><span class="cw-sub">🔒 ${t('chat.win.color.premium')}</span></div>` +
+    (premium
+      ? `<div class="cw-srow"><label>${t('chat.win.color')}</label><input type="color" data-cset="color" value="${cfg.color || CHAT_INK}"></div>`
+      : `<div class="cw-srow"><label>${t('chat.win.color')}</label><input type="color" data-cset="color" value="${CHAT_INK}" disabled><span class="cw-sub">🔒 ${t('chat.win.color.premium')}</span></div>`) +
     `<div class="cw-srow"><label>${t('chat.win.censor')}</label><input type="checkbox" data-cset="censor"${chk(cfg.censor)}></div>` +
     `<div class="cw-srow"><label>${t('chat.win.opacity')}</label><input type="range" data-cset="opacity" min="0" max="100" value="${cfg.transparency}"><span class="cw-opval">${cfg.transparency}%</span></div>` +
     `<div class="cw-shdr">${t('chat.win.stamp')}</div>` +
@@ -409,6 +448,8 @@ export function windowHtml(o: {
   vw: number;
   vh: number;
   feedHtml: string;
+  /** Premium is running: the font colour is open. */
+  premium?: boolean;
 }): string {
   const tabs = o.tabs
     .map(
@@ -426,7 +467,7 @@ export function windowHtml(o: {
     `<div class="cw-tabs">${tabs}</div>` +
     `<div class="cw-feed" id="cw-feed">${o.feedHtml}</div>` +
     `<div class="cw-compose"><input id="cw-text" type="text" maxlength="240" placeholder="${t('chat.input.ph')}" autocomplete="off"><button class="cw-send" data-cwact="send" title="${t('chat.win.send')}">${skinIcon('paper-plane-tilt', '▶')}</button></div>` +
-    (o.settingsOpen ? settingsHtml(o.geom, o.cfg, o.vw, o.vh) : '')
+    (o.settingsOpen ? settingsHtml(o.geom, o.cfg, o.vw, o.vh, o.premium) : '')
   );
 }
 
@@ -486,23 +527,11 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
   const vp = (): { w: number; h: number } => host.viewport();
 
   const save = (): void => {
-    try {
-      if (typeof localStorage === 'undefined') return;
-      localStorage.setItem(CHAT_STORE_KEY, JSON.stringify({ cfg, geom, pinned }));
-    } catch {
-      /* хранилище выключено или заполнено — настройки просто не переживут перезагрузку */
-    }
+    writeLocal(CHAT_STORE_KEY, JSON.stringify({ cfg, geom, pinned }));
   };
 
   const load = (): void => {
-    let raw: string | null;
-    try {
-      if (typeof localStorage === 'undefined') return;
-      raw = localStorage.getItem(CHAT_STORE_KEY);
-    } catch {
-      return; // доступ к хранилищу запрещён
-    }
-    const cached = parseChatCache(raw);
+    const cached = parseChatCache(readLocal(CHAT_STORE_KEY));
     if (!cached) return;
     cfg = cached.cfg;
     geom = cached.geom;
@@ -516,8 +545,12 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
     Object.assign(win.style, geomStyle(geom, cfg, min));
     const feed = win.querySelector('#cw-feed') as HTMLElement | null;
     if (feed) feed.style.fontSize = cfg.fontPx + 'px';
+    // The colour waits in the cache while premium is off and comes back with it.
+    if (cfg.color && host.premium?.()) win.style.setProperty('--cw-ink', cfg.color);
+    else win.style.removeProperty('--cw-ink');
   };
 
+  const allowed = (key: string): boolean => host.isGroup(key) || host.canMessageSeat(key);
   const tabsNow = (): ChatTab[] => discoverTabs(host, tab);
 
   const renderFeed = (arrival = false): void => {
@@ -544,6 +577,7 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
       win.innerHTML = '';
       return;
     }
+    if (!allowed(tab)) tab = sessionTab;
     const tabs = tabsNow();
     const { w: vw, h: vh } = vp();
     const msgs = host.convoMessages(tab);
@@ -560,6 +594,7 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
       vw,
       vh,
       feedHtml: feedInnerHtml(msgs, tabLabel(tabs, tab, host.seatLabel(tab)), cfg, host.lineHtml),
+      premium: host.premium?.() ?? false,
     });
     applyGeom();
     const feed = win.querySelector('#cw-feed') as HTMLElement | null;
@@ -577,7 +612,7 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
     min = false;
     const { w: vw, h: vh } = vp();
     if (!placed) {
-      geom = initialGeom(vw, vh);
+      geom = initialGeom(vw, vh, parkingInsets());
       placed = true;
       save();
     }
@@ -596,6 +631,7 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
     const win = host.root();
     const input = win?.querySelector('#cw-text') as HTMLInputElement | null;
     const text = input?.value.trim();
+    if (!allowed(tab)) return render();
     if (!text) return;
     host.dispatch(tab, text);
     if (input) {
@@ -665,7 +701,7 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
       const ping = (target.closest('.dp-line.ping') as HTMLElement | null)?.dataset.ping;
       if (ping) return host.jumpToPing(ping);
       const picked = (target.closest('[data-cwtab]') as HTMLElement | null)?.dataset.cwtab;
-      if (picked) {
+      if (picked && allowed(picked)) {
         tab = picked;
         render();
         focusInput();
@@ -713,6 +749,10 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
           CHAT_FONT_MIN,
           Math.min(CHAT_FONT_MAX, Number(target.value) || cfg.fontPx),
         );
+        applyGeom();
+      } else if (k === 'color') {
+        if (!host.premium?.() || !CHAT_COLOR.test(target.value)) return;
+        cfg.color = target.value;
         applyGeom();
       } else if (k === 'opacity') {
         cfg.transparency = Math.max(0, Math.min(100, Number(target.value) || 0));
@@ -768,7 +808,9 @@ export function initChat(host: ChatHost, sessionTab: string): ChatWindow {
     toggle: () => (open ? doClose() : doOpen()),
     isOpen: () => open,
     refreshIfVisible: () => {
-      if (open && !min) renderFeed(true);
+      if (!open || min) return;
+      if (allowed(tab)) renderFeed(true);
+      else render();
     },
     onViewportResize: () => {
       if (!open) return;

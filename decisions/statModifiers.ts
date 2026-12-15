@@ -130,9 +130,28 @@ function multiplied(trace: HookTrace): StatSource[] {
   return trace.steps.map((s) => ({ source: s.module, pct: factorPct(num(s.before), num(s.after)) }));
 }
 
-function toneOf(factor: number, lessIsBetter = false): StatTone {
+export function toneOf(factor: number, lessIsBetter = false): StatTone {
   const delta = lessIsBetter ? 1 - factor : factor - 1;
   return delta > TONE_EPS ? 'buff' : delta < -TONE_EPS ? 'debuff' : 'neutral';
+}
+
+export function speedBreakdown(
+  nominalSpeed: number, actual: number, formationSpeedFactor: number,
+  value = actual, sources: StatSource[] = [],
+): StatBreakdown {
+  const healthyFormationSpeed = nominalSpeed * formationSpeedFactor;
+  const limp: StatSource[] =
+    healthyFormationSpeed > 0 && actual < healthyFormationSpeed
+      ? [{ source: LIMP_SOURCE, pct: factorPct(healthyFormationSpeed, actual) }]
+      : [];
+  const speedFactor = nominalSpeed > 0 ? value / nominalSpeed : 1;
+  return {
+    base: nominalSpeed,
+    value,
+    factor: speedFactor,
+    sources: merge([...limp, { source: 'formation', pct: (formationSpeedFactor - 1) * 100 }, ...sources]),
+    tone: toneOf(speedFactor),
+  };
 }
 
 /**
@@ -143,6 +162,7 @@ function toneOf(factor: number, lessIsBetter = false): StatTone {
 export function fleetStatMods(
   traces: readonly HookTrace[] | null,
   nominalSpeed: number,
+  formationSpeedFactor = 1,
 ): FleetStatMods | null {
   if (!traces || traces.length !== QUERY_COUNT) return null;
   const [seq, par, speed, hit, pool] = traces as [HookTrace, HookTrace, HookTrace, HookTrace, HookTrace];
@@ -160,19 +180,7 @@ export function fleetStatMods(
     tone: toneOf(fireFactor),
   };
 
-  const actual = num(speed.base);
-  const limp: StatSource[] =
-    nominalSpeed > 0 && actual < nominalSpeed
-      ? [{ source: LIMP_SOURCE, pct: factorPct(nominalSpeed, actual) }]
-      : [];
-  const speedFactor = nominalSpeed > 0 ? num(speed.value) / nominalSpeed : 1;
-  const speedMods: StatBreakdown = {
-    base: nominalSpeed,
-    value: num(speed.value),
-    factor: speedFactor,
-    sources: merge([...limp, ...multiplied(speed)]),
-    tone: toneOf(speedFactor),
-  };
+  const speedMods = speedBreakdown(nominalSpeed, num(speed.base), formationSpeedFactor, num(speed.value), multiplied(speed));
 
   const hitFactor = num(hit.base) !== 0 ? num(hit.value) / num(hit.base) : 1;
   const inFactor = hitFactor * mitigationFromPool(num(pool.value));
@@ -211,6 +219,8 @@ const SOURCE_KEYS: Readonly<Record<string, string>> = {
   // У модуля боя в этих конвейерах один вклад — спешный отход (`fleet.speed`).
   combat: 'stat.src.retreat',
   [LIMP_SOURCE]: 'stat.src.limp',
+  formation: 'fleet.stat.cap.short',
+  battleLine: 'stat.src.battle-line',
 };
 
 export const OTHER_SOURCE_KEY = 'stat.src.other';

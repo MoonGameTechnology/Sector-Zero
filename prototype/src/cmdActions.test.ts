@@ -58,6 +58,7 @@ function fakePage() {
     innerHTML: '',
     classList: { add: () => {}, remove: () => {} },
     querySelector: () => null,
+    querySelectorAll: () => [], // живой патч ряда (`liveTimers.ts`)
     addEventListener: (type: string, fn: unknown) => listeners.push([type, fn]),
   };
   const menu = {
@@ -112,13 +113,14 @@ async function boot() {
     net: () => false,
     contacts: () => [],
     sight: () => [],
+    planets: () => Object.values(env.world.planets),
   });
   const geo = await import('./fleetGeometry');
   geo.initFleetGeometry({
     world: () => env.world,
     me: () => 'p1',
     now: () => 0,
-    lod: () => ({ scale: 2, art: 1, detail: 1, provinceDetail: 1, markerRadius: 3 }),
+    lod: () => ({ scale: 2, art: 1, detail: 1, provinceDetail: 1, showFleetCounts: true, markerRadius: 3 }),
     forkMarks: () => [],
     orbits: () => orbitSeats(Object.values(env.world.fleets), (g) => isEmplacementFleet(g, data)),
   });
@@ -137,6 +139,7 @@ async function boot() {
     tour: () => null,
     intro: () => {},
     steward: () => null,
+    forward: () => {},
   });
   const go = await import('./groupOrders');
   go.initGroupOrders({
@@ -145,6 +148,7 @@ async function boot() {
     note,
     seatName: () => undefined,
     selectFleets: () => {},
+    clearSelection: () => {},
   });
   const ch = await import('./chainComposer');
   ch.initChainComposer({
@@ -172,6 +176,7 @@ async function boot() {
     mobileOrderKind: ca.mobileOrderKind,
     mobileTargetAvailable: ca.mobileTargetAvailable,
     mobileTargetLabel: ca.mobileTargetLabel,
+    troopsMenu: () => {},
   });
   ca.initCmdActions({
     world: () => env.world,
@@ -202,10 +207,11 @@ async function boot() {
   const press = (
     cmd: string | undefined,
     dataset: Record<string, string> = {},
-    state: { disabled?: boolean; why?: boolean } = {},
+    state: { disabled?: boolean; why?: boolean; value?: string } = {},
   ) => {
     const button = {
       disabled: !!state.disabled,
+      value: state.value,
       dataset: { ...(cmd === undefined ? {} : { cmd }), ...dataset },
       getAttribute: (name: string) => (name === 'aria-disabled' && state.why ? 'true' : null),
     };
@@ -286,29 +292,68 @@ describe('REFM-227 — нажатия ряда', () => {
     expect(env.notes).toContain(t('hint.pick-merge'));
   });
 
-  it('«Стоп» уходит только тем, кому его разрешает ядро — стоящему в группе ничего', async () => {
-    const { game, fleet, select, put, press, fly } = await boot();
+  it('«Стоп» останавливает движущиеся флоты выделения и исчезает из ряда', async () => {
+    const { game, fleet, cb, page, env, select, put, press, fly } = await boot();
     put(twin(fleet, 'x'));
     put(twin(fleet, 'y'));
     fly(fleet.id);
     fly('x');
     select(fleet.id, 'x', 'y');
+    cb.renderCmdBar();
+    expect(page.bar.innerHTML).toContain('data-cmd="stop"');
     press('stop');
     expect(orders()).toEqual([game.stopFleet('p1', fleet.id), game.stopFleet('p1', 'x')].map(bare));
+    for (const id of [fleet.id, 'x']) {
+      expect(env.world.fleets[id]!.movement).toBeNull();
+      expect(env.world.fleets[id]!.edge?.from).toBe(fleet.location);
+    }
+    expect(env.world.fleets.y!.location).toBe(fleet.location);
+    expect(page.bar.innerHTML).not.toContain('data-cmd="stop"');
   });
 
-  it('«Штурм» без мыши уходит с ближней орбиты сразу, на телефоне — взводит прицел', async () => {
-    const { inter, game, env, fleet, select, put, press } = await boot();
-    put(twin(fleet, 'x'));
-    put({ ...env.world.fleets[fleet.id]!, orbit: 'near' });
-    select(fleet.id, 'x');
+  it('«Штурм» включает выбор цели на планшете и телефоне без отправки приказа', async () => {
+    const { inter, env, fleet, select, put, press } = await boot();
+    put({ ...fleet, orbit: 'near' });
+    select(fleet.id);
     press('attack');
-    expect(orders()).toEqual([game.assaultFleet('p1', fleet.id)].map(bare));
+    expect(inter.assaultAim).toBe(true);
+    press('attack');
     expect(inter.assaultAim).toBe(false);
     env.mobile = true;
     press('attack');
     expect(inter.assaultAim).toBe(true);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('на орбите штурм отправляется после выбора мира и подтверждения, бомбардировка переключается сразу', async () => {
+    const { ca, inter, game, env, fleet, foe, select, put, press } = await boot();
+    const war = game.order(env.world, game.declareWar('p1', 'p2'), env.world.time);
+    if (!war.error) env.world = war.state;
+    env.world = {
+      ...env.world,
+      fleets: Object.fromEntries(
+        Object.entries(env.world.fleets).filter(([, f]) => f.owner === 'p1'),
+      ),
+    };
+    const at = { ...env.world.fleets[fleet.id]!, location: foe.id, orbit: 'near' as const };
+    put({ ...at, landing: [{ unit: 'militia', count: 2 }] });
+    select(fleet.id);
+    env.mobile = true;
+    press('attack');
+    expect(inter.assaultAim).toBe(true);
+    expect(sent).toHaveLength(0);
+    ca.stageMobileTarget('assault', { kind: 'planet', id: foe.id });
+    press('mobile-send');
+    expect(orders()).toEqual([game.assaultFleet('p1', fleet.id)].map(bare));
+    expect(inter.assaultAim).toBe(false);
+    sent.length = 0;
+    put({ ...at, landing: [] });
+    press('bombard');
+    expect(orders()).toEqual([game.bombardFleet('p1', fleet.id, true)].map(bare));
+    sent.length = 0;
+    put({ ...at, landing: [], bombarding: true });
+    press('bombard');
+    expect(orders()).toEqual([game.bombardFleet('p1', fleet.id, false)].map(bare));
   });
 
   it('«Деление» открывает и закрывает окно; мины заградителя открываются для флота', async () => {
@@ -324,34 +369,63 @@ describe('REFM-227 — нажатия ряда', () => {
   });
 
   it('⇅: меню десанта, «макс» набирает план, «Готово» грузит его и закрывает меню', async () => {
-    const { inter, go, game, fleet, select, press } = await boot();
+    const { inter, go, game, env, home, fleet, select, press } = await boot();
+    const { prepareArmyGroups } = await import('../../packages/shared-core/src/util/armySelection');
+    prepareArmyGroups(env.world, home.garrison, [], game.data);
     select(fleet.id);
     press('troops');
     expect(inter.troopsPlan).toEqual({ fleetId: fleet.id, plan: {} });
-    const unit = go.troopsInputFor(fleet.id)!.units.find((u) => u.unit === 'militia')!.unit;
+    const row = go.troopsInputFor(fleet.id)!.units.find((u) => u.unit === 'militia')!;
+    const unit = row.key!;
     press('tmax', { unit, dir: '1' });
     const n = inter.troopsPlan!.plan[unit]!;
     expect(n).toBeGreaterThan(0);
     press('tstep', { unit, n: '-1' });
     expect(inter.troopsPlan!.plan[unit]).toBe(n - 1);
     press('tok');
-    expect(orders()).toEqual([game.loadArmy('p1', fleet.id, unit, n - 1)].map(bare));
+    expect(orders()).toEqual([game.prepareArmy('p1', fleet.id), game.loadArmy('p1', fleet.id, row.unit, n - 1, row.group)].map(bare));
     expect(inter.troopsPlan).toBeNull();
     press('troops');
     press('troops');
     expect(inter.troopsPlan).toBeNull();
   });
 
-  it('⇅ «Готово» у осаждённого мира выгружает, но не грузит', async () => {
-    const { inter, go, env, home, fleet, select, press } = await boot();
+  it('clamps direct quantities and clears unconfirmed choices on direction change without sending orders', async () => {
+    const { inter, go, fleet, select, press } = await boot();
     select(fleet.id);
     press('troops');
-    const unit = go.troopsInputFor(fleet.id)!.units.find((u) => u.unit === 'militia')!.unit;
+    const row = go.troopsInputFor(fleet.id)!.units.find((u) => u.unit === 'militia')!;
+    const dataset = { group: row.key!, dir: '1' };
+    press('tset', dataset, { value: '999999' });
+    const maximum = inter.troopsPlan!.plan[row.key!]!;
+    expect(maximum).toBeGreaterThan(0);
+    expect(maximum).toBeLessThanOrEqual(row.garrison);
+    press('tset', dataset, { value: '1.9' });
+    expect(inter.troopsPlan!.plan[row.key!]).toBe(1);
+    press('tset', dataset, { value: 'invalid' });
+    expect(inter.troopsPlan!.plan[row.key!]).toBe(1);
+    press('tclear');
+    expect(inter.troopsPlan!.plan).toEqual({});
+    press('tset', dataset, { value: '1' });
+    press('tdirection', { direction: 'unload' });
+    expect(inter.troopsPlan!.direction).toBe('unload');
+    expect(inter.troopsPlan!.plan).toEqual({});
+    expect(sent.map((a) => a.type)).toEqual(['army.prepare']);
+  });
+
+  it('⇅ «Готово» у осаждённого мира выгружает, но не грузит', async () => {
+    const { inter, go, game, env, home, fleet, select, press } = await boot();
+    const { prepareArmyGroups } = await import('../../packages/shared-core/src/util/armySelection');
+    prepareArmyGroups(env.world, home.garrison, [], game.data);
+    select(fleet.id);
+    press('troops');
+    const row = go.troopsInputFor(fleet.id)!.units.find((u) => u.unit === 'militia')!;
+    const unit = row.key!;
     press('tmax', { unit, dir: '1' });
     const battle = { sides: [{ ref: { kind: 'garrison', planetId: home.id } }] };
     env.world = { ...env.world, battles: { b1: battle } } as unknown as GameState;
     press('tok');
-    expect(sent).toEqual([]);
+    expect(sent.filter(a => a.type !== 'army.prepare')).toEqual([]);
     expect(inter.troopsPlan).toBeNull();
   });
 
@@ -534,6 +608,30 @@ describe('REFM-227 — мобильный черновик приказа', () =
     expect(env.panelRenders).toBe(1);
   });
 
+  it('обычная кнопка движения на телефоне сохраняет курс занятого флота до конца боя', async () => {
+    const { ca, cb, page, inter, env, game, fleet, home, select, put, press } = await boot();
+    env.mobile = true;
+    const foe = Object.values(env.world.fleets).find(f => f.owner === 'p2')!;
+    put({ ...foe, location: home.id, movement: null });
+    env.world = { ...env.world, diplomacy: { ...env.world.diplomacy, [pairKey('p1', 'p2')]: 'war' } };
+    env.world = game.order(env.world, game.engageFleet('p2', foe.id, fleet.id), env.world.time).state;
+    const battleId = env.world.fleets[fleet.id]?.battleId;
+    expect(battleId).toBeTruthy();
+
+    select(fleet.id);
+    cb.renderCmdBar();
+    expect(page.bar.innerHTML).toContain('data-cmd="move"');
+    press('move');
+    expect(inter.aiming).toBe(true);
+    const to = home.links![0]!;
+    ca.stageMobileTarget('move', { kind: 'planet', id: to });
+    press('mobile-send');
+    expect(env.world.fleets[fleet.id]).toMatchObject({ battleId, movement: null, resume: { to, ordered: true } });
+
+    env.world = game.order(env.world, game.retreatFleet('p2', foe.id), env.world.time).state;
+    expect(env.world.fleets[fleet.id]?.movement?.to).toBe(to);
+  });
+
   it('«Отправить» после смены выбора или пропажи цели — «цель устарела», приказа нет', async () => {
     const { ca, inter, env, fleet, select, put, press } = await boot();
     env.mobile = true;
@@ -603,6 +701,26 @@ describe('REFM-227 — мобильный черновик приказа', () =
     expect(ca.mobileTargetAvailable({ kind: 'fleet', id: enemy.id }, 'engage')).toBe(false);
   });
 
+  it('держит прицел на изогнутой дороге до отправки и после движения камеры', async () => {
+    const { ca, env, home, fleet, select } = await boot();
+    const { laneRoad, pointAlong } = await import('../../packages/shared-core/src/index');
+    const camera = await import('./mapCamera');
+    const to = home.links![0]!;
+    const end = env.world.planets[to]!;
+    const bend = { x: (home.position.x + end.position.x) / 2 + 100,
+      y: (home.position.y + end.position.y) / 2 + 250 };
+    home.roads = { trails: [], crossings: { [to]: bend } } as typeof home.roads;
+    end.roads = { trails: [], crossings: { [home.id]: bend } } as typeof end.roads;
+    const road = laneRoad(env.world, home.id, to)!;
+    const point = pointAlong(road, 0.5);
+    select(fleet.id);
+    ca.stageMobileTarget('move', { kind: 'lane', from: home.id, to, t: 0.5 });
+    expect(ca.mobileDraftPoint()).toEqual(camera.world(point));
+    camera.setView({ scale: 3, x: 120, y: -80 });
+    expect(ca.mobileDraftPoint()).toEqual(camera.world(point));
+    expect(sent).toHaveLength(0);
+  });
+
   it('подпись и точка цели на экране', async () => {
     const { ca, env, home, fleet, select } = await boot();
     const { world } = await import('./mapCamera');
@@ -623,7 +741,7 @@ describe('REFM-227 — мобильный черновик приказа', () =
 });
 
 describe('REFM-227 — бой по выбранной цели', () => {
-  it('у цели бой получает один флот, дальние идут маршем; цель в пути — только подсказка', async () => {
+  it('у цели бой получает один флот, дальние идут маршем; для цели в пути фиксируется точка', async () => {
     const { ca, game, env, home, fleet, select, put } = await boot();
     const enemy = Object.values(env.world.fleets).find((f) => f.owner === 'p2')!;
     put({ ...enemy, location: home.id });
@@ -637,9 +755,9 @@ describe('REFM-227 — бой по выбранной цели', () => {
     expect(engaged()).toEqual(
       [game.engageFleet('p1', fleet.id, enemy.id), game.engageFleet('p1', 'y', enemy.id)].map(bare),
     );
-    expect(orders()).toContainEqual(bare(game.moveFleet('p1', 'x', home.id)));
-    expect(orders()).not.toContainEqual(bare(game.moveFleet('p1', 'y', home.id)));
-    // В войне первый принятый приказ — единственный: остальных у цели втянет сам бой.
+    expect(orders()).toContainEqual(bare(game.moveFleet('p1', 'x', home.id, true)));
+    expect(orders()).not.toContainEqual(bare(game.moveFleet('p1', 'y', home.id, true)));
+    // В войне каждый выбранный флот у цели получает собственный приказ открыть огонь.
     // Стойку ставим прямо в мир: объявление войны приказом само завязало бы бой у цели.
     env.world = {
       ...env.world,
@@ -647,8 +765,16 @@ describe('REFM-227 — бой по выбранной цели', () => {
     };
     sent.length = 0;
     ca.engageTarget(env.world.fleets[enemy.id]!);
-    expect(engaged()).toEqual([bare(game.engageFleet('p1', fleet.id, enemy.id))]);
-    // Цель в пути: приказов нет, только подсказка.
+    expect(engaged()).toEqual([fleet.id, 'y'].map(id => bare(game.engageFleet('p1', id, enemy.id))));
+    // В момент приказа противник на середине текущей дороги.
+    select(fleet.id);
+    const to = home.links![0]!;
+    sent.length = 0;
+    ca.engageTarget({ ...enemy, location: null, movement: {
+      from: home.id, to, departedAt: -100, arrivesAt: 100,
+    } });
+    expect(orders()).toContainEqual(bare(game.moveFleetEdge('p1', fleet.id, { from: home.id, to, t: 0.5 }, true)));
+    // Неизвестная позиция: приказа нет.
     sent.length = 0;
     ca.engageTarget({ ...env.world.fleets[enemy.id]!, location: null });
     expect(sent).toEqual([]);
@@ -663,7 +789,17 @@ describe('REFM-227 — стык с main.ts', () => {
 
   it('делегат ряда вешает сам модуль', async () => {
     const { page } = await boot();
-    expect(page.listeners.map(([type]) => type)).toEqual(['click']);
+    // Делегат приказов, затем удержание плитки на телефоне (`cmdMemo.ts`): его клик в
+    // фазе перехвата гасит приказ после показанной памятки.
+    expect(page.listeners.map(([type]) => type)).toEqual([
+      'click',
+      'pointerdown',
+      'pointermove',
+      'pointerup',
+      'pointercancel',
+      'click',
+      'contextmenu',
+    ]);
     expect(MAIN).not.toMatch(/addEventListener\('click', onCommandClick\)/);
   });
 

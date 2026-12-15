@@ -9,11 +9,20 @@
  * карточки. Каждый тест — свежая загрузка модуля над своей «страницей», своим хранилищем и
  * своим сервером. В конце — стык с `main.ts`.
  */
+import edition from '../../packages/protocol/src/registrationTerms.json';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { t, LOCALE } from '../../localization/runtime';
-import { readSession } from '../../decisions/sessionStore';
+import { readSession, saveSession } from '../../decisions/sessionStore';
+
+const commander = vi.hoisted(() => ({ error: '' }));
+vi.mock('./commanderSetup', () => ({ chooseCommander: async (_initial: string, confirm: (choice: {login: string; portrait: number}) => Promise<string | null>) => {
+  const choice = {login: 'Orion', portrait: 7};
+  commander.error = await confirm(choice) ?? '';
+  return commander.error ? null : choice;
+} }));
+vi.mock('./registrationCode', () => ({requestRegistrationCode: async () => 'verified-email-ticket'}));
 
 const BASE = 'ws://srv.test:8080';
 const HTTP = 'http://srv.test:8080';
@@ -21,7 +30,14 @@ const HTTP = 'http://srv.test:8080';
 /** Поле или блок страницы: всё, что модуль у них трогает. */
 class Node {
   value = '';
+  checked = false;
+  type = 'password';
+  ariaLabel = '';
+  ariaInvalid: string | null = null;
+  title = '';
   style = { display: 'none' };
+  dataset: Record<string, string> = {};
+  private attributes = new Map<string, string>();
   private on = new Map<string, Array<(ev: unknown) => void>>();
   constructor(readonly id: string) {}
   addEventListener(type: string, fn: (ev: unknown) => void): void {
@@ -30,8 +46,12 @@ class Node {
   fire(type: string, ev: unknown = {}): void {
     for (const fn of this.on.get(type) ?? []) fn(ev);
   }
+  setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+  removeAttribute(name: string): void { this.attributes.delete(name); }
+  getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
   focus(): void {
     focused = this.id;
+    this.fire('focus');
   }
 }
 /** Ответ сервера: только то, что читают модуль и сессия. */
@@ -171,7 +191,19 @@ describe('REFM-218 — стадии и позывной', () => {
     for (const stage of ['welcome', 'register', 'recover', 'reset', 'browse'] as const) {
       pages.showStage(stage);
       expect(stages()).toEqual([`c${stage === 'welcome' ? 'welcome' : stage}`]);
+      // По стадии выбирается раскладка: «Матчи» — страница во весь экран (UIX-17.1).
+      expect(el('connect').dataset.stage).toBe(stage);
     }
+  });
+
+  it('смена видимой стадии обновляет оболочку; скрытый сброс не открывает экран', async () => {
+    const { pages, env } = await boot();
+    el('connect').style.display = 'flex';
+    pages.showStage('browse');
+    expect(env.connect).toEqual([true]);
+    el('connect').style.display = 'none';
+    pages.showStage('welcome');
+    expect(env.connect).toEqual([true]);
   });
 
   it('подсказанный позывной берётся из списка по счётчику и не повторяется', async () => {
@@ -187,17 +219,14 @@ describe('REFM-218 — стадии и позывной', () => {
 describe('REFM-218 — двери приветственной карточки', () => {
   it('позывной кладётся как есть, пустой — подсказывается', async () => {
     const { pages } = await boot();
-    pages.fillWelcome('Orion', 'focus');
+    pages.fillWelcome('Orion', 'show');
     expect(el('cwnick').value).toBe('Orion');
-    pages.fillWelcome('', 'focus');
+    pages.fillWelcome('', 'show');
     expect(el('cwnick').value).toBe(`${t('callsign.rhino')}-1`);
   });
 
-  it('строку пароля показывают с курсором, без курсора или прячут', async () => {
+  it('строку пароля показывают без фокуса или прячут', async () => {
     const { pages } = await boot();
-    pages.fillWelcome('Orion', 'focus');
-    expect([el('cwpassrow').style.display, focused]).toEqual(['flex', 'cwpass']);
-    focused = '';
     pages.fillWelcome('Orion', 'show');
     expect([el('cwpassrow').style.display, focused]).toEqual(['flex', '']);
     pages.fillWelcome('Orion', 'hide');
@@ -216,6 +245,7 @@ describe('REFM-218 — проба режима сервера', () => {
     await bootAccounts();
     expect(el('cwlogin').style.display).toBe('flex');
     expect(el('cwpassrow').style.display).toBe('flex');
+    expect(el('cwrecover').style.display).toBe('');
     expect(el('cwnick').value).toBe(`${t('callsign.rhino')}-1`);
   });
 
@@ -232,12 +262,14 @@ describe('REFM-218 — проба режима сервера', () => {
     cell.set('void.nick', 'Orion');
     await bootAccounts();
     expect(el('cwlogin').style.display).toBe('none');
+    expect(el('cwrecover').style.display).toBe('');
     cell.clear();
     const { pages } = await boot();
     server['/auth/status'] = () => reply(404);
     pages.startAuthProbe(BASE);
     await settle();
     expect(el('cwlogin').style.display).toBe('none');
+    expect(el('cwrecover').style.display).toBe('none');
   });
 
   it('пустой адрес — сервер не спрашивают', async () => {
@@ -261,8 +293,8 @@ describe('REFM-218 — приветствие', () => {
     answer(reply(200, { enabled: true }));
     await settle();
     expect(stages()).toEqual(['cregister']);
-    expect(el('crnick').value).not.toBe('');
-    expect([el('crpass').value, focused, env.status.at(-1)]).toEqual(['', 'crpass', '']);
+    expect(page.has('crnick')).toBe(false);
+    expect([el('crpass').value, focused, env.status.at(-1)]).toEqual(['', '', '']);
     expect(env.hub).toEqual([]);
   });
 
@@ -284,7 +316,7 @@ describe('REFM-218 — приветствие', () => {
     expect([el('cwlogin').style.display, el('cwnick').value, focused]).toEqual([
       'flex',
       'Orion',
-      'cwnick',
+      '',
     ]);
     expect(env.status).toEqual(['']);
     click('clogin');
@@ -312,7 +344,7 @@ describe('REFM-218 — приветствие', () => {
 
   it('с аккаунтами вход идёт с паролем карточки, пароль стирается, игрок в хабе', async () => {
     const { env } = await bootAccounts();
-    freshAccount();
+    server['/auth/login'] = () => reply(200, { token: 'jwt-new' });
     el('cwnick').value = 'Orion';
     el('cwpass').value = 'secret-pass';
     enter('cwpass');
@@ -335,6 +367,78 @@ describe('REFM-218 — приветствие', () => {
     expect(cell.has('void.nick')).toBe(false);
   });
 
+  it.each(['cwnick', 'cwpass'])('смена %s снимает отказ для старой пары учётных данных', async (id) => {
+    const { env } = await bootAccounts();
+    server['/auth/login'] = () => reply(401);
+    server['/auth/register'] = () => reply(409);
+    el('cwnick').value = 'Orion';
+    el('cwpass').value = 'wrong-pass';
+    click('cwgo');
+    await settle();
+    expect([el('cwnick').ariaInvalid, el('cwpass').ariaInvalid, env.status.at(-1)])
+      .toEqual([null, 'true', t('acc.bad-pass')]);
+    el(id).value = id === 'cwnick' ? 'AnotherCommander' : 'another-secret';
+    el(id).fire('input');
+    expect([el('cwnick').ariaInvalid, el('cwpass').ariaInvalid, env.status.at(-1)])
+      .toEqual([null, null, '']);
+  });
+
+  it.each(['click', 'enter'])(
+    'сохранённая сессия не пускает с пустым паролем через %s',
+    async (via) => {
+      const { env } = await bootAccounts();
+      saveSession(localStorage, BASE, { login: 'Orion', token: 'jwt-cached' });
+      el('cwnick').value = 'Orion';
+      el('cwpass').value = '';
+      if (via === 'click') click('cwgo');
+      else enter('cwpass');
+      await settle();
+      expect([env.status.at(-1), focused, env.hub, env.joins]).toEqual([
+        t('acc.login-pass.rule'),
+        'cwpass',
+        [],
+        [],
+      ]);
+      expect(posted('/auth/login')).toEqual([]);
+      el('cwnick').value = 'AnotherCommander';
+      el('cwnick').fire('input');
+      expect([el('cwpass').ariaInvalid, env.status.at(-1)])
+        .toEqual(['true', t('acc.login-pass.rule')]);
+    },
+  );
+
+  it('сохранённая сессия не заменяет проверку неверного пароля', async () => {
+    const { acc, env } = await bootAccounts();
+    saveSession(localStorage, BASE, { login: 'Orion', token: 'jwt-cached' });
+    acc.pendingJoinAfterAuth.remember('m-7', 'p2', 'azure', ['sc-1']);
+    server['/auth/login'] = () => reply(401);
+    server['/auth/register'] = () => reply(409);
+    el('cwnick').value = 'Orion';
+    el('cwpass').value = 'wrong-pass';
+    click('cwgo');
+    await settle();
+    expect(posted('/auth/login')[0]?.body).toEqual({ login: 'Orion', password: 'wrong-pass' });
+    expect([env.status.at(-1), focused, env.hub, env.joins]).toEqual([
+      t('acc.bad-pass'),
+      'cwpass',
+      [],
+      [],
+    ]);
+  });
+
+  it('явный вход проверяет верный пароль и заменяет сохранённую сессию', async () => {
+    const { env } = await bootAccounts();
+    saveSession(localStorage, BASE, { login: 'Orion', token: 'jwt-cached' });
+    server['/auth/login'] = () => reply(200, { token: 'jwt-fresh' });
+    el('cwnick').value = 'Orion';
+    el('cwpass').value = 'secret-pass';
+    click('cwgo');
+    await settle();
+    expect(posted('/auth/login')[0]?.body).toEqual({ login: 'Orion', password: 'secret-pass' });
+    expect(readSession(localStorage, BASE)).toEqual({ login: 'Orion', token: 'jwt-fresh' });
+    expect(env.hub).toEqual([undefined]);
+  });
+
   it('второй Enter, пока первый вход летит, второго запроса не шлёт', async () => {
     await bootAccounts();
     let answer!: (r: Reply) => void;
@@ -352,7 +456,7 @@ describe('REFM-218 — приветствие', () => {
 
   it('отложенный до входа заход в партию доигрывается вместо хаба', async () => {
     const { acc, env } = await bootAccounts();
-    freshAccount();
+    server['/auth/login'] = () => reply(200, { token: 'jwt-new' });
     acc.pendingJoinAfterAuth.remember('m-7', 'p2', 'azure', ['sc-1']);
     el('cwnick').value = 'Orion';
     el('cwpass').value = 'secret-pass';
@@ -363,11 +467,30 @@ describe('REFM-218 — приветствие', () => {
     expect(env.hub).toEqual([]);
   });
 
-  it('вход через соцсети пока ведёт в хаб с пометкой «скоро»', async () => {
-    const { env } = await boot();
-    click('cgoogle');
-    click('capple');
-    expect(env.hub).toEqual([t('auth.google.soon'), t('auth.apple.soon')]);
+  it('offers the ordinary login when VK ID is unavailable and keeps the entered credentials', async () => {
+    const { env } = await bootAccounts();
+    el('cwlogin').style.display = 'none';
+    el('cwnick').value = 'Orion';
+    el('cwpass').value = 'orbit-password';
+    click('cvk');
+    await settle();
+    expect(env.status.at(-1)).toBe(t('auth.vk.fallback'));
+    expect(el('cwlogin').style.display).toBe('flex');
+    expect(el('cwpassrow').style.display).toBe('flex');
+    expect([el('cwnick').value, el('cwpass').value]).toEqual(['Orion', 'orbit-password']);
+    expect(posted('/auth/vk/begin')).toEqual([]);
+    expect(env.hub).toEqual([]);
+  });
+
+  it('на экране нет кнопок входа, которые не работают (Google, Apple)', () => {
+    // Раньше они лишь писали «пока недоступно», и игрок читал это как поломку
+    // (аудит интерфейса 2026-12-09, находка 3). Вернутся вместе с настоящим входом.
+    const markup = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
+    const pages = readFileSync(new URL('./signInPages.ts', import.meta.url), 'utf8');
+    for (const id of ['cgoogle', 'capple']) {
+      expect(markup).not.toContain(`id="${id}"`);
+      expect(pages).not.toContain(`'${id}'`);
+    }
   });
 });
 
@@ -376,35 +499,176 @@ describe('REFM-218 — регистрация', () => {
     const booted = await bootAccounts();
     click('cnew');
     await settle();
-    el('crnick').value = ' Orion ';
+    el('cr-accept').checked = true;
+    el('cr-age').checked = true;
+    el('crmail').value = 'me@mail.test';
+    click('crsend'); await settle();
+    el('crcode').value = '012345';
     return booted;
   }
 
+  it('требует явного принятия при каждой новой попытке регистрации', async () => {
+    const { env } = await onRegister();
+    click('crback'); click('cnew'); await settle();
+    expect(el('cr-accept').checked).toBe(false);
+    el('crmail').value = 'me@mail.test';
+    el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+    enter('crpass2'); await settle();
+    expect([focused, env.status.at(-1), posted('/auth/register')]).toEqual(['cr-accept', t('welcome.terms-required'), []]);
+  });
+
   it('беда формы называет своё поле и в сеть не идёт', async () => {
     const { env } = await onRegister();
-    el('crpass').value = 'secret-pass';
-    el('crpass2').value = 'secret-paZZ';
+    el('crpass').value = 'orbit-secret-pass';
+    el('crpass2').value = 'orbit-secret-paZZ';
     click('crgo');
     await settle();
     expect([env.status.at(-1), focused]).toEqual([t('auth.pass-mismatch'), 'crpass2']);
     expect(posted('/auth/login')).toEqual([]);
+    expect([el('crpass').ariaInvalid, el('crpass2').ariaInvalid]).toEqual(['true', 'true']);
+    el('crpass2').value = el('crpass').value;
+    el('crpass2').fire('input');
+    expect([el('crpass').ariaInvalid, el('crpass2').ariaInvalid, env.status.at(-1)]).toEqual([null, null, '']);
+  });
+
+  it('нетронутая форма не красная; правило пароля и повтор обновляются при вводе', async () => {
+    const { env } = await onRegister();
+    expect([el('crpass').ariaInvalid, el('crpass2').ariaInvalid]).toEqual([null, null]);
+    el('crpass').fire('blur');
+    expect(el('crpass').ariaInvalid).toBeNull();
+    el('crpass').value = 'short';
+    el('crpass').fire('input');
+    expect([el('crpass').ariaInvalid, el('crpass2').ariaInvalid, env.status.at(-1)])
+      .toEqual(['true', null, t('acc.pass.rule')]);
+    el('crpass').value = 'orbit-secret-pass';
+    el('crpass').fire('input');
+    expect([el('crpass').ariaInvalid, el('crpass2').ariaInvalid]).toEqual([null, null]);
+    el('crpass2').value = 'orbit-other-pass';
+    el('crpass2').fire('input');
+    expect([el('crpass').ariaInvalid, el('crpass2').ariaInvalid]).toEqual(['true', 'true']);
+    el('crpass').value = el('crpass2').value;
+    el('crpass').fire('input');
+    expect([el('crpass').ariaInvalid, el('crpass2').ariaInvalid]).toEqual([null, null]);
+  });
+
+  it('занятый позывной возвращает ошибку диалогу портрета', async () => {
+    await onRegister();
+    server['/auth/register'] = () => reply(409, {error: 'E_LOGIN_TAKEN'});
+    el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+    click('crgo'); await settle();
+    expect(commander.error).toBe('acc.nick.taken');
+  });
+  it('отказ старой формы не меняет исправленные поля и сессию', async () => {
+    const { env } = await onRegister();
+    let answer!: (value: Reply) => void;
+    server['/auth/login'] = () => reply(401);
+    server['/auth/register'] = () => new Promise<Reply>((resolve) => { answer = resolve; });
+    el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+    click('crgo');
+    await settle();
+    el('crmail').value = 'another@example.test';
+    el('crmail').fire('input');
+    const before = env.status.at(-1);
+    answer(reply(409, { error: 'E_LOGIN_TAKEN' }));
+    await settle();
+    expect([env.status.at(-1), env.hub, readSession(localStorage, BASE)]).toEqual([before, [], null]);
+  });
+
+  it.each(['crmail', 'crpass', 'crpass2'])(
+    'успешная регистрация сохраняет созданный аккаунт после правки %s во время запроса', async (id) => {
+      const { env } = await onRegister();
+      let answer!: (value: Reply) => void;
+      server['/auth/login'] = () => reply(401);
+      server['/auth/register'] = () => new Promise<Reply>((resolve) => { answer = resolve; });
+      el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+      click('crgo');
+      await settle();
+      el(id).value = 'changed-after-submit';
+      el(id).fire('input');
+      answer(reply(201, { token: 'created-session' }));
+      await settle();
+      expect(readSession(localStorage, BASE)).toEqual({ login: 'Orion', token: 'created-session' });
+      expect([cell.get('void.nick'), env.nick, env.hub, env.status.at(-1)])
+        .toEqual(['Orion', 'Orion', [undefined], '']);
+      expect([el('crpass').value, el('crpass2').value]).toEqual(['', '']);
+    },
+  );
+
+  it.each(['leave-screen', 'replace-session'])(
+    'завершение регистрации сохраняет защиту контекста: %s', async (change) => {
+      const { env } = await onRegister();
+      let answer!: (value: Reply) => void;
+      server['/auth/login'] = () => reply(401);
+      server['/auth/register'] = () => new Promise<Reply>((resolve) => { answer = resolve; });
+      el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+      click('crgo');
+      await settle();
+      const replacement = { login: 'AnotherCommander', token: 'newer-session' };
+      if (change === 'leave-screen') click('crback');
+      else saveSession(localStorage, BASE, replacement);
+      answer(reply(201, { token: 'created-session' }));
+      await settle();
+      expect(readSession(localStorage, BASE)).toEqual(change === 'leave-screen' ? null : replacement);
+      expect(env.hub).toEqual([]);
+    },
+  );
+
+  it('несколько красных полей получают описание своей ошибки при фокусе', async () => {
+    const { env } = await onRegister();
+    el('crmail').value = 'invalid-email';
+    el('crpass').value = el('crpass2').value = 'short';
+    click('crgo'); await settle();
+    expect(['crmail', 'crpass'].map(id => el(id).ariaInvalid)).toEqual(['true','true']);
+    el('crmail').focus();
+    expect(env.status.at(-1)).toBe(t('acc.email.rule'));
+    expect(['crmail','crpass'].map(id => el(id).getAttribute('aria-errormessage'))).toEqual(['cstatus',null]);
+    el('crpass').value = 'orbit-secret-pass';
+    el('crpass').fire('input');
+    el('crpass2').focus();
+    expect(env.status.at(-1)).toBe(t('auth.pass-mismatch'));
+    expect(['crmail', 'crpass', 'crpass2'].map((id) => el(id).getAttribute('aria-errormessage')))
+      .toEqual([null, 'cstatus', 'cstatus']);
+  });
+
+  it('серверное требование к паролю выделяет поле даже при пройденной местной проверке', async () => {
+    const { env } = await onRegister();
+    server['/auth/login'] = () => reply(401);
+    server['/auth/register'] = () => reply(400, { error: 'E_PASSWORD_POLICY' });
+    el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+    click('crgo');
+    await settle();
+    expect(commander.error).toBe('acc.pass.rule');
+    expect(env.hub).toEqual([]);
+  });
+
+  it.each([
+    ['crmail', 'a@b.test\r\nBcc:x@y.test', 'acc.email.rule'],
+  ])('небезопасное поле %s возвращает фокус без запроса', async (id, value, key) => {
+    const { env } = await onRegister();
+    el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+    el(id).value = value;
+    click('crgo');
+    await settle();
+    expect([env.status.at(-1), focused]).toEqual([t(key), id]);
+    expect(posted('/auth/login')).toEqual([]);
+    expect(posted('/auth/register')).toEqual([]);
   });
 
   it('позывной страницы доходит до сервера, почта едет в регистрацию', async () => {
     const { env } = await onRegister();
     freshAccount();
     el('crmail').value = ' me@mail.test ';
-    el('crpass').value = 'secret-pass';
-    el('crpass2').value = 'secret-pass';
+    el('crpass').value = 'orbit-secret-pass';
+    el('crpass2').value = 'orbit-secret-pass';
     enter('crpass2');
     await settle();
     // Поле обозревателя заполнено ДО адреса сервера: без него регистрация упиралась в
     // «введите позывной» и до сервера не доходила.
-    expect(env.nickAtServer).toEqual(['Orion']);
+    expect(env.nick).toBe('Orion');
     expect(posted('/auth/register')[0]!.body).toEqual({
       login: 'Orion',
-      password: 'secret-pass',
-      email: 'me@mail.test',
+      password: 'orbit-secret-pass', acceptedTerms: edition.sha256, ageConfirmed: true, portrait: 7,
+      email: 'me@mail.test', emailTicket: 'verified-email-ticket', emailCode: '012345',
     });
     expect([cell.get('void.nick'), el('crpass').value, el('crpass2').value]).toEqual([
       'Orion',
@@ -414,22 +678,35 @@ describe('REFM-218 — регистрация', () => {
     expect([env.status.at(-1), env.hub]).toEqual(['', [undefined]]);
   });
 
-  it('пустая почта на сервер не уходит вовсе', async () => {
-    await onRegister();
+  it('requires a separate age confirmation before opening commander setup', async () => {
+    const { env } = await onRegister();
     freshAccount();
-    el('crpass').value = 'secret-pass';
-    el('crpass2').value = 'secret-pass';
+    el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+    el('cr-age').checked = false;
     click('crgo');
     await settle();
-    expect(posted('/auth/register')[0]!.body).toEqual({ login: 'Orion', password: 'secret-pass' });
+    expect(focused).toBe('cr-age');
+    expect(env.status.at(-1)).toBe(t('welcome.age-required'));
+    expect(posted('/auth/register')).toEqual([]);
+  });
+
+  it('смена почты требует новый код', async () => {
+    await onRegister();
+    freshAccount();
+    el('crmail').value = 'other@example.test';
+    el('crmail').fire('input');
+    el('crpass').value = el('crpass2').value = 'orbit-secret-pass';
+    click('crgo'); await settle();
+    expect(posted('/auth/register')).toEqual([]);
+    expect(focused).toBe('crsend');
   });
 
   it('отложенный заход в партию доигрывается и после регистрации', async () => {
     const { acc, env } = await onRegister();
     freshAccount();
     acc.pendingJoinAfterAuth.remember('m-7');
-    el('crpass').value = 'secret-pass';
-    el('crpass2').value = 'secret-pass';
+    el('crpass').value = 'orbit-secret-pass';
+    el('crpass2').value = 'orbit-secret-pass';
     click('crgo');
     await settle();
     expect(stages()).toEqual(['cbrowse']);
@@ -439,8 +716,6 @@ describe('REFM-218 — регистрация', () => {
 
   it('Enter ведёт по полям, «Назад» возвращает к приветствию', async () => {
     const { env } = await onRegister();
-    enter('crnick');
-    expect(focused).toBe('crmail');
     enter('crmail');
     expect(focused).toBe('crpass');
     enter('crpass');
@@ -455,11 +730,11 @@ describe('REFM-218 — восстановление доступа', () => {
   it('открывается с почтой, уже набранной на регистрации', async () => {
     await boot();
     el('crmail').value = ' me@mail.test ';
-    click('crrecover');
+    click('cwrecover');
     expect([stages(), el('crecmail').value, focused]).toEqual([
       ['crecover'],
       'me@mail.test',
-      'crecmail',
+      '',
     ]);
   });
 
@@ -495,12 +770,16 @@ describe('REFM-218 — восстановление доступа', () => {
     expect([calls, env.status]).toEqual([[], [t('net.need-address')]]);
   });
 
-  it('«Назад» возвращает к приветствию', async () => {
-    const { env } = await boot();
-    click('crrecover');
+  it('«Назад» возвращает к раскрытой форме входа с набранным позывным', async () => {
+    const { env } = await bootAccounts();
+    el('cwnick').value = 'Orion';
+    click('cwrecover');
     env.status.length = 0;
     click('crecback');
     expect([stages(), env.status]).toEqual([['cwelcome'], ['']]);
+    expect(el('cwlogin').style.display).toBe('flex');
+    expect(el('cwpassrow').style.display).toBe('flex');
+    expect(el('cwnick').value).toBe('Orion');
   });
 });
 
@@ -512,7 +791,7 @@ describe('REFM-218 — сброс пароля по ссылке', () => {
     expect(stages()).toEqual(['creset']);
     expect([env.connect, env.hubShown]).toEqual([[true], [false]]);
     expect(href).toBe('/');
-    expect([el('cresetuser').value, focused]).toEqual(['Orion', 'cresetpass']);
+    expect([el('cresetuser').value, focused]).toEqual(['Orion', '']);
   });
 
   // Ссылку открывают на новом устройстве без позывного: сброс доходит до сервера, а сессия
@@ -521,13 +800,16 @@ describe('REFM-218 — сброс пароля по ссылке', () => {
     const { pages, env } = await boot();
     pages.openReset('tok-1');
     server['/auth/reset'] = () => reply(200, { login: 'Orion', token: 'jwt-reset' });
-    el('cresetpass').value = 'new-secret';
+    el('cresetpass').value = 'orbit-new-secret';
     enter('cresetpass');
     expect(focused).toBe('cresetpass2');
-    el('cresetpass2').value = 'new-secret';
+    el('cresetpass2').value = 'orbit-new-secret';
     enter('cresetpass2');
     await settle();
-    expect(posted('/auth/reset')[0]!.body).toEqual({ token: 'tok-1', password: 'new-secret' });
+    expect(posted('/auth/reset')[0]!.body).toEqual({
+      token: 'tok-1',
+      password: 'orbit-new-secret',
+    });
     expect(readSession(localStorage, BASE)).toEqual({ login: 'Orion', token: 'jwt-reset' });
     expect([cell.get('void.nick'), env.nick]).toEqual(['Orion', 'Orion']);
     expect([env.notes, env.hub]).toEqual([['✔ ' + t('auth.reset.done')], [undefined]]);
@@ -542,8 +824,8 @@ describe('REFM-218 — сброс пароля по ссылке', () => {
     click('cwgo');
     await settle();
     pages.openReset('tok-1');
-    el('cresetpass').value = 'new-secret';
-    el('cresetpass2').value = 'new-secret';
+    el('cresetpass').value = 'orbit-new-secret';
+    el('cresetpass2').value = 'orbit-new-secret';
     click('cresetgo');
     await settle();
     expect(posted('/auth/reset')).toEqual([]);
@@ -577,7 +859,7 @@ describe('REFM-218 — проводка в main.ts', () => {
     const ids = MAIN.match(/\$\('(c[a-z]+)'\)/g) ?? [];
     for (const id of ['cnew', 'clogin', 'cwgo', 'cgoogle', 'capple', 'crgo', 'crback'])
       expect(ids).not.toContain(`$('${id}')`);
-    for (const id of ['crrecover', 'crecgo', 'crecback', 'cresetgo', 'cwelcome', 'cregister'])
+    for (const id of ['cwrecover', 'crecgo', 'crecback', 'cresetgo', 'cwelcome', 'cregister'])
       expect(ids).not.toContain(`$('${id}')`);
   });
 
@@ -587,5 +869,37 @@ describe('REFM-218 — проводка в main.ts', () => {
     expect(init).toBeLessThan(MAIN.indexOf('if (bootReset) {'));
     expect(MAIN.match(/startAuthProbe\(/g)).toHaveLength(1);
     expect(MAIN).toMatch(/initAccountSession\(\{[\s\S]*?\n {2}welcomePassword,\n/);
+  });
+});
+
+describe('password visibility', () => {
+  it.each(['cwpass', 'crpass', 'crpass2', 'cresetpass', 'cresetpass2'])(
+    'toggles only %s without changing the password or submitting',
+    async (id) => {
+      await boot();
+      const input = el(id);
+      const button = el(id + '-visibility');
+      input.value = 'Проверка-Strong-123';
+      const requests = calls.length;
+      expect(input.type).toBe('password');
+      click(button.id);
+      expect(input.type).toBe('text');
+      expect(button.ariaLabel).toBe(t('auth.password.hide'));
+      expect(el(id === 'cwpass' ? 'crpass' : 'cwpass').type).toBe('password');
+      click(button.id);
+      expect(input.type).toBe('password');
+      expect(button.ariaLabel).toBe(t('auth.password.show'));
+      expect(input.value).toBe('Проверка-Strong-123');
+      expect(calls).toHaveLength(requests);
+    },
+  );
+
+  it('hides revealed passwords when changing auth stages', async () => {
+    const { pages } = await boot();
+    click('cwpass-visibility');
+    expect(el('cwpass').type).toBe('text');
+    pages.showStage('register');
+    expect(el('cwpass').type).toBe('password');
+    expect(el('cwpass-visibility').ariaLabel).toBe(t('auth.password.show'));
   });
 });

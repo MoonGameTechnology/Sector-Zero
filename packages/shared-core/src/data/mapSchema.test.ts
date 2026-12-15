@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { mapForDifficulty, parseMatchMap, safeParseMatchMap } from './mapSchema';
+import { mapForDifficulty, NEUTRAL_PLANET_MILITIA, neutralSector, parseMatchMap, safeParseMatchMap } from './mapSchema';
 import { validateMatchMap } from '../state/buildFromMap';
 import { loadGameData } from './loadGameData';
 
@@ -37,7 +37,8 @@ describe('map schema (map-roadmap.md M1.1)', () => {
     expect(map.slots.slot_b!.team).toBe('B');
     expect(map.sectors.home_a!.owner).toBe('slot_a'); // a sector owner names a slot
     expect(map.fleets.fleet_a!.owner).toBe('slot_a'); // a fleet owner too
-    expect(map.slots.slot_a!.resources).toEqual({ credits: 300, metal: 300 });
+    // Start kit raised to 600/600 on every network map (owner 2026-12-01).
+    expect(map.slots.slot_a!.resources).toEqual({ credits: 600, metal: 600 });
   });
 
   it('defaults a slot spawn policy to fixed and rejects an unknown one', () => {
@@ -140,18 +141,35 @@ describe('shipped maps resolve against the shipped catalogue', () => {
       'ion_storm',
       'nebula',
       'solar_flare_zone',
-    ]);
+      // Классы звёзд (владелец 2026-11-17): все шесть стоят на шипнутых картах — пять на
+      // ffa-50, двойная на ffa-20.
+      'binary_star',
+      'blue_giant',
+      'pulsar',
+      'red_giant',
+      'white_dwarf',
+      'yellow_dwarf',
+    ].sort());
     // Тестовая дуэльная карта (`duel-testbed`, заказ владельца 2026-09-25) выкладывает
     // каталог ЦЕЛИКОМ, поэтому набор видов на шипнутых картах теперь равен каталогу.
     // Впервые с неё пришли пять: `black_hole`, `debris_field`, `empty`, `neutral_base`,
     // `void_station`.
     expect([...kinds].sort()).toEqual([
+      // Плазменное кольцо вокруг чёрной дыры «Бездны» (`ffa-50`, владелец 2026-11-10):
+      // непроходимо, как разлом; на тестовых картах стоит вместо одного из разломов.
+      'accretion_disk',
       'asteroid',
       'asteroid_cluster',
       'black_hole',
+      // Кольцо вокруг каждой звезды, свой вид на каждый класс (владелец 2026-11-18/19):
+      // непроходимо и закрыто для авиации, как аккреционный диск. Все шесть классов стоят на
+      // шипнутых картах, поэтому стоят и все шесть колец.
+      'circumbinary_disk',
+      'corona',
       'dead_world',
       'debris_field',
       'dense_nebula',
+      'dust_shell',
       // Только «точки съёмки» тестовой карты — см. проверку ниже.
       'empty',
       'graveyard',
@@ -160,6 +178,8 @@ describe('shipped maps resolve against the shipped catalogue', () => {
       'neutral_base',
       'pirate_base',
       'planet',
+      'planetary_nebula',
+      'pulsar_wind',
       // Третья глава (`pve-3`, «Карантинный рубеж»): пространственные разломы держат стену
       // между областями, и путь с севера на юг идёт только через три перехода. Разлом
       // непроходим (`traversable: false`) — это отсутствие пути, а не провинция.
@@ -168,6 +188,10 @@ describe('shipped maps resolve against the shipped catalogue', () => {
       // экспедиции и астероидным полем. Быстрая, но по живучести штрафная: пролететь
       // можно, драться там дорого.
       'solar_flare',
+      // Звезда — своя провинция, непроходимая, как чёрная дыра (владелец 2026-11-17);
+      // её класс — местность из семьи `star`.
+      'star',
+      'stellar_wind',
       // Учебный полигон (`training-1`, §14): передовой пост противника и наблюдательная
       // станция с маяком — орбитальные станции, место, а не узел-дорога.
       'void_station',
@@ -181,14 +205,28 @@ describe('shipped maps resolve against the shipped catalogue', () => {
     // чтобы можно было развернуть станцию (`station.deploy` требует клетку `empty`):
     // дуэльная (резолюция владельца 2026-09-25) и полигон основной игры (M2.15, заказ
     // владельца 2026-09-29 — «все 16 видов»). Любая другая карта с `empty` — возврат
-    // узла-дороги, от которого владелец отказался.
-    expect([...emptyOn].sort()).toEqual(['duel-testbed.json', 'proving-ground.json']);
+    // узла-дороги, от которого владелец отказался. И дуэль `duel-1`: пустой космос между её
+    // звёздными системами — заказ владельца 2026-11-19 («мало пустого космического
+    // пространства», схема v5): проходимые незахватываемые клетки края, не перекрёстки. Так
+    // же 2 на 2 `team-2v2` («По типу карты 1 на 1», схема v1 того же дня): пустой космос там,
+    // где были простые мёртвые миры и чёрная дыра в центре. И FFA на 4 `ffa-4` («И ФФА на 4
+    // тоже придумай и сделай» того же дня): пустой космос вместо звезды в центре и двух
+    // простых мёртвых миров и вдоль длинных краёв карты. И FFA на 20 `ffa-20` («И на 20»):
+    // простые мёртвые миры, провинции за звёздами у края и вдоль края карты.
+    expect([...emptyOn].sort()).toEqual([
+      'duel-1.json',
+      'duel-testbed.json',
+      'ffa-20.json',
+      'ffa-4.json',
+      'proving-ground.json',
+      'team-2v2.json',
+    ]);
   });
 });
 
 /**
  * PVR-6.32 — старт главы по сложности забега (решение владельца 2026-09-26): на обычном
- * Рое у игрока в главе I гарнизон дома 6 вместо 9 и +3 крейсера. Карта объявляет это
+ * Рое у игрока в главе I гарнизон дома 6 вместо 9 и +6 крейсеров. Карта объявляет это
  * сама, блоком `difficultyStart`; `mapForDifficulty` заменяет им гарнизоны и флоты до
  * сборки мира.
  */
@@ -202,7 +240,7 @@ describe('старт главы по сложности (PVR-6.32)', () => {
     expect(count(base.sectors.home_a!.garrison)).toBe(9);
     expect(count(weak.sectors.home_a!.garrison)).toBe(6);
     expect(base.fleets.p1_2!.units).toEqual([{ unit: 'cruiser', count: 2 }]);
-    expect(weak.fleets.p1_2!.units).toEqual([{ unit: 'cruiser', count: 5 }]);
+    expect(weak.fleets.p1_2!.units).toEqual([{ unit: 'cruiser', count: 8 }]);
     // Остальное — та же карта: первый флот, чужие флоты и прочие сектора не тронуты.
     expect(weak.fleets.p1_1).toEqual(base.fleets.p1_1);
     expect(weak.fleets.p3_1).toEqual(base.fleets.p3_1);
@@ -251,5 +289,29 @@ describe('старт главы по сложности (PVR-6.32)', () => {
     expect(issues).toContain('E_START_UNKNOWN_FLEET:weak:p1_9');
     expect(issues).toContain('E_UNKNOWN_UNIT:cruser');
     expect(issues).toContain('E_MAP_LOADOUT:weak:cruiser:E_UNKNOWN_MODULE');
+  });
+});
+
+describe('neutralSector (CORP-8) — a start nobody plays stays on the map neutral', () => {
+  const map = parseMatchMap(readMap('team-2v2.json'));
+
+  it('drops the owner and the buildings; a planet keeps two militia, another kind nothing', () => {
+    const home = map.sectors.home_1!;
+    expect(home.owner).toBe('slot_1');
+    expect(home.buildings.length).toBeGreaterThan(0);
+    expect(neutralSector(home)).toEqual({
+      ...home,
+      owner: null,
+      buildings: [],
+      garrison: [{ unit: 'militia', count: NEUTRAL_PLANET_MILITIA }],
+    });
+    const open = Object.values(map.sectors).find((sector) => sector.kind !== 'planet')!;
+    expect(neutralSector(open).garrison).toEqual([]);
+  });
+
+  it('does not mutate the map', () => {
+    const before = JSON.stringify(map.sectors.home_1);
+    neutralSector(map.sectors.home_1!);
+    expect(JSON.stringify(map.sectors.home_1)).toBe(before);
   });
 });

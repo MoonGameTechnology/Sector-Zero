@@ -29,18 +29,32 @@
  */
 import type { GameModule, HandlerContext } from '../kernel/module';
 import type { Battle, Fleet, UnitStack } from '../state/gameState';
-import { hoursToMs } from '../action/types';
+import { hoursToMs, type Action } from '../action/types';
 import { defHasTrait } from '../data/traits';
 import { heroByFleet } from '../state/heroes';
-import { shipsEngaged } from '../state/battle';
+import { combatantKey, shipsEngaged } from '../state/battle';
+import { orderBattleAttack } from '../util/battleClocks';
 import { isHostile, ownFleet } from '../util/combat';
 import { fleetForOrder, garrisonUnderAssault, nextFleetSeq } from '../util/fleet';
 import { sumUnitStat, takeFromStacks, loadoutKey } from '../util/stacks';
-import { emplacedFleet, fuseFleets } from '../util/fleetMerge';
-import { hangarSize, strikesReserved } from '../state/shuttle';
+import { emplacedFleet, fuseFleets, inheritFleetClocks } from '../util/fleetMerge';
+import { hangarSize, strikesReserved, aircraftLoadingPlaces } from '../state/shuttle';
 import { isMineFleet, isMissileFleet } from '../state/minefields';
 import { isVisibleTo } from '../state/visibility';
 import type { BattlePullIn } from './combat';
+
+/** Split selection addresses a hull and optional loadout; hero identity is checked separately. */
+function splitMatches(stack: UnitStack, unit: string, modules?: readonly string[]): boolean {
+  return stack.unit === unit &&
+    (modules === undefined || loadoutKey(stack.modules) === loadoutKey(modules));
+}
+
+function engageDuringBattle(h: HandlerContext, action: Action, fleet: Fleet, target: Fleet): void {
+  if (!fleet.battleId || fleet.battleId !== target.battleId || !shipsEngaged(h.state, target))
+    return h.reject('E_IN_BATTLE');
+  const side = combatantKey({ kind: 'fleet', fleetId: fleet.id });
+  orderBattleAttack({ ...action, payload: { battleId: fleet.battleId, side } }, h);
+}
 
 export const fleetOpsModule: GameModule = {
   id: 'fleet-ops',
@@ -60,7 +74,12 @@ export const fleetOpsModule: GameModule = {
   // 1.13.0: раскол, чьи записи «любой лоадаут» и «этот лоадаут» вместе просят больше
   //         кораблей, чем есть, — `E_NOT_ENOUGH`: трюм уходящей половины больше не
   //         считается по одному корпусу дважды.
-  version: '1.13.0',
+  // 1.14.0: высадка, отменённая вылетом (`assault.cancelled`), тоже решает слияние, которое
+  //         она приостановила.
+  // 1.14.1: merged fleets retain bombardment, its reload clock and auto-assault.
+  // 1.15.1: раскол и слияние сохраняют часы кораблей (задержку щитов, перезарядку ПРО,
+  //         срыв поля); из двух сроков залпа обстрела остаётся поздний.
+  version: '1.16.0',
   setup(api) {
     // Scramble a planet's garrison into a mobile fleet: ships → fleet.units,
     // liftable ground troops → fleet.landing (bounded by the ships' summed
@@ -266,12 +285,13 @@ export const fleetOpsModule: GameModule = {
     };
     const fleetOf = (event: { payload: unknown }): unknown => (event.payload as { fleetId?: unknown })?.fleetId;
     api.on('fleet.arrived', (event, h) => settleMerges(fleetOf(event), h, true));
-    // Высадка кончилась (сошла, снялась по сроку или сорвана) — намерение, которое она
+    // Высадка кончилась (сошла, снялась по сроку, сорвана или отменена вылетом) — намерение, которое она
     // приостановила, созревает сейчас: нового прибытия у стоящих рядом флотов не будет
     // (замечание Codex на #1415). `combat` идёт в манифесте раньше, поэтому к этому
     // обработчику высадка по сроку уже снята.
     api.on('assault.landed', (event, h) => settleMerges(fleetOf(event), h, false));
     api.on('assault.interrupted', (event, h) => settleMerges(fleetOf(event), h, false));
+    api.on('assault.cancelled', (event, h) => settleMerges(fleetOf(event), h, false));
     // Бой кончился — намерения, которые он приостановил, созревают сейчас. Прерванный
     // штурм вступает в бой раньше, чем `assault.interrupted` дойдёт сюда (`combat` идёт в
     // манифесте раньше), и без этого повтора `mergeInto` висел бы вечно (замечание Codex
@@ -347,15 +367,14 @@ export const fleetOpsModule: GameModule = {
       }
       const have = (unit: string, modules?: readonly string[]) =>
         fleet.units
-          .filter(
-            (st) =>
-              st.unit === unit &&
-              (modules === undefined || loadoutKey(st.modules) === loadoutKey(modules)),
-          )
+          .filter(st => !st.heroId && splitMatches(st, unit, modules))
           .reduce((a, st) => a + st.count, 0);
       let takeTotal = 0;
       for (const w of want.values()) {
-        if (w.count > have(w.unit, w.modules)) return h.reject('E_NOT_ENOUGH');
+        if (w.count > have(w.unit, w.modules)) {
+          const touchesHero = fleet.units.some(st => st.heroId && splitMatches(st, w.unit, w.modules));
+          return h.reject(touchesHero ? 'E_HERO_UNIT' : 'E_NOT_ENOUGH');
+        }
         takeTotal += w.count;
       }
       const shipsTotal = fleet.units.reduce((a, st) => a + st.count, 0);
@@ -398,8 +417,7 @@ export const fleetOpsModule: GameModule = {
         let left = w.count;
         for (const st of keptShipsPreview) {
           if (left <= 0) break;
-          if (st.unit !== w.unit) continue;
-          if (w.modules !== undefined && loadoutKey(st.modules) !== loadoutKey(w.modules)) continue;
+          if (st.heroId || !splitMatches(st, w.unit, w.modules)) continue;
           const move = Math.min(st.count, left);
           st.count -= move;
           left -= move;
@@ -426,14 +444,14 @@ export const fleetOpsModule: GameModule = {
       // Шаттлы едут в том же трюме (SHU-5.1) и остаются с флотом, который сохраняет
       // имя, — вместе с местами эскадр, ушедших в вылет: садиться они будут сюда же.
       const keptShuttles =
-        hangarSize(fleet, h.ctx.data) + strikesReserved(h.state, fleet.id, h.ctx.data);
+        hangarSize(fleet, h.ctx.data) + strikesReserved(h.state, fleet.id, h.ctx.data) + aircraftLoadingPlaces(fleet);
       if (cargoOf(keptLandingPreview) + keptShuttles > capacityOf(keptShipsPreview)) {
         return h.reject('E_NO_CAPACITY');
       }
 
       let taken: UnitStack[] = [];
       for (const w of want.values()) {
-        taken = taken.concat(takeFromStacks(fleet.units, w.unit, w.count, w.modules));
+        taken = taken.concat(takeFromStacks(fleet.units.filter(st => !st.heroId), w.unit, w.count, w.modules));
       }
       fleet.units = fleet.units.filter((st) => st.count > 0);
       let takenLanding: UnitStack[] = [];
@@ -472,6 +490,7 @@ export const fleetOpsModule: GameModule = {
         ...(fleet.edge ? { edge: { ...fleet.edge } } : {}),
         ...(fleet.orbit ? { orbit: fleet.orbit } : {}),
       };
+      inheritFleetClocks(h, h.state.fleets[id]!, fleet);
       if (movement) {
         h.schedule(movement.arrivesAt, 'fleet.arrival', {
           fleetId: id,
@@ -523,9 +542,7 @@ export const fleetOpsModule: GameModule = {
       }
       // ASSAULT-1: флот, чей десант дерётся на земле, для орбитального боя свободен —
       // то же правило, что у автосцепки на прибытии (`shipsEngaged`).
-      if (shipsEngaged(h.state, f)) {
-        return h.reject('E_IN_BATTLE');
-      }
+      if (shipsEngaged(h.state, f)) return engageDuringBattle(h, action, f, target);
       if (!f.location || f.movement || target.movement || f.location !== target.location) {
         return h.reject('E_NOT_COLOCATED');
       }
@@ -542,7 +559,7 @@ export const fleetOpsModule: GameModule = {
       // Цель уже дерётся у этого мира — «Атака» вступает в её бой, как вступил бы прибывший:
       // идущий бой важнее новой дуэли. Вступить некуда — прежний отказ.
       if (shipsEngaged(h.state, target)) {
-        pullIn?.(f.location, h);
+        pullIn?.(f.location, h, f.id);
         if (!shipsEngaged(h.state, f)) return h.reject('E_IN_BATTLE');
         return;
       }
@@ -555,9 +572,9 @@ export const fleetOpsModule: GameModule = {
         location: f.location,
         phase: 'orbital',
         sides: [
-          { ref: { kind: 'fleet', fleetId: f.id }, owner: f.owner, role: 'attacker',
+          { ref: { kind: 'fleet', fleetId: f.id }, owner: f.owner, role: 'attacker', stance: 'attack',
             attackStartedAt: h.ctx.now, nextAttackAt: roundAt },
-          { ref: { kind: 'fleet', fleetId: target.id }, owner: target.owner, role: 'defender' },
+          { ref: { kind: 'fleet', fleetId: target.id }, owner: target.owner, role: 'defender', stance: 'defense' },
         ],
         round: 0,
         nextRoundAt: roundAt,

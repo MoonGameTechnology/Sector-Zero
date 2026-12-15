@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="470" viewBox="0 0 800 470">
   <!-- Черновик обложки Sector Zero для Яндекс Игр (YAG-5.2). Не скриншот (п. 5.6), без рамок
        и элементов UI (п. 8.3.3/8.3.4); надпись — только название, одинаковое на всех языках.
-       PNG: node prototype/storeshots.mjs -->
+       PNG: node game-client/storeshots.mjs -->
   <defs>
     <radialGradient id="bg" cx="0.72" cy="0.45" r="0.85">
       <stop offset="0" stop-color="#123846"/>

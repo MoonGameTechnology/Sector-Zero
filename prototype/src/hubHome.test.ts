@@ -11,6 +11,8 @@ import { en } from '../../localization/en';
 import { ru } from '../../localization/ru';
 
 const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+// Хаб и его вкладки — у владельца, `hubScreen.ts` (REFM-220).
+const HUB = readFileSync(new URL('./hubScreen.ts', import.meta.url), 'utf8');
 // Дверь «Продолжить» рисует владелец слота схватки (REFM-213), подпись карты — `main.ts`.
 const SOLO = readFileSync(new URL('./soloCheckpoint.ts', import.meta.url), 'utf8');
 // «Мои партии» рисует владелец обозревателя (REFM-217), вкладку хаба ему даёт `main.ts`.
@@ -20,18 +22,24 @@ const between = (from: string, to: string): string => {
   const start = BUILD.indexOf(from);
   return BUILD.slice(start, BUILD.indexOf(to, start));
 };
-const HOME = between('<div class="hub-panel" id="hp-home">', '<div class="hub-panel" id="hp-meta"');
+const HOME = between('<div class="hub-panel" id="hp-home">', '<div class="hub-panel" id="hp-arsenal"');
 const MORE = between('<div class="hub-panel" id="hp-more"', '<div class="hub-note"');
 const NAV = between('<nav class="hub-nav">', '</nav>');
+
+it('keeps the season on Home and account deletion under Settings', () => {
+  expect(MORE).not.toMatch(/id="hub-(supply|delete-account)"/);
+  expect(HOME).toContain('id="hub-season"');
+});
 
 describe('главный экран хаба (UIX-10.1)', () => {
   it('дверь стоит над режимами: «Продолжить», за ней обучение, потом список', () => {
     const cont = HOME.indexOf('<button id="hub-solo-continue" class="hub-door"');
     const tutor = HOME.indexOf('<button id="ob-start" class="hub-door"');
-    const modes = HOME.indexOf('data-i18n="hub.modes"');
+    const season = HOME.indexOf('id="hub-season"');
     expect(cont).toBeGreaterThan(-1);
     expect(tutor).toBeGreaterThan(cont);
-    expect(modes).toBeGreaterThan(tutor);
+    expect(season).toBeGreaterThan(tutor);
+    expect(HOME).not.toMatch(/hub-play|data-i18n="hub.modes"/);
   });
 
   it('режимы списком: название и строка, чем режим отличается', () => {
@@ -40,7 +48,7 @@ describe('главный экран хаба (UIX-10.1)', () => {
         /<button id="([\w-]+)" class="hub-mode" type="button"><b data-i18n="([\w.-]+)"><\/b><span data-i18n="([\w.-]+)"><\/span><\/button>/g,
       ),
     ];
-    expect(modes.map((m) => m[1])).toEqual(['hub-solo', 'hub-play', 'hub-sector-zero']);
+    expect(modes.map((m) => m[1])).toEqual(['hub-solo', 'hub-sector-zero']);
     expect(HOME).toContain('id="hub-proving-ground" hidden style="display:none"');
     for (const [, , name, desc] of modes) {
       for (const loc of [ru, en]) {
@@ -48,16 +56,14 @@ describe('главный экран хаба (UIX-10.1)', () => {
         expect(loc[desc!]).not.toBe(loc[name!]);
       }
     }
-    // Капс «ИГРАТЬ СЕЙЧАС» ушёл вместе с прежней главной кнопкой.
-    expect(ru['hub.play']).toBe('Игра по сети');
   });
 
-  it('пять вкладок: Домой, Игры, Арсенал, Альянсы, Ещё', () => {
+  it('пять вкладок: Домой, Игры, Арсенал, Корпорация, Ещё', () => {
     expect([...NAV.matchAll(/data-hub="(\w+)"/g)].map((m) => m[1])).toEqual([
       'home',
       'games',
       'arsenal',
-      'ally',
+      'corp',
       'more',
     ]);
   });
@@ -65,14 +71,16 @@ describe('главный экран хаба (UIX-10.1)', () => {
   it('рейтинг и друзья — плитки «Ещё»; пока открыты они, подсвечена «Ещё»', () => {
     expect(MORE).toContain('id="hub-rank"');
     expect(MORE).toContain('id="hub-friends"');
-    expect(MAIN).toContain(
+    expect(HUB).toContain(
       "document.getElementById('hub-rank')?.addEventListener('click', () => hubTab('rank'));",
     );
-    expect(MAIN).toContain(
+    expect(HUB).toContain(
       "document.getElementById('hub-friends')?.addEventListener('click', () => hubTab('friends'));",
     );
-    expect(MAIN).toContain("new Set(['meta', 'auction', 'rank', 'friends', 'supply'])");
-    expect(MAIN).toContain("const navTab = HUB_UNDER_MORE.has(tab) ? 'more' : tab;");
+    expect(MORE).not.toContain('id="hub-meta"');
+    expect(BUILD).not.toContain('id="hp-meta"');
+    expect(HUB).toContain("new Set(['auction', 'rank', 'friends', 'supply', 'shop', 'community'])");
+    expect(HUB).toContain("const navTab = HUB_UNDER_MORE.has(tab) ? 'more' : tab;");
   });
 
   it('«Продолжить» называет партию: режим, карта и день', () => {
@@ -95,10 +103,21 @@ describe('главный экран хаба (UIX-10.1)', () => {
     expect(MAIN).toMatch(/initMatchBrowser\(\{[\s\S]*?\n {2}hubTab,\n[\s\S]*?\n\}\);/);
   });
 
-  it('игра не пошаговая: сводка хаба ждёт «события», а не «ходы»', () => {
-    expect(ru['hub.digest.empty.sub']).toContain('события');
-    expect(ru['hub.digest.empty.sub']).not.toContain('ходы');
-    expect(en['hub.digest.empty.sub']).toContain('events');
-    expect(en['hub.digest.empty.sub']).not.toContain('moves');
+  it('шапка с профилем и валютами — только на «Домой» (заказ владельца 2026-11-05)', () => {
+    // Вкладку хаб пишет в data-panel при каждом переходе; разметка начинает с «Домой»,
+    // поэтому шапка не мигает до первого перехода. Поведение в браузере держит
+    // `hubnavigationtest.mjs`.
+    const css = readFileSync(new URL('../styles/06-hub.css', import.meta.url), 'utf8');
+    expect(BUILD).toContain('<div id="hub" data-panel="home">');
+    expect(HUB).toContain('hubEl.dataset.panel = tab;');
+    expect(css).toContain('#hub:not([data-panel=home]) .hub-id{display:none;}');
+  });
+
+  it('новости открываются кнопкой в шапке, главный экран остаётся для игр', () => {
+    expect(HOME).not.toContain('id="news-teaser"');
+    expect(HOME).not.toContain('id="news-col"');
+    expect(HOME).toContain('id="hub-mine"');
+    expect(HUB).toContain("button: () => $('hub-news')");
+    expect(HUB).toContain("if (tab === 'home' && news) detach('хаб: лента новостей', news.refresh());");
   });
 });

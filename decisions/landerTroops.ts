@@ -1,4 +1,5 @@
-import type { GameData, UnitDef } from '../packages/shared-core/src/index';
+import { matchUnitCost } from '../packages/shared-core/src/index';
+import type { GameData, GameState, UnitDef } from '../packages/shared-core/src/index';
 
 /**
  * Боец десантного челнока (SHU-5.2, резолюция владельца 2026-09-26): челнок с трейтом
@@ -20,10 +21,11 @@ export function isLander(def: Pick<UnitDef, 'traits'> | undefined): boolean {
 /** Кандидаты в бойцы: наземные юниты, которых вообще можно заказать (без `issued` и
  *  `immobile` — то же, что отбивает ядро), от самого УДАРНОГО. Тай-брейк по id: выбор
  *  по умолчанию и выбор бота не должны зависеть от порядка ключей в данных. */
-export function landerTroopCandidates(data: GameData): string[] {
+export function landerTroopCandidates(data: GameData, hull: UnitDef): string[] {
   return Object.entries(data.units)
     .filter(
-      ([, u]) =>
+      ([id, u]) =>
+        (!hull.landingPayloads || hull.landingPayloads.includes(id)) &&
         u.domain === 'ground' && !u.traits.includes('issued') && !u.traits.includes('immobile'),
     )
     .sort(
@@ -33,24 +35,22 @@ export function landerTroopCandidates(data: GameData): string[] {
     .map(([id]) => id);
 }
 
-/** Кого из кандидатов ядро примет в заказ. `probe(troop)` — ответ ядра на заказ челнока
- *  с этим бойцом (код отказа или `null`). Нехватка денег (`E_INSUFFICIENT`) бойца НЕ
- *  исключает: это «подкопи», а не «нельзя», и цену игрок должен видеть. Порядок
- *  кандидатов сохраняется. */
-export function orderableTroops(
-  candidates: readonly string[],
-  probe: (troop: string) => string | null,
-): string[] {
-  return candidates.filter((g) => {
-    const code = probe(g);
-    return code === null || code === 'E_INSUFFICIENT';
-  });
+/** A shortage affects the order's affordability, not which passenger may board. */
+export function orderableTroop(code: string | null): boolean {
+  return code === null || code === 'E_INSUFFICIENT';
 }
 
-/** Цена ОДНОГО челнока с бойцом — челнок плюс боец, как считает ядро (`orderSpec`). */
-export function landerCost(data: GameData, unit: string, troop: string): Record<string, number> {
-  const out: Record<string, number> = { ...(data.units[unit]?.cost ?? {}) };
-  for (const [r, n] of Object.entries(data.units[troop]?.cost ?? {})) out[r] = (out[r] ?? 0) + n;
+/** Цена ОДНОГО челнока с бойцом — челнок плюс боец, как считает ядро (`orderSpec`): каждая
+ *  часть по цене партии (`match`), потом сумма. Без `match` — цена каталога. */
+export function landerCost(
+  data: GameData,
+  unit: string,
+  troop: string,
+  match: Pick<GameState, 'pricing'> = {},
+): Record<string, number> {
+  const out: Record<string, number> = { ...(matchUnitCost(match, data.units[unit]) ?? {}) };
+  for (const [r, n] of Object.entries(matchUnitCost(match, data.units[troop]) ?? {}))
+    out[r] = (out[r] ?? 0) + n;
   return out;
 }
 

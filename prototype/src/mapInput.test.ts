@@ -144,6 +144,7 @@ async function boot(opts: { pc?: boolean } = {}) {
     net: () => false,
     contacts: () => [],
     sight: () => [],
+    planets: () => Object.values(env.world.planets),
   });
   fog.refreshVision(); // без зрения туман выключен, и чужое видно отовсюду
   const geo = await import('./fleetGeometry');
@@ -151,7 +152,7 @@ async function boot(opts: { pc?: boolean } = {}) {
     world: () => env.world,
     me: () => 'p1',
     now: () => 0,
-    lod: () => ({ scale: 2, art: 1, detail: 1, provinceDetail: 1, markerRadius: 3 }),
+    lod: () => ({ scale: 2, art: 1, detail: 1, provinceDetail: 1, showFleetCounts: true, markerRadius: 3 }),
     forkMarks: () => [],
     orbits: () => orbitSeats(Object.values(env.world.fleets), (g) => isEmplacementFleet(g, data)),
   });
@@ -170,6 +171,7 @@ async function boot(opts: { pc?: boolean } = {}) {
     tour: () => null,
     intro: () => {},
     steward: () => null,
+    forward: () => {},
   });
   const inter = await import('./interaction');
   /** Выбрать свои флоты, как рамка или тап. */
@@ -182,6 +184,7 @@ async function boot(opts: { pc?: boolean } = {}) {
     note,
     seatName: () => undefined,
     selectFleets: () => {},
+    clearSelection: () => {},
   });
   const ch = await import('./chainComposer');
   ch.initChainComposer({
@@ -209,6 +212,7 @@ async function boot(opts: { pc?: boolean } = {}) {
     mobileOrderKind: ca.mobileOrderKind,
     mobileTargetAvailable: ca.mobileTargetAvailable,
     mobileTargetLabel: ca.mobileTargetLabel,
+    troopsMenu: () => {},
   });
   ca.initCmdActions({
     world: () => env.world,
@@ -338,6 +342,7 @@ describe('REFM-236 — слушатели холста', () => {
       'pointerdown',
       'pointermove',
       'pointerup',
+      'touchend',
       'pointercancel',
       'lostpointercapture',
       'wheel',
@@ -346,6 +351,7 @@ describe('REFM-236 — слушатели холста', () => {
       'pointerleave',
       'contextmenu',
     ]);
+    expect(listeners.find((l) => l.type === 'touchend')!.options).toEqual({ passive: false });
     expect(listeners.find((l) => l.type === 'wheel')!.options).toEqual({ passive: false });
   });
 });
@@ -590,13 +596,41 @@ describe('REFM-236 — тап по карте (`selectAt`)', () => {
     expect(sent).toEqual([]);
   });
 
+  it('«Мобилизовать» (HPR-1.8.3): тап по своему миру шлёт героя туда, чужой мир прицел снимает', async () => {
+    const { mi, inter, env, game, home, next, at } = await boot();
+    const heroId = 'h-mob';
+    env.world = { ...env.world, heroes: { ...env.world.heroes, [heroId]: { id: heroId, owner: 'p1', archetype: 'commander', abilities: [], cooldowns: {} } as never } };
+    inter.arm('heroSpawnAim', heroId);
+    const h = at(home);
+    mi.selectAt(h.x, h.y);
+    expect(inter.heroSpawnAim).toBeNull();
+    expect(orders()).toEqual([bare(game.spawnHero('p1', heroId, home.id))]);
+    inter.arm('heroSpawnAim', heroId);
+    const n = at(next);
+    mi.selectAt(n.x, n.y);
+    expect(orders()).toHaveLength(1);
+    expect(env.notes.at(-1)).toBe(t('hint.deploy-cancelled'));
+  });
+
   it('«Штурм» прощает свой мир: прицел остаётся и объясняет, кого можно брать', async () => {
     const { mi, inter, env, home, at } = await boot();
     inter.arm('assaultAim', true);
     const p = at(home);
     mi.selectAt(p.x, p.y);
     expect(inter.assaultAim).toBe(true);
-    expect(env.notes).toEqual([t('hint.assault-enemy-only')]);
+    expect(env.notes).toEqual([t('hint.assault-target')]);
+  });
+
+  // Ядро берёт ничей мир тем же штурмом: прицел не вправе отказывать ему как своему.
+  it('«Штурм» по ничьему миру — приказ, а не отказ', async () => {
+    const { mi, inter, env, fleet, select, at } = await boot();
+    const neutral = Object.values(env.world.planets).find((p) => p.owner === null)!;
+    select(fleet.id);
+    inter.arm('assaultAim', true);
+    const p = at(neutral);
+    mi.selectAt(p.x, p.y);
+    expect(inter.assaultAim).toBe(false);
+    expect(env.notes).not.toContain(t('hint.assault-target'));
   });
 
   it('прицел эскадры: пропавшее звено и севший вылет называют причину, а не молчат', async () => {

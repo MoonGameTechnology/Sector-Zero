@@ -315,10 +315,10 @@ describe('commandDisarms', () => {
   });
 
   // Правило 14: выбор приказа на телефоне сворачивает ☰; на ПК ☰ — вид ряда и остаётся.
-  it('folds ☰ on the phone when an order is picked from it, never on the PC', () => {
+  it('folds ☰ on the phone when an order is picked from it, and on both layouts for assault', () => {
     for (const cmd of ['move', 'engage', 'merge', 'attack', 'pick', 'target']) {
       expect(commandDisarms(cmd, true)).toContain('cmdMore');
-      expect(commandDisarms(cmd, false)).not.toContain('cmdMore');
+      expect(commandDisarms(cmd, false).includes('cmdMore')).toBe(cmd === 'attack');
     }
     expect(commandDisarms('more', true)).not.toContain('cmdMore');
     expect(commandDisarms('boost', true)).not.toContain('cmdMore');

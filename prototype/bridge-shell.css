@@ -138,29 +138,40 @@ body.holo-ui #connect .ctitle .dia { width: 8px; height: 8px; flex-shrink: 0; bo
 body.holo-ui #connect .cstat { font-size: var(--fs-body); line-height: 1.6; text-align: left; }
 body.holo-ui #connect .cstat:not(:empty) { padding: 12px; background: rgba(140, 109, 53, .08); border-left: 2px solid var(--amber); }
 body.holo-ui #connect :is(.mtab, .mfbtn, .mflabel, .mfval, .mname, .mmeta) { font-family: inherit; }
-body.holo-ui #connect .mrow { border-color: var(--bridge-edge); background: rgba(10, 26, 42, .5); border-radius: 5px; }
-body.holo-ui #connect .mlist { max-height: calc(var(--vph) * .42); }
+/* «Матчи» (UIX-17.1) — окно в палитре хаба шириной с хаб, как настройка схватки (UIX-15.1), а не
+   карточка входа у левого края. Высота постоянная, как у хаба: по высоте содержимого окно прыгало
+   бы при каждой смене вкладки вместе с самими вкладками. Листается середина. */
+body.holo-ui #connect[data-stage="browse"] { padding: 24px 28px; align-items: center; }
+body.holo-ui #connect[data-stage="browse"] :is(.cbox, .cwrap) { width: min(1040px, calc(var(--vpw) * .86)); }
+body.holo-ui #connect[data-stage="browse"] .cwrap { flex: none; height: min(860px, calc(var(--vph) - 48px)); margin: auto; padding: 0; }
+body.holo-ui #connect[data-stage="browse"] .cbox {
+  flex: 1 1 auto;
+  padding: 22px 26px;
+  border: 1px solid var(--sf-panel-edge);
+  border-radius: 18px;
+  background: var(--sf-panel);
+  box-shadow: var(--sf-shadow);
+  backdrop-filter: none;
+}
+body.holo-ui #connect[data-stage="browse"] .cback { margin: 0; }
+body.holo-ui #connect[data-stage="browse"] :is(.cbtn, .mbtn) { border-radius: 12px; }
+body.holo-ui #connect[data-stage="browse"] .mtab { flex: 0 0 auto; padding: 0 18px; }
+body.holo-ui #connect[data-stage="browse"] .mfdrop { flex: 0 1 260px; }
+body.holo-ui #connect[data-stage="browse"] .mfplayers { flex: 1 1 280px; }
+body.holo-ui #connect[data-stage="browse"] .msrv .cbtn { flex: 0 0 auto; }
+body.holo-ui #connect[data-stage="browse"] .msrv .cfield { margin: 0; font-size: 14px; }
+body.holo-ui #connect[data-stage="browse"] .msrv .cfield input { margin-top: 6px; border-radius: 12px; background: var(--sf-inset); font-size: 15px; }
+body.holo-ui #connect[data-stage="browse"] .mcreate label { flex: none; }
+body.holo-ui #connect[data-stage="browse"] .mcreate .inp { flex: 0 1 320px; }
 
 /* The hub keeps the original live panels and routes, framed as separate screens. */
-body.holo-ui #hub { padding: 24px 28px; gap: 13px; }
-body.holo-ui #hub :is(.hub-banner, .hub-id, .hub-body, .hub-note, .hub-nav) {
+body.holo-ui #hub { padding: 16px 24px; gap: 10px; }
+body.holo-ui #hub :is(.hub-id, .hub-body, .hub-note, .hub-nav) {
   width: min(1080px, 100%);
   margin-left: auto;
   margin-right: auto;
   border: 0;
 }
-body.holo-ui #hub .hub-banner {
-  height: 94px;
-  min-height: 72px;
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 20px;
-  padding: 12px 3px;
-}
-body.holo-ui #hub .hub-banner::before { display: none; }
-body.holo-ui #hub .hub-crest { width: 50px; height: 50px; }
-body.holo-ui #hub .hub-crest .dia { border-color: #a8dce8; box-shadow: 0 0 24px rgba(128, 204, 230, .15); }
-body.holo-ui #hub .hub-bt { color: #e1edf5; font-size: 29px; font-weight: 450; letter-spacing: 5px; text-shadow: none; }
 body.holo-ui #hub :is(.hub-id, .hub-body, .hub-nav) {
   border: 1px solid var(--bridge-edge);
   border-radius: 18px; /* UIX-10.1: то же скругление, что у окон и карточек меню */
@@ -168,20 +179,52 @@ body.holo-ui #hub :is(.hub-id, .hub-body, .hub-nav) {
   box-shadow: var(--bridge-shadow);
   backdrop-filter: blur(14px);
 }
-body.holo-ui #hub .hub-id { padding: 15px 21px; gap: 15px; }
+body.holo-ui #hub .hub-id { padding: 10px 18px; gap: 12px; }
 body.holo-ui #hub .hub-av { width: 42px; height: 42px; border-radius: 8px; font-size: 19px; }
 body.holo-ui #hub .hub-av::after { box-shadow: none; background: #95cedb; }
 body.holo-ui #hub .hub-name { font-size: 16px; font-weight: 550; }
 body.holo-ui #hub .hub-st { color: #9ab6c4; font-size: var(--fs-caption); margin-top: 5px; }
 body.holo-ui #hub .hub-st::before { box-shadow: none; }
-body.holo-ui #hub .hub-msg { border-radius: 5px; border-color: var(--bridge-edge); }
-body.holo-ui #hub .hub-body { padding: 24px; min-height: 0; }
-body.holo-ui #hub .hub-panel { gap: 15px; }
-body.holo-ui #hub #hp-home { flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
-body.holo-ui #hub #hp-home > * { flex: 1 0 100%; min-width: 0; }
-/* Дверь — во всю ширину, режимы — два на два (UIX-10.1). */
-body.holo-ui #hub #hp-home > .hub-mode { flex: 1 1 calc(50% - 8px); width: auto; }
-body.holo-ui #hub #hp-home > .hub-card { flex: 1 1 calc(50% - 8px); }
+body.holo-ui #hub .hub-msg { border-radius: 10px; border-color: var(--bridge-edge); }
+/* Шапка хаба одной формы (аудит ПК 2026-11-24): «Скачать APK» стояла на 11 px выше прочих
+   кнопок (в строке имени) и была капсулой, кошельки — капсулами, остальное — квадратами с
+   радиусом 10 и 5. На ПК шапка — одна строка: аватар, имя над статусом, затем кнопки одной
+   высоты и одного скругления; цвет кнопки по-прежнему говорит, что она такое. */
+body.holo-ui #hub[data-panel=home] .hub-id {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) repeat(4, auto);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 0;
+}
+body.holo-ui #hub .hub-id:has(> .hub-av.premium-frame)::before {
+  grid-area: 1 / 1 / 3 / 3;
+  inset: -8px 0 -8px -12px;
+  width: auto;
+  height: auto;
+}
+body.holo-ui #hub :is(.hub-who, .hub-profile-title) { display: contents; }
+body.holo-ui #hub .hub-av { grid-column: 1; grid-row: 1 / 3; }
+body.holo-ui #hub .hub-name { grid-column: 2; grid-row: 1; align-self: end; }
+body.holo-ui #hub .hub-st { grid-column: 2; grid-row: 2; align-self: start; }
+body.holo-ui #hub .hub-apk { grid-column: 3; grid-row: 1 / 3; margin: 0; }
+body.holo-ui #hub .hub-wallet-row { grid-column: 4; grid-row: 1 / 3; }
+body.holo-ui.holo-w1050 #hub[data-panel=home] .hub-id { row-gap: 4px; }
+body.holo-ui.holo-w1050 #hub .hub-wallet-row { grid-column: 1 / -1; grid-row: 3; }
+body.holo-ui #hub .hub-gear { grid-column: 5; grid-row: 1 / 3; }
+body.holo-ui #hub .hub-msg { grid-column: 6; grid-row: 1 / 3; }
+body.holo-ui #hub :is(.hub-apk-btn, .hub-gear, .hub-news, .hub-msg),
+body.holo-ui #hubwallet :is(.dl-donate, .tw-cur) { height: 44px; border-radius: 10px; }
+body.holo-ui #hub .hub-body { padding: 18px; min-height: 0; }
+body.holo-ui #hub .hub-panel { gap: 12px; }
+/* Дверь — во всю ширину, режимы — два на два (UIX-10.1). Режимы живут в `.home-main`
+   (CORP-2), а правило смотрело на прямых детей панели — и режимы растянулись строками во всю
+   ширину монитора (аудит ПК 2026-11-24). Третий режим — половиной ряда, а не во всю ширину. */
+body.holo-ui #hub #hp-home .home-main { flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 8px; }
+body.holo-ui #hub #hp-home .home-main > * { flex: 1 0 100%; min-width: 0; }
+body.holo-ui #hub #hp-home .home-main > .hub-mode { flex: 0 1 calc(50% - 4px); width: auto; }
+body.holo-ui #hub #hp-home .home-main > .hub-card { flex: 0 1 calc(50% - 4px); }
 body.holo-ui #hub .hub-solo {
   min-height: 58px;
   border-radius: 4px 10px 4px 10px;
@@ -193,18 +236,36 @@ body.holo-ui #hub .hub-solo {
   background: rgba(4, 16, 29, .32);
 }
 body.holo-ui #hub .hub-solo:hover:not(:disabled) { border-color: #b3e6f2; background-color: rgba(107, 187, 208, .11); }
-body.holo-ui #hub .hub-sec { margin-top: 11px; padding-bottom: 10px; }
-body.holo-ui #hub .hub-card { border-color: rgba(130, 197, 218, .18); border-radius: 5px; padding: 18px; background: rgba(16, 36, 51, .28); }
+body.holo-ui #hub .hub-sec { margin-top: 6px; padding-bottom: 8px; }
+body.holo-ui #hub .hub-card { border-color: rgba(130, 197, 218, .18); border-radius: 5px; padding: 14px; background: rgba(16, 36, 51, .28); }
 body.holo-ui #hub .hub-card .hc-ic { width: 35px; height: 35px; border-radius: 5px; font-size: 18px; background: rgba(91, 151, 176, .08); color: #a1d1df; }
 body.holo-ui #hub .hub-card .hc-t { font-size: 14px; line-height: 1.4; }
 body.holo-ui #hub .hub-card .hc-s { font-size: var(--fs-body); line-height: 1.6; margin-top: 5px; }
 body.holo-ui #hub .hm-more { font-size: var(--fs-body); line-height: 1.6; }
-body.holo-ui #hub .hub-grid { grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 12px; }
-body.holo-ui #hub .hub-tile { min-height: 91px; border-radius: 5px; font-family: inherit; font-size: var(--fs-body); font-weight: 500; gap: 10px; }
-body.holo-ui #hub .hub-tile .ht-ic { color: #a4cddf; text-shadow: none; }
-body.holo-ui #hub .hub-tile.wide { min-height: 44px; }
-body.holo-ui #hub .hub-nav { padding: 8px; gap: 5px; min-height: 66px; }
-body.holo-ui #hub .hub-tab { border: 1px solid transparent; border-radius: 5px; font-family: inherit; font-size: var(--fs-body); gap: 6px; color: #9db6c6; padding: 8px 6px; }
+/* «Ещё» на ПК — список строк «значок + подпись», а не плитки 208×83 с крошечным значком по
+   центру (аудит ПК 2026-11-24). Документы — такие же строки, без подчёркивания ссылок. */
+body.holo-ui #hub .hub-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+body.holo-ui #hub .hub-tile {
+  flex-direction: row;
+  justify-content: flex-start;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  gap: 12px;
+  text-align: left;
+  text-decoration: none;
+}
+body.holo-ui #hub .hub-tile .ht-ic { flex: 0 0 20px; color: #a4cddf; font-size: 17px; text-align: center; text-shadow: none; }
+body.holo-ui #hub a.hub-tile::before { content: '§'; flex: 0 0 20px; color: #a4cddf; font-size: 17px; text-align: center; }
+body.holo-ui #hub .hub-tile.wide { min-height: 44px; justify-content: center; }
+/* Пустая вкладка (Корпорация без входа) — по центру панели, а не строкой у её верха над
+   пустым полем во весь экран. */
+body.holo-ui #hub .hub-panel:has(> :is(.hub-empty, .cb-empty):only-child) { justify-content: center; }
+body.holo-ui #hub .hub-nav { padding: 6px; gap: 5px; min-height: 58px; }
+body.holo-ui #hub .hub-tab { border: 1px solid transparent; border-radius: 5px; font-family: inherit; font-size: var(--fs-body); gap: 4px; color: #9db6c6; padding: 6px; }
 body.holo-ui #hub .hub-tab .hn-ic { color: inherit; font-size: 18px; }
 body.holo-ui #hub .hub-tab.active { border-color: rgba(123, 191, 211, .3); background: rgba(83, 140, 165, .12); color: #d1eef5; }
 body.holo-ui #hub .hub-tab.active .hn-ic { text-shadow: none; }
@@ -214,14 +275,13 @@ body.holo-ui #hub .hub-note:empty { display: none; }
 
 /* Preparation and results use the same material while leaving setup choices,
    disabled states, simulation speed and outcome statistics intact. */
-body.holo-ui :is(#setup, #seatpick, #endscreen, #settings) {
+body.holo-ui :is(#setup, #seatpick, #settings) {
   padding: 24px;
   background: rgba(2, 8, 17, .78);
   backdrop-filter: blur(12px);
 }
 body.holo-ui #endscreen .es-box,
 body.holo-ui #settings .setbox {
-  padding: 26px;
   border: 1px solid var(--bridge-edge);
   border-radius: 5px 18px 5px 18px;
   background: var(--bridge-face);
@@ -242,15 +302,10 @@ body.holo-ui #setup .scol { display: flex; flex-direction: column; gap: 12px; mi
 body.holo-ui #setup .smap { flex: 1 1 0; height: auto; min-height: 240px; }
 body.holo-ui #setup .sgo { flex: 0 1 340px; margin-left: auto; }
 body.holo-ui :is(#setup, #seatpick) :is(.stitle, .sfoot) { flex-shrink: 0; }
-body.holo-ui #endscreen .es-box { width: min(560px, calc(var(--vpw) * .88)); padding: 34px; }
 body.holo-ui #endscreen .es-head { font-size: 30px; font-weight: 550; line-height: 1.3; text-shadow: none; }
 body.holo-ui #endscreen .es-why { font-size: var(--fs-body); line-height: 1.6; }
-body.holo-ui #endscreen .es-grid { margin: 25px 0 12px; gap: 12px; }
-body.holo-ui #endscreen .es-cell { padding: 15px; border-radius: 5px; border-color: var(--bridge-edge); background: rgba(8, 25, 41, .48); }
-body.holo-ui #endscreen .es-k { font-size: var(--fs-caption); color: #9db8c8; }
-body.holo-ui #endscreen .es-v { margin-top: 8px; font-size: 24px; font-weight: 500; }
 body.holo-ui #endscreen .es-btn { min-height: 44px; border-radius: 5px; font-size: var(--fs-body); }
-body.holo-ui #settings .setbox { width: min(510px, calc(var(--vpw) * .88)); max-height: calc(var(--vph) - 48px); }
+body.holo-ui #settings .setbox { padding: 26px; width: min(510px, calc(var(--vpw) * .88)); max-height: calc(var(--vph) - 48px); }
 body.holo-ui #settings .set-row { gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(120, 180, 199, .12); }
 body.holo-ui #settings .set-lbl { font-family: inherit; font-size: var(--fs-body); line-height: 1.5; gap: 4px; }
 body.holo-ui #settings .set-sub { font-size: var(--fs-caption); line-height: 1.6; color: #9bb2c3; }
@@ -268,10 +323,8 @@ body.holo-ui :is(#hub, #connect, #setup, #seatpick) button:disabled { opacity: .
 body.holo-ui:where(.holo-w1050) #connect { padding: 26px 40px; }
 body.holo-ui:where(.holo-w1050) #connect .cwrap { margin-left: auto; }
 body.holo-ui:where(.holo-w1050) #connect::after { right: calc(var(--vpw) * -.42); opacity: .65; }
-body.holo-ui:where(.holo-w1050) #hub { padding: 18px 22px; gap: 10px; }
-body.holo-ui:where(.holo-w1050) #hub .hub-banner { height: 76px; min-height: 64px; }
-body.holo-ui:where(.holo-w1050) #hub .hub-bt { font-size: 25px; letter-spacing: 4px; }
-body.holo-ui:where(.holo-w1050) #hub .hub-body { padding: 20px; }
+body.holo-ui:where(.holo-w1050) #hub { padding: 14px 18px; gap: 8px; }
+body.holo-ui:where(.holo-w1050) #hub .hub-body { padding: 16px; }
 body.holo-ui:where(.holo-w1050) #setup .sbox { padding: 20px; }
 body.holo-ui:where(.holo-w1050) #setup .spane { gap: 12px; }
 body.holo-ui:where(.holo-w1050) #setup .scol { padding: 12px; }
@@ -284,16 +337,73 @@ body.holo-ui:where(.holo-h760) #connect .ccrest .wm { font-size: 25px; }
 body.holo-ui:where(.holo-h760) #connect .csub { margin-bottom: 18px; }
 body.holo-ui:where(.holo-h760) #connect .cdiv { margin: 15px 0 12px; }
 body.holo-ui:where(.holo-h760) #connect .cstack { margin-top: 16px; }
-body.holo-ui:where(.holo-h760) #hub { padding-top: 12px; padding-bottom: 12px; }
-body.holo-ui:where(.holo-h760) #hub .hub-banner { height: 56px; min-height: 48px; padding: 4px; }
-body.holo-ui:where(.holo-h760) #hub .hub-bt { font-size: 25px; }
-body.holo-ui:where(.holo-h760) #hub .hub-crest { transform: scale(.8); }
-body.holo-ui:where(.holo-h760) #hub .hub-id { padding: 11px 18px; }
-body.holo-ui:where(.holo-h760) #hub .hub-nav { min-height: 58px; padding: 5px; }
-body.holo-ui:where(.holo-h760) #hub .hub-body { padding: 18px; }
+body.holo-ui:where(.holo-h760) #hub { padding-top: 10px; padding-bottom: 10px; }
+body.holo-ui:where(.holo-h760) #hub .hub-id { padding: 8px 16px; }
+body.holo-ui:where(.holo-h760) #hub .hub-nav { min-height: 52px; padding: 4px; }
+body.holo-ui:where(.holo-h760) #hub .hub-body { padding: 14px; }
 body.holo-ui:where(.holo-h760) #setup .smap { min-height: 200px; }
+/* Ноутбук 1366×768: темп партии не уходит под сгиб левой колонки — карта сжимается, а пояснение
+   к скорости остаётся подсказкой при наведении (аудит интерфейса 2026-11-20). */
+body.holo-ui:where(.holo-h800) #setup .sbox { height: calc(var(--vph) - 48px); }
+body.holo-ui:where(.holo-h800) #setup .smap { min-height: 120px; }
+body.holo-ui:where(.holo-h800) #setup .sspeedhint { display: none; }
 @media (prefers-reduced-motion: reduce) {
   body.holo-ui :is(#connect, #hub, #setup, #seatpick, #endscreen, #settings) *,
   body.holo-ui :is(#connect, #hub, #setup, #seatpick, #endscreen, #settings) *::before,
   body.holo-ui :is(#connect, #hub, #setup, #seatpick, #endscreen, #settings) *::after { animation: none; transition: none; scroll-behavior: auto; }
 }
+
+.registration-legal { display: grid; gap: .4rem; }
+.registration-legal fieldset { min-width: 0; margin: .35rem 0 0; border: 1px solid #24434f; border-radius: 8px; }
+.registration-legal label { display: flex; gap: .6rem; align-items: center; min-height: 44px; cursor: pointer; }
+#connect .registration-legal input { width: 1.3rem; height: 1.3rem; flex: none; accent-color: #53d8df; }
+.registration-legal a { color: #82e2ef; display: inline-block; padding: .45rem .35rem; text-decoration: underline; }
+.registration-legal a[hidden] { display: none; }
+/* Галочка соглашения в цветах формы, а не белый квадрат браузера (аудит 2026-12-09, находка 6). */
+#connect .registration-legal input { appearance: none; -webkit-appearance: none; margin: 0; display: grid; place-content: center;
+  border: 1px solid #2f6f7a; border-radius: 4px; background: rgba(3, 12, 16, .72); cursor: pointer; }
+#connect .registration-legal input::before { content: ""; width: .75rem; height: .75rem; background: #53d8df; transform: scale(0);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%); }
+#connect .registration-legal input:checked { border-color: #53d8df; }
+#connect .registration-legal input:checked::before { transform: scale(1); }
+#connect .registration-legal input:focus-visible { outline: 2px solid #53d8df; outline-offset: 2px; }
+/* «Получить код» — кнопка формы под пальцем, а не браузерная 20 px, прилипшая к полю кода. */
+#connect #crsend { width: 100%; min-height: 44px; margin: 2px 0 14px; padding: 10px 14px; border-radius: 8px; font-size: var(--fs-body); }
+/* Native modal dialogs are fixed to the viewport on both mobile and desktop. */
+.legal-document {
+  box-sizing: border-box;
+  width: min(94%, 42rem);
+  max-height: 85%;
+  overflow: hidden;
+  color: #edf8ff;
+  background: #0c202f;
+  border: 1px solid #53778a;
+  border-radius: .75rem;
+  padding: 1rem;
+}
+.legal-document[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: .75rem;
+}
+.legal-document h2 { margin: 0; font-size: 1.25rem; }
+.legal-document::backdrop { background: rgb(0 0 0 / 70%); }
+.legal-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  line-height: 1.5;
+}
+.legal-document button { min-height: 44px; padding-inline: 1rem; }
+
+#account-mailbox[open] { grid-template-rows: auto minmax(0, 1fr); }
+#account-mailbox header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+#account-mailbox header button { min-width: 44px; font-size: 1.4rem; }
+#account-mailbox article { padding: .8rem 0; border-top: 1px solid #335262; }
+#account-mailbox article time { color: #a9bdc7; font-size: .8rem; }
+#account-mailbox article h3 { margin: .25rem 0; }
+#account-mailbox article p { display: flex; gap: .45rem; flex-wrap: wrap; margin: .5rem 0; }
+#account-mailbox article strong { background: #193442; padding: .2rem .55rem; border-radius: .35rem; }
+#account-mailbox small { color: #78dbbd; }

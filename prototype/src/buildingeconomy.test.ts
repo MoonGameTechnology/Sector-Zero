@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { newGame, netIncome, data, HOUR, advance } from './game';
-import { BROWNOUT, allowedBuildings, type GameState } from '../../packages/shared-core/src/index';
+import { spyPayPerHour } from './economy';
+import {
+  BROWNOUT,
+  allowedBuildings,
+  bombardedPlanets,
+  isInhabited,
+  setStance,
+  type GameState,
+} from '../../packages/shared-core/src/index';
 
 describe('building economy — the prototype resource loop', () => {
   it('ships the loop-closing roster: farm / fusion plant / microelectronics fab', () => {
@@ -29,6 +37,30 @@ describe('building economy — the prototype resource loop', () => {
     // …yet the start-kit upkeep IS charged: the net sits BELOW the raw passive gross.
     expect(flow.energy ?? 0).toBeLessThan((type.baseOutput.energy ?? 0) * mult);
     expect(flow.food ?? 0).toBeLessThan((type.baseOutput.food ?? 0) * mult);
+  });
+
+  it('planet income partitions the empire flow without changing civic diminishing returns', () => {
+    const s = newGame();
+    s.fleets = {};
+    const worlds = Object.values(s.planets).filter(p=>p.owner==='p1');
+    const neutral = Object.values(s.planets).find(p=>!p.owner && p.kind==='planet');
+    if (neutral) { neutral.owner='p1'; worlds.push(neutral); }
+    const sum: Record<string,number> = {};
+    for (const p of worlds) for (const [k,v] of Object.entries(netIncome(s,'p1',undefined,p.id))) sum[k]=(sum[k]??0)+v;
+    // Spies are paid by the whole power, not by a world: their salary is the one empire line.
+    sum.credits = (sum.credits ?? 0) - spyPayPerHour(s, 'p1');
+    const total=netIncome(s,'p1');
+    for (const k of new Set([...Object.keys(total),...Object.keys(sum)])) expect(sum[k]??0).toBeCloseTo(total[k]??0,8);
+    expect(netIncome(s,'p1',undefined,'missing')).toEqual({});
+  });
+
+  it('netIncome reads the worlds list the frame hands it (W7): same flow, no own walk', () => {
+    const s = newGame();
+    const list = Object.values(s.planets);
+    expect(netIncome(s, 'p1', list)).toEqual(netIncome(s, 'p1'));
+    // Without p1's worlds in the list their output is gone: the record itself is not read.
+    const others = list.filter((p) => p.owner !== 'p1');
+    expect(netIncome(s, 'p1', others).energy ?? 0).toBeLessThan(netIncome(s, 'p1').energy ?? 0);
   });
 
   it('netIncome mirrors the brownout: an energy arrears halves the refinery line', () => {
@@ -67,6 +99,61 @@ describe('building economy — the prototype resource loop', () => {
     const above = netIncome(withScheduled(s.time + 0.25 * totalMs), 'p1').energy ?? 0; // 75% built
     expect(below).toBeCloseTo(baseline); // still under the 50% mark → no bonus shown yet
     expect(above).toBeCloseTo(baseline + plantEnergy * 0.75); // 75% of the plant's energy/h
+  });
+
+  it('стройка идёт в доход своего мира: обстрел гасит только стройку обстрелянного', () => {
+    // Доход читает карту одним проходом, а стройки берёт из расписания по миру: доля стройки
+    // обязана лечь на свой мир и погаснуть вместе с ним, а не с соседом.
+    const s = newGame();
+    s.players.p1!.faction = 'crimson';
+    const home = Object.values(s.planets).find((p) => p.owner === 'p1')!;
+    const second = Object.values(s.planets).find(
+      (p) => p.owner === null && p.id !== home.id && isInhabited(data, p),
+    )!;
+    second.owner = 'p1';
+    const foreign = Object.values(s.planets).find((p) => p.owner !== null && p.owner !== 'p1')!;
+    const totalMs = data.buildings.power_plant!.buildTimeHours * HOUR;
+    const site = (planetId: string, playerId: string) => ({
+      id: `site-${planetId}`,
+      at: s.time + 0.25 * totalMs, // 75% построено
+      type: 'construction.complete',
+      payload: { kind: 'building', planetId, building: 'power_plant', playerId },
+      seq: 900,
+    });
+    const energy = (st: GameState, ...sites: Array<[string, string]>): number =>
+      netIncome(
+        { ...st, scheduled: [...st.scheduled, ...sites.map(([at, who]) => site(at, who))] },
+        'p1',
+      ).energy ?? 0;
+    const none = energy(s);
+    const atHome = energy(s, [home.id, 'p1']) - none;
+    const atSecond = energy(s, [second.id, 'p1']) - none;
+    expect(atHome).toBeGreaterThan(0);
+    expect(atSecond).toBeGreaterThan(0);
+    // Чужая стройка между своими ничего не добавляет и не сбивает их.
+    const both = energy(s, [home.id, 'p1'], [foreign.id, foreign.owner!], [second.id, 'p1']);
+    expect(both - none).toBeCloseTo(atHome + atSecond, 9);
+    const besieged: GameState = {
+      ...s,
+      diplomacy: { ...s.diplomacy },
+      fleets: {
+        ...s.fleets,
+        siege: {
+          id: 'siege',
+          owner: foreign.owner!,
+          location: second.id,
+          movement: null,
+          units: [{ unit: 'cruiser', count: 1 }],
+          traits: [],
+          orbit: 'near',
+          bombarding: true,
+        },
+      },
+    };
+    setStance(besieged, foreign.owner!, 'p1', 'war');
+    expect(bombardedPlanets(besieged, data).has(second.id)).toBe(true);
+    const shelled = energy(besieged, [home.id, 'p1'], [second.id, 'p1']) - energy(besieged);
+    expect(shelled).toBeCloseTo(atHome, 9);
   });
 
   it('the settlement runs the loop: consumption past the passive supply drains to arrears', () => {

@@ -1,0 +1,86 @@
+/* Окно сведений на телефоне (заказ владельца 2026-11-18): «i» в шапке листа открывает окно
+   во весь экран — от верха экрана поверх шапки с ресурсами до нижней навигации, — а не растит
+   лист снизу.
+   Так у всего, что открывает лист: флота, мира, эскадры. В окне только сведения: ряд
+   приказов прячется (приказы — в свёрнутом листе), значок «i» тоже — окно закрывает ✕
+   (`mobileHud.ts`). Черновик приказа и выбор из списка окна не открывают: им нужен ряд.
+   Слой 35: над шапкой (`#top`, 30) и строкой часов (24), но под всплывающими сообщениями (40),
+   листом «Ещё» (41), окнами, которые открываются из сведений (бой, верфь, 44+), и туром (50). */
+body.mobile-ui #mobile-sheet.expanded:not(.order-mode):not(.choosing) {
+  top: calc(env(safe-area-inset-top) + 8px);
+  max-height: none;
+  z-index: 35;
+  animation: mobile-details-window-in 0.16s ease-out;
+}
+body.mobile-ui #mobile-sheet.expanded:not(.order-mode):not(.choosing) #cmdbar,
+body.mobile-ui #mobile-sheet.expanded:not(.order-mode):not(.choosing) .mobile-info {
+  display: none;
+}
+/* Всплывающие сообщения не ложатся на окно сведений (заказ владельца 2026-11-19): пока окно
+   открыто, стопка спрятана. Закрыл окно — сообщения снова на месте, а пропущенное ждёт во
+   вкладке «События». */
+body.mobile-ui:has(#mobile-sheet.expanded:not(.order-mode):not(.choosing):not([hidden])) #toasts {
+  display: none;
+}
+/* Сведения занимают всё окно и листаются целиком, а не своим окошком в полэкрана. */
+body.mobile-ui #mobile-sheet.expanded:not(.order-mode):not(.choosing) #side {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+body.mobile-ui #mobile-sheet.expanded:not(.order-mode):not(.choosing) #side .pscroll {
+  max-height: none;
+}
+/* Short intel cards grow from the bottom and scroll when their contents reach the map height. */
+body.mobile-ui #mobile-sheet.expanded:not(.order-mode):not(.choosing):has(.neutral-defenses, .pscan, .scan-memory) {
+  top: auto;
+  max-height: calc(100dvh - var(--phone-navh) - env(safe-area-inset-top) - 16px);
+}
+@keyframes mobile-details-window-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.mobile-ui #mobile-sheet.expanded {
+    animation: none;
+  }
+}
+
+/* Two-line arrival readout in the fleet details handle. */
+.mobile-grab small {
+  display: none;
+}
+.mobile-grab.has-arrival {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  column-gap: 6px;
+  align-items: baseline;
+}
+.mobile-grab.has-arrival > b,
+.mobile-grab.has-arrival > span {
+  grid-column: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-grab.has-arrival > b,
+.mobile-grab .mobile-arrives-in {
+  grid-row: 1;
+}
+.mobile-grab.has-arrival > span,
+.mobile-grab .mobile-arrives-at {
+  grid-row: 2;
+}
+.mobile-grab.has-arrival small {
+  display: block;
+  grid-column: 2;
+  white-space: nowrap;
+  text-align: right;
+  font: var(--fs-caption)/1 var(--sf-font);
+  font-variant-numeric: tabular-nums;
+  color: #8dafbd;
+}
+.mobile-grab.has-arrival .mobile-arrives-in {
+  color: #8ee8e1;
+}

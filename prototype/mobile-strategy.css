@@ -1,5 +1,6 @@
-/* Strategic phone screens share the existing controllers and action gates. */
-body.mobile-ui :is(#tech, #buildwin, #constructor, #market, #diplo) {
+/* Strategic phone screens share the existing controllers and action gates. «События» (#logwin)
+   открываются так же во весь экран, как «Производство» и «Наука» (аудит интерфейса 2026-11-20). */
+body.mobile-ui :is(#tech, #buildwin, :is(#constructor,#heroes), #market, #diplo, #logwin) {
   --dim: #9bb4c1;
   --cyan-dim: #73a9b7;
   inset: 0;
@@ -15,8 +16,8 @@ body.mobile-ui :is(#tech, #buildwin, #constructor, #market, #diplo) {
   -webkit-backdrop-filter: none;
 }
 body.mobile-ui
-  :is(#tech, #buildwin, #constructor, #market, #diplo)
-  > :is(.twbox, .cnbox, .mkbox, .dpbox) {
+  :is(#tech, #buildwin, :is(#constructor,#heroes), #market, #diplo, #logwin)
+  > :is(.twbox, .cnbox, .mkbox, .dpbox, .lwbox) {
   width: 100%;
   height: 100%;
   max-width: none;
@@ -28,33 +29,33 @@ body.mobile-ui
   box-shadow: inset 0 1px #b5e5f51a;
   overflow: hidden;
 }
-body.mobile-ui :is(#tech, #buildwin, #constructor, #market, #diplo) button {
+body.mobile-ui :is(#tech, #buildwin, :is(#constructor,#heroes), #market, #diplo, #logwin) button {
   min-height: 44px;
   min-width: 44px;
   touch-action: manipulation;
 }
-body.mobile-ui :is(#tech, #buildwin, #constructor, #market, #diplo) :is(input, select) {
+body.mobile-ui :is(#tech, #buildwin, :is(#constructor,#heroes), #market, #diplo, #logwin) :is(input, select) {
   min-height: 44px;
   max-width: 100%;
   font-size: 16px;
 }
 body.mobile-ui
-  :is(#tech, #buildwin, #constructor, #market, #diplo)
+  :is(#tech, #buildwin, :is(#constructor,#heroes), #market, #diplo, #logwin)
   :is(button, input, select):focus-visible {
   outline: 2px solid #b7efff;
   outline-offset: -3px;
 }
-body.mobile-ui :is(#tech, #buildwin, #constructor, #market) :is(.lw-head, .cn-head) {
+body.mobile-ui :is(#tech, #buildwin, :is(#constructor,#heroes), #market, #logwin) :is(.lw-head, .cn-head) {
   flex: none;
   min-height: 58px;
   padding: 7px 12px;
   gap: 8px;
 }
-body.mobile-ui :is(#tech, #buildwin, #constructor, #market) :is(.lw-head, .cn-head) b {
+body.mobile-ui :is(#tech, #buildwin, :is(#constructor,#heroes), #market, #logwin) :is(.lw-head, .cn-head) b {
   min-width: 0;
   font-size: var(--fs-body);
 }
-body.mobile-ui :is(.tw-close, .cn-close, .mk-close, .dp-close) {
+body.mobile-ui :is(.tw-close, .cn-close, .mk-close, .dp-close, #logwin .lw-close, #logwin .lw-recap) {
   width: 44px;
   height: 44px;
   flex: none;
@@ -63,13 +64,13 @@ body.mobile-ui :is(.tw-close, .cn-close, .mk-close, .dp-close) {
   border-radius: 11px;
 }
 /* «Как в прошлый раз» on a phone: the hull and count only, the full phrase stays in its label. */
-body.mobile-ui #constructor .cn-again {
+body.mobile-ui :is(#constructor,#heroes) .cn-again {
   min-height: 44px;
 }
-body.mobile-ui #constructor .cn-again + .cn-close {
+body.mobile-ui :is(#constructor,#heroes) .cn-again + .cn-close {
   margin-left: 0;
 }
-body.mobile-ui #constructor .cn-ag-k {
+body.mobile-ui :is(#constructor,#heroes) .cn-ag-k {
   display: none;
 }
 body.mobile-ui :is(#marketbody, #constructorbody, .tt-scroll, .bw-scroll, .dp-list, .dp-feed) {
@@ -78,111 +79,174 @@ body.mobile-ui :is(#marketbody, #constructorbody, .tt-scroll, .bw-scroll, .dp-li
   scroll-padding: 12px;
 }
 
-/* Branches stay visible together; long node titles have their own line. */
-body.mobile-ui #tech .tt-tab {
-  font-size: var(--fs-body);
-}
-body.mobile-ui #tech .tt-tab > span {
-  white-space: normal;
-}
-/* Телефон: плитки узлов — по две в ряд. */
-body.mobile-ui #tech .tt-list {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-/* Шапка плитки — столбец: перенос в ней выносил кнопку в соседний столбец, за край плитки. */
-body.mobile-ui #tech .tt-ih {
-  flex-wrap: nowrap;
-  gap: 8px;
-}
-body.mobile-ui #tech .tt-ih > b {
+/* TT-5: телефон. Колонки слотов нет: сверху полоса — что идёт, «Очередь» и «Совет»; эти
+   две выезжают снизу той же разметкой колонки (.tt-side.sheet-*). Плитки веток — короткие
+   имена в одну строку, узлы дерева — плитки поуже. */
+body.mobile-ui #tech .tt-chip { font-size:var(--fs-caption); }
+body.mobile-ui #tech .tt-pstrip {
+  display: grid;
+  gap: 5px;
   flex: none;
-  font-size: var(--fs-body);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
 }
-body.mobile-ui #tech :is(.tt-ifx, .tt-lead) {
-  font-size: var(--fs-body);
-  line-height: 1.5;
+body.mobile-ui #tech .tt-pslot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 0 0 7px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-caption);
+  text-align: left;
 }
-body.mobile-ui #tech .tt-ifoot {
-  flex-wrap: wrap;
+body.mobile-ui #tech .tt-pslot b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-body.mobile-ui #tech .tt-take {
-  width: 100%;
-  font-size: var(--fs-body);
-  /* «Не хватает ресурсов» в плитке на две колонки длиннее кнопки — переносится, а не вылезает. */
-  white-space: normal;
+body.mobile-ui #tech .tt-pslot .tt-prog { left: 0; right: 0; bottom: 1px; }
+body.mobile-ui #tech .tt-pslot.idle { color: var(--amber); font-weight: 700; padding: 0; }
+body.mobile-ui #tech .tt-pchips { display: flex; gap: 6px; flex-wrap: wrap; }
+body.mobile-ui #tech .tt-pchip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border: 1px solid var(--line-hi);
+  border-radius: 18px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-caption);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
+body.mobile-ui #tech .tt-pchip i { font-style: normal; color: var(--dim); }
+body.mobile-ui #tech .tt-pchip.sci { border-color: #5a4880; color: #c0a3f1; flex: 1; min-width: 0; display: block; }
+body.mobile-ui #tech .tt-side { display: none; }
+body.mobile-ui #tech .tt-side.sheet {
+  display: flex;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 7;
+  width: auto;
+  max-height: 75%;
+  border: 0;
+  border-top: 1px solid var(--line-hi);
+  border-radius: 14px 14px 0 0;
+  background: #0b202e;
+  box-shadow: 0 -10px 30px #000c;
+  padding-bottom: 6px;
+}
+body.mobile-ui #tech .tt-side.sheet-queue > :not(.tt-queue),
+body.mobile-ui #tech .tt-side.sheet-council > :not(.tt-council, .tt-fxsum) { display: none; }
+body.mobile-ui #tech .tt-shade {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  background: #020a0e99;
+}
+body.mobile-ui #tech .tt-qb,
+body.mobile-ui #tech .tt-qx { width: 44px; height: 44px; font-size: 12px; }
+body.mobile-ui #tech .tt-tabs { gap: 3px; padding: 9px 6px 7px; }
+body.mobile-ui #tech .tt-tab { min-width: 0; padding: 6px 0 5px; gap: 3px; }
+body.mobile-ui #tech .tt-tab svg { width: 20px; height: 20px; }
+body.mobile-ui #tech .tt-tname { font-size:var(--fs-caption); }
+body.mobile-ui #tech .tt-tname .full { display: none; }
+body.mobile-ui #tech .tt-tname .short { display: inline; }
+body.mobile-ui #tech .tt-tprog { padding: 0 4px; }
+body.mobile-ui #tech .tt-cnt { display: none; }
+body.mobile-ui #tech .tt-tree { padding: 8px 8px 14px; }
+body.mobile-ui #tech .tt-row { gap: 8px; margin-bottom: 18px; }
+/* Четыре темы в ряд на всю ширину листа: узкая плитка резала имена многоточием. */
+body.mobile-ui #tech .tt-item { width: calc((100% - 24px) / 4); max-width: 92px; padding: 7px 3px 6px; }
+body.mobile-ui #tech .tt-item b { font-size:var(--fs-caption); overflow-wrap: anywhere; }
+body.mobile-ui #tech .tt-ico { width: 40px; height: 40px; }
 body.mobile-ui #tech .tt-mwin {
-  width: calc(100% - 16px);
-  max-height: calc(100% - 16px);
-  overflow-y: auto;
+  width: calc(100% - 8px);
+  max-height: calc(100% - 8px);
   overscroll-behavior: contain;
   padding: 12px;
   background: #0b202e;
 }
-body.mobile-ui #tech .tt-mx {
-  position: sticky;
-  display: block;
-  top: 0;
-  margin: 0 0 6px auto;
-  background-color: #0b202e;
-  z-index: 1;
-}
-body.mobile-ui #tech :is(.tt-mdesc, .tt-mstats) {
-  font-size: var(--fs-body);
-  line-height: 1.5;
-}
-body.mobile-ui #tech .tt-mbtn {
-  white-space: normal;
-}
+body.mobile-ui #tech .tt-mx { width: 44px; height: 44px; top: 6px; right: 6px; }
+body.mobile-ui #tech :is(.tt-mdesc, .tt-mrow) { font-size: var(--fs-body); line-height: 1.5; }
+body.mobile-ui #tech .tt-link { min-height: 36px; min-width: 0; }
+body.mobile-ui #tech .tt-mbtn,
+body.mobile-ui #tech .tt-mq { white-space: normal; font-size: var(--fs-body); }
 
 /* Production uses one readable column even on a phone held sideways. */
-body.mobile-ui #constructor .cn-grid {
+body.mobile-ui :is(#constructor,#heroes) .cn-grid {
   grid-template-columns: minmax(0, 1fr);
 }
-body.mobile-ui #constructor :is(.cn-card, .cn-slot, .cn-side) {
+body.mobile-ui :is(#constructor,#heroes) :is(.cn-card, .cn-slot, .cn-side) {
   min-width: 0;
 }
-body.mobile-ui #constructor .cn-tabs {
+body.mobile-ui :is(#constructor,#heroes) .cn-tabs {
   flex: none;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   padding: 8px;
 }
-body.mobile-ui #constructor .cn-tab {
+body.mobile-ui :is(#constructor,#heroes) .cn-tab {
   padding: 7px 4px;
   letter-spacing: 0;
 }
-body.mobile-ui #constructor .cn-pal {
+body.mobile-ui :is(#constructor,#heroes) .cn-pal {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-body.mobile-ui #constructor :is(.cn-bay, .cn-hull) {
+body.mobile-ui :is(#constructor,#heroes) :is(.cn-bay, .cn-hull) {
   padding: 10px;
   gap: 9px;
 }
-body.mobile-ui #constructor :is(.cn-bn, .cn-mn, .cn-hn, .cn-bd) {
+body.mobile-ui :is(#constructor,#heroes) :is(.cn-bn, .cn-mn, .cn-hn, .cn-bd) {
   overflow-wrap: anywhere;
 }
-body.mobile-ui #constructor .cn-bay > :nth-child(2) {
+body.mobile-ui :is(#constructor,#heroes) .cn-bay > :nth-child(2) {
   min-width: 0;
 }
-body.mobile-ui #constructor .cn-step button {
+/* Модуль с описанием: описание уходит строкой под имя, а не сжимает имя до буквы в строке. */
+body.mobile-ui :is(#constructor,#heroes) .cn-bay:has(.cn-bd p) {
+  flex-wrap: wrap;
+}
+body.mobile-ui :is(#constructor,#heroes) .cn-bay:has(.cn-bd p) > :nth-child(2) {
+  flex: 1 1 0;
+}
+body.mobile-ui :is(#constructor,#heroes) .cn-bd:has(p) {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+body.mobile-ui :is(#constructor,#heroes) .cn-step button {
   width: 44px;
   height: 44px;
 }
-body.mobile-ui #constructor .cn-plan {
+body.mobile-ui :is(#constructor,#heroes) .cn-plan {
   flex-basis: 100%;
   width: 100%;
 }
 /* Полоса заказа на телефоне — три строки: цена со сроком, мир с очередью, число и кнопка. */
-body.mobile-ui #constructor .cn-order {
+body.mobile-ui :is(#constructor,#heroes) .cn-order {
   gap: 8px;
   padding: 8px 10px 10px;
 }
-body.mobile-ui #constructor .cn-order > * {
+body.mobile-ui :is(#constructor,#heroes) .cn-order > * {
   flex-basis: 100%;
 }
-body.mobile-ui #constructor .cn-otime {
+body.mobile-ui :is(#constructor,#heroes) .cn-otime {
   margin-left: auto;
 }
 body.mobile-ui #buildwin :is(.bw-row, .bw-top) {
@@ -192,8 +256,6 @@ body.mobile-ui #buildwin :is(.bw-row, .bw-top) {
 /* Labels stay with their fields; the submit action spans the form. */
 body.mobile-ui #market .mk-tabs {
   flex: none;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 body.mobile-ui #market .mk-tab {
@@ -244,90 +306,142 @@ body.mobile-ui #market .mk-btn {
   grid-row: 1 / span 2;
 }
 
-/* Diplomacy gets a stable header and a full-width conversation on phones. */
+/* Diplomacy on a phone: one header row (the tabs name the window), a compact tool block and
+   two-line roster rows, so the list itself gets most of the screen. */
 body.mobile-ui #diplo .dp-head {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
   flex: none;
-  padding: 6px 10px 10px;
+  padding: 6px 8px;
   gap: 6px;
 }
 body.mobile-ui #diplo .dp-head > b {
-  display: block;
-  grid-column: 1 / span 2;
-  font-size: var(--fs-body);
-}
-body.mobile-ui #diplo .dp-close {
-  grid-column: 3;
-  grid-row: 1;
+  display: none;
 }
 body.mobile-ui #diplo .dp-tab {
-  grid-row: 2;
+  flex: 1;
   min-width: 0;
   padding: 6px 2px;
   font-size: var(--fs-caption);
 }
-body.mobile-ui #diplo :is(.dp-sorts, .dp-filters) {
-  flex: none;
+/* Tools: the search field and one «Фильтр» button; sorting and filters open under them. */
+body.mobile-ui #diplo .dp-tools { flex-direction: row; flex-wrap: wrap; padding: 6px; gap: 6px; }
+body.mobile-ui #diplo .dp-search { flex: 1 1 0; min-width: 0; }
+/* The label stays for screen readers; the field shows it as a placeholder. */
+body.mobile-ui #diplo .dp-search > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+body.mobile-ui #diplo .dp-ftoggle { display: block; flex: none; padding-inline: 12px; }
+body.mobile-ui #diplo .dp-ftoggle > b { color: var(--cyan); }
+body.mobile-ui #diplo :is(.dp-sorts, .dp-filters, .dp-summary) { flex: 1 1 100%; }
+body.mobile-ui #diplo .dp-tools:not(.open) :is(.dp-sorts, .dp-filters) { display: none; }
+/* Collapsed, the counter line stays only while something narrows the list (it carries «Сброс»). */
+body.mobile-ui #diplo .dp-tools:not(.open):not(.filtered) .dp-summary { display: none; }
+body.mobile-ui #diplo .dp-sorts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+body.mobile-ui #diplo .dp-sorts > span { display: none; }
+body.mobile-ui #diplo .dp-sortb { padding-inline: 4px; white-space: nowrap; }
+/* All six filters in one row; a narrow screen scrolls the row instead of wrapping it. */
+body.mobile-ui #diplo .dp-filters {
   flex-wrap: nowrap;
+  gap: 6px;
   overflow-x: auto;
-  overscroll-behavior: contain;
-  padding: 7px 10px;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
 }
-body.mobile-ui #diplo :is(.dp-sorts, .dp-filters) > * {
-  flex-shrink: 0;
+body.mobile-ui #diplo .dp-fchip { flex: 1 0 auto; padding-inline: 8px; }
+body.mobile-ui #diplo :is(.dp-sortb, .dp-fchip, .dp-fclear, .dp-ftoggle, .roster-mail, .dp-search input) {
+  min-height: 44px;
+  min-width: 44px;
 }
-body.mobile-ui #diplo .dp-list {
-  flex: 1;
-  padding: 8px;
-}
-body.mobile-ui #diplo .dp-actions {
-  padding: 5px 10px 12px;
+body.mobile-ui #diplo .dp-fsep { display: none; }
+body.mobile-ui #diplo .dp-summary { min-height: 20px; }
+body.mobile-ui #diplo .dp-summary .dp-fclear { padding-block: 0; }
+body.mobile-ui #diplo .dp-list { flex: 1; padding: 6px; gap: 4px; }
+/* One line per player: icon, name with the house after it, provinces, stance, arrow. */
+body.mobile-ui #diplo .dp-row {
+  grid-template-columns: 20px minmax(0, 1fr) 4ch 5.2em 44px;
+  gap: 0 8px;
+  padding: 1px 2px 1px 8px;
 }
 body.mobile-ui #diplo .dp-name {
-  flex-basis: 60%;
-  flex-wrap: wrap;
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
+body.mobile-ui #diplo .dp-name em { margin-left: 4px; }
+/* The nick opens the profile; the whole row stays the big target, so the link needs no 44px box. */
+body.mobile-ui #diplo .dp-prof { min-height: 28px; min-width: 0; }
+/* A bot's favour is a thin coloured line under the row; the opened row spells it out. */
+body.mobile-ui #diplo .dp-row .dp-fav { margin: -3px 8px 3px 0; }
+body.mobile-ui #diplo .dp-row:not(.open) .dp-fav :is(.dp-fav-cap, .dp-fav-lbl) { display: none; }
+body.mobile-ui #diplo .dp-row:not(.open) .dp-fav-track { height: 3px; }
+body.mobile-ui #diplo .dp-row.open .dp-fav { margin: 0 8px 6px 0; }
+body.mobile-ui #diplo .dp-actions { padding: 4px 8px 8px; }
+body.mobile-ui #diplo .dp-intel { padding: 0 8px 8px; }
 body.mobile-ui #diplo .dp-convo {
   flex: 1;
   min-height: 0;
   height: auto;
   flex-direction: column;
 }
+/* Two screens, as in a messenger: the full list of chats, then one chat with «←». A long
+   list scrolls; nothing is squeezed into a strip. */
+body.mobile-ui #diplo .dp-convo.list .dp-thread,
+body.mobile-ui #diplo .dp-convo.thread .dp-cvlist { display: none; }
 body.mobile-ui #diplo .dp-cvlist {
-  display: flex;
+  flex: 1;
   width: 100%;
-  max-height: 76px;
-  overflow-x: auto;
+  min-height: 0;
+  max-height: none;
+  padding: 6px;
+  gap: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-right: 0;
-  border-bottom: 1px solid var(--line-hi);
 }
-body.mobile-ui #diplo .dp-cv {
-  flex: 0 0 auto;
-  width: auto;
-  max-width: 200px;
+body.mobile-ui #diplo .dp-cv,
+body.mobile-ui #diplo .dp-cv.coal {
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
+body.mobile-ui #diplo .dp-convo.list .dp-cv.on:not(.ask) { border-color: var(--line); background: transparent; }
+body.mobile-ui #diplo .dp-cv.ask { border-color: var(--amber); }
+body.mobile-ui #diplo .dp-cv-ic { font-size: 18px; width: 22px; }
+body.mobile-ui #diplo .dp-cv-nm { flex: 1; }
+body.mobile-ui #diplo .dp-cv-nm em { max-width: none; }
+body.mobile-ui #diplo .dp-cvnone { padding: 8px 6px; }
+body.mobile-ui #diplo .dp-thhead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 8px 4px 4px;
+}
+body.mobile-ui #diplo .dp-back { display: block; flex: none; font-size: 20px; }
 body.mobile-ui #diplo .dp-thread {
   min-height: 0;
 }
 body.mobile-ui #diplo .dp-compose {
   flex: none;
+  padding: 6px 8px;
 }
 body.mobile-ui #diplo .dp-compose input {
   width: 0;
 }
 
 @media (max-height: 520px) {
-  body.mobile-ui #constructor .cn-tabs {
+  /* Landscape: the opened sorting and filters share one row. */
+  body.mobile-ui #diplo .dp-sorts { flex: 1 1 40%; }
+  body.mobile-ui #diplo .dp-filters { flex: 1 1 50%; }
+  body.mobile-ui :is(#constructor,#heroes) .cn-tabs {
     grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-  body.mobile-ui #market .mk-tabs {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  body.mobile-ui #tech .tt-tabs {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-  body.mobile-ui #tech .tt-top {
-    padding-top: 4px;
   }
 }

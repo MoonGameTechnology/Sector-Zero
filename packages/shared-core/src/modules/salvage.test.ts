@@ -13,10 +13,6 @@ import {
   type Player,
 } from '../state/gameState';
 import { parseGameData, type GameData } from '../data/schemas';
-import { composeGameDataBundle } from '../data/loadGameData';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 import type { Action, AdvanceResult, ApplyResult, Context, DomainEvent } from '../action/types';
 
 /**
@@ -295,82 +291,6 @@ describe('salvage — настоящий бой штампует `battleId` и �
     expect(done.state.players['p1']!.resources['metal']).toBeGreaterThan(0);
     expect(done.state.players['p2']!.resources['metal']).toBe(0);
     expect(done.events.some((e) => e.type === 'salvage.paid')).toBe(true);
-  });
-});
-
-describe('salvage — лестница «мародёра» (EVT-3)', () => {
-  /** Ступени цепочки в порядке прокачки и ИТОГИ, которые игрок видит на каждой. */
-  const LADDER = [
-    { node: 'wreck_rig', salvage: 0.03, damage: 0 },
-    { node: 'wreck_battery', salvage: 0.03, damage: 0.05 },
-    { node: 'wreck_shears', salvage: 0.05, damage: 0.05 },
-    { node: 'wreck_foundry', salvage: 0.05, damage: 0.07 },
-    { node: 'wreck_mastery', salvage: 0.1, damage: 0.1 },
-  ] as const;
-
-  // Лестница проверяется на ШИПНУТЫХ данных, а не на фикстуре: утверждение здесь —
-  // «игрок получит ровно эти итоги», и проверять его на выдуманных числах бессмысленно.
-  const dataDir = path.join(
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..'),
-    'data',
-  );
-  const shipped = parseGameData(
-    composeGameDataBundle((name) => JSON.parse(readFileSync(path.join(dataDir, name), 'utf8'))),
-  );
-
-  /** Пассивки, накопленные к этой ступени включительно (узлы выдают, а не заменяют). */
-  function passivesUpTo(step: number): string[] {
-    const out: string[] = [];
-    for (const { node } of LADDER.slice(0, step + 1)) {
-      const grants = shipped.heroSkillTrees[node]!.grants;
-      if (grants.passive !== undefined) out.push(grants.passive);
-      out.push(...grants.passives);
-    }
-    return out;
-  }
-  const sumFor = (ids: string[], hook: string): number =>
-    ids.reduce((acc, id) => {
-      const def = shipped.heroPassives[id]!;
-      return def.hook === hook ? acc + def.params.bonus : acc;
-    }, 0);
-
-  it.each(LADDER.map((x, i) => [i + 1, x] as const))(
-    'ступень %i даёт ровно заявленные итоги',
-    (_step, expected) => {
-      const ids = passivesUpTo(LADDER.indexOf(expected));
-      expect(sumFor(ids, 'salvage')).toBeCloseTo(expected.salvage, 5);
-      expect(sumFor(ids, 'combat.damage')).toBeCloseTo(expected.damage, 5);
-    },
-  );
-
-  it('потолок прокачки — 10% и 10%, а не сумма озвученных чисел', () => {
-    // Развилка, решённая при заведении EVT-3: числа ступеней — это НАКОПЛЕННЫЙ итог,
-    // а не прибавка. Сложи их буквально — выйдет 18% и 22%, то есть вдвое мимо
-    // потолка, который назвал владелец. В данных лежат прибавки, дающие эти итоги.
-    const all = passivesUpTo(LADDER.length - 1);
-    expect(sumFor(all, 'salvage')).toBeCloseTo(0.1, 5);
-    expect(sumFor(all, 'combat.damage')).toBeCloseTo(0.1, 5);
-  });
-
-  it('цепочка действительно цепочка: каждая ступень требует предыдущую', () => {
-    for (let i = 1; i < LADDER.length; i++) {
-      expect(shipped.heroSkillTrees[LADDER[i]!.node]!.requires).toContain(LADDER[i - 1]!.node);
-    }
-  });
-
-  it('последняя ступень выдаёт ОБЕ половины одним узлом', () => {
-    const grants = shipped.heroSkillTrees['wreck_mastery']!.grants;
-    expect(grants.passives).toHaveLength(2);
-    const hooks = grants.passives.map((id) => shipped.heroPassives[id]!.hook).sort();
-    expect(hooks).toEqual(['combat.damage', 'salvage']);
-  });
-
-  it('кэшбэк-пассивки считают «тот же узел» — это и есть «бой с участием героя»', () => {
-    for (const id of ['wreck_optics', 'wreck_cutters', 'wreck_mastery_salvage']) {
-      const def = shipped.heroPassives[id]!;
-      expect(def.scope).toBe('ownFleetsNear');
-      expect(def.params.radius).toBe(0);
-    }
   });
 });
 

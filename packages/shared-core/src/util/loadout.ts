@@ -11,6 +11,12 @@ import {
 import type { UnitStack } from '../state/gameState';
 import { canInstall, validateInstalled, type FittingSpec, type InstallFailure } from './fitting';
 
+// Existing stacks can carry corporate gear. Installation still uses only the
+// caller's scoped catalogue in shipSpec, never this read-only lookup.
+function installedModule(data: GameData, id: string): ModuleDef | undefined {
+  return data.modules[id] ?? data.corporateModules?.[id];
+}
+
 /**
  * Ship-module (loadout) helpers. Pure & deterministic — no Date/random, fixed
  * iteration order (the `modules[]` array order). The single source of truth for
@@ -73,6 +79,56 @@ export function moduleStarMultiplier(star: number, data: GameData): number {
   return mult;
 }
 
+const CYCLE_POWER_STATS = new Set(['pointDefense', 'missileDefense', 'siegeDamage', 'shield', 'hullRepair', 'radarPulseRange']);
+export function statStarMultiplier(key: string, multiplier: number): number {
+  if (key === 'mineCharge') return 1;
+  return CYCLE_POWER_STATS.has(key) ? 1 + Math.min(0.30, (multiplier - 1) / 2) : multiplier;
+}
+/** Вклад модуля на звезде `star` и ступени `rarity` — базовые дельты и параметры
+ *  редкости (SZE-5.1), помноженные на множитель звезды: тот же счёт, что в `effectiveStats`. */
+export function moduleContribution(
+  id: string,
+  star: number,
+  data: GameData,
+  rarity?: string,
+): Record<string, number> {
+  const mult = moduleStarMultiplier(star, data);
+  const def = installedModule(data, id);
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(def?.effects.stats ?? {})) out[key] = value * statStarMultiplier(key, mult);
+  if (def && rarity)
+    for (const [key, value] of Object.entries(moduleRarityBonus(def, rarity)))
+      out[key] = (out[key] ?? 0) + value * statStarMultiplier(key, mult);
+  return out;
+}
+
+const STATION_COMBAT_STATS = new Set([
+  'hp', 'shield', 'attack', 'defense', 'attackVsInfantry', 'attackVsVehicle',
+  'defenseVsInfantry', 'defenseVsVehicle', 'aaDamage', 'siegeDamage', 'pointDefense', 'missileDefense',
+]);
+
+function stationStat(value: number | undefined, key: string, scale: number | undefined): number | undefined {
+  if (value === undefined || scale === undefined || !STATION_COMBAT_STATS.has(key)) return value;
+  const result = value * Math.max(0, scale);
+  return result;
+}
+
+function stationStats(stats: Record<string, number>, scale: number | undefined): Record<string, number> {
+  if (scale === undefined) return stats;
+  for (const key of Object.keys(stats)) stats[key] = stationStat(stats[key], key, scale)!;
+  return stats;
+}
+
+function stationModuleScale(key: string, scale: number | undefined): number {
+  return scale !== undefined && STATION_COMBAT_STATS.has(key) ? Math.min(1, Math.max(0, scale)) : 1;
+}
+
+function stationFrame(stats: Record<string, number>, scale: number | undefined, immobile: boolean): Record<string, number> {
+  if (scale !== undefined) stats.hp = Math.max(1, stats.hp ?? 0);
+  if (immobile) stats.speed = 0;
+  return stats;
+}
+
 /** Effective per-ship stats = base `def.stats` + Σ flat additive deltas from each
  *  installed module. Unknown module ids are skipped (base-default, never crash),
  *  exactly as `sumUnitStat` skips unknown units. No modules (undefined/empty) →
@@ -83,31 +139,73 @@ export function moduleStarMultiplier(star: number, data: GameData): number {
  *  ★0 / отсутствующая карта звёзд → прежняя сумма байт-в-байт. */
 export function effectiveStats(
   def: UnitDef,
-  stack: Pick<UnitStack, 'modules' | 'moduleStars' | 'moduleRarity'>,
+  stack: Pick<UnitStack, 'modules' | 'moduleStars' | 'moduleRarity' | 'stationScale'>,
   data: GameData,
 ): Record<string, number> {
-  const out: Record<string, number> = { ...def.stats };
+  const out: Record<string, number> = stationStats({ ...def.stats }, stack.stationScale);
+  if (out.missileDefense === undefined && (out.pointDefense ?? 0) > 0) out.missileDefense = out.pointDefense!;
   const mods = stack.modules;
-  if (!mods) return out;
+  if (!mods) return stationFrame(out, stack.stationScale, def.traits?.includes('immobile') ?? false);
   const stars = stack.moduleStars;
   for (const id of mods) {
-    const m = data.modules[id];
+    const m = installedModule(data, id);
     if (!m) continue;
     const star = stars?.[id] ?? 0;
     const mult = star > 0 ? moduleStarMultiplier(star, data) : 1;
     for (const [k, v] of Object.entries(m.effects.stats)) {
-      out[k] = (out[k] ?? 0) + v * mult;
+      out[k] = (out[k] ?? 0) + v * statStarMultiplier(k, mult) * stationModuleScale(k, stack.stationScale);
     }
     // Параметры редкости (SZE-5.1) — такой же вклад модуля, поэтому и звезда их множит:
     // «редкость даёт параметр, звёздность усиливает параметры».
     const rarity = stack.moduleRarity?.[id];
     if (rarity !== undefined)
       for (const [k, v] of Object.entries(moduleRarityBonus(m, rarity))) {
-        out[k] = (out[k] ?? 0) + v * mult;
+        out[k] = (out[k] ?? 0) + v * statStarMultiplier(k, mult) * stationModuleScale(k, stack.stationScale);
       }
   }
   for (const k of WHOLE_STATS) if (out[k] !== undefined) out[k] = Math.round(out[k]);
-  return out;
+  return stationFrame(out, stack.stationScale, def.traits?.includes('immobile') ?? false);
+}
+
+/** Одна характеристика из {@link effectiveStats} — то же число теми же сложениями в том же
+ *  порядке, но без мешка всех характеристик на каждый стек. Ход мира спрашивает так радар,
+ *  прочность и ремонт каждого флота на каждом отрезке времени, и мешки на FFA-50 стоили
+ *  ~6 мс кадра на ×10. */
+export function effectiveStat(
+  def: UnitDef,
+  stack: Pick<UnitStack, 'modules' | 'moduleStars' | 'moduleRarity' | 'stationScale'>,
+  data: GameData,
+  key: string,
+): number | undefined {
+  if (key === 'speed' && def.traits?.includes('immobile')) return 0;
+  let value = stationStat(ownStat(def.stats, key), key, stack.stationScale);
+  if (key === 'missileDefense' && value === undefined && def.stats.pointDefense > 0)
+    value = stationStat(def.stats.pointDefense, key, stack.stationScale);
+  const mods = stack.modules;
+  if (!mods) return key === 'hp' && stack.stationScale !== undefined ? Math.max(1, value ?? 0) : value;
+  const stars = stack.moduleStars;
+  for (const id of mods) {
+    const m = installedModule(data, id);
+    if (!m) continue;
+    const star = stars?.[id] ?? 0;
+    const mult = star > 0 ? statStarMultiplier(key, moduleStarMultiplier(star, data)) : 1;
+    const v = ownStat(m.effects.stats, key);
+    if (v !== undefined) value = (value ?? 0) + v * mult * stationModuleScale(key, stack.stationScale);
+    const rarity = stack.moduleRarity?.[id];
+    if (rarity !== undefined) {
+      const bonus = ownStat(moduleRarityBonus(m, rarity), key);
+      if (bonus !== undefined) value = (value ?? 0) + bonus * mult * stationModuleScale(key, stack.stationScale);
+    }
+  }
+  if (value !== undefined && (WHOLE_STATS as readonly string[]).includes(key))
+    value = Math.round(value);
+  return key === 'hp' && stack.stationScale !== undefined ? Math.max(1, value ?? 0) : value;
+}
+
+/** Значение собственного перечислимого ключа — то, что `{ ...bag }` и `Object.entries`
+ *  видят в {@link effectiveStats}. */
+function ownStat(bag: Record<string, number>, key: string): number | undefined {
+  return Object.prototype.propertyIsEnumerable.call(bag, key) ? bag[key] : undefined;
 }
 
 /** Прибавка редкости модуля на ступени `rarity` (SZE-5.1): сумма `rarityBonus` всех
@@ -132,19 +230,21 @@ export function moduleRarityBonus(m: ModuleDef, rarity: string): Record<string, 
 export function slotUsage(modules: readonly string[], data: GameData): SlotCounts {
   const use: SlotCounts = { weapon: 0, defense: 0, utility: 0 };
   for (const id of modules) {
-    const m = data.modules[id];
+    const m = installedModule(data, id);
     if (m) use[m.slot] += 1;
   }
   return use;
 }
 
 /** Does hull `def` (unit id `unit`) satisfy a module's `allowed` predicate? All
- *  present fields must hold (domain match, ALL required traits, id in the list). */
+ *  present fields must hold (domain match, ALL required traits, NONE of the excluded
+ *  traits, id in the list). */
 export function moduleAllowed(unit: string, def: UnitDef, m: ModuleDef): boolean {
   const a = m.allowed;
   if (!a) return true;
   if (a.domain && def.domain !== a.domain) return false;
   if (a.traits.length > 0 && !a.traits.every((t) => def.traits.includes(t))) return false;
+  if (a.excludeTraits.some((t) => def.traits.includes(t))) return false;
   if (a.units.length > 0 && !a.units.includes(unit)) return false;
   return true;
 }
@@ -203,7 +303,7 @@ export function validateLoadout(
 export function loadoutCost(modules: readonly string[], data: GameData): ResourceBag {
   const bag: ResourceBag = {};
   for (const id of modules) {
-    const m = data.modules[id];
+    const m = installedModule(data, id);
     if (!m) continue;
     for (const [res, amt] of Object.entries(m.cost)) {
       bag[res] = (bag[res] ?? 0) + amt;
@@ -236,7 +336,7 @@ export interface LoadoutBay {
 export function loadoutBays(slots: ShipSlots, modules: readonly string[], data: GameData): LoadoutBay[] {
   const byType: Record<ShipSlotType, string[]> = { weapon: [], defense: [], utility: [] };
   for (const id of modules) {
-    const m = data.modules[id];
+    const m = installedModule(data, id);
     if (m) byType[m.slot].push(id);
   }
   const bays: LoadoutBay[] = [];
@@ -249,7 +349,7 @@ export function loadoutBays(slots: ShipSlots, modules: readonly string[], data: 
   const universal = slots.universal ?? 0;
   for (let i = 0; i < universal; i++) bays.push({ type: 'universal', module: spill[i] ?? null });
   for (const id of spill.slice(universal)) {
-    bays.push({ type: data.modules[id]!.slot, module: id, extra: true });
+    bays.push({ type: installedModule(data, id)!.slot, module: id, extra: true });
   }
   return bays;
 }
@@ -268,7 +368,7 @@ export function bestFleetStat(
   for (const st of stacks) {
     const def = data.units[st.unit];
     if (!def || !(st.count > 0)) continue;
-    const v = effectiveStats(def, st, data)[stat] ?? 0;
+    const v = effectiveStat(def, st, data, stat) ?? 0;
     if (v > best) best = v;
   }
   return best;

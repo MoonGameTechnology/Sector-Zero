@@ -1,8 +1,18 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { SCORE_LIMIT, kernel, advance, setMatchMode } from './game';
+import { SCORE_LIMIT, kernel, advance, setMatchMode, ctx } from './game';
+import { MODULES } from './protoKernel';
 import { data } from './gameData';
 import { pveState, pveModeId } from '../../packages/client/src/gameData';
-import type { Context } from '../../packages/shared-core/src/index';
+import { GAME_MODULES, type Context } from '../../packages/shared-core/src/index';
+
+// SLIM-4. Списков модулей было два, прототипа и сервера, и они разъезжались: PVR-0.2,
+// FORT-0.2 и FOG-10 ниже — механики, которые жили в одном списке и не срабатывали на
+// хосте с другим. Теперь оба хоста берут один массив ядра, и сторож держит именно это.
+describe('single module list (SLIM-4)', () => {
+  it('the campaign uses the canonical kernel', () => {
+    expect(MODULES).toBe(GAME_MODULES);
+  });
+});
 
 // Порог победы по очкам — конфиг матча прототипа (`protoKernel.ts`), а не механика
 // ядра: `victoryModule` читает его из `ctx.config.victory.scoreLimit`. Проверка жила
@@ -13,6 +23,19 @@ describe('victory score limit', () => {
   it('sits below the ~60% domination line so the score race can resolve first', () => {
     expect(SCORE_LIMIT).toBe(1100);
     expect(SCORE_LIMIT).toBeLessThan(0.6 * 2410); // 2410 = board base points
+  });
+
+  it('duel and four-player FFA: the points of the whole map and their capture share (BAL-16)', () => {
+    for (const [mapId, scoreLimit, dominationPercent] of [
+      ['duel-1', 910, 0.9], // the duel plays for capitals; 90% is its second way (2026-11-20)
+      ['ffa-4', 840, 0.8],
+    ] as const) {
+      expect(ctx(0, { mapId }).config?.victory).toMatchObject({
+        scoreLimit,
+        dominationPercent,
+      });
+    }
+    expect(ctx(0, { mapId: 'team-2v2' }).config?.victory?.dominationPercent).toBeUndefined();
   });
 });
 

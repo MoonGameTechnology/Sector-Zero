@@ -1,0 +1,119 @@
+{
+  "boards": {
+    "duel-1": {
+      "kit": "duel-1",
+      "seats": 2,
+      "step": 280,
+      "radius": 1500,
+      "provinces": [290, 410]
+    },
+    "ffa-4": {
+      "kit": "ffa-4",
+      "seats": 4,
+      "step": 280,
+      "radius": 1600,
+      "provinces": [320, 440]
+    },
+    "ffa-14": {
+      "kit": "ffa-4",
+      "seats": 14,
+      "step": 355,
+      "radius": 2680,
+      "provinces": [550, 730]
+    },
+    "team-2v2": {
+      "kit": "team-2v2",
+      "seats": 4,
+      "step": 280,
+      "radius": 1600,
+      "provinces": [300, 430]
+    },
+    "team-3v3": {
+      "kit": "team-3v3",
+      "seats": 6,
+      "step": 300,
+      "radius": 2000,
+      "provinces": [390, 570]
+    },
+    "ffa-20": {
+      "kit": "ffa-20",
+      "seats": 20,
+      "step": 340,
+      "radius": 1,
+      "provinces": [558, 558],
+      "layout": "reshuffle"
+    },
+    "ffa-50": {
+      "kit": "ffa-50",
+      "seats": 50,
+      "step": 340,
+      "radius": 1,
+      "provinces": [834, 834],
+      "layout": "reshuffle"
+    }
+  },
+  "inhabitants": {
+    "pirate": "outer",
+    "swarm": "inner",
+    "neutral": "outer"
+  },
+  "fields": {
+    "asteroid": {
+      "kind": "asteroid",
+      "terrain": "asteroid_field",
+      "weight": 1
+    },
+    "nebula": {
+      "kind": "nebula",
+      "terrain": "nebula",
+      "weight": 1
+    },
+    "dead_world": {
+      "kind": "dead_world",
+      "terrain": "depleted_system",
+      "weight": 1
+    },
+    "debris": {
+      "kind": "debris_field",
+      "terrain": "derelict_graveyard",
+      "weight": 1
+    },
+    "void": {
+      "kind": "empty",
+      "terrain": "deep_void",
+      "weight": 1
+    },
+    "ion_storm": {
+      "kind": "ion_storm",
+      "terrain": "ion_storm",
+      "weight": 1
+    }
+  },
+  "biomes": {
+    "nebula": "nebula",
+    "massif": "asteroid",
+    "storm": "ion_storm",
+    "graveyard": "debris",
+    "wastes": "dead_world",
+    "expanse": "void"
+  },
+  "biomeShare": 0.52,
+  "approaches": ["empty", "nebula", "asteroid", "dead_world"],
+  "stars": ["yellow_dwarf", "red_giant", "blue_giant", "white_dwarf"],
+  "regionNames": [
+    "orin-nebula",
+    "vella-nebula",
+    "talos-storm",
+    "arvena-massif",
+    "erim-wastes",
+    "tessa-wastes",
+    "solan-massif",
+    "mirra-massif",
+    "morven-expanse",
+    "larna-massif",
+    "expedition-graveyard",
+    "ardan-nebula",
+    "ormina-massif",
+    "kestrel-nebula"
+  ]
+}

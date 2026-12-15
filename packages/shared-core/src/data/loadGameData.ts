@@ -26,6 +26,7 @@ export function composeGameDataBundle(readJson: JsonReader): Record<string, unkn
     units: readJson('units.json'),
     factions: readJson('factions.json'),
     buildings: readJson('buildings.json'),
+    scoring: readJson('scoring.json'),
     events: readJson('events.json'),
     sectors: readJson('sectors.json'),
     sectorKinds: readJson('sectorKinds.json'),
@@ -33,10 +34,10 @@ export function composeGameDataBundle(readJson: JsonReader): Record<string, unkn
     technologies: readJson('technologies.json'),
     scientists: readJson('scientists.json'),
     modules: readJson('modules.json'),
+    corporateModules: readJson('corporateModules.json'),
     heroes: readJson('heroes.json'),
     heroAbilities: readJson('heroAbilities.json'),
     heroPassives: readJson('heroPassives.json'),
-    heroSkillTrees: readJson('heroSkillTrees.json'),
     heroGrades: readJson('heroGrades.json'),
     sectorZeroStars: readJson('sectorZeroStars.json'),
     sectorZeroShop: readJson('sectorZeroShop.json'),
@@ -46,6 +47,7 @@ export function composeGameDataBundle(readJson: JsonReader): Record<string, unkn
     veteran: readJson('veteran.json'),
     promotion: readJson('promotion.json'),
     market: readJson('market.json'),
+    timeValue: readJson('timeValue.json'),
   };
 }
 

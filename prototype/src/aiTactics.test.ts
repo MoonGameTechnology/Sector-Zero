@@ -261,18 +261,14 @@ describe('AI-BAL-7 — осада (`fleet.bombard`)', () => {
     expect(only(orders, 'fleet.bombard')).toHaveLength(1);
   });
 
-  it('ПУСТОЙ гарнизон занимается без десанта — `captureOnArrival` тут уже не сработает', () => {
-    // Мир пустеет уже ПОД флотом (гарнизон добит), а захват прилётом судит по прилёту,
-    // которого давно не было. Без этой ветки мир не берёт никто, и осада встала бы на
-    // место бесплатного захвата.
+  it('бот без десанта не отдаёт приказ штурма пустой планеты', () => {
     const s = game2();
     const target = homeOf(s, 'p1');
     const staged: GameState = {
       ...siegeState(s),
       planets: { ...s.planets, [target]: { ...s.planets[target]!, garrison: [] } },
     };
-    expect(only(aiOrders(staged, 'p2', 'expand', 'strong'), 'fleet.assault')).toHaveLength(1);
-    expect(only(aiOrders(staged, 'p2', 'expand', 'strong'), 'fleet.bombard')).toHaveLength(0);
+    expect(only(aiOrders(staged, 'p2', 'expand', 'strong'), 'fleet.assault')).toHaveLength(0);
   });
 
   it('слабый бот осаждает тоже (слабый знает то же, 2026-09-28)', () => {

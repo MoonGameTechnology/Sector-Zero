@@ -25,6 +25,7 @@ import { t } from '../../localization/runtime';
 import { HOTKEYS, SPEED_SLOTS, capOf, hotkeyStep, type HotkeyAction } from '../../decisions/hotkeys';
 import { typingTarget } from './backGesture';
 import { readBool, writeBool } from './prefs';
+import { pickPinned } from './quickDock';
 
 /** Сколько памятка стоит на экране. */
 export const MEMO_MS = 14_000;
@@ -37,15 +38,20 @@ const LEARNED = 'void.keys.learned';
 const BUTTONS: Partial<Record<HotkeyAction, readonly string[]>> = {
   tech: ['rail-tech', 'holo-tech'],
   production: ['rail-constructor', 'holo-constructor'],
+  heroes: ['holo-heroes'],
   events: ['rail-log'],
   messages: ['rail-msgs'],
   help: ['rail-help'],
+  // Колонка быстрого доступа справа (`quickDock.ts`): клавиша — значком под курсором.
+  aviation: ['qd-avia'],
+  spies: ['qd-spy'],
 };
 
 /** Строки памятки: клавиша и ключ подписи. */
 const MEMO: readonly { action: HotkeyAction; label: string }[] = [
   { action: 'tech', label: 'rail.tech.title' },
   { action: 'production', label: 'rail.constructor.label' },
+  { action: 'heroes', label: 'hero.win.title' },
   { action: 'events', label: 'rail.log.label' },
   { action: 'home', label: 'keys.memo.home' },
   { action: 'next-fleet', label: 'keys.memo.next-fleet' },
@@ -69,7 +75,7 @@ const shown = (el: HTMLElement | null | undefined): el is HTMLElement => !!el &&
 const capFor = (action: HotkeyAction): string =>
   capOf(HOTKEYS.find((k) => k.action === action)!.codes[0]!, t('key.space'));
 const speedChips = (): HTMLElement[] =>
-  [...document.querySelectorAll<HTMLElement>('#speedbar .spd-mult-pc .spdmini')].slice(0, SPEED_SLOTS);
+  [...document.querySelectorAll<HTMLElement>('#speedbar .spd-mult .spdmini')].slice(0, SPEED_SLOTS);
 
 export function initPcHotkeys(host: PcHotkeysHost) {
   // --- подсказки кнопок (правило 2) ---------------------------------------------------------
@@ -176,6 +182,8 @@ export function initPcHotkeys(host: PcHotkeysHost) {
       }
       case 'speed':
         return press(speedChips()[slot]);
+      case 'pinned':
+        return pickPinned(slot);
       default: {
         // Вкладка над картой и кнопка рельсы открывают одно окно: жмём одну, светим обе.
         const buttons = (BUTTONS[action] ?? []).map(byId).filter(shown);

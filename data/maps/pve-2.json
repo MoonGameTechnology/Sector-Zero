@@ -14,7 +14,10 @@
       "owner": "p1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "farm"
+        },
+        {
+          "type": "mine"
         },
         {
           "type": "shipyard",

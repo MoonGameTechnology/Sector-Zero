@@ -16,13 +16,16 @@ import { readFileSync } from 'node:fs';
 import { setLocale, t } from '../../localization/runtime';
 import {
   createInitialState,
+  UNCONTROLLED_OUTPUT,
   type Fleet,
   type GameState,
   type Planet,
   type Player,
 } from '../../packages/shared-core/src/index';
+import type { ControlCounterView } from '../../decisions/controlCounter';
 import type { MissionRow } from '../../decisions/missionView';
 import { clockHM, countdownHMS } from './format';
+import { liveTimerHtml } from './liveTimers';
 import { stewFmtDur } from './stewardScreen';
 import { DAY, HOUR } from './time';
 
@@ -30,11 +33,12 @@ import { DAY, HOUR } from './time';
 beforeAll(() => setLocale('ru'));
 
 /** Узел страницы: ровно то, что полоса трогает у DOM. `innerHTML` считает записи — по ним
- *  видно, перерисовал ли кадр узел. */
+ *  видно, перерисовал ли кадр узел; `writes` так же считает записи текста и `hidden`. */
 class FakeEl {
-  textContent = '';
   title = '';
-  hidden = false;
+  writes = 0;
+  private text = '';
+  private hide = false;
   scrollTop = 0;
   className = '';
   style: Record<string, string> = {};
@@ -58,6 +62,20 @@ class FakeEl {
     },
   };
   constructor(readonly id = '') {}
+  get textContent(): string {
+    return this.text;
+  }
+  set textContent(v: string) {
+    this.text = v;
+    this.writes++;
+  }
+  get hidden(): boolean {
+    return this.hide;
+  }
+  set hidden(v: boolean) {
+    this.hide = v;
+    this.writes++;
+  }
   get innerHTML(): string {
     return this.html;
   }
@@ -82,6 +100,9 @@ class FakeEl {
   }
   querySelector(): null {
     return null;
+  }
+  querySelectorAll(): FakeEl[] {
+    return [];
   }
   /** Нажатие по узлу; `target` — во что попал палец (по умолчанию сам узел). */
   click(target: unknown = this): void {
@@ -188,16 +209,17 @@ async function boot(
     scoreLimit: 1000,
     nick: '',
     income: { credits: 12, metal: -3 } as Record<string, number>,
+    control: null as ControlCounterView | null,
+    roster: null as Array<{ id: string; capital: boolean; controlled: boolean }> | null,
     mobile: false,
     aiSeats: 2,
     speedControl: true,
-    holographic: false,
+    lesson: false,
     allyPulsing: false,
     missionsOpen: false,
     desktop: false,
     pc: true,
     net: false,
-    admitted: true,
     unread: 0,
     run: false,
     sectorZero: false,
@@ -223,7 +245,6 @@ async function boot(
     toasts: [] as string[],
     jumps: [] as string[],
     saves: [] as unknown[],
-    floats: [] as Array<[boolean, Record<string, unknown>]>,
     wallet: 0,
     storage: { ...(opts.folded ? { 'vd.swarmDossier.folded': '1' } : {}) } as Record<
       string,
@@ -237,7 +258,11 @@ async function boot(
     note: (text: string, at?: unknown) => void rec.notes.push([text, at]),
     toast: (text: string) => void rec.toasts.push(text),
   }));
-  vi.doMock('./mapCamera', () => ({ jumpToPing: (id: string) => void rec.jumps.push(id) }));
+  vi.doMock('./mapCamera', () => ({
+    jumpToPing: (id: string) => void rec.jumps.push(id),
+    jumpTo: (id: string, kind: string) => void rec.jumps.push(`${kind}:${id}`),
+  }));
+  vi.doMock('../../decisions/controlRoster', () => ({ controlRoster: () => env.roster }));
   vi.doMock('./mapFog', () => ({
     fleetSeen: () => env.seen,
     known: () => false,
@@ -254,8 +279,8 @@ async function boot(
     get NET() {
       return env.net;
     },
-    get netAdmitted() {
-      return env.admitted;
+    get netWorld() {
+      return env.net;
     },
   }));
   vi.doMock('./sectorRun', () => ({
@@ -274,12 +299,6 @@ async function boot(
       return env.soloSave;
     },
     saveSolo: (manual: unknown) => void rec.saves.push(manual),
-  }));
-  vi.doMock('./purseFloats', () => ({
-    initPurseFloats: () => ({
-      watch: (active: boolean, readings: Record<string, unknown>) =>
-        void rec.floats.push([active, readings]),
-    }),
   }));
   vi.doMock('./graphicsPrefs', () => ({ motionOn: () => true, pcUi: () => env.pc }));
   vi.doMock('./allyScreen', () => ({ ALLY_EMBLEM: '⬡' }));
@@ -306,6 +325,7 @@ async function boot(
   });
   vi.stubGlobal('document', {
     getElementById: (id: string) => (id === 'spd-dev' && !opts.dev ? null : el(id)),
+    querySelector: () => null,
     querySelectorAll: (q: string) =>
       q === '[data-speed]' ? speedBtns : q === '[data-mult]' ? mults : [],
     createElement: () => new FakeTemplate(),
@@ -343,10 +363,11 @@ async function boot(
     scoreLimit: () => env.scoreLimit,
     nick: () => env.nick,
     income: () => env.income,
+    control: () => env.control,
     mobile: () => env.mobile,
     aiSeats: () => env.aiSeats,
     speedControl: () => env.speedControl,
-    holographic: () => env.holographic,
+    lessonSpeed: () => env.lesson,
     phoneSpeed: () => ({ sync: (...args: unknown[]) => void rec.sync.push(args) }) as never,
     phoneBadges: (battles, unread) => void rec.phone.push([battles, unread]),
     allyPulsing: () => env.allyPulsing,
@@ -376,26 +397,68 @@ afterEach(() => {
 });
 
 describe('строка статуса', () => {
-  it('часы — время суток, в забеге Sector Zero — сколько забег идёт', async () => {
+  it('часы только в забеге Sector Zero: в партии время суток уже на карточке дня', async () => {
     const { m, el } = await boot();
-    m.renderTopBar(0, false, []);
-    expect(el('devline-head').innerHTML).toBe(`<span id="clock">${clockHM(DAY + 3 * HOUR)}</span>`);
+    m.renderTopBar([]);
+    expect(el('devline-head').innerHTML).toBe('');
     const run = await boot({ sectorZero: true });
-    run.m.renderTopBar(0, false, []);
-    expect(run.el('devline-head').innerHTML).not.toBe(
-      `<span id="clock">${clockHM(DAY + 3 * HOUR)}</span>`,
-    );
+    run.m.renderTopBar([]);
+    expect(run.el('devline-head').innerHTML).toContain('id="clock"');
+    expect(run.el('devline-head').innerHTML).not.toContain(clockHM(DAY + 3 * HOUR));
   });
 
   it('чип задач несёт счёт закрытых и открытость панели; ни одной задачи — чипа нет', async () => {
     const { m, el, env } = await boot({ missionsOpen: true });
-    m.renderTopBar(0, false, [mission(true), mission(false)]);
+    m.renderTopBar([mission(true), mission(false)]);
     const tail = el('devline-status').innerHTML;
     expect(tail).toContain('data-missions="1" aria-expanded="true"');
     expect(tail).toContain(`<span>${t('hud.missions.label')}</span><b>1/2</b>`);
     env.missionsOpen = false;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('devline-status').innerHTML).not.toContain('data-missions');
+  });
+
+  it('чип управления — планеты и лимит первым за часами; сверх лимита красный; нет лимита — нет чипа', async () => {
+    const { m, el, env } = await boot({ control: { planets: 4, limit: 5, over: 0 } });
+    m.renderTopBar([mission(false)]);
+    const tail = el('devline-status').innerHTML;
+    expect(tail.startsWith('<button type="button" class="dl-control" data-control="1"')).toBe(true);
+    expect(tail).toContain(`title="${t('hud.control.title')}"`);
+    expect(tail).toContain(`<span>${t('hud.control.label')}</span><b>4/5</b>`);
+    expect(tail.indexOf('data-control')).toBeLessThan(tail.indexOf('data-missions'));
+    env.control = { planets: 7, limit: 5, over: 2 };
+    m.renderTopBar([]);
+    expect(el('devline-status').innerHTML).toContain('class="dl-control over" data-control="1"');
+    expect(el('devline-status').innerHTML).toContain('<b>7/5</b>');
+    env.control = null;
+    m.renderTopBar([]);
+    expect(el('devline-status').innerHTML).not.toContain('data-control');
+  });
+
+  it('нажатие на чип управления открывает список планет с правилом; строка ведёт к планете', async () => {
+    const { m, el, env, rec } = await boot({ control: { planets: 2, limit: 1, over: 1 } });
+    env.roster = [
+      { id: 'C', capital: true, controlled: true },
+      { id: 'P', capital: false, controlled: false },
+    ];
+    const p = Math.round(UNCONTROLLED_OUTPUT * 100);
+    const panel = el('controlpanel');
+    el('devline').click(hit('[data-control]'));
+    expect(panel.hidden).toBe(false);
+    expect(panel.innerHTML).toContain(t('hud.control.tip.over', { n: 1, limit: 1, over: 1, p }));
+    expect(panel.innerHTML).toContain('data-control-go="C"');
+    expect(panel.innerHTML).toContain('<span class="mp-name">«P»</span>');
+    m.renderTopBar([]);
+    expect(el('devline-status').innerHTML).toContain('data-control="1" aria-expanded="true"');
+    panel.click(hit('[data-control-go]', { dataset: { controlGo: 'P' } }));
+    expect(panel.hidden).toBe(true);
+    expect(rec.jumps).toEqual(['goto:P']);
+    expect(rec.notes).toEqual([]);
+    // Ступень лестницы «назад» закрывает открытый список.
+    el('devline').click(hit('[data-control]'));
+    expect(m.controlListOpen()).toBe(true);
+    m.closeControlList();
+    expect(m.controlListOpen()).toBe(false);
   });
 
   it('волна стоит у часов: номер, всего и отсчёт до следующей', async () => {
@@ -404,62 +467,70 @@ describe('строка статуса', () => {
       ...env.s,
       pve: { waveNumber: 2, totalWaves: 5, nextWaveAt: env.s.time + 90 * 60_000 },
     } as GameState;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     const tail = el('devline-status').innerHTML;
     expect(tail).toContain(t('hud.wave', { n: 2, m: 5 }));
-    expect(tail).toContain(t('hud.wave.next', { in: countdownHMS(90 * 60_000) }));
+    // В разметке — срок волны под живой патч, а не цифры (`liveTimers.ts`): с цифрами полоса
+    // с её кнопками пересобиралась бы каждую игровую секунду.
+    const nextAt = env.s.time + 90 * 60_000;
+    expect(tail).toContain(t('hud.wave.next', { in: liveTimerHtml(nextAt, 'hms') }));
+    const writes = el('devline-status').htmlWrites;
+    env.s = { ...env.s, time: env.s.time + 25 * 60_000 } as GameState;
+    m.renderTopBar([]);
+    expect(el('devline-status').htmlWrites).toBe(writes);
   });
 
   it('чип союзника — только в забеге после встречи, мигает по хуку игры', async () => {
     const { m, el, env } = await boot({ allyStep: 'advance' });
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('devline-status').innerHTML).not.toContain('data-ally-open');
     env.run = true;
     env.allyPulsing = true;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     const tail = el('devline-status').innerHTML;
     expect(tail).toContain('class="dl-ally pulse" data-ally-open="1"');
     expect(tail).toContain(`<b>${t('ally.step.advance')}</b>`);
   });
 
-  it('Суверены в строке статуса — без числа, в забеге их нет; кошелёк забега рисуется каждый кадр', async () => {
+  it('Суверены скрыты в матче; кошелёк забега рисуется каждый кадр', async () => {
     const { m, el, env, rec } = await boot();
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     const status = el('devline-status').innerHTML;
-    expect(status).toContain('class="dl-donate" data-donate="1"');
-    expect(status).toContain(`aria-label="${t('donate.open')}"`);
-    expect(status).not.toMatch(/dl-donate[^]*<b>/);
+    expect(status).not.toContain('class="dl-donate" data-donate="1"');
+    expect(status).not.toContain(`aria-label="${t('donate.open')}"`);
+    expect(status).not.toContain('<b>…</b>');
     env.toolsHidden = true;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('devline-status').innerHTML).not.toContain('data-donate');
     expect(rec.wallet).toBe(2);
   });
 
   it('сохранение одиночной партии: «сохранить» всегда, «продолжить» — только на паузе', async () => {
     const { m, el, env } = await boot({ soloSave: true });
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('devline-status').innerHTML).toContain('data-solo-save="1"');
     expect(el('devline-status').innerHTML).not.toContain('data-solo-play');
     env.speed = 0;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('devline-status').innerHTML).toContain('data-solo-play="1"');
     env.net = true;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('devline-status').innerHTML).not.toContain('data-solo');
   });
 
   it('без перемен узел не перерисовывается; забытая строка рисуется заново', async () => {
     const { m, el } = await boot({ soloSave: true });
-    m.renderTopBar(0, false, []);
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
+    m.renderTopBar([]);
     expect(el('devline-status').htmlWrites).toBe(1);
-    expect(el('devline-head').htmlWrites).toBe(1);
+    // Часов в партии нет (они только в забеге): пустую голову строки писать нечего.
+    expect(el('devline-head').htmlWrites).toBe(0);
     m.forgetStatusLine();
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('devline-status').htmlWrites).toBe(2);
   });
 
-  it('нажатия строки ведут к игре: задачи, союзник, магазин, сохранение и «продолжить»', async () => {
+  it('нажатия строки ведут к игре: задачи, союзник, сохранение и «продолжить»', async () => {
     const { m, el, env, rec } = await boot({ soloSave: true, speed: 0 });
     m.applyTimeSpeed(10);
     env.speed = 0;
@@ -472,7 +543,7 @@ describe('строка статуса', () => {
     line.click(hit('[data-solo-play]'));
     expect(rec.missionToggles).toBe(1);
     expect(rec.allyOpens).toBe(1);
-    expect(rec.toasts).toEqual([t('donate.where')]);
+    expect(rec.toasts).toEqual([]);
     expect(rec.saves).toEqual([true]);
     // «Продолжить» — темп кнопки ▶ и без нагона: время паузы мир не отыгрывает.
     expect(rec.speeds).toEqual([PLAY * 10]);
@@ -482,9 +553,22 @@ describe('строка статуса', () => {
 });
 
 describe('ряд 1 шапки', () => {
+  it('показывает захват столицы и обновляет его при неизменном счёте', async () => {
+    const { m, env, el } = await boot();
+    env.s.modeId = 'capital_duel';
+    env.s.match.capitalObjectives = {
+      p1: { planetId: 'own', owner: 'p1' }, p2: { planetId: 'enemy', owner: 'p2' },
+    };
+    m.renderTopBar([]);
+    expect(el('tbscore').textContent).toBe(t('hud.capital.progress', { n: 0, total: 1 }));
+    env.s.match.capitalObjectives.p2!.owner = 'p1';
+    m.renderTopBar([]);
+    expect(el('tbscore').textContent).toBe(t('hud.capital.progress', { n: 1, total: 1 }));
+    expect(el('tbscore').classList.contains('win')).toBe(true);
+  });
   it('позывной, живое место, ✦-чип очков и день с отсчётом — цифрами', async () => {
     const { m, el } = await boot({ nick: '  Капитан ' });
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('tbname').textContent).toBe('Капитан');
     expect(el('tbplace').textContent).toBe(t('hud.place', { p: 2, n: 3 }));
     expect(el('tbscore').textContent).toBe('✦ 120/1000');
@@ -493,13 +577,24 @@ describe('ряд 1 шапки', () => {
     expect(el('tbeta').textContent).toBe(countdownHMS(DAY - 3 * HOUR));
   });
 
+  it('кадр переписывает только сменившийся текст: отсчёт дня — да, остальное — нет', async () => {
+    const { m, el, env } = await boot();
+    m.renderTopBar([]);
+    const ids = ['tbname', 'tbplace', 'tbscore', 'tbday', 'tbeta', 'msgbadge'];
+    const before = ids.map((id) => el(id).writes);
+    env.s = { ...env.s, time: env.s.time + 1000 }; // секунда: сменился только отсчёт дня
+    m.renderTopBar([]);
+    m.renderTopBar([]);
+    expect(ids.map((id, i) => el(id).writes - before[i]!)).toEqual([0, 0, 0, 0, 1, 0]);
+  });
+
   it('пустой ввод — имя дома; порог взят — чип светится; без счёта места нет', async () => {
     const { m, el, env } = await boot({ scoreLimit: 120 });
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('tbname').textContent).toBe('Орион');
     expect(el('tbscore').classList.contains('win')).toBe(true);
     env.s = { ...env.s, match: { ...env.s.match, scores: {} } } as GameState;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('tbplace').textContent).toBe('');
   });
 
@@ -517,7 +612,7 @@ describe('ряд 1 шапки', () => {
 describe('плашки ресурсов', () => {
   it('пять ресурсов сессии; пустой и не текущий гаснет; биомасса — только когда она есть', async () => {
     const { m, el, env } = await boot();
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     const chips = el('purse').children;
     expect(chips.map((c) => c.dataset.res)).toEqual([
       'credits',
@@ -529,17 +624,17 @@ describe('плашки ресурсов', () => {
     expect(chips[2]!.className).toBe('res dead');
     expect(chips[0]!.className).toBe('res');
     env.s.players.p1!.resources.biomass = 5;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('purse').children.map((c) => c.dataset.res)).toContain('biomass');
   });
 
   it('кадр меняет число на месте: узел плашки тот же, и клик по нему не теряется', async () => {
     const { m, el, env } = await boot();
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     const metal = el('purse').children[1]!;
     const before = metal.innerHTML;
     env.s.players.p1!.resources.metal = 41;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('purse').children[1]).toBe(metal);
     expect(metal.innerHTML).not.toBe(before);
     expect(metal.innerHTML).toContain('<b>41</b>');
@@ -548,21 +643,10 @@ describe('плашки ресурсов', () => {
   it('долг по ресурсу — ⚠ вместо скорости', async () => {
     const { m, el, env } = await boot();
     env.s.players.p1!.arrears = ['energy'] as never;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     const energy = el('purse').children.find((c) => c.dataset.res === 'energy')!;
     expect(energy.className).toBe('res short');
     expect(energy.innerHTML).toContain('<em class="dn">⚠</em>');
-  });
-
-  it('«+N» под плашками следит только за миром на экране', async () => {
-    const { m, rec, env } = await boot();
-    m.renderTopBar(0, false, []);
-    m.renderTopBar(0, true, []); // карта готовится
-    env.net = true;
-    env.admitted = false;
-    m.renderTopBar(0, false, []); // сеть ещё не впустила
-    expect(rec.floats.map(([active]) => active)).toEqual([true, false, false]);
-    expect(rec.floats[0]![1].metal).toEqual({ stock: 40, perHour: -3 });
   });
 
   it('нажатие по плашке открывает карточку ресурса', async () => {
@@ -576,7 +660,7 @@ describe('плашки ресурсов', () => {
 describe('значки внимания', () => {
   it('ноль прячет значок; мой бой и письма зеркалятся на гамбургер, пока панель закрыта', async () => {
     const { m, el, env, rec } = await boot();
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('msgbadge').style.display).toBe('none');
     expect(el('alertbadge').style.display).toBe('none');
     // Зеркало скрыто разметкой и без внимания не трогается: пустая строка и есть «скрыть».
@@ -586,7 +670,7 @@ describe('значки внимания', () => {
       ...env.s,
       battles: { b1: { id: 'b1', location: 'A', sides: [{ owner: 'p1' }, { owner: 'p2' }] } },
     } as unknown as GameState;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('msgbadge').style.display).toBe('');
     expect(el('msgbadge').textContent).toBe('2');
     expect(el('alertbadge').style.display).toBe('grid');
@@ -595,7 +679,7 @@ describe('значки внимания', () => {
     expect(el('railalert').textContent).toBe('3');
     expect(rec.phone.at(-1)).toEqual([1, 2]);
     el('rail').classList.add('open');
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('railalert').style.display).toBe('none');
   });
 
@@ -605,10 +689,10 @@ describe('значки внимания', () => {
       ...env.s,
       battles: { b2: { id: 'b2', location: 'E', sides: [{ owner: 'p2' }, { owner: 'p3' }] } },
     } as unknown as GameState;
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('alertbadge').style.display).toBe('none');
     env.engaged.add('b2');
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(el('alertbadge').textContent).toBe('1');
   });
 });
@@ -737,24 +821,65 @@ describe('полоса скорости', () => {
     m.applyTimeSpeed(10);
     m.renderSpeedbar();
     expect(el('speedbar').classList.contains('spd-run')).toBe(false);
-    expect(rec.sync.at(-1)).toEqual([true, 'play', 10]);
+    expect(rec.sync.at(-1)).toEqual([true, 'play', 10, null]);
     env.toolsHidden = true;
     m.renderSpeedbar();
     expect(el('speedbar').classList.contains('spd-run')).toBe(true);
-    expect(rec.sync.at(-1)).toEqual([true, 'play', null]);
+    expect(rec.sync.at(-1)).toEqual([true, 'play', null, null]);
     env.inMatch = false;
     m.renderSpeedbar();
     expect(rec.sync.at(-1)![0]).toBe(false);
   });
 
-  it('ПК без дев-управления временем прячет полосу; голографический интерфейс её держит', async () => {
-    const { m, el, env } = await boot({ speedControl: false });
+  it('пауза одиночной партии отдаёт телефонной кнопке «продолжить»; нажатие снимает паузу', async () => {
+    const { m, env, rec } = await boot({ mobile: true, pc: false, soloSave: true });
+    m.applyTimeSpeed(10);
+    m.renderSpeedbar();
+    expect(rec.sync.at(-1)![3]).toBeNull();
+    env.speed = 0;
+    rec.speeds.length = 0;
+    m.renderSpeedbar();
+    const resume = rec.sync.at(-1)![3] as () => void;
+    expect(rec.sync.at(-1)![1]).toBe('pause');
+    resume();
+    expect(rec.speeds.at(-1)).toBeGreaterThan(0);
+    expect(rec.clockRestarts).toBe(1);
+    env.net = true;
+    m.renderSpeedbar();
+    expect(rec.sync.at(-1)![3]).toBeNull();
+  });
+
+  it('ПК без дев-управления временем прячет полосу: пустой коробки в углу карты нет', async () => {
+    const { m, el } = await boot({ speedControl: false });
     m.renderSpeedbar();
     expect(el('speedbar').style.display).toBe('none');
     expect(el('spd-ctl').style.display).toBe('none');
-    env.holographic = true;
+  });
+
+  it('в сети управления временем нет и на ПК с дев-выключателем — полоса гаснет целиком', async () => {
+    const { m, el, env } = await boot({ speedControl: true });
     m.renderSpeedbar();
+    expect(el('spd-ctl').style.display).toBe('');
+    env.net = true;
+    m.renderSpeedbar();
+    expect(el('spd-ctl').style.display).toBe('none');
+    expect(el('speedbar').style.display).toBe('none');
+  });
+
+  it('обучение несёт фишку ×300 и на ПК без дев-управления временем, а в сети — нет', async () => {
+    const { m, el, env } = await boot({ speedControl: false });
+    m.renderSpeedbar();
+    expect(el('spd-lesson').style.display).toBe('none');
+    expect(el('speedbar').style.display).toBe('none');
+    env.lesson = true;
+    m.renderSpeedbar();
+    expect(el('spd-lesson').style.display).toBe('');
+    expect(el('spd-ctl').style.display).toBe('');
     expect(el('speedbar').style.display).toBe('');
+    env.net = true;
+    m.renderSpeedbar();
+    expect(el('spd-lesson').style.display).toBe('none');
+    expect(el('speedbar').style.display).toBe('none');
   });
 
   it('▶▶▶ дев-забега — свой темп и видна только в дев-забеге', async () => {
@@ -770,6 +895,10 @@ describe('полоса скорости', () => {
     m.renderSpeedbar();
     expect(el('spd-dev').hidden).toBe(false);
     expect(rec.sync.at(-1)![1]).toBe('dev');
+    // Кадр без перемены не переписывает `hidden`: браузер заново стилизовал бы кнопку.
+    const writes = el('spd-dev').writes;
+    m.renderSpeedbar();
+    expect(el('spd-dev').writes).toBe(writes);
   });
 });
 
@@ -797,14 +926,14 @@ describe('досье Роя', () => {
   it('на телефоне вход — язычок: он открывает досье диалогом, «Закрыть» возвращает фокус', async () => {
     const { m, el, env } = await boot();
     env.s = pve(env.s);
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     const tab = el('swarm-tab');
     expect(tab.hidden).toBe(false);
     expect(el('rail-dossier').style.display).toBe('');
     tab.click();
     const win = el('swarm-dossier');
     expect(win.classList.contains('show')).toBe(true);
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
     expect(tab.hidden).toBe(true); // ручка уже выдвинутой панели не нужна
     m.closeSwarmDossier();
     expect(win.classList.contains('show')).toBe(false);
@@ -832,7 +961,7 @@ describe('досье Роя', () => {
     el('swarm-dossier-body').click(hit('[data-jump]', { dataset: { jump: 'N' } }));
     expect(rec.jumps).toEqual(['N']);
     expect(el('swarm-dossier').classList.contains('show')).toBe(false);
-    m.renderTopBar(0, false, []);
+    m.renderTopBar([]);
   });
 
   it('смена матча прячет досье старого матча', async () => {
@@ -846,20 +975,25 @@ describe('досье Роя', () => {
 
 describe('стык с main.ts', () => {
   const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  // Установка партии — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+  const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
 
   it('main поднимает полосу один раз и зовёт её кадр', () => {
     expect(MAIN.match(/\ninitTopBar\(\{/g)).toHaveLength(1);
-    expect(MAIN).toMatch(
-      /\n {2}renderTopBar\(nowReal, preparingMap, missions\);\n {2}missionPanel\.render\(missions\);/,
-    );
+    expect(MAIN).toMatch(/\n {2}renderTopBar\(missions\);\n {2}missionPanel\.render\(missions\);/);
     expect(MAIN).toMatch(/renderEndScreen\(\);\s*renderSpeedbar\(\);/);
     expect(MAIN).toContain('updateThreatAlerts(); // «враг у ваших рубежей»');
     expect(MAIN).toContain('onToggle: forgetStatusLine,');
+    // Счётчик управления — памятка кадра на общем списке миров, как доход: не седьмой обход
+    // всех миров за кадр.
+    expect(MAIN).toContain(
+      "perWorld('control', () => controlCounter(s, data, ME, controlLimitOf(s, ME), worldPlanets()))",
+    );
   });
 
   it('смена матча сбрасывает тревоги и прячет досье', () => {
-    expect(MAIN).toMatch(/\n {2}hideSwarmDossier\(\);/);
-    expect(MAIN).toMatch(/\n {2}resetThreatAlerts\(\);/);
+    expect(LIFE).toMatch(/\n {2}hideSwarmDossier\(\);/);
+    expect(LIFE).toMatch(/\n {2}resetThreatAlerts\(\);/);
   });
 
   it('копий полосы в main не осталось', () => {

@@ -23,15 +23,11 @@
  * за рекламу не показывается», и отсутствие рекламы — нормальное состояние, а не поломка
  * игрового цикла. Включение способа — смена флага, а не переписывание витрины.
  */
-import { knownSkillNodes, type GameData } from '../packages/shared-core/src/index';
+import type { GameData } from '../packages/shared-core/src/index';
 import { hashUnit } from './sectorZeroForge';
 import { HERO_MAX_STARS, heroTokenUse } from './heroTokens';
-import {
-  sectorSkillLegal,
-  SHOP_AD_REFRESHES_PER_DAY,
-  lastRunWarrants,
-  type SectorZeroProgress,
-} from './sectorZeroProgress';
+import { SHOP_AD_REFRESHES_PER_DAY, lastRunWarrants } from './sectorZeroRules';
+import type { SectorZeroProgress } from './sectorZeroProgress';
 
 /** Чем платят. Перечисление закрытое: новый способ — это изменение экономики, а не данных. */
 export type PayKind = 'warrants' | 'sovereigns' | 'ad';
@@ -72,11 +68,11 @@ export interface ShopPrice {
 /** Строка витрины. */
 export interface ShopRow {
   id: string;
-  kind: 'module' | 'skill' | 'resource' | 'blueprint' | 'hero-tokens';
+  kind: 'module' | 'resource' | 'blueprint' | 'hero-tokens';
   grants: string;
   /** Сколько выдаётся (значимо для ресурса). */
   amount: number;
-  /** Уже есть — модуль открыт или узел навыка изучен. Ресурс «своим» не бывает. */
+  /** Уже есть — модуль открыт или жетоны не нужны. Ресурс «своим» не бывает. */
   owned: boolean;
   /** Цены в фиксированном порядке {@link PAY_KINDS} — только объявленные товаром. */
   prices: ShopPrice[];
@@ -87,19 +83,8 @@ export interface ShopRow {
 export function offerOwned(
   row: Pick<ShopRow, 'kind' | 'grants'>,
   progress: SectorZeroProgress,
-  data: GameData,
 ): boolean {
   if (row.kind === 'module') return progress.modules.includes(row.grants);
-  // Навык покупается ВЫБРАННОМУ герою (`buy` → `selectedHero`), поэтому и «уже есть»
-  // спрашивается у него: знание навыка другим героем покупку не закрывает. Врождённый
-  // узел (награда у архетипа со старта, AUD-22) тоже «уже есть».
-  if (row.kind === 'skill') {
-    const hero = progress.heroes[progress.selectedHero];
-    return (
-      hero !== undefined &&
-      knownSkillNodes(hero.skills, progress.selectedHero, data).has(row.grants)
-    );
-  }
   // Жетоны «свои», когда герою они больше не нужны: звёзды на потолке.
   if (row.kind === 'hero-tokens')
     return (progress.heroes[row.grants]?.level ?? 0) >= HERO_MAX_STARS;
@@ -125,13 +110,10 @@ export function shopRows(
     const offer = data.sectorZeroShop.offers[id];
     // Купленный сегодня лот ушёл с прилавка (`shopSold`) — до смены суток его нет.
     if (!offer || progress.shopSold.includes(id)) continue;
-    const owned = offerOwned(offer, progress, data);
-    // Узел навыка продаётся, только если его ВООБЩЕ можно изучить выбранному герою:
-    // ветка и предпосылки — правила каталога, и деньги их не отменяют.
-    // Жетоны героя непройденной главы тоже закрыты: герой придёт наградой за главу.
+    const owned = offerOwned(offer, progress);
+    // Жетоны героя непройденной главы закрыты: герой придёт наградой за главу.
     const locked =
-      (offer.kind === 'skill' && !owned && !sectorSkillLegal(progress, offer.grants, data)) ||
-      (offer.kind === 'hero-tokens' && !owned && heroTokenUse(progress, offer.grants, data) === null);
+      offer.kind === 'hero-tokens' && !owned && heroTokenUse(progress, offer.grants, data) === null;
     const prices: ShopPrice[] = [];
     for (const kind of PAY_KINDS) {
       const amount = offer.prices[kind];
@@ -141,10 +123,10 @@ export function shopRows(
       // Возможность площадки идёт ПЕРВОЙ: способа, которого у площадки нет, для игрока
       // не существует вовсе, и объяснять про него что-то ещё бессмысленно.
       // Открытый модуль не отказывает: он продаётся дублем для повышения редкости
-      // (SZE-5.3, решение владельца 2026-09-24). «Уже есть» — у навыка и у жетонов героя на потолке звёзд.
+      // (SZE-5.3, решение владельца 2026-09-24). «Уже есть» — у жетонов героя на потолке звёзд.
       const reason: ShopRefusal | null = !available
         ? 'E_SHOP_UNAVAILABLE'
-        : owned && (offer.kind === 'skill' || offer.kind === 'hero-tokens')
+        : owned && offer.kind === 'hero-tokens'
           ? 'E_SHOP_OWNED'
           : locked
             ? 'E_SHOP_LOCKED'

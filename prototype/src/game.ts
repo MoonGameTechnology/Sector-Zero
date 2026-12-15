@@ -1,5 +1,5 @@
 /**
- * Void Dominion — the prototype's public API facade (REFP-28).
+ * Averion:Galactic War — the game client's public API facade (REFP-28).
  *
  * Once a 5289-line god-file, `game.ts` is now a PURE re-export barrel: every
  * mechanic lives in its own module (the REFP block extracted them one brick at a
@@ -28,6 +28,8 @@ export {
   STEWARD_POSTURES,
   MAX_STEWARD_HOLD_POINTS,
   techInMatch,
+  matchCost,
+  matchUnitCost,
 } from '../../packages/shared-core/src/index';
 
 // --- assembling the match ----------------------------------------------------
@@ -40,6 +42,7 @@ export {
   networkSeats,
   networkSeatPlan,
   networkStartsOf,
+  networkLayoutOf,
   newGame,
   PLAYABLE_FACTIONS,
 } from './matchSetup';
@@ -70,14 +73,21 @@ export {
   isInhabited,
   civicTax,
   inhabitedWorldCount,
+  HUNGER_MULT,
+  hungerModule,
 } from '../../packages/shared-core/src/index';
-export { HUNGER_MULT, hungerModule } from './hunger';
-export { economySnapshot, netIncome, hpOfLevel } from './economy';
+export {
+  completedUnitSpend,
+  controlLimitOf,
+  economySnapshot,
+  netIncome,
+  hpOfLevel,
+} from './economy';
 // BAL-5: разложение счёта на слагаемые — читает харнес замера (`selfplay.mjs`).
 export { scoreParts, type ScoreParts } from './scoreParts';
 // AI-BAL-10: диагноз мёртвого контента для харнеса замера. Чистая функция (исходник бота
 // приходит строкой), поэтому фасад её реэкспортирует, а `node:fs` остаётся у вызывающего.
-export { splitDeadContent, type DeadContentSplit } from './deadContent';
+export { deadContentCandidates, splitDeadContent, type DeadContentSplit } from './deadContent';
 // BAL-12: что из дерева технологий прибор замера видит — настоящее дерево против
 // мета-грантов и слой `has_scientist` с причиной каждого нуля.
 export {
@@ -93,12 +103,6 @@ export {
   type MarketOrder,
 } from '../../packages/shared-core/src/index';
 export {
-  REPAIR_HP_PER_METAL,
-  dockRepairCost,
-  fleetAtOwnDock,
-  fleetRepairModule,
-} from '../../packages/shared-core/src/index';
-export {
   INSTANT_REPAIR_CREDITS_PER_HP,
   missingHull,
   instantRepairCost,
@@ -109,20 +113,13 @@ export {
 export { fleetOpsModule, autoRallyModule } from '../../packages/shared-core/src/index';
 export {
   shuttleTake,
-  sortieSpec,
-  freshSortie,
-  canSortie,
-  spendSortie,
-  tickRearm,
   fleetHasShuttle,
   shuttleStrikeRange,
   withinRange,
   shuttleReaches,
-  type SortieState,
 } from '../../packages/shared-core/src/index';
 // Предикаты «действующего крыла» — сторона КЛИЕНТА, а не правило мира, поэтому они
 // не в ядре, а в общем пакете решений, откуда их видит и `packages/client` (CONV-5).
-export { isWing, wingCanAct, wingCanReturn, type WingFleet } from '../../decisions/wingOrders';
 export {
   fleetIdle,
   validateChainSteps,
@@ -158,11 +155,11 @@ export {
   FAVOUR_HEAL_PER_DAY,
   botFavour,
   botEmbargoes,
-  approvalView,
-} from './botFavour';
+  favourBelow,
+} from '../../packages/shared-core/src/index';
+export { approvalView } from './botFavour';
 
 // --- heroes + capital --------------------------------------------------------
-export { heroRosterOf } from './heroes';
 export { capitalOf } from '../../packages/shared-core/src/index';
 export { hasShipyard, rallyPointOf } from '../../packages/shared-core/src/index';
 // RETR-2: ступени авто-отхода закрыты списком в ЯДРЕ — интерфейс обходит его по кругу,
@@ -179,6 +176,7 @@ export {
   retreatFleet,
   bombardFleet,
   loadArmy,
+  prepareArmy,
   unloadArmy,
   launchFleet,
   mergeFleet,
@@ -186,6 +184,7 @@ export {
   loadShuttle,
   unloadShuttle,
   strikeShuttle,
+  launchMissiles,
   splitSquadron,
   mergeSquadron,
   buildBuilding,
@@ -202,7 +201,13 @@ export {
   setHoldPoint,
   declareWar,
   shareMap,
+  declineOffer,
+  withdrawOffer,
+  createCoalition,
+  leaveCoalition,
+  editCoalition,
   spyOn,
+  recallSpy,
   canTraverse,
   castHeroAbility,
   orderAuto,
@@ -211,10 +216,10 @@ export {
   forceMarchFleet,
   instantRepairFleet,
   layMinesFleet,
+  pulseFleetRadar,
   premiumRepairFleet,
   buySupply,
   abandonRun,
-  repairFleet,
   chainStamp,
   marketList,
   marketTake,
@@ -222,7 +227,6 @@ export {
   designateCapital,
   setRallyPoint,
   spawnHero,
-  unlockHeroSkill,
   installHeroModule,
   uninstallHeroModule,
 } from '../../decisions/actions';

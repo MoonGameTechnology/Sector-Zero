@@ -23,7 +23,7 @@ export function rgba(hex: string, a: number): string {
 // Cached radial-glow sprites: baking one soft glow disc per colour/radius/DPR/read setting once and
 // blitting it with drawImage + globalAlpha is far cheaper than a per-node createRadialGradient
 // + shadowBlur every frame, so the map glow scales to many provinces.
-const glowCache = new Map<string, HTMLCanvasElement>();
+const glowCache = new Map<string, HTMLCanvasElement | null>();
 // Context attributes are immutable. Avoid allocating an attributes object for
 // every sprite on every frame; the weak key does not retain disposed canvases.
 const frequentReadContexts = new WeakMap<CanvasRenderingContext2D, boolean>();
@@ -36,7 +36,7 @@ function frequentRead(ctx: CanvasRenderingContext2D): boolean {
 }
 /** A restored canvas has the same identity/dimensions, but its pixels are gone. */
 function rememberSprite(
-  cache: Map<string, HTMLCanvasElement>,
+  cache: Map<string, HTMLCanvasElement | null>,
   key: string,
   cv: HTMLCanvasElement,
 ): void {
@@ -53,18 +53,20 @@ function glowSprite(
   color: string,
   radius: number,
   willReadFrequently: boolean,
-): HTMLCanvasElement {
+): HTMLCanvasElement | null {
   const rad = Math.max(4, Math.round(radius));
   const key = `${color}:${rad}:${dpr}:${willReadFrequently}`;
   const hit = glowCache.get(key);
-  if (hit) return hit;
+  if (hit !== undefined) return hit;
   const cv = document.createElement('canvas');
   const px = Math.ceil(rad * 2 * dpr);
   cv.width = px;
   cv.height = px;
-  const g = (
-    willReadFrequently ? cv.getContext('2d', { willReadFrequently: true }) : cv.getContext('2d')
-  ) as CanvasRenderingContext2D;
+  const g = willReadFrequently ? cv.getContext('2d', { willReadFrequently: true }) : cv.getContext('2d');
+  if (!g) {
+    glowCache.set(key, null);
+    return null;
+  }
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const grd = g.createRadialGradient(rad, rad, 0, rad, rad, rad);
   grd.addColorStop(0, rgba(color, 0.95));
@@ -89,6 +91,7 @@ export function blitGlow(
   if (a <= 0.004) return;
   const alpha = ctx.globalAlpha;
   const spr = glowSprite(dpr, color, r, frequentRead(ctx));
+  if (!spr) return;
   const rad = Math.max(4, Math.round(r));
   ctx.globalAlpha = alpha * Math.min(1, a);
   ctx.drawImage(spr, x - rad, y - rad, rad * 2, rad * 2);
@@ -98,13 +101,13 @@ export function blitGlow(
 // A 4×4 wireframe atlas per colour/DPR/read setting. Rotation is a source-rectangle choice, not
 // hundreds of trigonometric calculations on every node every frame. The LRU bound
 // also covers colour-picker changes and moving the window between density scales.
-const sphereCache = new Map<string, HTMLCanvasElement>();
+const sphereCache = new Map<string, HTMLCanvasElement | null>();
 const SPHERE_TILE = 48;
 const MAX_SPHERE_ATLASES = 16;
-function sphereSprite(dpr: number, color: string, willReadFrequently: boolean): HTMLCanvasElement {
+function sphereSprite(dpr: number, color: string, willReadFrequently: boolean): HTMLCanvasElement | null {
   const key = `${color}:${dpr}:${willReadFrequently}`;
   const hit = sphereCache.get(key);
-  if (hit) {
+  if (hit !== undefined) {
     sphereCache.delete(key);
     sphereCache.set(key, hit);
     return hit;
@@ -113,9 +116,14 @@ function sphereSprite(dpr: number, color: string, willReadFrequently: boolean): 
   const rad = SPHERE_TILE / 2;
   const cv = document.createElement('canvas');
   cv.width = cv.height = tile * 4;
-  const g = (
-    willReadFrequently ? cv.getContext('2d', { willReadFrequently: true }) : cv.getContext('2d')
-  ) as CanvasRenderingContext2D;
+  if (sphereCache.size >= MAX_SPHERE_ATLASES) {
+    sphereCache.delete(sphereCache.keys().next().value!);
+  }
+  const g = willReadFrequently ? cv.getContext('2d', { willReadFrequently: true }) : cv.getContext('2d');
+  if (!g) {
+    sphereCache.set(key, null);
+    return null;
+  }
   for (let frame = 0; frame < SPHERE_FRAMES; frame++) {
     g.setTransform(
       tile / SPHERE_TILE,
@@ -142,11 +150,24 @@ function sphereSprite(dpr: number, color: string, willReadFrequently: boolean): 
     g.arc(rad, rad, rad - 2, 0, TAU);
     g.stroke();
   }
-  if (sphereCache.size >= MAX_SPHERE_ATLASES) {
-    sphereCache.delete(sphereCache.keys().next().value!);
-  }
   rememberSprite(sphereCache, key, cv);
   return cv;
+}
+
+/** Make the sphere atlas of `color` ahead of its first {@link blitSphere}, pixels included: an
+ *  atlas costs a slow phone more than a frame, and the first view close enough for spheres made
+ *  one per side colour at once — three on a map of 800 provinces, a frame of 0.3–0.55 s on a
+ *  CPU four times slower. One pixel of it lands at the corner of `ctx`, for the next frame to
+ *  cover: a canvas rasters its strokes when it is first drawn. */
+export function prepareSphere(ctx: CanvasRenderingContext2D, dpr: number, color: string): void {
+  const atlas = sphereSprite(dpr, color, frequentRead(ctx));
+  if (!atlas) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(atlas, 0, 0, 1, 1, 0, 0, 1, 1);
+  ctx.restore();
 }
 
 /** A display-context loss may invalidate every offscreen surface in its GPU process. */
@@ -154,7 +175,7 @@ export function clearHolographicSprites(): void {
   for (const cache of [glowCache, sphereCache]) {
     const surfaces = [...cache.values()];
     cache.clear();
-    for (const surface of surfaces) surface.width = surface.height = 0;
+    for (const surface of surfaces) if (surface) surface.width = surface.height = 0;
   }
 }
 
@@ -172,10 +193,24 @@ export function blitSphere(
 ): void {
   if (a <= 0.02) return;
   const atlas = sphereSprite(dpr, color, frequentRead(ctx));
+  if (!atlas) {
+    // A missing atlas must not abort the frame or make a planet disappear.
+    ctx.save();
+    ctx.globalAlpha *= a;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.abs(r), 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   const tile = atlas.width / 4;
   const frame = sphereFrame(timeMs);
-  ctx.save();
-  ctx.globalAlpha *= a;
+  // Alpha is put back by hand, as in blitGlow: a save() per node leaves ~0.8 KB on the
+  // browser's heap that only a major GC frees.
+  const alpha = ctx.globalAlpha;
+  ctx.globalAlpha = alpha * a;
   ctx.drawImage(
     atlas,
     (frame % 4) * tile,
@@ -187,5 +222,5 @@ export function blitSphere(
     r * 2,
     r * 2,
   );
-  ctx.restore();
+  ctx.globalAlpha = alpha;
 }

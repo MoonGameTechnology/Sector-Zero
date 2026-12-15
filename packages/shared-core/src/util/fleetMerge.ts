@@ -2,6 +2,29 @@ import type { HandlerContext } from '../kernel/module';
 import type { Fleet } from '../state/gameState';
 import { defHasTrait } from '../data/traits';
 import { mergeStacks } from './stacks';
+import { fleetCloakRating } from '../state/cloak';
+
+/**
+ * Часы, которые история флота повесила на его корабли: задержка щитов после попадания,
+ * перезарядка ПРО и срыв маскировочного поля. Они принадлежат КОРАБЛЯМ, а не id флота,
+ * поэтому переходят с ними при расколе и слиянии, и остаётся более поздний срок. Иначе
+ * раскол или слияние со свежим флотом сбрасывали бы их одним нажатием.
+ */
+export function inheritFleetClocks(h: HandlerContext, target: Fleet, source: Fleet): void {
+  const later = (a: number | undefined, b: number | undefined) =>
+    b === undefined ? a : a === undefined ? b : Math.max(a, b);
+  const damaged = later(target.lastDamagedAt, source.lastDamagedAt);
+  if (damaged !== undefined) target.lastDamagedAt = damaged;
+  const exit = later(target.lastCombatExitAt, source.lastCombatExitAt);
+  if (exit !== undefined) target.lastCombatExitAt = exit;
+  const radar = later(target.radarPulseReadyAt, source.radarPulseReadyAt);
+  if (radar !== undefined) target.radarPulseReadyAt = radar;
+  const pd = later(target.pdCooldownUntil, source.pdCooldownUntil);
+  if (pd !== undefined) target.pdCooldownUntil = pd;
+  // Срыв поля пишется только флоту, который его несёт (`cloakField`).
+  const cloak = later(target.cloakBrokenUntil, source.cloakBrokenUntil);
+  if (cloak !== undefined && fleetCloakRating(target, h.ctx.data) > 0) target.cloakBrokenUntil = cloak;
+}
 
 /**
  * Сплавить `from` в `into`. Общая ЧАСТЬ: одна и та же плавка нужна приказу игрока
@@ -15,9 +38,34 @@ export function fuseFleets(h: HandlerContext, fromId: string, intoId: string, ow
   if (!from || !into) return;
   into.units = mergeStacks(into.units, from.units);
   into.landing = mergeStacks(into.landing ?? [], from.landing ?? []);
+  inheritFleetClocks(h, into, from);
+  // Both enabled modes survive, regardless of which fleet keeps its identity.
+  // Keep one existing reload deadline: merging must neither restart the wait nor
+  // create an immediate/second volley. Of two live clocks the LATER one stays: ships
+  // that have just fired never fire again on the other fleet's earlier deadline.
+  // A disabled fleet's stale clock is ignored.
+  if (from.bombarding) {
+    const nextAt = into.bombarding ? into.bombardNextAt : undefined;
+    into.bombarding = true;
+    if (from.bombardNextAt !== undefined && (nextAt === undefined || from.bombardNextAt > nextAt)) {
+      into.bombardNextAt = from.bombardNextAt;
+    } else if (nextAt === undefined) {
+      delete into.bombardNextAt;
+    }
+  }
+  const autoAssault = h.state.autoAssault;
+  if (autoAssault) {
+    if (autoAssault[fromId]) autoAssault[intoId] = true;
+    delete autoAssault[fromId];
+    if (Object.keys(autoAssault).length === 0) delete h.state.autoAssault;
+  }
   // Шаттлы в трюме едут вместе с кораблями (SHU-5.1): без этой строки эскадры
   // сплавленного флота исчезали бы молча вместе с его записью.
   if (from.hangar?.length) into.hangar = [...(into.hangar ?? []), ...from.hangar];
+  if (from.aircraftLoading?.length)
+    (into.aircraftLoading ??= []).push(...from.aircraftLoading);
+  // Переоснащение героя (HPR-1.6.1) едет с его кораблём: в одном флоте один герой.
+  if (from.refit && !into.refit) into.refit = from.refit;
   // Heroes are bound by fleetId: the hero UNIT rides into the merged fleet, so
   // the hero ENTITY must follow — a stale fleetId would orphan it (and
   // hero.spawn could then mint a duplicate free flagship).

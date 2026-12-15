@@ -246,6 +246,33 @@ describe('interaction — владелец выбора (REFM-208)', () => {
     expect(I.selStrike).toBeNull();
   });
 
+  // Концепт «Управление эскадрой»: эскадра на стоянке — свой выбор, и после взлёта он едет
+  // за ней на её вылет.
+  it('a parked squadron is its own pick and follows its squadron into the air', () => {
+    I.pickFleets(['my1'], mine);
+    I.pickSquadron('sq1');
+    expect(I.selSquadron).toBe('sq1');
+    expect(I.selFleet).toBeNull();
+    expect(I.hasSelection()).toBe(true);
+    const port = { w1: { hangar: [{ id: 'sq1' }] } };
+    I.pruneSelection({}, 'p1', [], port);
+    expect(I.selSquadron).toBe('sq1');
+    // В трюме носителя — тоже стоянка.
+    I.pruneSelection({ c1: { owner: 'p1', hangar: [{ id: 'sq1' }] } }, 'p1', [], {});
+    expect(I.selSquadron).toBe('sq1');
+    // Взлетела: выбор переехал на вылет.
+    I.pruneSelection({}, 'p1', [{ id: 'st9', squadronId: 'sq1' }], {});
+    expect(I.selSquadron).toBeNull();
+    expect(I.selStrike).toBe('st9');
+    // Пропала совсем — выбора нет.
+    I.pickSquadron('sq2');
+    I.pruneSelection({}, 'p1', [], {});
+    expect(I.hasSelection()).toBe(false);
+    I.pickSquadron('sq1');
+    I.pickWorld('w1');
+    expect(I.selSquadron).toBeNull();
+  });
+
   // Правило 16: выбор забывают смена матча, пустое выделение и ✕, остальные поводы его держат.
   it('a reason forgets the whole selection exactly when the table says so', () => {
     for (const reason of Object.keys(DISARMED_BY) as Reason[])
@@ -267,6 +294,8 @@ describe('interaction — владелец выбора (REFM-208)', () => {
 describe('проводка в main.ts (REFM-207, REFM-208)', () => {
   const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
   const count = (needle: string): number => main.split(needle).length - 1;
+  // Установка партии — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+  const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
 
   it('every row of the table has a caller: a dead row would be a lie', () => {
     // Ряд команд гасит прицелы у своего владельца (`cmdBar.ts`, REFM-226), а отмену
@@ -287,7 +316,8 @@ describe('проводка в main.ts (REFM-207, REFM-208)', () => {
 
   // Правило 8: соло и сеть меняют матч одной строкой — раньше это были два разных списка.
   it('a new match goes through the table in solo and in the network', () => {
-    expect(count("disarm('match', MOBILE)")).toBe(2);
+    expect(count("disarm('match', MOBILE)")).toBe(1); // впуск в сеть
+    expect(LIFE.split("disarm('match', game.mobile())").length - 1).toBe(1); // установка партии
   });
 
   it('the row buttons go through the table, not a hand-written preamble', () => {
@@ -302,9 +332,12 @@ describe('проводка в main.ts (REFM-207, REFM-208)', () => {
   // Лист и его Escape спрашивают «выбрано ли что-то» у владельца, а не своей копией списка:
   // в копиях не было развилки, и её карточка не открывалась.
   it('the sheet and its Escape layer ask the owner whether anything is picked', () => {
-    expect(count('hasSelection: hasSelection(),')).toBe(1);
+    // Лист — у хозяина боковой панели (`sidePanel.ts`, REFM-225), его Escape — в `main.ts`.
+    const sheet = readFileSync(new URL('./sidePanel.ts', import.meta.url), 'utf8');
+    expect(sheet.split('hasSelection: hasSelection(),').length - 1).toBe(1);
     expect(count("{ id: 'side', isOpen: hasSelection,")).toBe(1);
-    expect(main).not.toMatch(/selPlanet !== null \|\| selFleets\.size > 0/);
+    for (const src of [main, sheet])
+      expect(src).not.toMatch(/selPlanet !== null \|\| selFleets\.size > 0/);
   });
 
   // Ход локального мира и снимок сервера чистят выбор одним вызовом: у снимка была своя
@@ -312,9 +345,11 @@ describe('проводка в main.ts (REFM-207, REFM-208)', () => {
   it('the local world and the server snapshot prune the selection with one call', () => {
     // Шаг локального мира живёт у конвейера приказа (`orderPipeline.ts`, REFM-240).
     const pipe = readFileSync(new URL('./orderPipeline.ts', import.meta.url), 'utf8');
-    expect(count('pruneSelection(s.fleets, ME, s.strikes);')).toBe(1);
+    expect(count('pruneSelection(s.fleets, ME, s.strikes, s.planets);')).toBe(1);
     expect(
-      pipe.match(/pruneSelection\(out\.state\.fleets, game\.me\(\), out\.state\.strikes\);/g),
+      pipe.match(
+        /pruneSelection\(out\.state\.fleets, game\.me\(\), out\.state\.strikes, out\.state\.planets\);/g,
+      ),
     ).toHaveLength(1);
     expect(main).not.toMatch(/\b(keepFocus|keepGroup|refSurvives|pruneGroup)\(/);
   });

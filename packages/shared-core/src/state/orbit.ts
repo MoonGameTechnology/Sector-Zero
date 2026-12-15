@@ -1,8 +1,15 @@
 import { getStance } from './diplomacy';
 import { hasOrbit, isBombardable } from './sectorKind';
 import { isMineFleet } from './minefields';
+import { peek, peekValues } from '../util/draft';
 import type { GameData } from '../data/schemas';
-import type { Fleet, GameState, PlanetId, PlayerId } from './gameState';
+import type { Fleet, GameState, PlanetId, PlayerId, UnitStack } from './gameState';
+
+/** Read the hull capability from the match catalogue, including for previously pinned matches. */
+export function canShellFromOrbit(stack: UnitStack, data: GameData): boolean {
+  const hull = data.units[stack.unit];
+  return stack.count > 0 && !!hull && hull.orbitalBombardment !== false;
+}
 
 /**
  * THE one predicate for "this fleet is actively shelling the world below"
@@ -16,13 +23,14 @@ import type { Fleet, GameState, PlanetId, PlayerId } from './gameState';
  *    predicate, and not only in the `fleet.bombard` gate: damage and freeze read
  *    this one function, so a rule enforced at the action alone would fork the
  *    moment any other path flipped `bombarding` or a province's `kind`;
+ *  - at least one surviving hull can shell under this match’s catalogue;
  *  - bombardment is switched on and the fleet sits on the NEAR orbit of a world;
  *  - it is NOT pinned in a melee (`battleId`): a pinned fleet is busy fighting —
  *    it neither shells nor freezes the planet (bug-hunt MAJOR: a relief fleet
  *    must lift the siege it engages, not shield the bombarder);
- *  - the world is OWNED and `hostile(fleet.owner, planet.owner)` — an owner
- *    mismatch alone is not enough; a fleet over a neutral or allied world
- *    freezes nothing.
+ *  - the world is neutral OR `hostile(fleet.owner, planet.owner)` — an owner
+ *    mismatch alone is not enough for owned worlds; own and allied worlds
+ *    are not targets. Neutral worlds must take damage when the order is accepted.
  *
  * `hostile` is injected because the projection differs by layer: a module passes
  * combat's capability-aware `isHostile(h, …)`; pure state readers fall back to
@@ -41,10 +49,10 @@ export function isActivelyBombarding(
   // Мина не обстреливает (ревью #1411): безоружный отряд морозил бы производство мира.
   // Приказ `fleet.bombard` мине уже не отдать, но правило живёт и в общем предикате —
   // по той же причине, по которой здесь стоят вид провинции и крепость.
-  if (isMineFleet(fleet, data)) {
+  if (isMineFleet(fleet, data) || !fleet.units.some(stack => canShellFromOrbit(stack, data))) {
     return false;
   }
-  const planet = state.planets[fleet.location];
+  const planet = peek(state.planets, fleet.location);
   if (planet === undefined || !hasOrbit(data, planet)) {
     return false;
   }
@@ -54,7 +62,7 @@ export function isActivelyBombarding(
   if (!isBombardable(data, planet)) {
     return false;
   }
-  return planet.owner !== null && hostile(fleet.owner, planet.owner);
+  return planet.owner === null || hostile(fleet.owner, planet.owner);
 }
 
 /** The D1 fallback hostility read: only an explicit `war` stance is hostile —
@@ -72,12 +80,29 @@ function stanceHostile(state: GameState): (a: PlayerId, b: PlayerId) => boolean 
 export function bombardedPlanets(state: GameState, data: GameData): Set<PlanetId> {
   const set = new Set<PlanetId>();
   const hostile = stanceHostile(state);
-  for (const fleet of Object.values(state.fleets)) {
+  for (const fleet of peekValues(state.fleets)) {
     if (isActivelyBombarding(state, fleet, hostile, data)) {
       set.add(fleet.location as PlanetId);
     }
   }
   return set;
+}
+
+/**
+ * The fleets bombarding one planet right now, sorted by id — the per-fleet rule is
+ * {@link isActivelyBombarding}, hostility the same `war`-stance read as
+ * {@link bombardedPlanets}. For the client's bombardment timer, which needs each
+ * shelling fleet (its power and owner), not just the yes/no of {@link isBombarded}.
+ */
+export function bombardersOf(state: GameState, planetId: PlanetId, data: GameData): Fleet[] {
+  const hostile = stanceHostile(state);
+  const out: Fleet[] = [];
+  for (const fleet of peekValues(state.fleets)) {
+    if (fleet.location === planetId && isActivelyBombarding(state, fleet, hostile, data)) {
+      out.push(fleet);
+    }
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /**
@@ -90,5 +115,8 @@ export function bombardedPlanets(state: GameState, data: GameData): Set<PlanetId
  * avoid an O(fleets) scan per planet.
  */
 export function isBombarded(state: GameState, planetId: PlanetId, data: GameData): boolean {
-  return bombardedPlanets(state, data).has(planetId);
+  const hostile = stanceHostile(state);
+  return peekValues(state.fleets).some(
+    (fleet) => fleet.location === planetId && isActivelyBombarding(state, fleet, hostile, data),
+  );
 }

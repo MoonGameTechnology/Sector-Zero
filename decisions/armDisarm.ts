@@ -86,7 +86,7 @@ export type ArmedState = 'merge' | 'cast' | 'troops' | 'assault' | 'engage' | 'r
 export const KEEPS_ARMED: Record<ArmedState, readonly string[]> = {
   merge: ['merge'],
   cast: ['cast', 'castdo'],
-  troops: ['troops', 'tstep', 'tmax', 'tok'],
+  troops: ['troops', 'tstep', 'tmax', 'tset', 'tdirection', 'tclear', 'trefresh', 'tfirst', 'tok'],
   assault: ['attack'],
   // ATK-1: «Атака» держится только своей кнопкой — как и остальные прицелы.
   engage: ['engage'],
@@ -262,6 +262,6 @@ export function commandDisarms(cmd: string | undefined, phone: boolean): Flag[] 
     if (disarms(state, cmd)) out.push(ROW_FLAG[state]);
   out.push(...ALWAYS_DISARMED);
   if (cmd !== undefined && DROPS_MOVE.includes(cmd)) out.push('aiming');
-  if (phone && cmd !== undefined && PHONE_FOLDS_MORE.includes(cmd)) out.push('cmdMore');
+  if (cmd === 'attack' || (phone && cmd !== undefined && PHONE_FOLDS_MORE.includes(cmd))) out.push('cmdMore');
   return out;
 }

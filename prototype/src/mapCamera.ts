@@ -14,6 +14,7 @@
  * мира, окно дипломатии, вспышка) живут в `main.ts`; модуль получает их хуками
  * {@link initMapCamera} — импорт оттуда был бы циклом.
  */
+import { stageLessonMap } from '../../decisions/academyGraduation';
 import type { GameState } from '../../packages/shared-core/src/index';
 import {
   worldToScreen as camWorldToScreen,
@@ -21,7 +22,10 @@ import {
   zoomAt as camZoomAt,
   clampCam as camClampCam,
   centerOn as camCenterOn,
+  dragCam as camDragCam,
+  settleCam as camSettleCam,
   fitTransform as camFitTransform,
+  MIN_SCALE,
 } from '../../packages/client/src/camera';
 import { data } from './gameData';
 import { isFrontier } from './mapCatalog';
@@ -69,11 +73,19 @@ let MAXX = -Infinity;
 let MINY = Infinity;
 let MAXY = -Infinity;
 /** Рамка карты — границы её узлов. Ставит её установка геометрии карты: старт и смена карты. */
-export function frameMap(nodes: ReadonlyArray<{ x: number; y: number }>): void {
+export function frameMap(nodes: ReadonlyArray<{ x: number; y: number }>, mapId?: string): void {
   MINX = Math.min(...nodes.map((n) => n.x));
   MAXX = Math.max(...nodes.map((n) => n.x));
   MINY = Math.min(...nodes.map((n) => n.y));
   MAXY = Math.max(...nodes.map((n) => n.y));
+  if (stageLessonMap(mapId)) {
+    // Leave room for the orbital badges and labels while all three sites are in view.
+    const pad = Math.max(MAXX - MINX, MAXY - MINY) * 0.58;
+    MINX -= pad;
+    MAXX += pad;
+    MINY -= pad;
+    MAXY += pad;
+  }
 }
 // The play area: the screen rectangle the map lives in, inside the HUD insets. Mobile
 // no longer reserves the left rail (it folds into the drawer) → the map claims that
@@ -98,7 +110,7 @@ export function insets(): { left: number; right: number; top: number; bottom: nu
   return { left: RAIL + 80, right: VW - rightPad, top: TOP + topPad, bottom: VH - botPad };
 }
 // The view transform (fit / zoom / pan / projection) lives in the shared camera module
-// (@void/client · camera.ts, CP0.2 — one render implementation for the prototype and the
+// (@void/client · camera.ts, CP0.2 — one render implementation for the game client and the
 // Stage-4 client). MINX..MAXY (set by frameMap above) are the map bounds it projects.
 export const mapBounds = () => ({ minX: MINX, minY: MINY, maxX: MAXX, maxY: MAXY });
 
@@ -117,6 +129,25 @@ export function world(p: { x: number; y: number }): { x: number; y: number } {
  *  САМА ТОЧКА карты, а не мир или флот под пальцем (точка патруля, SHU-6.3). */
 export function unworld(p: { x: number; y: number }): { x: number; y: number } {
   return camScreenToWorld(p, cam, insets(), mapBounds());
+}
+/** Экран с запасом `pad` px — в координатах КАРТЫ. Проекция — равномерный масштаб со сдвигом,
+ *  поэтому точка карты внутри этой рамки — та, чья экранная точка внутри экрана с тем же
+ *  запасом ({@link visible}), с точностью до округления. Так с экраном сверяют много точек
+ *  карты, не переводя каждую. */
+export function visibleOnMap(pad: number): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  const a = unworld({ x: -pad, y: -pad });
+  const b = unworld({ x: game.vw() + pad, y: game.vh() + pad });
+  return {
+    minX: Math.min(a.x, b.x),
+    minY: Math.min(a.y, b.y),
+    maxX: Math.max(a.x, b.x),
+    maxY: Math.max(a.y, b.y),
+  };
 }
 /** Дальность карты в пикселях — ЕДИНСТВЕННЫЙ перевод на весь рендер (`mapRadius.ts`,
  *  REFM-132). Там же причина, почему множитель — подгон карты под экран × зум камеры:
@@ -191,6 +222,12 @@ export function defaultView(): void {
   // Кого считать домом и когда приближаться к нему — `openingView.ts` (REFM-56).
   // Забег узнаётся по режиму матча: `s.pve` ядро заводит только на первом ходе часов.
   const s = game.world();
+  if (stageLessonMap(s.mapId)) {
+    // Sector labels extend to the right of their marker on the phone HUD.
+    const labelSpace = game.mobile() ? (MAXX - MINX) * 0.055 : 0;
+    centerOn({ x: (MINX + MAXX) / 2 + labelSpace, y: (MINY + MAXY) / 2 }, 1.5);
+    return;
+  }
   const ME = game.me();
   const run = data.modes[matchMode() ?? '']?.pve !== undefined;
   const zoom = openingZoom({ phone: game.mobile(), console: game.console(), run });
@@ -208,17 +245,63 @@ export function defaultView(): void {
   camera.y = 0;
   clampCam();
 }
-/** Сдвинуть камеру на (dx, dy) экранных пикселей без зажима: зажимает тот, кто тянет
- *  (палец, лист выбора), а выпечка карты так подтягивает камеру на сетку пикселей. */
+/** Сдвинуть камеру на (dx, dy) экранных пикселей без зажима: зажимает тот, кто двигает
+ *  (лист выбора), а выпечка карты так подтягивает камеру на сетку пикселей. Палец и мышь
+ *  тянут карту через {@link dragBy}. */
 export function panBy(dx: number, dy: number): void {
   camera.x += dx;
   camera.y += dy;
+}
+/** Сдвинуть камеру на (dx, dy) экранных px и зажать: окно ПК открылось поверх объекта.
+ *  Экранные px и px холста (`VW`) под масштабом ПК не совпадают, поэтому пересчёт по `box`. */
+export function panByScreen(dx: number, dy: number, box: { width: number; height: number }): void {
+  if (!box.width || !box.height) return;
+  panBy((dx * game.vw()) / box.width, (dy * game.vh()) / box.height);
+  clampCam();
+}
+/** Тянуть камеру пальцем или мышью на (dx, dy) экранных пикселей. У края карта не встаёт
+ *  стеной (просьба владельца 2026-10-25): за пределом она идёт за пальцем с растущим
+ *  сопротивлением, а после отпускания возвращается сама ({@link releaseCam}). */
+export function dragBy(dx: number, dy: number): void {
+  const n = camDragCam(cam, dx, dy, insets(), mapBounds(), panelSlack());
+  camera.x = n.x;
+  camera.y = n.y;
+}
+// Камера отпущена растянутой за край и плывёт обратно в предел — шаг за кадр.
+let easing = false;
+/** Последний палец отпустил карту: растянутую камеру вернуть в предел плавно, кадрами. */
+export function releaseCam(): void {
+  easing = true;
+}
+/** Палец снова взял карту: возврат встаёт там, где камера сейчас, и жест ведёт её дальше. */
+export function holdCam(): void {
+  easing = false;
+}
+/** Кадр возврата после отпускания: зовёт кадр игры, `dtMs` — время с прошлого кадра. */
+export function easeCam(dtMs: number): void {
+  if (!easing) return;
+  const n = camSettleCam(cam, dtMs, insets(), mapBounds(), panelSlack());
+  camera.x = n.cam.x;
+  camera.y = n.cam.y;
+  if (n.done) easing = false;
 }
 /** Поставить камеру целиком: щипок и подгонка вида под новый размер окна считают её сами. */
 export function setView(v: { scale: number; x: number; y: number }): void {
   camera.scale = v.scale;
   camera.x = v.x;
   camera.y = v.y;
+}
+/** Сделать `fn` при камере на виде всей карты и вернуть камеру, как стояла, что бы `fn` ни
+ *  бросила. Так слой карты меряет подложку на обзоре, не сдвинув экрана
+ *  (`decisions/mapLayerView.ts`, правило 9). */
+export function atOverview<T>(fn: () => T): T {
+  const was = { scale: camera.scale, x: camera.x, y: camera.y };
+  setView({ scale: MIN_SCALE, x: 0, y: 0 });
+  try {
+    return fn();
+  } finally {
+    setView(was);
+  }
 }
 
 /** Обе дороги к точке карты. Чем прыжок из текста отличается от перехода по ссылке из
@@ -227,7 +310,12 @@ export function jumpTo(id: string, kind: JumpKind): void {
   const pl = game.world().planets[id];
   const step = jumpStep(kind, !!pl, cam.scale);
   if (!pl || step.do !== 'jump') return;
-  centerOn(pl.position, step.scale);
+  if (kind === 'goto' && stageLessonMap(game.world().mapId)) {
+    const p = world(pl.position);
+    const vp = insets();
+    if (p.x < vp.left + 22 || p.x > vp.right - 22 || p.y < vp.top || p.y > vp.bottom)
+      centerOn(pl.position, cam.scale);
+  } else centerOn(pl.position, step.scale);
   if (step.select) game.select(id);
   if (step.closeDiplo) game.closeDiplo();
   if (step.ring) game.ring(id);

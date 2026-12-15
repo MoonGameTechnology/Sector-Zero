@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import type { GameState } from '../../packages/shared-core/src/index';
 import { rgba } from '../../packages/client/src/holoDraw';
 import { toBake } from '../../decisions/mapLayerView';
+import { LANDING_FLASH_MS, landingBurst } from '../../decisions/troopTransferEffects';
 import { AA_SHOTS_MAX } from './fireEffects';
 import { FLAK_LIFE_MS, flakBurstRadius, flakDashOffset, flakLook, type FlakTier } from './flakTiers';
 import { fadeOf, growRadius, noticeRing, waveRadius } from './flashFx';
@@ -105,12 +106,13 @@ async function boot() {
   const palette = await import('./mapPalette');
   palette.initMapPalette({ world: () => env.world, me: () => 'p1', ctx: () => frame.ctx, dpr: () => 1 } as never);
   const fx = await import('./mapEffects');
-  fx.initMapEffects({ world: () => env.world, ctx: () => frame.ctx });
+  const sound = vi.fn();
+  fx.initMapEffects({ sound, world: () => env.world, ctx: () => frame.ctx });
   const home = Object.values(world.planets).find((p) => p.owner === 'p1')!;
   const next = world.planets[home.links![0]!]!;
   /** Экранная точка мира. */
   const at = (p: XY) => camera.world(p);
-  return { fx, camera, palette, env, frame, view, home, next, at };
+  return { sound, fx, camera, palette, env, frame, view, home, next, at };
 }
 
 /** Есть ли дуга радиуса `r` с центром в `c` (с точностью до 1e-6). */
@@ -126,6 +128,33 @@ const arcAt = (calls: Call[], c: XY, r: number) =>
 const FAR = { x: 1e7, y: 1e7 };
 
 describe('REFM-234 — залпы огня', () => {
+  it('озвучивает видимый залп один раз и хлопок только при уничтожении', async () => {
+    const { fx, env, home, next, sound } = await boot();
+    for (const [tier, destroyed] of [['pointDefense', false], ['missileDefense', false], ['missileDefense', true]] as const) {
+      fx.addFlak({ tier, from: home.position, to: next.position, at: env.now, destroyed });
+      fx.drawFlak(); fx.drawFlak();
+      env.now += 400;
+      fx.drawFlak(); fx.drawFlak();
+      fx.clearFlak();
+    }
+    fx.addFlak({ tier: 'missileDefense', from: FAR, to: FAR, destroyed: true, at: env.now });
+    fx.drawFlak();
+    expect(sound.mock.calls.flat()).toEqual(['flakBurst', 'interceptorLaunch', 'interceptorLaunch', 'interceptorHit']);
+  });
+
+  it.each([false, true])('ПРО сначала летит и только потом вспыхивает; кольцо при уничтожении=%s', async destroyed => {
+    const { fx, env, frame, home, next } = await boot();
+    fx.addFlak({ tier: 'missileDefense', from: home.position, to: next.position, at: env.now, destroyed });
+    env.now += 100;
+    fx.drawFlak();
+    expect(frame.named('stroke')).toHaveLength(1);
+    expect(frame.named('arc')).toHaveLength(0);
+    frame.calls.length = 0;
+    env.now += 350;
+    fx.drawFlak();
+    expect(frame.named('arc')).toHaveLength(destroyed ? 2 : 1);
+  });
+
   it('залп: трасса от источника к цели видом своего тира и вспышка у цели; погасший уходит из очереди', async () => {
     const { fx, env, frame, home, next, at } = await boot();
     for (const tier of ['orbital', 'close', 'intercept', 'pointDefense', 'strike'] as FlakTier[]) {
@@ -269,10 +298,37 @@ describe('REFM-234 — вспышки на карте', () => {
     expect(fx.noticeFlashes).toHaveLength(16);
     expect(fx.noticeFlashes[0]!.at.x).toBe(4);
   });
+
+  it('высадка: поверхность мира вспыхивает цветом штурма, кольцо уходит наружу и гаснет за 600 мс', async () => {
+    const { fx, env, frame, palette, home, at } = await boot();
+    fx.flashLanding(null);
+    expect(fx.noticeFlashes).toHaveLength(0);
+    fx.flashLanding(home.position);
+    env.now += LANDING_FLASH_MS / 2; // малая вспышка за это время уже погасла бы
+    fx.drawNoticeFlashes(env.now);
+    const burst = landingBurst(0.5, true);
+    const c = at(home.position);
+    expect(arcAt(frame.calls, c, burst.glow)).toBe(true);
+    expect(arcAt(frame.calls, c, burst.ring)).toBe(true);
+    expect(frame.named('fill')[0]!.fill).toBe(rgba(palette.ASSAULT_TONE, 0.3 * burst.alpha));
+    expect(frame.named('stroke')[0]!.stroke).toBe(rgba(palette.ASSAULT_TONE, 0.9 * burst.alpha));
+    // Без движения кольцо стоит на середине разлёта и только гаснет.
+    const prefs = await import('./graphicsPrefs');
+    prefs.setMotion(false);
+    frame.calls.length = 0;
+    fx.drawNoticeFlashes(env.now);
+    expect(arcAt(frame.calls, c, landingBurst(0.5, false).ring)).toBe(true);
+    prefs.setMotion(true);
+    env.now += LANDING_FLASH_MS / 2;
+    fx.drawNoticeFlashes(env.now);
+    expect(fx.noticeFlashes).toHaveLength(0);
+  });
 });
 
 describe('REFM-234 — стык вспышек с main.ts', () => {
   const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  // Установка партии — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+  const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
   const SRC = readFileSync(new URL('./mapEffects.ts', import.meta.url), 'utf8');
   // События партии разбирает лента (`eventFeed.ts`, REFM-230): залпы, захваты и мины она
   // ставит теми же дверями.
@@ -287,13 +343,14 @@ describe('REFM-234 — стык вспышек с main.ts', () => {
     expect(MAIN).not.toMatch(/\b(aaShots|captureFlashes|mineFlashes|goFlash|noticeFlashes)\b/);
     expect(MAIN).not.toMatch(/\bfunction (drawFlak|drawCaptureFlashes|drawMineFlashes|drawGoFlash|drawNoticeFlashes|noticeFlash)\(/);
     expect(FEED).not.toMatch(/\b(aaShots|captureFlashes|mineFlashes|goFlash|noticeFlashes)\b/);
-    // Четыре тира огня из событий: ПКО, перехват, корабельное ПВО, удар шаттлов.
-    expect(FEED.match(/\baddFlak\(\{/g)).toHaveLength(4);
+    // Источники визуальных залпов: ПКО, перехват, корабельное ПВО, удар шаттлов и ПРО.
+    expect(FEED.match(/\baddFlak\(\{/g)).toHaveLength(5);
     // Захват — событие и предпросмотр волны в инструментах разработчика.
     expect(FEED.match(/\bflashProvince\(/g)).toHaveLength(1);
     expect(MAIN.match(/\bflashProvince\(/g)).toHaveLength(1);
     expect(FEED).toContain('flashMines(at, p.position as { x: number; y: number } | undefined);');
-    const install = /function installMatch\([^)]*\): void \{([\s\S]*?)\n\}/.exec(MAIN)?.[1];
+    expect(FEED).toContain('if (p.owner === ME) flashLanding(s.planets[p.planetId as string]?.position);');
+    const install = /export function installMatch\([^)]*\): void \{([\s\S]*?)\n\}/.exec(LIFE)?.[1];
     expect(install).toContain('clearFlak();');
     expect(MAIN).toContain('ring: flashGo,');
   });

@@ -1,3 +1,5 @@
+import { staffFirstBureau } from '../util/spyLife';
+import { seedCapitols } from './capitol';
 import type { GameData } from '../data/schemas';
 import { buildingLevel } from '../data/schemas';
 import { hashGameDataBundle } from '../data/loadGameData';
@@ -15,6 +17,7 @@ import {
   type PlayerArsenal,
 } from './gameState';
 import { pairKey } from './diplomacy';
+import { seedTeamCoalitions } from './coalition';
 import { distance } from './route';
 import { mosaicBorderSegments, mosaicBorders, sealPlan, type MosaicSeed } from './mosaic';
 import { deriveRoads, shareRoadNetwork } from './roads';
@@ -77,11 +80,12 @@ export function matchMapEdges(map: MatchMap, data?: GameData): MapEdges {
     if (!data) return Number.POSITIVE_INFINITY;
     const sec = map.sectors[id];
     if (sec?.kind !== undefined && data.sectorKinds[sec.kind]?.traversable === false) return 0;
+    if (sec?.kind === 'empty' && sec.terrain === 'empty_space' && sec.traits.includes('open_routes')) return 6;
     return sec?.terrain !== undefined
       ? (data.sectors[sec.terrain]?.maxLinks ?? Number.POSITIVE_INFINITY)
       : Number.POSITIVE_INFINITY;
   };
-  const plan = sealPlan(mosaicBorders(seeds), budgetOf, ids);
+  const plan = sealPlan(mosaicBorders(seeds, map.edge), budgetOf, ids);
   return {
     paths: plan.open.map((b) => [b.a, b.b] as [string, string]),
     sealed: plan.sealed.map((b) => [b.a, b.b] as [string, string]),
@@ -653,6 +657,12 @@ export function buildStateFromMap(map: MatchMap, data: GameData, options: BuildF
     version: { data: data.version, manifest: options.manifest ?? '1', dataHash: hashGameDataBundle(data) },
     time: options.time ?? map.time,
   });
+  base.match.flagshipModules = false;
+  base.match.buildingScoreDivisor = data.scoring.buildingDivisor;
+  if (map.mode) {
+    if (!data.modes[map.mode]) throw new Error('E_UNKNOWN_MODE');
+    base.modeId = map.mode;
+  }
 
   if (map.techRules) {
     base.techRules = { ...map.techRules, exclude: [...map.techRules.exclude],
@@ -662,6 +672,22 @@ export function buildStateFromMap(map: MatchMap, data: GameData, options: BuildF
       if (!def || (def.ruleset && def.ruleset !== base.techRules.ruleset))
         throw new Error('E_UNKNOWN_TECHNOLOGY');
     }
+  }
+
+  if (map.pricing) {
+    const { cost, shipCost, groundUnitCost, hours, buildingCost, researchCost, buildingHours, unitHours, start } =
+      map.pricing;
+    base.pricing = {
+      ...(cost ? { cost: { ...cost } } : {}),
+      ...(groundUnitCost !== undefined ? { groundUnitCost } : {}),
+      ...(shipCost ? { shipCost: { ...shipCost } } : {}),
+      ...(hours !== undefined ? { hours } : {}),
+      ...(buildingCost !== undefined ? { buildingCost } : {}),
+      ...(researchCost !== undefined ? { researchCost } : {}),
+      ...(buildingHours !== undefined ? { buildingHours } : {}),
+      ...(unitHours !== undefined ? { unitHours } : {}),
+      ...(start ? { start: { ...start } } : {}),
+    };
   }
 
   // per-sector links from the resolved adjacency (sorted = JSON-stable), plus the
@@ -693,7 +719,7 @@ export function buildStateFromMap(map: MatchMap, data: GameData, options: BuildF
       ]),
     ),
     lanes: edges.paths,
-    borders: edges.derived ? mosaicBorderSegments(mosaicSeedsOf(map)) : [],
+    borders: edges.derived ? mosaicBorderSegments(mosaicSeedsOf(map), map.edge) : [],
     corridorsOf: (terrain) => (terrain ? data.sectors[terrain]?.corridors : undefined),
   });
 
@@ -770,6 +796,9 @@ export function buildStateFromMap(map: MatchMap, data: GameData, options: BuildF
       name: a.name ?? a.playerId,
       faction: a.faction ?? '',
       status: 'active',
+      // The slot's side is the seat's fixed match side (CORP-4). Rules read it only under
+      // a fixed-side mode (`hasFixedSides`); without one it is an inert fact.
+      team: slot.team,
       resources: { ...slot.resources },
       ...(a.ai ? { ai: true } : {}),
       ...(scientists.length ? { scientists } : {}),
@@ -781,6 +810,9 @@ export function buildStateFromMap(map: MatchMap, data: GameData, options: BuildF
             arsenal: {
               hulls: [...new Set(a.arsenal.hulls)].sort(),
               modules: [...new Set(a.arsenal.modules)].sort(),
+              ...(a.arsenal.corporate && { corporate: a.arsenal.corporate.map((copy) => ({ ...copy })) }),
+              ...(a.arsenal.stars && { stars: { ...a.arsenal.stars } }),
+              ...(a.arsenal.rarity && { rarity: { ...a.arsenal.rarity } }),
             },
           }
         : {}),
@@ -849,17 +881,26 @@ export function buildStateFromMap(map: MatchMap, data: GameData, options: BuildF
     .find((id) => map.sectors[id]!.vault !== undefined);
   const vault = vaultId === undefined ? undefined : map.sectors[vaultId]!.vault!;
   // Пленный главы V (PVR-9.5): карта объявила убежище — в матче есть пленный.
+  const capital: Record<string, string> = {};
+  for (const slotId of Object.keys(slotAssign).sort()) {
+    const home = Object.keys(map.sectors).sort().find((id) => map.sectors[id]!.owner === slotId);
+    if (map.slots[slotId] && home !== undefined) capital[slotAssign[slotId]!.playerId] = home;
+  }
   const hideoutId = Object.keys(map.sectors)
     .sort()
     .find((id) => map.sectors[id]!.captive !== undefined);
 
-  return {
+  const built: GameState = {
     ...base,
     players,
+    capital,
     // The road network never changes for the match: shared, not copied, by every kernel
     // step's clone (ROADS-7, `shareRoadNetwork`).
     planets: shareRoadNetwork(planets),
     fleets,
+    // The edge the lanes above were derived with: every renderer clips the mosaic by the
+    // same edge, and a save from before the map took the hull keeps its rectangle.
+    ...(map.edge ? { mapEdge: map.edge } : {}),
     ...(diplomacy ? { diplomacy } : {}),
     ...(contacted ? { missionFacts: { contacted } } : {}),
     ...(operation ? { operation } : {}),
@@ -871,4 +912,11 @@ export function buildStateFromMap(map: MatchMap, data: GameData, options: BuildF
       ? { captive: { hideout: hideoutId, zone: map.sectors[hideoutId]!.captive!.zone } }
       : {}),
   };
+  seedCapitols(built, data);
+  for (const p of Object.values(built.planets)) {
+    if (p.owner && p.buildings.some(b => b.type === 'counterintel')) staffFirstBureau(built, p.owner, p.id);
+  }
+  // A team mode seats each side in one coalition from the first minute.
+  seedTeamCoalitions(built);
+  return built;
 }

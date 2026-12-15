@@ -1,10 +1,13 @@
+import { STAGED_FORCES, withForce } from './trainingScenario';
 import { describe, it, expect } from 'vitest';
 import { shippedGameData } from '../data/bundle';
 import { trainingState } from '../packages/client/src/gameData';
 import type { GameState } from '../packages/shared-core/src/index';
 import {
+  TRAINING_MEND_STEP,
   TRAINING_STAGES,
   fleetGone,
+  hullMending,
   fortified,
   garrisoned,
   inOrbit,
@@ -65,9 +68,10 @@ describe('этапы учебного полигона: засчёт по рез
     const s = fresh();
     expect(owns(s, ME, 'base')).toBe(true);
     expect(owns(s, ME, 'outpost')).toBe(false);
-    expect(fleetGone(s, 'p2_patrol')).toBe(false);
-    delete s.fleets.p2_patrol;
+    // Патруль на карте не стоит — его вводит сценарий (TRN-3); введённый живой — не «уничтожен».
     expect(fleetGone(s, 'p2_patrol')).toBe(true);
+    const withPatrol = withForce(s, STAGED_FORCES[0]!);
+    expect(fleetGone(withPatrol, 'p2_patrol')).toBe(false);
     expect(inOrbit(s, ME, 'base')).toBe(true);
     expect(inOrbit(s, ME, 'outpost')).toBe(false);
   });
@@ -85,5 +89,13 @@ describe('этапы учебного полигона: засчёт по рез
     expect(trainingWon(s, ME)).toBe(false);
     s.match = { ...s.match, winner: ME };
     expect(trainingWon(s, ME)).toBe(true);
+  });
+
+  it('ремонт у дока засчитан, когда корпус подрос на шаг или уже целый', () => {
+    // Ремонта за металл больше нет (заказ владельца 2026-11-01): корпус чинится сам.
+    expect(hullMending(0.5, 0.5)).toBe(false);
+    expect(hullMending(0.5 + TRAINING_MEND_STEP / 2, 0.5)).toBe(false);
+    expect(hullMending(0.5 + TRAINING_MEND_STEP, 0.5)).toBe(true);
+    expect(hullMending(1, 0.99)).toBe(true); // целый — чинить нечего, шаг не держит тур
   });
 });

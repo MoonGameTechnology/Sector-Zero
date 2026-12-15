@@ -75,7 +75,7 @@ export function initPhoneNav(host: PhoneNavHost) {
     };
     more.innerHTML =
       `<div class="phone-more-panel"><div class="phone-more-head"><b>${esc(t('hud.tools'))}</b>` +
-      `<button type="button" class="btn-x" data-phone-close="1" aria-label="${esc(t('card.close'))}">×</button></div>` +
+      `<button type="button" class="btn-x" data-phone-close="1" aria-label="${esc(t('card.close'))}">✕</button></div>` +
       `<div class="phone-more-grid">` +
       phoneMoreItems(bar, present)
         .map(
@@ -87,7 +87,8 @@ export function initPhoneNav(host: PhoneNavHost) {
       `</div></div>`;
   };
   const closeMore = (): void => {
-    more.hidden = true;
+    // Кадр вне партии зовёт это каждый раз: закрытый лист не трогаем.
+    if (!more.hidden) more.hidden = true;
   };
   const press = (selector: string | null | undefined): void => {
     if (selector) document.querySelector<HTMLElement>(selector)?.click();

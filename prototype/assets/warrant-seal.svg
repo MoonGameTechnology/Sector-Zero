@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="rim" x2=".8" y2="1">
+      <stop stop-color="#f8e9ff"/>
+      <stop offset=".46" stop-color="#c59aff"/>
+      <stop offset="1" stop-color="#8951db"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#rim)" fill-rule="evenodd" d="M32 2 58 16v31L32 62 6 47V16Zm0 7L12 20v23l20 12 20-12V20Z"/>
+  <path fill="#d8b8ff" d="m18 24 8 4 6 12 7-15 9-5-13 30-7-1Z"/>
+</svg>

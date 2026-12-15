@@ -1,0 +1,710 @@
+/* «Штаб героев» redesign (STAFF-1): chips · identity · tabs · real tree · dossier */
+#herobody{--hx-ps:#b98cff;
+  /* Палитра РЕДКОСТИ (HERO-12). Копия таблицы HERO_GRADE_COLORS из
+     decisions/heroIdentity.ts — тот же цвет рисует канвас на карте. Сверяется
+     текстом в prototype/src/heroStaff.test.ts: правка там без правки здесь падает. */
+  --hx-g-common:#8fa6ad;--hx-g-rare:#5aa9ff;--hx-g-legendary:#e8b45a;--hx-g-main:#b98cff;}
+#herobody .hx-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:12px;}
+#herobody .hx-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px 5px 6px;border-radius:999px;border:1px solid var(--line-hi);background:rgba(53,214,230,.05);color:var(--dim);font:inherit;font-size:var(--fs-caption);cursor:pointer;white-space:nowrap;}
+#herobody .hx-chip .hx-cr{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:var(--fs-caption);background:rgba(53,214,230,.14);color:var(--cyan);}
+#herobody .hx-chip.ps .hx-cr{background:rgba(185,140,255,.16);color:var(--hx-ps);}
+#herobody .hx-chip.g-common{border-color:var(--hx-g-common);}
+#herobody .hx-chip.g-rare{border-color:var(--hx-g-rare);}
+#herobody .hx-chip.g-legendary{border-color:var(--hx-g-legendary);}
+#herobody .hx-chip.g-main{border-color:var(--hx-g-main);}
+#herobody .hx-chip.sel{color:#eafffb;border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan);background:rgba(53,214,230,.12);}
+#herobody .hx-chip.ps.sel{border-color:var(--hx-ps);box-shadow:0 0 0 1px var(--hx-ps);}
+/* Фокус НЕ съедает редкость: выбранный чип оставляет рамку своего цвета, а выделение
+   несёт ореол. Иначе у правила «обводка = редкость» было бы исключение ровно на том
+   герое, которого игрок сейчас и смотрит. Три класса — специфичнее, чем .sel выше. */
+#herobody .hx-chip.sel.g-common{border-color:var(--hx-g-common);}
+#herobody .hx-chip.sel.g-rare{border-color:var(--hx-g-rare);}
+#herobody .hx-chip.sel.g-legendary{border-color:var(--hx-g-legendary);}
+#herobody .hx-chip.sel.g-main{border-color:var(--hx-g-main);}
+#herobody .hx-chip .hx-cst{font-size:var(--fs-caption);color:var(--dim);}
+#herobody .hx-chip .hx-cst.on{color:#9ff0da;}
+#herobody .hx-cap{margin-left:auto;font-size:var(--fs-caption);color:var(--dim);}
+#herobody .hx-ident{border:1px solid var(--line-hi);border-radius:10px;padding:11px 12px;margin-bottom:10px;background:linear-gradient(180deg,rgba(53,214,230,.07),rgba(53,214,230,.02));}
+#herobody .hx-ident.ps{background:linear-gradient(180deg,rgba(185,140,255,.08),rgba(185,140,255,.02));}
+/* Обводка карточки героя — по РЕДКОСТИ (HERO-12): рамка плюс мягкий ореол того же
+   цвета, чтобы степень читалась и на маленьком экране, где рамка в 1px теряется. */
+#herobody .hx-ident.g-common{border-color:var(--hx-g-common);box-shadow:0 0 0 1px rgba(143,166,173,.28);}
+#herobody .hx-ident.g-rare{border-color:var(--hx-g-rare);box-shadow:0 0 0 1px rgba(90,169,255,.3);}
+#herobody .hx-ident.g-legendary{border-color:var(--hx-g-legendary);box-shadow:0 0 0 1px rgba(232,180,90,.32);}
+#herobody .hx-ident.g-main{border-color:var(--hx-g-main);box-shadow:0 0 0 1px rgba(185,140,255,.34);}
+#herobody .hx-ident.g-common .hx-gtag{color:var(--hx-g-common);background:rgba(143,166,173,.14);border-color:rgba(143,166,173,.45);}
+#herobody .hx-ident.g-rare .hx-gtag{color:var(--hx-g-rare);background:rgba(90,169,255,.14);border-color:rgba(90,169,255,.45);}
+#herobody .hx-ident.g-legendary .hx-gtag{color:var(--hx-g-legendary);background:rgba(232,180,90,.14);border-color:rgba(232,180,90,.45);}
+#herobody .hx-ident.g-main .hx-gtag{color:var(--hx-g-main);background:rgba(185,140,255,.14);border-color:rgba(185,140,255,.45);}
+#herobody .hx-irow{display:flex;align-items:center;gap:8px;}
+#herobody .hx-tag{font-size:var(--fs-caption);padding:2px 7px;border-radius:5px;color:var(--cyan);background:rgba(53,214,230,.12);border:1px solid var(--cyan-dim);white-space:nowrap;}
+#herobody .hx-ident.ps .hx-tag{color:var(--hx-ps);background:rgba(185,140,255,.14);border-color:rgba(185,140,255,.4);}
+#herobody .hx-dstat{margin-left:auto;font-size:var(--fs-caption);}
+#herobody .hx-dep{color:#9ff0da;}
+#herobody .hx-dead{color:#e2a15a;}
+#herobody .hx-traits{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;}
+#herobody .hx-trait{font-size:var(--fs-caption);color:#cfeee8;border:1px solid var(--line);border-radius:5px;padding:3px 7px;}
+#herobody .hx-pips{letter-spacing:2px;color:var(--cyan);}
+/* Вкладки штаба героев — СЕТКА 2×2, а не четыре равные ячейки в строку: на четверти
+   ширины телефона «Способности» не помещались, и ряд читался одним серым пятном. */
+#herobody .hx-tabs{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:12px;}
+#herobody .hx-tab{display:flex;align-items:center;justify-content:center;gap:6px;min-height:38px;
+  padding:7px 6px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02);
+  color:var(--dim);font:inherit;font-size:var(--fs-caption);cursor:pointer;}
+#herobody .hx-tab i{font-style:normal;font-size:var(--fs-body);opacity:.85;}
+#herobody .hx-tab.on{color:var(--cyan);border-color:var(--cyan);background:rgba(53,214,230,.12);font-weight:700;}
+#herobody .hx-g{font-size:var(--fs-caption);padding:2px 5px;border-radius:4px;}
+#herobody .hx-g.ab{color:var(--cyan);background:rgba(53,214,230,.12);}
+#herobody .hx-g.pa{color:#9ff0da;background:rgba(125,240,208,.12);}
+#herobody .hx-cost{margin-left:auto;font-size:var(--fs-caption);color:#ffb43a;border:1px solid rgba(255,180,58,.4);border-radius:5px;padding:2px 7px;white-space:nowrap;}
+#herobody .hx-ov{display:flex;gap:8px;margin-bottom:6px;}
+#herobody .hx-ovc{flex:1;text-align:center;border:1px solid var(--line);border-radius:8px;padding:9px 4px;}
+#herobody .hx-ovc b{display:block;font-size:16px;color:var(--cyan);}
+#herobody .hx-ovc span{font-size:var(--fs-caption);color:var(--dim);}
+#herobody .hx-row[data-hfitd]{cursor:pointer;}
+/* HPR-1.2 — слоты под скиллы. Отсек читается как отсек корабля в «Производстве»: рамка держит
+   форму и у занятого, и у пустого, поэтому ряд не «прыгает», когда скилл сняли. Занятый
+   подсвечен cyan'ом, пустой — приглушённой рамкой: пустота тут приглашение, а не дыра.
+   Высота 44px — нижняя граница тач-цели, ниже неё опускаться нельзя даже на 360px. */
+#herobody .hx-bays{display:flex;flex-direction:column;gap:6px;margin:6px 0;}
+#herobody .hx-bay{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);}
+#herobody .hx-bay.on{border-color:var(--cyan-dim);background:rgba(53,214,230,.05);}
+#herobody .hx-bay.off{justify-content:center;border-style:dashed;color:var(--dim);font-size:var(--fs-caption);}
+#herobody .hx-bayact{display:flex;align-items:center;gap:6px;flex-shrink:0;}
+/* Не влезающее ПОКАЗЫВАЕТСЯ погашенным, а не прячется: экран не должен врать о том, чем игрок владеет. */
+#herobody .hx-row.dim{opacity:.55;}
+#herobody .hx-dnm{display:grid;font-weight:700;color:#eafffb;font-size:var(--fs-body);}
+#herobody .hx-dnm small{font-weight:400;font-size:var(--fs-caption);color:var(--dim);}
+#herobody .hx-dgl{font-size:var(--fs-caption);color:var(--cyan);}
+#herobody .hx-no{color:#e2a15a;}
+#herobody .hx-warn{display:flex;align-items:center;gap:6px;margin:10px 0 0;font-size:var(--fs-caption);color:#ff5a4d;}
+#herobody .hx-warn:before{content:"⚠";}
+/* Steward («Хранитель») delegate panel */
+/* Окно боя «для взрослых детей» (заказ владельца 2026-09-23): где бой и в какой он фазе
+   (в шапке окна: отдельная карточка под это съедала высоту, 2026-09-28), полоса остатка
+   сил цветами владельцев, карточки сторон со шкалами корпуса/щита светофором и чипами
+   кораблей, свои флоты — с кнопкой отхода. */
+#battlewin .lw-head{gap:10px;}
+#battlewin .bw-hd{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;}
+#battlewin .bw-hd b{overflow-wrap:anywhere;}
+#battlewin .bw-phase{font-size:var(--fs-caption);color:var(--dim);}
+#battlewin .bw-phase.ground{color:#ffb44d;}
+#battlewin .bw-ended{margin-bottom:10px;padding:10px 12px;border:1px solid #ffd27a88;border-radius:8px;background:rgba(255,210,122,.08);}
+#battlewin .bw-ended b{display:block;color:#ffd27a;font-size:14px;}
+#battlewin .bw-ended p{margin:4px 0 0;font-size:var(--fs-body);color:var(--txt,#e8f6fa);}
+/* UIX-12.1: своя доля отличается штриховкой, а не только цветом */
+#battlewin .bw-side{padding:10px 12px 10px 14px;border:1px solid var(--line);border-left:4px solid var(--own,#8aa0ad);border-radius:10px;
+  margin-bottom:8px;background:rgba(255,255,255,.02);}
+/* Своя сторона подсвечена рамкой: в свалке на пять сторон «где я» — первый вопрос. */
+#battlewin .bw-side.mine{border-color:var(--cyan-dim);border-left-color:var(--own,var(--cyan));background:rgba(53,214,230,.08);}
+#battlewin .bw-who{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 7px;font-size:14px;}
+#battlewin .bw-you{font-style:normal;font-size:var(--fs-caption);font-weight:700;padding:1px 6px;border-radius:8px;background:var(--cyan);color:#05161c;}
+#battlewin .bw-role{font-size:var(--fs-caption);padding:2px 7px;border-radius:8px;border:1px solid var(--line-hi);}
+#battlewin .attacker .bw-role{color:#ff7a6b;border-color:rgba(255,122,107,.5);}
+#battlewin .defender .bw-role{color:#7fc8ff;border-color:rgba(127,200,255,.5);}
+/* PERK-3.3: надбавка за пережитые бои. Янтарь — цвет семьи ветерана (ср. .umedal.g3),
+   чтобы значок в окне боя читался как продолжение вымпела в строке состава. */
+#battlewin .bw-vet{font-size:var(--fs-caption);font-variant-numeric:tabular-nums;padding:2px 6px;border-radius:8px;color:var(--amb);border:1px solid rgba(255,190,90,.45);}
+#battlewin .bw-meter{position:relative;height:18px;border-radius:5px;background:rgba(255,255,255,.06);overflow:hidden;margin-bottom:4px;}
+#battlewin .bw-meter i{position:absolute;inset:0 auto 0 0;border-radius:5px;transition:width .6s ease;}
+#battlewin .bw-meter span{position:relative;display:block;padding:0 7px;font-size:var(--fs-caption);line-height:18px;color:#f2fbff;text-shadow:0 1px 2px #000;}
+#battlewin .bw-meter.tone-ok i{background:linear-gradient(90deg,#1f9d6a,#3ddc97);}
+#battlewin .bw-meter.tone-hurt i{background:linear-gradient(90deg,#b7791f,#ffc14d);}
+#battlewin .bw-meter.tone-low i{background:linear-gradient(90deg,#a3261d,#ff5a4d);}
+#battlewin .bw-meter.shield i{background:linear-gradient(90deg,#1c6aa6,#5fb8ff);}
+#battlewin .bw-units{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;}
+#battlewin .bw-unit{font-size:var(--fs-caption);padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--dim);}
+#battlewin .bw-unit b{color:var(--txt,#e8f6fa);}
+/* UIX-6.2: прогноз над колонками — слово итога и строка «срок · потери»; цвет тот же, что у
+   прогноза в прицеле «Атаки», и лишь дублирует слово. */
+#battlewin .bw-forecast{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin:0 0 10px;padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--line-hi);border-radius:7px;font-size:var(--fs-body);color:var(--dim);}
+#battlewin .bw-forecast b{font-size:14px;color:var(--txt,#e8f6fa);}
+#battlewin .bw-forecast.positive{border-left-color:#7df0d0;}
+#battlewin .bw-forecast.positive b{color:#7df0d0;}
+#battlewin .bw-forecast.negative{border-left-color:#ff5a4d;}
+#battlewin .bw-forecast.negative b{color:#ff5a4d;}
+#battlewin .bw-forecast.neutral{border-left-color:#ffb43a;}
+#battlewin .bw-forecast.neutral b{color:#ffb43a;}
+/* UIX-6.2: правила отхода и раундов под «?» — на виду одна строка, она же кнопка. */
+#battlewin .bw-rules-toggle{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;margin-top:8px;padding:6px 0;border:0;border-top:1px solid var(--line);background:transparent;color:var(--dim);font:inherit;font-size:var(--fs-body);line-height:1.4;text-align:left;cursor:pointer;}
+#battlewin .bw-rules-toggle span{flex:1;min-width:0;}
+#battlewin .bw-rules-toggle i{flex:0 0 auto;width:22px;height:22px;border:1px solid var(--line-hi);border-radius:50%;font-style:normal;font-weight:700;line-height:20px;text-align:center;color:var(--cyan);}
+#battlewin .bw-rules-toggle[aria-expanded="true"] i{background:var(--cyan);border-color:var(--cyan);color:#05161c;}
+#battlewin .bw-rules p{font-size:var(--fs-body);color:var(--dim);line-height:1.45;margin:4px 0 0;}
+#battlewin .bw-empty{font-size:var(--fs-body);color:var(--dim);}
+/* Horizontal command window: ownership is independent from combat stance. */
+#battlewin .twbox{width:min(1220px,96vw);max-height:92dvh;}
+#battlewinbody{padding:12px 16px;}
+#battlewin .bw-side{margin-bottom:10px;padding:10px 12px;border-left-color:var(--own);border-radius:7px;background:#0c1a24;}
+#battlewin .bw-side.mine{border-color:var(--line-hi);border-left-color:var(--own);background:color-mix(in srgb,var(--own) 10%,#0c1a24);}
+#battlewin .bw-who{gap:8px;align-items:center;}
+#battlewin .bw-who>div{flex:1;min-width:0;}
+#battlewin .bw-who b{display:block;color:var(--own);overflow-wrap:anywhere;font-size:14px;}
+#battlewin .bw-who small{display:block;font-size:var(--fs-caption);color:var(--dim);margin-top:3px;}
+#battlewin .bw-you{background:transparent;border:1px solid var(--own);color:var(--own);white-space:nowrap;}
+#battlewin .bw-damage{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0;}
+#battlewin .bw-damage>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;background:#07121c;border:1px solid var(--line);border-radius:4px;}
+#battlewin .bw-damage span{font-size:var(--fs-caption);color:var(--dim);}
+#battlewin .bw-damage b{font:700 17px var(--sf-font);font-variant-numeric:tabular-nums;color:var(--txt,#e8f6fa);white-space:nowrap;}
+#battlewin .bw-clock{display:flex;justify-content:space-between;align-items:center;padding:7px 0;color:#ffc36b;font-size:var(--fs-caption);}
+#battlewin .bw-clock b{font:700 17px var(--sf-font);font-variant-numeric:tabular-nums;}
+#battlewin .bw-response{margin:8px 0;color:#7fc8ff;font-size:var(--fs-caption);}
+#battlewin .bw-expand,#battlewin .bw-effect-toggle,#battlewin .bw-more{display:block;width:100%;text-align:left;min-height:36px;padding:7px 0;background:transparent;border:0;color:var(--txt,#e8f6fa);font:inherit;font-size:var(--fs-caption);cursor:pointer;}
+#battlewin .bw-effect-toggle{color:#a3d9bd;border-bottom:1px solid var(--line);}
+#battlewin .bw-no-effects,#battlewin .bw-auto{font-size:var(--fs-caption);color:var(--dim);margin:5px 0;}
+#battlewin .bw-tiles{gap:6px;margin-top:4px;align-items:stretch;}
+#battlewin .bw-tiles .ptile{flex:0 0 auto;min-width:56px;box-sizing:border-box;color:var(--own);}
+#battlewin .bw-tiles .ptile.with-art{flex-basis:104px;}
+#battlewin .bw-tiles .ptile:focus-visible{outline:2px solid var(--own);outline-offset:2px;}
+#battlewin .bw-effects{padding:8px;background:#07121c;border:1px solid var(--line);border-radius:4px;}
+#battlewin .bw-effects ul{list-style:none;padding:0;margin:0;display:grid;gap:7px;}
+#battlewin .bw-effects li{display:grid;grid-template-columns:1fr auto;gap:2px 8px;font-size:var(--fs-caption);}
+#battlewin .bw-effects .buff b{color:#67dca0;}
+#battlewin .bw-effects .debuff b{color:#ff887b;}
+#battlewin .bw-effects small{grid-column:1/-1;color:var(--dim);}
+#battlewin .bw-effects p{font-size:var(--fs-caption);line-height:1.4;color:var(--dim);margin-bottom:0;}
+#battlewin button:focus-visible{outline:2px solid #e8f6fa;outline-offset:2px;}
+@media(max-width:700px){#battlewin .twbox{max-height:94dvh;}#battlewin .bw-damage b{font-size:15px;}#battlewin .bw-rules-toggle{min-height:44px;}}
+#stewardbody .st-status{padding:11px 13px;border:1px solid var(--cyan-dim);border-radius:9px;background:rgba(53,214,230,.08);font-size:var(--fs-body);color:var(--cyan);line-height:1.55;}
+#stewardbody .st-status.locked{border-color:var(--line);background:rgba(255,255,255,.03);color:var(--dim);}
+#stewardbody .st-status.on{border-color:#7df0d0;background:rgba(125,240,208,.10);color:#9ff0da;}
+#stewardbody .st-h{font-size:var(--fs-caption);color:var(--dim);margin:14px 0 8px;}
+#stewardbody .st-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
+#stewardbody .st-btn{flex:1;min-width:92px;padding:9px 10px;border-radius:8px;border:1px solid var(--cyan);background:rgba(53,214,230,.10);color:var(--cyan);cursor:pointer;font-size:var(--fs-body);}
+#stewardbody .st-btn:disabled{opacity:.4;cursor:not-allowed;}
+#stewardbody .st-btn.warn{border-color:#e2a15a;color:#e2a15a;background:rgba(226,161,90,.10);}
+#stewardbody .st-btn.sel{background:rgba(53,214,230,.28);font-weight:700;}
+#stewardbody .st-log{max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-body);}
+#stewardbody .st-log-line{padding:4px 6px;border-left:2px solid rgba(53,214,230,.35);background:rgba(53,214,230,.05);border-radius:0 6px 6px 0;}
+#stewardbody .st-log-when{opacity:.55;margin-right:4px;}
+#stewardbody .st-note{margin-top:12px;font-size:var(--fs-caption);color:var(--dim);line-height:1.55;}
+/* TT-5 (макет владельца 2026-11-16): окно «Технологии» — слева слоты, очередь и совет;
+   справа шесть плиток веток, строка о ветке и дерево из плиток-узлов со связями; нажатие
+   на узел открывает окошко с подробностями. Узел — значок, имя и короткое состояние, всё
+   остальное в окошке: так ветка видна целиком, а не по три строки. */
+#tech .twbox{position:relative;width:min(980px,96vw);}
+#tech .lw-head{gap:8px;}
+.tt-chips{display:flex;gap:6px;align-items:center;min-width:0;}
+.tt-chip{border:1px solid var(--line-hi);border-radius:12px;padding:1px 9px;font-size:var(--fs-caption);color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums;}
+.tt-chip.free{border-color:color-mix(in srgb,var(--amber) 55%,transparent);color:var(--amber);}
+#techbody{padding:0;overflow:hidden;display:flex;flex-direction:column;position:relative;}
+.tt-body{flex:1;min-height:0;display:flex;}
+/* левая колонка */
+.tt-side{width:262px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:auto;overscroll-behavior:contain;}
+.tt-sec{padding:8px;display:grid;gap:5px;border-bottom:1px solid var(--line);}
+.tt-sec:last-child{border-bottom:0;}
+.tt-sech{display:flex;justify-content:space-between;align-items:center;font:700 var(--fs-caption) var(--sf-font);color:var(--sf-head);}
+.tt-sech span{font-weight:500;color:var(--dim);font-variant-numeric:tabular-nums;}
+.tt-nowrow{position:relative;display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px 9px;border:1px solid var(--line);border-radius:8px;background:rgba(8,26,32,.8);color:var(--ink);text-align:left;font:inherit;cursor:pointer;}
+.tt-nowrow b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-caption);font-weight:700;}
+.tt-nowt{flex:none;font:700 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--amber);}
+.tt-prog{position:absolute;left:8px;right:8px;bottom:4px;height:3px;border-radius:2px;background:rgba(255,180,58,.18);overflow:hidden;}
+.tt-prog i{position:absolute;left:0;top:0;bottom:0;background:var(--amber);}
+.tt-slotfree{border:1px dashed color-mix(in srgb,var(--amber) 55%,transparent);border-radius:8px;padding:6px 8px;color:var(--amber);font-weight:700;font-size:var(--fs-caption);}
+.tt-slotfree small{display:block;margin-top:2px;color:var(--dim);font-weight:400;line-height:1.35;}
+.tt-qlist{display:grid;gap:4px;}
+.tt-empty{color:var(--dim);font-size:var(--fs-caption);}
+.tt-qrow{display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:6px;padding:4px 4px 4px 6px;border-radius:7px;background:rgba(8,20,24,.7);}
+.tt-qrow>em{font:700 var(--fs-caption) var(--sf-font);font-style:normal;font-variant-numeric:tabular-nums;color:var(--cyan);}
+.tt-qmain{min-width:0;display:grid;}
+.tt-qmain b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-caption);font-weight:700;color:var(--ink);}
+.tt-qwait{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0;font-size:var(--fs-caption);color:var(--dim);}
+.tt-qrow.w-resources .tt-qwait{color:var(--amber);}
+.tt-qrow.w-starting{box-shadow:inset 0 0 0 1px var(--cyan);}
+.tt-qbtns{display:flex;gap:2px;}
+.tt-qb,.tt-qx{width:22px;height:22px;display:grid;place-items:center;padding:0;border-radius:5px;font-size:var(--fs-caption);}
+.tt-qgo{padding:2px 8px;border-radius:6px;font-size:var(--fs-caption);}
+.tt-sci{display:grid;grid-template-columns:30px 1fr;gap:8px;align-items:start;border:1px solid var(--line);border-radius:8px;background:rgba(8,26,32,.8);padding:6px 8px;}
+.tt-av{width:30px;height:30px;border-radius:50%;background:#2a2140;border:1px solid #5a4880;display:grid;place-items:center;color:#c0a3f1;font-weight:700;}
+.tt-sci b{font-size:var(--fs-caption);color:var(--ink);}
+.tt-sci small{display:block;font-size:var(--fs-caption);line-height:1.35;}
+.tt-sci small.fx{color:#c0a3f1;}
+.tt-sci small.none{color:var(--amber);}
+.tt-fxsum>div:last-child{font-size:var(--fs-caption);color:var(--dim);line-height:1.5;}
+.tt-fxsum b{color:var(--grn);font-weight:600;}
+/* ветки */
+.tt-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;}
+.tt-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;padding:9px 10px 7px;border-bottom:1px solid var(--line);flex:none;}
+.tt-tab{--bc:var(--cyan);position:relative;display:grid;justify-items:center;gap:4px;min-width:0;padding:7px 4px 6px;
+  border:1px solid var(--line);border-radius:8px;color:var(--bc);font:600 var(--fs-caption) var(--sf-font);cursor:pointer;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--bc) 10%,#0b2229),#0b2229);transition:transform .12s,border-color .12s;}
+.tt-tab svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 4px color-mix(in srgb,var(--bc) 50%,transparent));}
+.tt-tname{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sf-text);}
+.tt-tname .short{display:none;}
+/* Узкая плитка (окно ПК поуже) берёт короткое имя ветки, как телефон: «Промышленно…» не читалось. */
+.tt-tname{container-type:inline-size;width:100%;text-align:center;font-size:var(--fs-caption);}
+@container (max-width:112px){.tt-tname .full{display:none;}.tt-tname .short{display:inline;}}
+.tt-tprog{display:flex;align-items:center;gap:4px;width:100%;padding:0 6px;}
+.tt-tbar{flex:1;height:3px;border-radius:2px;background:#1b3e48;overflow:hidden;}
+.tt-tbar i{display:block;height:100%;background:var(--bc);}
+.tt-cnt{font-style:normal;font-size:var(--fs-caption);color:var(--dim);font-variant-numeric:tabular-nums;}
+.tt-ready{position:absolute;top:4px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 6px var(--cyan);}
+.tt-tlead{position:absolute;top:-7px;left:6px;padding:0 4px;border-radius:7px;background:#2a2140;border:1px solid #5a4880;color:#c0a3f1;font-size:var(--fs-caption);line-height:16px;}
+.tt-tab.on{background:linear-gradient(180deg,color-mix(in srgb,var(--bc) 24%,transparent),color-mix(in srgb,var(--bc) 6%,transparent)),var(--sf-sel),#0b2229;border-color:var(--bc);
+  box-shadow:0 0 0 1px var(--bc) inset,0 4px 14px color-mix(in srgb,var(--bc) 25%,transparent);}
+.tt-tab.on .tt-tname{color:var(--bc);}
+@media(hover:hover){.tt-tab:hover{transform:translateY(-1px);border-color:color-mix(in srgb,var(--bc) 60%,var(--line));}}
+.tt-bline{flex:none;padding:6px 12px;border-bottom:1px solid var(--line);font-size:var(--fs-caption);color:var(--dim);}
+.tt-bdesc{color:var(--sf-text);}
+.tt-lead{display:block;margin-top:2px;}
+.tt-lead b{color:#c0a3f1;}
+.tt-lead.closed{color:var(--amber);}
+/* дерево */
+.tt-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-x pan-y;}
+.tt-tree{position:relative;padding:12px 12px 16px;}
+.tt-lines{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible;}
+.tt-lines path{fill:none;stroke:var(--line-hi);stroke-width:1.5;}
+.tt-lines path.ok{stroke:#2f6f62;}
+.tt-row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-bottom:24px;}
+.tt-row:last-child{margin-bottom:0;}
+.tt-item{--bc:var(--cyan);position:relative;z-index:1;width:108px;display:grid;justify-items:center;align-content:start;gap:4px;padding:8px 4px 7px;
+  border:1px solid var(--line);border-radius:10px;background:linear-gradient(180deg,#10303a,#0b2229);color:var(--ink);font:inherit;text-align:center;cursor:pointer;}
+/* Имя темы целиком: до четырёх строк, перенос по слогам, а не многоточие (аудит 2026-11-20). */
+.tt-item b{font-size:var(--fs-caption);font-weight:600;line-height:1.2;min-height:2.4em;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;hyphens:auto;}
+.tt-ist{font-size:var(--fs-caption);color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.tt-ico{position:relative;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:var(--bc);
+  background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--bc) 34%,transparent),color-mix(in srgb,var(--bc) 8%,#0b2229) 70%);
+  border:1px solid color-mix(in srgb,var(--bc) 50%,var(--line));box-shadow:0 0 12px color-mix(in srgb,var(--bc) 18%,transparent);}
+.tt-ico svg,.tt-mico svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+/* Кольцо прогресса идущей темы: доля --p ставит techTree.ts вместе с живыми таймерами. */
+.tt-ring{position:absolute;inset:-4px;border-radius:50%;--p:0;
+  background:conic-gradient(var(--amber) calc(var(--p) * 1turn),rgba(255,180,58,.18) 0);
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2px));mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2px));}
+.tt-item.st-avail{border-color:var(--cyan);}
+.tt-item.st-avail .tt-ist,.tt-item.st-queued .tt-ist{color:var(--cyan);}
+.tt-item.st-res{border-color:var(--amber);box-shadow:inset 0 0 0 1px rgba(255,180,58,.35);}
+.tt-item.st-res .tt-ist{color:var(--amber);}
+.tt-item.st-queued{border-style:dashed;border-color:var(--cyan);}
+.tt-item:is(.st-chain,.st-gate,.st-cond) b{color:var(--dim);}
+.tt-item:is(.st-chain,.st-gate,.st-cond) .tt-ico{filter:grayscale(.85);opacity:.7;}
+.tt-item.st-done{background:linear-gradient(180deg,#0e2a24,#0b2220);border-color:#24564c;}
+.tt-item.st-done .tt-ico{box-shadow:none;}
+.tt-item.st-done .tt-ist{color:var(--grn);}
+.tt-item.sel{box-shadow:0 0 0 2px var(--cyan);}
+@media(hover:hover){.tt-item:hover{border-color:var(--line-hi);}}
+/* RQ-1: вспышка там, где тема оказалась после приказа очереди. */
+.tt-flash{animation:ttflash .7s ease-out both;}
+@keyframes ttflash{0%{box-shadow:0 0 0 2px var(--cyan),0 0 14px rgba(53,214,230,.55);}100%{box-shadow:0 0 0 0 rgba(53,214,230,0);}}
+/* окошко узла */
+.tt-modal{position:absolute;inset:0;z-index:8;display:grid;place-items:center;padding:16px;}
+.tt-mback{position:absolute;inset:0;background:rgba(1,6,8,.72);}
+.tt-mwin{position:relative;width:min(440px,100%);max-height:100%;overflow:auto;display:grid;gap:9px;padding:14px 16px 16px;
+  background:linear-gradient(180deg,#0c2026,#081418);border:1px solid var(--line-hi);border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.8);}
+/* Появление — классом .pop только на реальное открытие: живой ререндер пересоздаёт узел. */
+.tt-mwin.pop{animation:ttpop .14s ease-out;}
+@keyframes ttpop{from{transform:scale(.94);opacity:.4;}to{transform:scale(1);opacity:1;}}
+.tt-mx{position:absolute;top:10px;right:10px;width:28px;height:28px;border-radius:6px;}
+.tt-mhead{display:flex;gap:12px;align-items:center;padding-right:30px;}
+.tt-mico{--bc:var(--cyan);flex:none;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;color:var(--bc);
+  background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--bc) 38%,transparent),color-mix(in srgb,var(--bc) 8%,#0b2229) 70%);
+  border:1px solid color-mix(in srgb,var(--bc) 55%,var(--line));box-shadow:0 0 18px color-mix(in srgb,var(--bc) 25%,transparent);}
+.tt-mico svg{width:28px;height:28px;}
+.tt-mname{font-size:var(--fs-heading);font-weight:700;color:#eafffb;}
+.tt-msub{font-size:var(--fs-caption);color:var(--dim);}
+.tt-mtags{margin-top:4px;display:flex;flex-wrap:wrap;gap:5px;}
+.tt-tag{font-size:var(--fs-caption);font-weight:600;border-radius:4px;padding:1px 6px;background:#123a2e;color:var(--grn);}
+.tt-tag.amb{background:#3a2e12;color:var(--amber);}
+.tt-tag.acc{background:#103440;color:var(--cyan);}
+.tt-tag.dim{background:#1a2a30;color:var(--dim);}
+.tt-mfx{font-size:var(--fs-body);font-weight:600;color:var(--sf-text);}
+.tt-mwhy{font-size:var(--fs-caption);border-left:2px solid var(--amber);padding-left:8px;color:var(--sf-text);}
+.tt-mrow{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:var(--fs-caption);}
+.tt-ml{color:var(--dim);min-width:62px;}
+.tt-mdur{color:var(--sf-text);font-variant-numeric:tabular-nums;}
+.tt-link{background:none;border:1px solid var(--line-hi);border-radius:12px;padding:1px 8px;font:inherit;font-size:var(--fs-caption);color:var(--sf-text);cursor:pointer;}
+.tt-link.ok,.tt-cond.ok{color:var(--grn);}
+.tt-link.no,.tt-cond.no{color:var(--amber);}
+.tt-mdesc{font-size:var(--fs-caption);color:var(--dim);line-height:1.45;}
+.tt-macts{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.tt-macts>:only-child{grid-column:1/-1;}
+.tt-mbtn,.tt-mq{width:100%;padding:9px 12px;border-radius:8px;font-size:var(--fs-caption);}
+.tt-mbtn.wait{cursor:default;}
+/* телефон: полоса слотов сверху вместо колонки (mobile-strategy.css её включает) */
+.tt-pstrip,.tt-shade{display:none;}
+@media(prefers-reduced-motion:reduce){.tt-flash,.tt-mwin.pop{animation:none;}.tt-tab{transition:none;}}
+/* BUILD-1: окно построек мира — список категориями, строки «имя+уровень / состояние /
+   эффект / цена+срок» в том же языке, что список технологий (TT-4). */
+.bw-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:10px 12px 8px;flex:none;border-bottom:1px solid var(--line);}
+.bw-world b{display:block;font-size:var(--fs-body);font-weight:800;color:#eafffb;}
+.bw-world span{display:block;margin-top:2px;font-size:var(--fs-caption);color:var(--dim);}
+.bw-cnt{flex:none;font-size:var(--fs-caption);color:var(--cyan);border:1px solid var(--line-hi);border-radius:10px;padding:3px 9px;}
+.bw-scroll{flex:1;min-height:0;overflow:auto;touch-action:pan-y;}
+.bw-list{padding:0 12px 12px;display:flex;flex-direction:column;gap:7px;}
+/* Вкладки прилипают к верху списка (просьба владельца 2026-10-03): прокрутил длинный каталог —
+   переключить категорию можно, не листая назад. Плотная подложка во всю ширину списка, иначе
+   сквозь вкладки читаются строки. */
+.bw-tabs{display:flex;gap:5px;padding:10px 12px 6px;margin:0 -12px;flex:none;overflow-x:auto;touch-action:pan-x;scrollbar-width:none;
+  position:sticky;top:0;z-index:2;background:rgba(3,14,18,.92);backdrop-filter:blur(4px);}
+.bw-tabs::-webkit-scrollbar{display:none;}
+.bw-tab{flex:none;padding:7px 12px;border:1px solid var(--line-hi);border-radius:8px;background:transparent;
+  color:var(--dim);font:700 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;}
+/* Выбранная категория — как ветка науки (UIX-11.1): заливка остаётся главной кнопке «Строить». */
+.bw-tab.on{color:var(--sf-hi);background:var(--sf-sel);border-color:var(--sf-accent);box-shadow:inset 0 -2px 0 var(--sf-accent);}
+.bw-cath{margin:10px 0 1px;font:800 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--dim);}
+.bw-item{position:relative;padding:9px 10px 10px;border:1px solid var(--line);border-radius:10px;
+  background:linear-gradient(180deg,rgba(12,32,38,.85),rgba(8,20,24,.85));cursor:pointer;}
+.bw-item:active{transform:scale(.995);}
+.bw-ih{display:flex;align-items:center;gap:8px;}
+.bw-ic{flex:none;font-size:15px;font-variant-emoji:text;color:var(--cyan);}
+.bw-ih b{flex:1;min-width:0;font-size:var(--fs-body);font-weight:700;color:#eafffb;}
+.bw-lv{display:inline-block;margin-left:4px;padding:1px 7px;border:1px solid var(--line-hi);border-radius:10px;
+  font-style:normal;font-weight:600;font-size:var(--fs-caption);color:var(--cyan);white-space:nowrap;}
+.bw-fx{margin-top:4px;font-size:var(--fs-caption);line-height:1.45;color:var(--dim);}
+.bw-foot{margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--fs-caption);color:var(--dim);}
+.bw-dur{flex:none;font-variant-numeric:tabular-nums;}
+.bw-next{font-style:normal;color:var(--amber);font-size:var(--fs-caption);}
+/* Правое поле строки — РОВНО ОДНО состояние, как у технологий */
+.bw-st{flex:none;max-width:56%;font-size:var(--fs-caption);line-height:1.3;text-align:right;color:var(--dim);}
+.bw-st.done{color:#4fe0b0;}
+.bw-st.run{color:var(--amber);font-weight:700;}
+/* Вид «Построить» — классом .btn-main, «Исследовать» запертой строки — .btn-second (UIX-11.1); здесь только размер и место. */
+.bw-take,.bw-tech{flex:none;padding:6px 11px;border-radius:8px;font-size:var(--fs-body);white-space:nowrap;}
+/* Улучшаемое здание горит так же, как доступное к стройке: в строке есть что нажать. */
+.bw-item:is(.st-avail,.st-up){border-color:var(--cyan);}
+.bw-item.st-queued{border-color:var(--amber);}
+.bw-item.st-built{opacity:.75;}
+.bw-item.st-lock{opacity:.62;}
+/* Заперто технологией: строке есть что нажать («Исследовать»), поэтому она не гаснет, как
+   замок, а несёт рамку цвета причины; гаснут только эффект и цена — строить пока нельзя. */
+.bw-item.st-tech{border-color:color-mix(in srgb,#e6c77a 45%,var(--line));}
+.bw-item.st-tech :is(.bw-fx,.bw-foot){opacity:.7;}
+@media(hover:hover){
+  :where(.bw-item:hover){border-color:var(--line-hi);}
+}
+/* Кнопка панели во всю ширину колонки: «Постройки», «Юниты», крепость, путь к технологиям.
+   Вид — классом стиля (UIX-11.2). */
+.bw-open{margin-top:8px;width:100%;padding:10px;border-radius:10px;font-size:var(--fs-caption);}
+/* Карточка развилки на телефоне сразу показывает действия и не раскрывается из шапки. */
+body.mobile-ui #mobile-sheet.fork .mobile-grab{opacity:1;cursor:default;touch-action:auto;}
+body.mobile-ui #mobile-sheet.fork .bw-open{min-height:44px;}
+/* Крепость не изучена — причина под серой кнопкой и путь к технологиям (сообщение владельца
+   2026-09-24: кнопка горела, а ядро отвечало безымянным «нужна технология»). */
+/* Та же строка у юнита и здания, запертых технологией (`techOffer.ts`): окно стройки и карточка. */
+.fort-why,.bw-why{margin-top:6px;font-size:var(--fs-caption);line-height:1.45;color:#e6c77a;}
+.bw-ih + .bw-why{margin-top:4px;}
+/* Серая кнопка панели должна БЫТЬ серой: погашенная «Возвести крепость» светилась так же, как
+   живая, и нажатие «ничего не делало». Серой её делает класс стиля; цена внутри — цветом
+   кнопки, а не бледным .dim. */
+.bw-open .dim{color:inherit;opacity:.85;}
+/* Листалка уровней в карточке кодекса (BUILD-1) */
+.cx-lvls{display:flex;gap:6px;margin:10px 0 0;}
+.cx-lv{flex:1;padding:6px 0;border:1px solid var(--line-hi);border-radius:8px;background:transparent;
+  color:var(--dim);font:700 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+.cx-lv.on{color:var(--sf-hi);background:var(--sf-sel);border-color:var(--sf-accent);box-shadow:inset 0 -2px 0 var(--sf-accent);}
+#devline [data-solo-play],#devline [data-solo-save]{flex:0 0 auto;border:1px solid var(--cyan-dim);border-radius:6px;background:var(--glass);color:var(--cyan);font:inherit;padding:3px 9px;cursor:pointer;}
+/* YAG-6.2: пауза забега. Идёт мир — неброская «‖» рядом с часами; стоит — янтарная
+   «▶ Продолжить»: после ухода со страницы мир ждёт именно её, и её должно быть видно. */
+#devline-head,#devline-status{display:contents;}
+/* Досье Роя (заказ владельца 2026-09-23): сводка → адаптации → силы → «О Рое».
+   Порядок — вопросами игрока, а не разработки; см. шапку prototype/src/swarmDossier.ts. */
+.sd-summary{margin:0 0 12px;padding:8px 10px;border:1px solid var(--cyan-dim);border-radius:8px;
+  background:rgba(53,214,230,.06);color:var(--ink);font-size:var(--fs-body);}
+.sd-sec{margin:0 0 14px;}
+.sd-sec h3{margin:0 0 8px;font-size:var(--fs-caption);color:var(--cyan);}
+.sd-journal{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;}
+.sd-journal li{display:flex;align-items:flex-start;gap:8px;font-size:var(--fs-body);line-height:1.4;color:var(--ink);}
+.sd-tag{flex:none;font-size:var(--fs-caption);padding:2px 6px;border-radius:5px;
+  border:1px solid var(--line-hi);color:var(--dim);margin-top:1px;}
+.sd-journal .j-fact .sd-tag{color:#7df0d0;border-color:rgba(125,240,208,.5);background:rgba(125,240,208,.08);}
+.sd-journal .j-hypothesis .sd-tag{color:#e2a15a;border-color:rgba(226,161,90,.5);background:rgba(226,161,90,.08);}
+.sd-contact{border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin:0 0 8px;background:rgba(255,255,255,.02);}
+.sd-contact.live{border-color:var(--cyan-dim);box-shadow:inset 3px 0 0 var(--cyan);}
+.sd-contact header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;}
+.sd-loc{border:0;background:none;padding:0;font:700 var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;color:var(--cyan);cursor:pointer;
+  text-decoration:underline dotted;text-underline-offset:3px;overflow-wrap:anywhere;text-align:left;}
+.sd-loc:hover,.sd-loc:focus-visible{color:#eafffb;}
+.sd-chip{flex:none;font-size:var(--fs-caption);padding:2px 6px;border-radius:5px;
+  color:var(--dim);border:1px solid var(--line-hi);}
+.sd-contact.live .sd-chip{color:#9ff0da;border-color:rgba(125,240,208,.5);}
+.sd-units{list-style:none;margin:0;padding:0;}
+.sd-units li{display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:var(--fs-body);color:var(--ink);}
+.sd-note{margin:6px 0 0;font-size:var(--fs-caption);color:var(--dim);}
+.sd-empty{margin:0;font-size:var(--fs-body);color:var(--dim);}
+.swarm-biology summary{cursor:pointer;font-size:var(--fs-caption);color:var(--cyan);}
+.swarm-biology p{font-size:var(--fs-body);line-height:1.5;color:var(--ink);}
+.swarm-biology h4{margin:10px 0 4px;font-size:var(--fs-body);color:var(--cyan);}
+/* scientist council picker (setup-time, over the start-point screen). В палитре хаба, как
+   настройка схватки (UIX-15.2): окно, слоты и карточки из токенов --sf-*. */
+#scipick{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+  padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom));
+  background:rgba(1,5,9,.74);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);}
+#scipick.show{display:flex;}
+#scipick .twbox{display:flex;flex-direction:column;width:min(440px,100%);max-height:100%;overflow:hidden;
+  font-family:var(--sf-font);font-variant-numeric:tabular-nums;color:var(--sf-text);background:var(--sf-panel);
+  border:1px solid var(--sf-panel-edge);border-radius:18px;box-shadow:var(--sf-shadow);}
+#scipick .lw-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;
+  padding:10px 12px 10px 18px;border-bottom:1px solid var(--sf-edge);background:none;}
+#scipick .lw-head b{min-width:0;overflow-wrap:anywhere;hyphens:auto;font-size:20px;font-weight:700;letter-spacing:0;color:var(--sf-hi);}
+#scipick button:focus-visible{outline:2px solid var(--sf-accent);outline-offset:2px;}
+/* Досье Роя открывается СПРАВА (заказ владельца 2026-09-23): на телефоне — выдвижная
+   панель во всю высоту у правого края, на ПК — приколото в правом столбце (ниже).
+   Без затемнения (жалоба владельца 2026-09-24: «экран чернеет, будто поверх открывается
+   всё»): досье — справка к карте, а не модальное окно. Подложка прозрачна и пропускает
+   нажатия, карта слева видна и живёт; нажатия ловит только сама панель. */
+/* Язычок досье Роя у правого края (заказ владельца 2026-09-24): вход в досье там, где оно
+   выезжает, — вместо кнопки в строке статуса, которой на телефоне не хватало места. */
+#swarm-tab{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:23;display:flex;flex-direction:column;
+  align-items:center;gap:8px;padding:12px 8px;border:1px solid var(--line-hi);border-right:0;border-radius:12px 0 0 12px;
+  background:rgba(3,12,16,.86);color:var(--cyan);box-shadow:0 0 14px rgba(40,200,210,.12);cursor:pointer;
+  font:700 var(--fs-body)/1 system-ui,sans-serif;}
+#swarm-tab[hidden]{display:none;}
+#swarm-tab i{font-style:normal;font-size:18px;line-height:1;}
+#swarm-tab span{writing-mode:vertical-rl;}
+#swarm-tab:focus-visible{outline:2px solid var(--cyan);outline-offset:-3px;}
+#swarm-dossier{position:fixed;inset:0;z-index:60;display:none;align-items:stretch;justify-content:flex-end;padding:0;
+  background:transparent;pointer-events:none;}
+#swarm-dossier.show{display:flex;}
+#swarm-dossier .twbox{pointer-events:auto;}
+/* без затемнения под панелью карта просвечивала бы сквозь стекло — панель плотнее */
+#swarm-dossier:not(.pinned) .twbox{background:rgba(4,14,18,.97);}
+#swarm-dossier .twbox{display:flex;flex-direction:column;width:min(420px,88vw);height:100%;overflow:hidden;
+  padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);box-sizing:border-box;
+  background:var(--glass);border:1px solid var(--cyan);border-right:0;border-radius:14px 0 0 14px;
+  box-shadow:-12px 0 48px rgba(0,0,0,.6),inset 0 0 0 1px rgba(53,214,230,.06);animation:sd-in .22s ease-out;}
+@keyframes sd-in{from{transform:translateX(28px);opacity:0;}to{transform:none;opacity:1;}}
+@media (prefers-reduced-motion:reduce){#swarm-dossier .twbox{animation:none;}}
+#swarm-dossier .lw-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.sd-fold{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:10px;row-gap:3px;
+  flex:1;min-width:0;border:0;background:none;padding:0;font:inherit;color:inherit;text-align:left;cursor:default;}
+.sd-fold b{grid-column:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+/* Сводка в шапке — только у СВЁРНУТОГО досье: в развёрнутом она первой строкой тела. */
+.sd-badge{grid-column:1 / -1;display:none;font-size:var(--fs-caption);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.sd-chev{display:none;grid-column:2;grid-row:1;}
+.swarm-sync{display:none;}
+@keyframes swarm-intel-scan{to{transform:rotate(360deg);}}
+#swarm-dossier-body{flex:1;min-height:0;overflow:auto;touch-action:pan-y;padding:14px 15px;}
+#scipickbody{display:flex;flex-direction:column;min-height:0;flex:1;}
+.sp-cancel,.sp-retry{background:transparent;border:1px solid var(--line-hi);color:var(--dim);border-radius:6px;padding:3px 9px;cursor:pointer;font:inherit;font-size:var(--fs-caption);}
+.sp-cancel:hover{border-color:var(--cyan-dim);color:var(--cyan);}
+#scipick :is(.sp-cancel,.sp-retry){flex:none;min-height:40px;padding:0 14px;border-color:var(--sf-edge);border-radius:10px;background:var(--sf-card);
+  color:var(--sf-text);font-size:14px;}
+#scipick :is(.sp-cancel,.sp-retry):hover{border-color:var(--sf-edge-hi);color:var(--sf-hi);}
+#scipick .sp-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;
+  padding:0 12px 3px;scrollbar-width:thin;scrollbar-color:var(--sf-edge-hi) transparent;}
+#scipick :is(.sp-guide,.sp-heading){display:flex;align-items:center;justify-content:space-between;gap:8px;
+  min-height:42px;font-size:14px;line-height:1.2;color:var(--sf-dim);}
+#scipick .sp-more{background:none;border:0;min-height:44px;color:var(--sf-accent);padding:0 2px;font:inherit;font-size:13px;cursor:pointer;}
+#scipick .sp-more::after{content:'';display:inline-block;width:6px;height:6px;margin:0 2px 3px 8px;
+  border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);}
+#scipick .sp-more[aria-pressed=true]::after{transform:rotate(225deg);vertical-align:bottom;}
+#scipick .sp-scroll:not(.expanded) :is(.sp-explain,.sp-rm:not(.optional)),
+#scipick .expanded .sp-short{display:none;}
+#scipick .sp-pool > .sp-explain{display:grid;gap:8px;margin:0 0 10px;padding:10px;border-radius:10px;background:var(--sf-inset);
+  color:var(--sf-text);font-size:14px;line-height:1.35;overflow-wrap:anywhere;}
+#scipick .sp-heading{font-size:16px;font-weight:700;color:var(--sf-hi);}
+#scipick :is(.sp-guide,.sp-heading) b{flex:none;color:var(--sf-accent);font-size:var(--fs-caption);}
+#scipick .sp-guide b{padding:4px 8px;border:1px solid var(--sf-edge-hi);border-radius:8px;background:var(--sf-card);}
+#scipick .sp-slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}
+#scipick .sp-slot{position:relative;min-width:0;width:100%;aspect-ratio:1;overflow:hidden;
+  border:1.5px solid var(--rar);border-radius:12px;background:var(--sf-inset);container-type:inline-size;}
+#scipick :is(.sp-slot,.sp-card){overflow-wrap:anywhere;hyphens:auto;}
+#scipick .sp-slot.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+  gap:6px;color:var(--sf-accent);border:1.5px dashed var(--sf-edge-hi);background:var(--sf-card);padding:8px;
+  font:600 14px/1.3 var(--sf-font);cursor:pointer;}
+#scipick .sp-slot.empty[aria-pressed=true]{border-color:var(--sf-accent);background:var(--sf-sel);}
+#scipick .sp-slot.empty:disabled{color:var(--sf-dim);cursor:default;}
+#scipick .sp-plus{font-size:26px;line-height:1;}
+#scipick :is(.sp-slot,.sp-card,.sp-warn) svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;
+  stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
+#scipick .sp-select{display:block;position:absolute;inset:0;width:100%;height:100%;border:0;padding:0;
+  background:none;text-align:left;color:var(--sf-hi);font:inherit;cursor:pointer;}
+#scipick .sp-select:focus-visible{outline-offset:-3px;border-radius:10px;}
+#scipick .sp-select .art-scientist{display:block;position:absolute;inset:0;width:100%;height:100%;border-radius:0;}
+#scipick .sp-sn{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:end;gap:4px;
+  padding:8px 9px 10px;text-shadow:0 1px 4px #010710;
+  background:linear-gradient(180deg,transparent 28%,rgba(2,12,22,.13) 44%,rgba(2,13,23,.88) 73%,#030f19 100%);}
+#scipick .sp-sn b{font-size:16px;line-height:1.13;hyphens:none;}
+#scipick .sp-sn small{font-size:13px;line-height:1.17;color:#b9dbe5;}
+#scipick .sp-select[aria-pressed=true] small{color:#75f3f0;}
+@container (max-width:182px){
+  #scipick .sp-sn{padding:5px 6px 8px;}
+  #scipick .sp-sn b{font-size:14px;}
+  #scipick .sp-sn small{font-size:12px;}
+}
+@container (max-width:147px){
+  #scipick .sp-sn b{font-size:12px;}
+}
+@media (max-width:360px){
+  #scipick .lw-head{padding:6px 10px;}
+  #scipick .lw-head b{font-size:17px;}
+  #scipick .sp-cancel{padding:0 8px;}
+}
+#scipick .sp-swap{position:absolute;right:6px;top:6px;background:var(--sf-accent);color:var(--void);
+  border-radius:8px;padding:5px;display:grid;place-items:center;box-shadow:0 1px 5px #0007;}
+#scipick .sp-rm{position:absolute;top:4px;left:4px;width:32px;height:32px;display:grid;place-items:center;
+  border-radius:9px;padding:0;background-color:#02101bd9;
+  font:20px/1 var(--sf-font);cursor:pointer;}
+#scipick .sp-rm::after{content:'';position:absolute;inset:-6px;}
+#scipick .sp-roster{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;}
+#scipick .sp-card{min-width:0;display:flex;align-items:center;gap:10px;min-height:56px;padding:6px 11px 6px 7px;
+  border:1px solid var(--sf-edge);border-radius:11px;background:var(--sf-card);color:var(--sf-text);
+  font:14px/1.2 var(--sf-font);text-align:left;cursor:pointer;}
+#scipick .sp-card .art-scientist{width:42px;border-radius:8px;box-shadow:inset 0 0 0 1.5px var(--rar);}
+#scipick .sp-cn{display:grid;min-width:0;gap:3px;flex:1;}
+#scipick .sp-cn small{font-size:13px;color:var(--sf-dim);}
+#scipick .sp-card:hover:not(:disabled){border-color:var(--sf-accent);}
+#scipick .sp-card > svg{color:var(--sf-accent);}
+#scipick .sp-card:disabled{cursor:default;background:var(--sf-card-off);color:var(--sf-dim);opacity:1;}
+#scipick .sp-card:disabled .art-scientist{position:relative;box-shadow:none;}
+#scipick .sp-card:disabled .art-scientist::after{content:'';position:absolute;inset:0;border-radius:inherit;
+  box-shadow:inset 0 0 0 1.5px var(--rar);background:#020a1055;backdrop-filter:grayscale(.8);}
+#scipick .sp-lock{display:grid;justify-items:center;gap:3px;font-size:var(--fs-caption);flex:none;}
+#scipick .sp-warn{display:flex;justify-content:center;align-items:center;gap:7px;margin:9px 12px;
+  font-size:13px;line-height:1.3;color:var(--sf-dim);}
+#scipick .sp-warn svg{color:var(--sf-accent);width:15px;height:15px;}
+#scipick .sp-go{flex:none;min-height:46px;margin:0 12px 12px;padding:0 16px;border:1px solid var(--sf-accent);border-radius:12px;
+  background:var(--sf-primary);color:var(--sf-hi);font:700 16px var(--sf-font);box-shadow:var(--sf-glow);cursor:pointer;}
+#scipick .sp-go:hover:not(:disabled){background:var(--sf-primary-hi);}
+#scipick .sp-go:disabled{opacity:.45;box-shadow:none;cursor:not-allowed;}
+@media (prefers-reduced-motion:no-preference){
+  #scipick :is(.sp-card,.sp-rm,.sp-cancel,.sp-go){transition:border-color .15s,background-color .15s,color .15s;}}
+/* Торговец экспедиции («живой курс»): окно того же вида, что рынок (#market). */
+#trader{position:fixed;inset:0;z-index:47;display:none;align-items:center;justify-content:center;padding:16px;
+  background:rgba(1,5,9,.55);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}
+#trader.show{display:flex;}
+#trader .trbox{display:flex;flex-direction:column;width:min(440px,94vw);max-height:86vh;overflow:hidden;
+  background:var(--glass);border:1px solid var(--cyan);border-radius:10px;
+  box-shadow:0 0 40px rgba(0,0,0,.6),inset 0 0 0 1px rgba(53,214,230,.06);}
+.tr-purse{margin-left:auto;margin-right:10px;font-size:var(--fs-body);color:var(--ink);}
+.tr-close{width:28px;height:28px;border-radius:6px;}
+.tr-body{flex:1;min-height:0;overflow:auto;touch-action:pan-y;padding:12px 14px;}
+.tr-rule{margin:0 0 10px;font-size:var(--fs-caption);line-height:1.45;color:var(--dim);}
+.tr-goods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px;}
+.tr-good{display:flex;flex-direction:column;align-items:center;gap:3px;min-height:56px;padding:6px 4px;border-radius:8px;
+  border:1px solid var(--line);background:rgba(255,255,255,.02);color:var(--ink);cursor:pointer;font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;}
+.tr-good.on{border-color:var(--cyan);background:rgba(53,214,230,.1);}
+.tr-shift{font-style:normal;font-size:var(--fs-caption);}
+.tr-shift.up{color:var(--amber);}
+.tr-shift.down{color:var(--cyan);}
+.tr-lbl{font-size:var(--fs-caption);color:var(--dim);margin:4px 0 6px;}
+.tr-amts,.tr-swaps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;}
+.tr-amt,.tr-swap{min-width:52px;min-height:40px;padding:6px 10px;border-radius:7px;border:1px solid var(--line);
+  background:transparent;color:var(--ink);cursor:pointer;font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;}
+.tr-amt.on{border-color:var(--cyan);color:var(--cyan);background:rgba(53,214,230,.1);}
+.tr-deal{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;}
+.tr-go{min-height:44px;padding:8px;border-radius:8px;border:1px solid var(--cyan);background:rgba(53,214,230,.14);
+  color:var(--cyan);cursor:pointer;font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;}
+.tr-go.sell{border-color:var(--amber);color:var(--amber);background:rgba(240,180,80,.1);}
+.tr-go:disabled,.tr-swap:disabled{opacity:.4;cursor:not-allowed;border-color:var(--line);color:var(--dim);background:transparent;}
+.tr-status{min-height:18px;font-size:var(--fs-body);color:var(--ink);}
+/* Связь с союзником главы IV (PVR-7.5): окно того же вида, что торговец; синий — цвет союза. */
+#ally{position:fixed;inset:0;z-index:47;display:none;align-items:center;justify-content:center;padding:16px;
+  background:rgba(1,5,9,.55);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}
+#ally.show{display:flex;}
+#ally .albox{display:flex;flex-direction:column;width:min(420px,94vw);max-height:86vh;overflow:hidden;
+  background:var(--glass);border:1px solid #4a8cff;border-radius:10px;
+  box-shadow:0 0 40px rgba(0,0,0,.6),inset 0 0 0 1px rgba(74,140,255,.08);}
+.al-emblem{font-style:normal;color:#4a8cff;}
+.al-tag{margin-left:auto;margin-right:10px;padding:1px 8px;border-radius:9px;border:1px solid #4a8cff;color:#4a8cff;font-size:var(--fs-caption);}
+.al-close{width:28px;height:28px;border-radius:6px;}
+.al-body{flex:1;min-height:0;overflow:auto;touch-action:pan-y;padding:12px 14px;}
+.al-op{padding:10px 12px;margin-bottom:12px;border-radius:8px;border:1px solid rgba(74,140,255,.55);background:rgba(74,140,255,.08);}
+.al-op.own{border-style:dashed;}
+.al-op-head{font-size:var(--fs-body);color:var(--ink);}
+.al-target{color:#9fc0ff;}
+.al-own,.al-idle{margin:6px 0 0;font-size:var(--fs-caption);line-height:1.45;color:var(--dim);}
+.al-step{margin:6px 0 0;font-size:var(--fs-body);color:var(--cyan);}
+.al-step.al-blocked{color:var(--amber);}
+.al-op-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;}
+.al-act{min-height:36px;padding:6px 10px;border-radius:7px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;}
+.al-lbl{font-size:var(--fs-caption);color:var(--dim);margin:4px 0 6px;}
+.al-orders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:10px;}
+.al-order{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:64px;padding:8px;border-radius:8px;
+  border:1px solid #4a8cff;background:rgba(74,140,255,.1);color:var(--ink);cursor:pointer;font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;text-align:left;}
+.al-order span{font-size:var(--fs-caption);line-height:1.35;color:var(--dim);overflow-wrap:anywhere;}
+.al-order.on{background:rgba(74,140,255,.28);}
+.al-order:disabled{opacity:.4;cursor:not-allowed;}
+.al-status{min-height:18px;font-size:var(--fs-body);color:var(--ink);}
+#devline .dl-ally{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;margin-left:10px;padding:2px 10px;border-radius:10px;
+  border:1px solid #4a8cff;background:rgba(74,140,255,.12);color:#9fc0ff;font:inherit;cursor:pointer;}
+#devline .dl-ally i{font-style:normal;}
+#devline .dl-ally.pulse{animation:ally-pulse 1.2s ease-in-out infinite;}
+@keyframes ally-pulse{50%{background:rgba(74,140,255,.38);box-shadow:0 0 12px rgba(74,140,255,.6);}}
+@media (prefers-reduced-motion:reduce){#devline .dl-ally.pulse{animation:none;background:rgba(74,140,255,.3);}}
+/* Главная цепочка главы IV над задачами пула (PVR-7.5). */
+.mp-chainbox{margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line);}
+.mp-sub{display:block;margin:2px 0 6px;font-size:var(--fs-caption);color:var(--dim);}
+.mp-chain.on{border-color:#8ff5c8;}
+.mp-warn{margin:6px 0;font-size:var(--fs-caption);color:var(--amber);}
+.mp-extract{display:block;width:100%;min-height:40px;margin-top:6px;padding:8px;border-radius:8px;border:1px solid var(--amber);
+  background:rgba(240,180,80,.1);color:var(--amber);cursor:pointer;font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;text-align:left;}
+/* session market (modal, mirrors #tech; tabs mirror .dp-tab) */
+#market{position:fixed;inset:0;z-index:47;display:none;align-items:center;justify-content:center;padding:16px;
+  background:rgba(1,5,9,.55);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}
+#market.show{display:flex;}
+#market .mkbox{display:flex;flex-direction:column;width:min(460px,94vw);max-height:82vh;overflow:hidden;
+  background:var(--glass);border:1px solid var(--cyan);border-radius:10px;
+  box-shadow:0 0 40px rgba(0,0,0,.6),inset 0 0 0 1px rgba(53,214,230,.06);}
+.mk-close{width:28px;height:28px;border-radius:6px;}
+.mk-tabs{display:flex;gap:6px;padding:9px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap;}
+.mk-tab{padding:6px 11px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--dim);
+  font:700 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+.mk-tab.on{color:var(--cyan);border-color:var(--cyan-dim);background:rgba(53,214,230,.1);}
+#marketbody{flex:1;min-height:0;overflow:auto;touch-action:pan-y;padding:12px 14px;}
+.mk-form{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px;
+  padding:10px;border:1px solid var(--line-hi);border-radius:9px;background:rgba(255,255,255,.02);}
+.mk-seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;}
+.mk-seg button{padding:6px 10px;border:0;background:transparent;color:var(--dim);font:700 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+.mk-seg button.on{color:var(--cyan);background:rgba(53,214,230,.12);}
+.mk-in{width:64px;padding:6px 7px;border:1px solid var(--line-hi);border-radius:6px;background:rgba(0,0,0,.25);
+  color:var(--ink);font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;}
+.mk-lbl{font-size:var(--fs-caption);color:var(--dim);}
+.mk-go{margin-left:auto;padding:7px 12px;border-radius:7px;font-size:var(--fs-caption);}
+.mk-sec{margin:12px 0 6px;font-size:var(--fs-caption);color:var(--dim);}
+.mk-row{display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--line-hi);
+  border-radius:8px;background:rgba(255,255,255,.02);}
+.mk-row .mk-qp{font-size:var(--fs-body);color:var(--ink);}
+.mk-row .mk-qp b{color:var(--cyan);}
+.mk-row.buy .mk-qp b{color:var(--amber);}
+.mk-row .mk-who{flex:1;min-width:0;font-size:var(--fs-caption);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mk-btn{flex:none;padding:6px 11px;border-radius:7px;font-size:var(--fs-caption);white-space:nowrap;}
+.mk-empty{padding:10px 2px;font-size:var(--fs-caption);color:var(--dim);opacity:.8;}
+
+
+/* A fortress is a separate space unit with its own infrastructure. */
+.fortress-status{display:grid;gap:10px;padding:14px;}
+.fortress-status progress{width:100%;height:12px;accent-color:var(--cyan,#64d8e8);}
+.repair-offer{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
+#fortress-order,#defector-offer{box-sizing:border-box;width:min(620px,calc(100% - 28px));max-height:calc(100dvh - 40px);
+  margin:auto;padding:20px;color:var(--sf-text);background:#07121d;border:1px solid var(--sf-edge-hi);
+  border-radius:16px;font:16px/1.5 var(--sf-font);overflow-y:auto;overflow-wrap:anywhere;}
+#fortress-order::backdrop,#defector-offer::backdrop{background:rgba(2,8,14,.82);}
+#fortress-order h2,#defector-offer h2{margin-top:0;}
+.defector-card{padding:12px 0;border-bottom:1px solid var(--sf-edge-hi);}
+.defector-card p{margin:0 0 6px;}
+#fortress-order[open]{display:flex;flex-direction:column;overflow:hidden;padding:0;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);}
+.fortress-heading,#fortress-order footer{flex:none;padding:10px 14px;background:#0b202c;}
+.fortress-heading{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--sf-edge-hi);}
+.fortress-heading .ship-art{flex:none;width:clamp(54px,14vw,90px);height:auto;aspect-ratio:3/2;}
+.fortress-heading .ship-art img{width:100%;height:100%;object-fit:contain;}
+#fortress-order h2{flex:1;margin:0;font-size:clamp(16px,4vw,22px);line-height:1.2;}
+.fortress-heading button,#fortress-order footer button{min-width:44px;min-height:44px;}
+.fortress-body{overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:10px 14px;}
+.fortress-body summary{cursor:pointer;color:var(--dim);}
+.fortress-body h3{margin:8px 0;font-size:1em;}
+.fortress-bays,.fortress-modules{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(100%,90px),1fr));}
+.fortress-bays{grid-template-columns:repeat(auto-fit,minmax(min(100%,78px),1fr));margin-bottom:12px;}
+.fortress-bay,.fortress-module{display:grid;align-content:center;justify-items:center;gap:3px;min-width:0;min-height:44px;padding:6px;text-align:center;white-space:normal;line-height:1.25;color:inherit;background:#0b202c;border:1px solid var(--sf-edge-hi);border-radius:8px;}
+.fortress-bay{border-style:dashed;}
+#fortress-order [aria-pressed=true]{border:1px solid var(--cyan);background:#103039;}
+#fortress-order .art-module{width:36px;height:36px;flex:none;}
+.fortress-module span,.fortress-bay small{font-size:12px;}
+#fortress-order footer{display:grid;gap:6px;border-top:1px solid var(--sf-edge-hi);}
+.fortress-stage{position:relative;overflow:hidden;border-radius:10px;background:#071018;}
+.fortress-stage .ship-art{width:100%;height:auto;max-height:none;aspect-ratio:3/2;margin:0;border:0;border-radius:0;}
+.fortress-stage .fortress-bay{position:absolute;display:flex;align-items:center;padding:4px 8px;min-height:44px;background:#0b202cef;}
+.fortress-stage .fortress-bays{display:contents;}
+.fortress-stage [data-bay=weapon]{top:5%;left:2%;}
+.fortress-stage [data-bay=defense]{right:2%;top:36%;}
+.fortress-stage [data-bay=utility]{bottom:3%;left:8%;}
+#fortress-order .fortress-stage .art-module{width:24px;height:24px;}
+.fortress-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;}
+.fortress-stats div{display:grid;text-align:center;padding:5px 2px;background:#102633;border-radius:5px;}
+.fortress-stats small{color:var(--dim);}
+.fortress-capability{padding:7px 10px;background:#103039;border-left:2px solid var(--cyan);}
+.fortress-dialog-actions{display:flex;gap:12px;justify-content:space-between;}
+.fortress-dialog-actions button{min-height:44px;padding:10px 16px;font:inherit;}
+
+/* Плитки способностей и развития: эффект и состояние читаются на самой карточке. */
+#herobody .ha-ability-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; }
+#herobody .ha-ability-grid :is(.hx-row, .hx-bay) { min-height: 145px; flex-direction: column; align-items: stretch; border: 1px solid var(--line-hi); border-radius: 10px; padding: 12px; }

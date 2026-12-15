@@ -31,8 +31,9 @@ describe('часы забега — проводка', () => {
     expect(CARD).not.toContain('/ч<');
   });
 
-  it('часы статусной полосы в забеге — время забега, а не время суток', () => {
-    expect(TOPBAR).toContain('isSectorZeroRun() ? runClockText(s.time) : clockHM(s.time)');
+  it('часы статусной полосы в забеге — время забега; в партии их нет (время суток — на карточке дня)', () => {
+    expect(TOPBAR).toContain("isSectorZeroRun() ? `<span id=\"clock\">${runClockText(s.time)}</span>` : ''");
+    expect(TOPBAR).not.toContain('clockHM(');
   });
 
   it('сроки стройки и исследований — через `fmtDur`, а не голые часы', () => {

@@ -29,7 +29,7 @@ import {
   authOutcome,
   shouldRegister,
   validLogin,
-  validPassword,
+  validLoginPassword,
   type AuthOutcome,
   type AuthReply,
 } from '../../../decisions/authRules';
@@ -94,7 +94,24 @@ export type SignInResult =
 
 export type JoinAttempt =
   | { ok: true; wsUrl: string; playerId: string }
-  | { ok: false; reason: JoinOutcome | 'offline' };
+  | { ok: false; reason: JoinRefusal };
+
+/** Why a seat was not taken: the server's refusal, or no answer at all. */
+export type JoinRefusal = Exclude<JoinOutcome, 'ok'> | 'offline';
+
+/** Отказ во входе → ключ подписи. Каждая причина названа отдельно: «вход просрочен»
+ *  чинится повторным входом, «мест нет» — другой партией, «нет в составе» — у главы
+ *  корпорации, «сервер недоступен» — повтором. Общее «не вышло» не помогло бы. Полная
+ *  карта по типу: новая причина без подписи не соберётся. */
+export const JOIN_REASON_KEY: Readonly<Record<JoinRefusal, string>> = {
+  'session-expired': 'client.join.expired',
+  'entry-closed': 'net.join-closed',
+  'not-rostered': 'corp.combat.not-rostered',
+  'house-unavailable': 'acc.house-unavailable',
+  'seats-full': 'net.match-full',
+  offline: 'client.join.offline',
+  failed: 'client.join.failed',
+};
 
 export interface MatchesResult {
   outcome: QueryOutcome;
@@ -113,8 +130,8 @@ export interface NetSession {
   readonly base: string;
   /** The signed-in callsign, or null when there is no live session for this server. */
   login(): string | null;
-  signIn(login: string, password: string, email?: string): Promise<SignInResult>;
-  signOut(): void;
+  signIn(login: string, password: string, email?: string, ageConfirmed?: boolean): Promise<SignInResult>;
+  signOut(): Promise<boolean>;
   matches(): Promise<MatchesResult>;
   join(matchId: string, prefer?: SeatPreference): Promise<JoinAttempt>;
 }
@@ -180,7 +197,7 @@ const asReply = (r: HttpReply): AuthReply => ({
 
 export function createSession(base: string, io: SessionIo): NetSession {
   const api = httpBase(base);
-  const post = (path: string, payload: Record<string, string>): Promise<HttpReply | null> =>
+  const post = (path: string, payload: Record<string, string | boolean>): Promise<HttpReply | null> =>
     io.http(`${api}${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -199,12 +216,12 @@ export function createSession(base: string, io: SessionIo): NetSession {
       return readSession(io.store, base)?.login ?? null;
     },
 
-    async signIn(loginName, password, email) {
+    async signIn(loginName, password, email, ageConfirmed) {
       // Checked here, before the wire: the server would refuse these too, but a 400 tells
       // the player nothing about WHICH field is wrong. The rules are the server's own
       // (`authRules` mirrors `LOGIN_RE`/`PASSWORD_MIN`), not a second opinion.
       if (!validLogin(loginName)) return { kind: 'invalid', field: 'login' };
-      if (!validPassword(password)) return { kind: 'invalid', field: 'password' };
+      if (!validLoginPassword(password)) return { kind: 'invalid', field: 'password' };
 
       const loginRaw = await post('/auth/login', { login: loginName, password });
       if (!loginRaw) return { kind: 'offline' };
@@ -218,6 +235,7 @@ export function createSession(base: string, io: SessionIo): NetSession {
           login: loginName,
           password,
           ...registerExtra(email),
+          ...(ageConfirmed ? { ageConfirmed: true } : {}),
         });
         if (!raw) return { kind: 'offline' };
         registerReply = asReply(raw);
@@ -229,8 +247,16 @@ export function createSession(base: string, io: SessionIo): NetSession {
       return { kind: 'done', outcome };
     },
 
-    signOut() {
+    async signOut() {
+      const token = readSession(io.store, base)?.token;
+      if (token) {
+        const response = await io.http(`${httpBase(base)}/auth/logout`, {
+          method: 'POST', headers: { authorization: `Bearer ${token}` },
+        });
+        if (!response || (response.status !== 204 && response.status !== 401)) return false;
+      }
       clearSession(io.store, base);
+      return true;
     },
 
     async matches() {
@@ -265,7 +291,7 @@ export function createSession(base: string, io: SessionIo): NetSession {
       // "this match said no" and answers by picking a different one — the wrong move when
       // the whole server is unreachable.
       if (!res) return { ok: false, reason: 'offline' };
-      const outcome = joinOutcome(res.status);
+      const outcome = joinOutcome(res.status, (res.body as { error?: unknown } | null)?.error);
       if (outcome !== 'ok') {
         // An expired session must be FORGOTTEN, or the client keeps knocking with a dead
         // pass and the player reads the same opaque error forever (joinRules, rule 1).

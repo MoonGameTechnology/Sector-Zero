@@ -35,6 +35,7 @@ async function boot() {
   log.initMessageLog({
     now: () => env.now,
     me: () => env.me,
+    canMessageSeat: (id) => id !== env.me,
     changed: () => void env.repaints++,
     chat: () =>
       env.net ? { sendChat: (channel, text, to) => void env.sent.push([channel, text, to]) } : null,
@@ -53,6 +54,22 @@ const chat = (over: Partial<MultiplayerChatMessage> = {}): MultiplayerChatMessag
   text: 'привет',
   at: 3_600_000,
   ...over,
+});
+
+it('clears only the former coalition conversation and ignores its delayed page after switching', async () => {
+  const log = await boot();
+  log.setChatCoalition('c1');
+  const old = chat({ channel: 'coalition', coalitionId: 'c1' });
+  log.takeChat(old);
+  log.takeChat(chat({ id: 'public' }));
+  log.scrollback.request('coalition', false, () => {});
+  expect(log.scrollback.accept({ channel: 'coalition', coalitionId: 'c1' }, [old], false)).toBe(true);
+  log.setChatCoalition('c2');
+  expect(log.sessionMessages.map(m => m.chatId)).toEqual(['public']);
+  expect(log.scrollback.view('coalition', [])).toEqual([]);
+  log.scrollback.request('coalition', false, () => {});
+  expect(log.scrollback.accept({ channel: 'coalition', coalitionId: 'c1' }, [old], false)).toBe(false);
+  expect(log.scrollback.accept({ channel: 'coalition', coalitionId: 'c2' }, [], false)).toBe(true);
 });
 
 describe('REFM-214 — своя строка', () => {
@@ -260,16 +277,29 @@ describe('REFM-214 — проводка в main.ts', () => {
     expect(NETS).toContain('takePing(ping, game.pingProvince(ping.target));');
     expect(MAIN).toContain('pingProvince: (target) => provinceForPing(target, MAP),');
     expect(NETS).toContain('dropPing(pingId);');
-    expect(NETS).toContain('takeChat(m);');
+    expect(NETS).toContain('takeChat(m, history)');
   });
 
   it('любая правка ленты перерисовывает и окно дипломатии, и плавающий чат', () => {
     // Снятая метка оставалась строкой в плавающем чате: снятие перерисовывало только
     // тред окна дипломатии, а добавление — оба.
     const repaint = /\nfunction repaintFeeds\(\): void \{([\s\S]*?)\n\}/.exec(MAIN)?.[1] ?? '';
-    expect(repaint).toContain('renderDiploFeed();');
+    expect(repaint).toContain('refreshThreadDiplo();');
     expect(repaint).toContain('chatWin?.refreshIfVisible();');
     expect(MAIN).toMatch(/\n {2}changed: repaintFeeds,\n/);
     expect(MAIN).toMatch(/\n {6}onFeedChanged: repaintFeeds,\n/);
+  });
+});
+
+
+describe('marker icon delivery', () => {
+  it('keeps the server kind and removes all cleared ids without resurrecting a stacked marker', async () => {
+    const log = await boot();
+    log.takePing(ping({ id: 'old', owner: 'p1', kind: 'mark' }), 'n7');
+    log.takePing(ping({ id: 'new', owner: 'p1', kind: 'defend' }), 'n7');
+    expect(log.sessionMessages[1]).toMatchObject({ pingKind: 'defend' });
+    log.dropPing('old');
+    log.dropPing('new');
+    expect(log.sessionMessages).toEqual([]);
   });
 });

@@ -437,7 +437,7 @@ describe('combat — integration with movement', () => {
     q.links = ['P'];
     p.links = ['Q'];
     const st = baseState(
-      [fleet('A', 'p1', 'Q', [['fighter', 3]]), fleet('D', 'p2', 'P', [['fighter', 1]])],
+      [fleet('A', 'p1', 'Q', [['fighter', 3]], [['marine', 1]]), fleet('D', 'p2', 'P', [['fighter', 1]])],
       [q, p],
     );
     const ordered = okApply(kernel.applyAction(st, move('A', 'P'), ctx(0)));
@@ -456,25 +456,30 @@ describe('combat — integration with movement', () => {
     // Land: the world is undefended now → occupied. Arrival already parked the
     // fleet in the single orbit, so no orbit step is needed.
     const near = arrived;
-    const taken = okApply(kernel.applyAction(near.state, assault('A'), ctx(3 * HOUR)));
+    const landing = okApply(kernel.applyAction(near.state, assault('A'), ctx(3 * HOUR)));
+    const taken = okAdvance(kernel.advanceTo(landing.state, ctx(landing.state.fleets.A!.assaultLanding!.doneAt)));
     expect(taken.state.planets.P?.owner).toBe('p1');
     expect(types(taken.events)).toContain('planet.captured');
   });
 });
 
 describe('combat — two-phase planet capture (GDD §7.4)', () => {
-  it('occupies an undefended hostile world from the near orbit, without a fight', () => {
+  it('requires troops and a completed assault landing even on a vacant hostile planet', () => {
     const kernel = createKernel([...combatFamily, arrivalModule]);
-    const st = baseState([fleet('A', 'p1', 'P', [['fighter', 1]])], [planet('P', 'p2')]);
-    const arrived = okApply(kernel.applyAction(st, arrive('A'), ctx(0)));
-    expect(arrived.state.planets.P?.owner).toBe('p2'); // arriving alone does not capture
-
-    const near = arrived; // arrival already parks the fleet in the single orbit
-    const r = okApply(kernel.applyAction(near.state, assault('A'), ctx(0)));
-    expect(r.state.planets.P?.owner).toBe('p1');
-    expect(types(r.events)).toContain('planet.captured');
-    expect(types(r.events)).not.toContain('battle.started');
-    expect(Object.keys(r.state.battles)).toHaveLength(0);
+    for (const troops of [0, 2]) {
+      const st = baseState([fleet('A', 'p1', 'P', [['fighter', 1]], [['marine', troops]])], [planet('P', 'p2')]);
+      const arrived = okApply(kernel.applyAction(st, arrive('A'), ctx(0)));
+      const order = kernel.applyAction(arrived.state, assault('A'), ctx(0));
+      if (!troops) {
+        expect(order).toMatchObject({ ok: false, code: 'E_NO_TROOPS' });
+        continue;
+      }
+      const started = okApply(order);
+      expect(started.state.planets.P?.owner).toBe('p2');
+      const end = okAdvance(kernel.advanceTo(started.state, ctx(started.state.fleets.A!.assaultLanding!.doneAt)));
+      expect(end.state.planets.P?.owner).toBe('p1');
+      expect(end.state.planets.P?.garrison).toContainEqual({ unit: 'marine', count: 2 });
+    }
   });
 
   it('storms a garrison from the near orbit and captures the planet', () => {
@@ -588,7 +593,7 @@ describe('combat — two-phase planet capture (GDD §7.4)', () => {
     const f = fleet('A', 'p1', 'P', [['fighter', 1]]);
     f.orbit = 'near';
     const st = baseState([f], [planet('P', null)]); // kind не задан
-    expect(okApply(kernel.applyAction(st, assault('A'), ctx(0))).state.planets.P?.owner).toBe('p1');
+    expect(kernel.applyAction(st, assault('A'), ctx(0))).toMatchObject({ ok: false, code: 'E_NO_TROOPS' });
   });
 });
 
@@ -628,7 +633,7 @@ describe('combat — attack vs defense stats (return-fire mechanic)', () => {
     const p = round?.payload as { dmgToDefender: number; dmgToAttacker: number };
 
     expect(p.dmgToDefender).toBe(30); // A (aggressor) strikes with its attack stat
-    expect(p.dmgToAttacker).toBe(20); // D (standing) returns defense, not its attack (7)
+    expect(p.dmgToAttacker).toBe(20 * 0.7); // D (standing) returns defense, not its attack (7)
   });
 });
 
@@ -762,7 +767,7 @@ describe('combat — lane intercept (crossing ON a lane, GDD §7.4)', () => {
 });
 
 describe('combat — бой на дороге втягивает проходящего (MSB-3 на дороге)', () => {
-  // A(0,0) — B(60,0); скорость 5 ⇒ 12h от края до края, середина — 6h. Стороны — двадцать
+  // A(0,0) — B(60,0); скорость 5 ⇒ 12h от края до края, середина — 6h. Стороны — девять
   // щитов (hp 50) и один истребитель (10 урона за раунд): бой тянется десятки раундов, и
   // проходящему есть во что вступать.
   function lane(): Planet[] {
@@ -778,14 +783,14 @@ describe('combat — бой на дороге втягивает проходя�
     location: null,
     movement: null,
     edge: { from: 'A', to: 'B', t: 0.5 },
-    units: stacks([['shield', 20], ['fighter', 1]]),
+    units: stacks([['shield', 9], ['fighter', 1]]),
     traits: [],
   });
 
   it('враг, выехавший на дорогу ПОСЛЕ начала боя, вступает в него, а не проходит насквозь', () => {
     const kernel = createKernel([...combatFamily, movementModule]);
     const st = baseState(
-      [parked(), fleet('E', 'p2', 'A', [['shield', 20], ['fighter', 1]]), fleet('E2', 'p2', 'A', [['guardian', 1]])],
+      [parked(), fleet('E', 'p2', 'A', [['shield', 9], ['fighter', 1]]), fleet('E2', 'p2', 'A', [['guardian', 1]])],
       lane(),
     );
     const m = okApply(kernel.applyAction(st, move('E', 'B', 'p2'), ctx(0)));
@@ -805,7 +810,7 @@ describe('combat — бой на дороге втягивает проходя�
   it('враг, уже ехавший по дороге, когда там завязался бой, тоже вступает', () => {
     const kernel = createKernel([...combatFamily, movementModule]);
     const st = baseState(
-      [parked(), fleet('E', 'p2', 'A', [['shield', 20], ['fighter', 1]]), fleet('E2', 'p2', 'A', [['guardian', 1]])],
+      [parked(), fleet('E', 'p2', 'A', [['shield', 9], ['fighter', 1]]), fleet('E2', 'p2', 'A', [['guardian', 1]])],
       lane(),
     );
     const m1 = okApply(kernel.applyAction(st, move('E', 'B', 'p2'), ctx(0)));
@@ -822,7 +827,7 @@ describe('combat — бой на дороге втягивает проходя�
   it('свой флот, проезжающий мимо боя своего флота, вступает на его стороне', () => {
     const kernel = createKernel([...combatFamily, movementModule]);
     const st = baseState(
-      [parked(), fleet('E', 'p2', 'A', [['shield', 20], ['fighter', 1]]), fleet('P2', 'p1', 'B', [['guardian', 1]])],
+      [parked(), fleet('E', 'p2', 'A', [['shield', 9], ['fighter', 1]]), fleet('P2', 'p1', 'B', [['guardian', 1]])],
       lane(),
     );
     const m = okApply(kernel.applyAction(st, move('E', 'B', 'p2'), ctx(0)));
@@ -835,7 +840,7 @@ describe('combat — бой на дороге втягивает проходя�
   });
 });
 
-describe('combat — ships keep hull damage; ground rests at full (persistent hull)', () => {
+describe('combat — ships keep hull damage; ground troops keep their wounds too', () => {
   it('leaves a surviving fleet at its battle-end hull, so damage carries forward', () => {
     const kernel = createKernel([...combatFamily, arrivalModule]);
     // A (aggressor, attack 30) beats D (guardian) but takes return-fire (guardian defense 20).
@@ -847,7 +852,7 @@ describe('combat — ships keep hull damage; ground rests at full (persistent hu
     // Mid-battle the survivor carries a partial HP pool... Один раунд теперь приходится
     // на сам миг встречи (CMB-4), поэтому «после одного раунда» — это `ctx(0)`, а не час.
     const mid = okAdvance(kernel.advanceTo(started.state, ctx(0)));
-    expect(stackOf(mid.state.fleets.A, 'aggressor')?.hp).toBe(80);
+    expect(stackOf(mid.state.fleets.A, 'aggressor')?.hp).toBe(86);
     // ...and once the battle resolves the SHIP keeps its reduced hull — no auto-heal,
     // so a battered fleet limps off and only mends at a repair base (construction.ts).
     const r = okAdvance(kernel.advanceTo(started.state, ctx(6 * HOUR)));
@@ -859,7 +864,10 @@ describe('combat — ships keep hull damage; ground rests at full (persistent hu
     expect(hp!).toBeLessThan(100); // hull damage persists out of combat (was reset to full before)
   });
 
-  it('deposits a won ground assault as a full-health garrison (clears the landing battle HP)', () => {
+  // Владелец 2026-11-01: «после боя гарнизон сразу восстанавливает себе хп» — баг. Бой
+  // больше не возвращает выживших целыми; раны лечит госпиталь (`construction`), а в этой
+  // сборке модулей его нет, поэтому раны просто остаются.
+  it('deposits a won ground assault as the new garrison WITH its wounds', () => {
     const kernel = createKernel([...combatFamily, arrivalModule]);
     // Shipless lander carries aggressors; the world is defended by a guardian (defense 20),
     // so the landing takes return-fire, wins, and is deposited as the new garrison.
@@ -872,7 +880,41 @@ describe('combat — ships keep hull damage; ground rests at full (persistent hu
     expect(r.state.planets.P?.owner).toBe('p1');
     const g = (r.state.planets.P?.garrison ?? []).find((s) => s.unit === 'aggressor');
     expect(g?.count).toBe(2);
-    // The resting garrison must be at full health — not the partial battle pool it ended with.
+    // The partial battle pool rides into the garrison — no instant heal on capture.
+    expect(g?.hp).toBeDefined();
+    expect(g!.hp!).toBeLessThan(2 * 100);
+  });
+
+  it('a garrison that repels an assault keeps its wounds (no instant heal)', () => {
+    const kernel = createKernel([...combatFamily, arrivalModule]);
+    // Two guardians (defense 20 each) shoot down a lone militia lander; its attack 3
+    // still lands, so the defenders end the fight hurt — and must stay hurt.
+    const lander = fleet('A', 'p1', 'P', [], [['militia', 1]]);
+    lander.orbit = 'near';
+    const st = baseState([lander], [planet('P', 'p2', 0, 0, [['guardian', 2]])]);
+    const started = okApply(kernel.applyAction(st, assault('A'), ctx(0)));
+    const r = okAdvance(kernel.advanceTo(started.state, ctx(6 * HOUR)));
+
+    expect(Object.keys(r.state.battles)).toEqual([]);
+    expect(r.state.planets.P?.owner).toBe('p2');
+    const g = (r.state.planets.P?.garrison ?? []).find((s) => s.unit === 'guardian');
+    expect(g?.count).toBe(2);
+    expect(g?.hp).toBeDefined();
+    expect(g!.hp!).toBeLessThan(2 * 100);
+  });
+
+  it('an untouched ground stack leaves the fight healthy, so it still embarks and merges', () => {
+    const kernel = createKernel([...combatFamily, arrivalModule]);
+    // An unarmed lander (attack 0) cannot dent the guardian: keeping wounds must not
+    // brand an UNHURT defender as wounded, or it would stop embarking and merging.
+    const lander = fleet('A', 'p1', 'P', [], [['shield', 1]]);
+    lander.orbit = 'near';
+    const st = baseState([lander], [planet('P', 'p2', 0, 0, [['guardian', 1]])]);
+    const started = okApply(kernel.applyAction(st, assault('A'), ctx(0)));
+    const r = okAdvance(kernel.advanceTo(started.state, ctx(6 * HOUR)));
+    expect(Object.keys(r.state.battles)).toEqual([]);
+    const g = (r.state.planets.P?.garrison ?? []).find((s) => s.unit === 'guardian');
+    expect(g?.count).toBe(1);
     expect(g?.hp).toBeUndefined();
   });
 });
@@ -896,7 +938,11 @@ describe('combat — a strong defender beats every hostile fleet at the node', (
     // fleet standing on it is pulled into the fight. Standing by stopped being a move.
     expect(s1.state.fleets.A2?.battleId).toBe(s1.state.fleets.A1?.battleId);
 
-    const r = okAdvance(kernel.advanceTo(s1.state, ctx(12 * HOUR)));
+    const battle = s1.state.battles[s1.state.fleets.A1!.battleId!]!;
+    expect(battle.sides.find(s => s.ref.kind === 'fleet' && s.ref.fleetId === 'A2')?.stance).toBe('defense');
+    const order = { ...arrive('A2'), type: 'battle.attack', payload: { battleId: battle.id, side: JSON.stringify(['fleet', 'A2']) } };
+    const attacking = okApply(kernel.applyAction(s1.state, order, ctx(0)));
+    const r = okAdvance(kernel.advanceTo(attacking.state, ctx(12 * HOUR)));
     expect(r.state.fleets.A1).toBeUndefined(); // both losers gone
     // A2 dies too. Before MSB-3 this proved the defender re-scanned the node after
     // winning; now it proves the CHAIN (§0.0 №5): A1's death closes the battle and the
@@ -904,6 +950,40 @@ describe('combat — a strong defender beats every hostile fleet at the node', (
     expect(r.state.fleets.A2).toBeUndefined();
     expect(r.state.fleets.D?.battleId).toBe(null); // D won both, now free
   });
+});
+
+it('holds a new course during battle and departs as soon as the opponent retreats', () => {
+  const kernel = createKernel([...combatFamily, movementModule, arrivalModule]);
+  const p = planet('P', null);
+  const q = planet('Q', 'p2', 120, 0);
+  p.links = ['Q'];
+  q.links = ['P'];
+  const st = baseState([
+    fleet('A', 'p1', 'P', [['fighter', 2]]),
+    fleet('D', 'p2', 'P', [['fighter', 2]]),
+    fleet('D2', 'p2', 'P', [['fighter', 2]]),
+  ], [p, q]);
+  const engaged = okApply(kernel.applyAction(st, arrive('A'), ctx(0))).state;
+  const order = move('D2', 'Q', 'p2');
+  const held = okApply(kernel.applyAction(engaged, order, ctx(0))).state;
+  expect(held.fleets.D2).toMatchObject({ location: 'P', movement: null, resume: { to: 'Q', ordered: true } });
+  expect(held.fleets.D2?.battleId).toBe(engaged.fleets.A?.battleId);
+  const edge = { from: 'P', to: 'Q', t: 0.4 };
+  const replaced = okApply(kernel.applyAction(held, { ...order, payload: { fleetId: 'D2', toEdge: edge, attackApproach: true } }, ctx(0))).state;
+  expect(kernel.applyAction(replaced, move('D2', 'missing', 'p2'), ctx(0)).ok).toBe(false);
+  const leaving = okApply(kernel.applyAction(replaced, retreat('A'), ctx(0))).state;
+  expect(leaving.fleets.D2?.movement?.attackApproach).toBe(true);
+  const parked = okAdvance(kernel.advanceTo(leaving, ctx(leaving.fleets.D2!.movement!.arrivesAt))).state;
+  expect(parked.fleets.D2?.edge).toEqual(edge);
+  const cancelled = okApply(kernel.applyAction(held, stop('D2', 'p2'), ctx(0))).state;
+  expect(cancelled.fleets.D2?.resume).toBeUndefined();
+  const waiting = okApply(kernel.applyAction(cancelled, order, ctx(0))).state;
+  const free = okApply(kernel.applyAction(waiting, retreat('A'), ctx(0))).state;
+  expect(free.fleets.D?.movement).toBeNull();
+  expect(free.fleets.D2?.movement?.to).toBe('Q');
+  expect(free.fleets.D2?.resume).toBeUndefined();
+  const arrival = free.fleets.D2!.movement!.arrivesAt;
+  expect(okAdvance(kernel.advanceTo(free, ctx(arrival))).state.fleets.D2?.location).toBe('Q');
 });
 
 describe('fleet retreat', () => {
@@ -1189,7 +1269,7 @@ describe('planet.captured — СПОСОБ захвата различается
     // росла вчетверо при том, что наземных боёв становилось МЕНЬШЕ.
     const f = fleet('A', 'p1', 'P', [['fighter', 1]], [['marine', 2]]);
     f.orbit = 'near';
-    const st = baseState([f], [planet('P', 'p2')]); // чужой мир, гарнизона нет
+    const st = baseState([f], [{ ...planet('P', 'p2'), kind: 'asteroid' }]); // чужой мир, гарнизона нет
     const r = okApply(kernel.applyAction(st, assault('A'), ctx(0)));
     expect(capturedVia(r.events)).toBe('occupy');
     // Десант остаётся на борту — гарнизона он не оставляет, потому что боя не было.
@@ -1443,7 +1523,7 @@ describe('combat — штурм: ничейный гарнизон и бой н�
     // guardian: 100 hp, отвечает `defense` 20 — десантник (20 hp) падает в первом раунде.
     const st = baseState([a], [planet('X', null, 0, 0, [['guardian', 1]])]);
     const stormed = okApply(kernel.applyAction(st, assault('A'), ctx(0)));
-    const r = okAdvance(kernel.advanceTo(stormed.state, ctx(LANDED)));
+    const r = okAdvance(kernel.advanceTo(stormed.state, ctx(LANDED + HOUR)));
     const round = r.events.find((e) => e.type === 'combat.round');
     const sides = (round?.payload as { sides: Array<{ owner: string | null; damage: number }> })
       .sides;
@@ -1497,7 +1577,7 @@ describe('combat — штурм: ничейный гарнизон и бой н�
   it('выигранный бой на орбите отпускает флот — плацдарм берёт мир без него', () => {
     // guardian отвечает 20 — истребитель подмоги (20 hp) падает в первом раунде.
     const { groundId, arrived } = ashore([['guardian', 1]], [['fighter', 1]], 5);
-    const r = okAdvance(kernel.advanceTo(arrived.state, ctx(LANDED)));
+    const r = okAdvance(kernel.advanceTo(arrived.state, ctx(LANDED + HOUR)));
     expect(r.state.fleets.R).toBeUndefined();
     expect(Object.keys(r.state.battles)).toEqual([groundId]);
     expect(r.state.fleets.A?.battleId ?? null).toBeNull(); // не заперт наземным боем
@@ -1525,8 +1605,7 @@ describe('combat — штурм: ничейный гарнизон и бой н�
     p.links = ['Q'];
     q.links = ['P'];
     const started = okApply(k.applyAction(baseState([a], [p, q]), assault('A'), ctx(0)));
-    // Пока идёт высадка, флот стоит: курс отбит, повторный штурм тоже.
-    expect(rej(k.applyAction(started.state, move('A', 'Q'), ctx(0)))).toBe('E_FLEET_BUSY');
+    // Пока идёт высадка, повторный штурм отбит (курс её отменяет — тест ниже).
     expect(rej(k.applyAction(started.state, assault('A'), ctx(0)))).toBe('E_FLEET_BUSY');
     const landed = okAdvance(k.advanceTo(started.state, ctx(LANDED)));
     const groundId = Object.values(landed.state.battles).find((b) => b.phase === 'ground')!.id;
@@ -1534,6 +1613,40 @@ describe('combat — штурм: ничейный гарнизон и бой н�
     expect(left.state.fleets.A?.movement).not.toBeNull();
     expect(left.state.battles[groundId]).toBeDefined();
     expect(left.state.planets.P?.beachheads?.some((b) => b.owner === 'p1')).toBe(true);
+  });
+
+  // Заказ владельца 2026-11-01: «отмена высадки — так же, как с погрузкой». Вылет снимает
+  // высадку сразу: десант не сходил и улетает в трюме, а срок по старому таймеру ничего не
+  // делает. Отмена называет себя событием, иначе игрок узнал бы о ней по пустому берегу.
+  it('вылет отменяет высадку: десант на борту, срок по старому таймеру ничего не делает', () => {
+    const k = createKernel([movementModule, ...combatFamily, arrivalModule]);
+    const a = fleet('A', 'p1', 'P', [['fighter', 1]], [['marine', 1]]);
+    a.orbit = 'near';
+    const p = planet('P', HOLD, 0, 0, [['militia', 5]]);
+    const q = planet('Q', 'p1', 10, 0);
+    p.links = ['Q'];
+    q.links = ['P'];
+    const started = okApply(k.applyAction(baseState([a], [p, q]), assault('A'), ctx(0)));
+    expect(started.state.fleets.A?.assaultLanding?.planetId).toBe('P');
+    const left = okApply(k.applyAction(started.state, move('A', 'Q'), ctx(0)));
+    expect(left.state.fleets.A?.assaultLanding).toBeUndefined();
+    expect(left.state.fleets.A?.movement).not.toBeNull();
+    expect(left.state.fleets.A?.landing?.[0]?.count).toBe(1);
+    const cancelled = left.events.find((e) => e.type === 'assault.cancelled');
+    expect(cancelled?.payload).toEqual({ fleetId: 'A', planetId: 'P', owner: 'p1' });
+    const later = okAdvance(k.advanceTo(left.state, ctx(LANDED)));
+    expect(later.state.planets.P?.beachheads).toBeUndefined();
+    expect(types(later.events)).not.toContain('assault.ashore');
+  });
+
+  it('курс, который не увёл флот (та же точка), высадку не трогает', () => {
+    const k = createKernel([movementModule, ...combatFamily, arrivalModule]);
+    const a = fleet('A', 'p1', 'P', [['fighter', 1]], [['marine', 1]]);
+    a.orbit = 'near';
+    const p = planet('P', HOLD, 0, 0, [['militia', 5]]);
+    const started = okApply(k.applyAction(baseState([a], [p]), assault('A'), ctx(0)));
+    expect(rej(k.applyAction(started.state, move('A', 'P'), ctx(0)))).toBe('E_SAME_LOCATION');
+    expect(started.state.fleets.A?.assaultLanding?.planetId).toBe('P');
   });
 });
 
@@ -1691,8 +1804,10 @@ describe('combat — после ничьей третий получает св�
       'p2',
       'p3',
     ]);
-    // И ничьей теперь не будет вовсе: вооружённый третий внутри боя, а не за его краем.
-    const after = okAdvance(kernel.advanceTo(engaged.state, ctx(250 * HOUR)));
+    // Стоящий C уже в бою и может сам открыть огонь по приказу.
+    const order = { ...arrive('C', 'p3'), type: 'battle.attack', payload: { battleId: ids[0] } };
+    const attacking = okApply(kernel.applyAction(engaged.state, order, ctx(0)));
+    const after = okAdvance(kernel.advanceTo(attacking.state, ctx(250 * HOUR)));
     expect(after.state.fleets.C).toBeDefined();
     expect(after.state.fleets.A).toBeUndefined();
     expect(after.state.fleets.B).toBeUndefined();

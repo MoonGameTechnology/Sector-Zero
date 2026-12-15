@@ -1,8 +1,15 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { vi, beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { setLocale, t } from '../../localization/runtime';
 import { initRunWallet, runWalletHtml, walletInfoText, type RunWalletHost, type WalletRules } from './runWallet';
 import type { AdOutcome } from '../../decisions/adPlacements';
+
+it('скрывает золото и кнопку ролика в матче', () => {
+  const html = runWalletHtml({ research: 6, warrants: 5, sovereigns: 777 }, { amount: 2, left: 3, open: true }, null, false);
+  expect(html).not.toContain('777');
+  expect(html).not.toContain('data-wallet="watch"');
+  expect(html).toContain('tw-warrants');
+});
 
 beforeAll(() => setLocale('ru'));
 
@@ -12,15 +19,15 @@ describe('кошелёк профиля в шапке забега (решени
   it('три валюты профиля — данные, Варранты, Суверены — с настоящими числами', () => {
     const html = runWalletHtml({ research: 12, warrants: 35, sovereigns: 7 });
     expect(html).toMatch(/tw-data[^>]*>.*◇.*12<\/button>/);
-    expect(html).toMatch(/tw-warrants[^>]*>.*⌖.*35<\/button>/);
-    expect(html).toMatch(/tw-sovereigns[^>]*><i aria-hidden="true"><svg.*<\/svg><\/i>7<\/button>/);
+    expect(html).toMatch(/tw-warrants[^>]*>.*alt="Варранты".*35<\/button>/);
+    expect(html).toMatch(/tw-sovereigns[^>]*><i aria-hidden="true"><img [^>]*alt="Суверены"[^>]*><\/i>7<\/button>/);
   });
 
   it('полное имя валюты — в подписи для мыши и скринридера', () => {
     const html = runWalletHtml({ research: 12, warrants: 35, sovereigns: 7 });
     expect(html).toContain('title="Данные экспедиций: 12"');
-    expect(html).toContain('aria-label="Варранты: 35 ⌖"');
-    expect(html).toContain('title="Суверены: 7 ◆"');
+    expect(html).toContain('aria-label="Варранты: 35"');
+    expect(html).toContain('title="Суверены: 7"');
   });
 
   it('разные числа — разная разметка: кадр увидит прибавку и перерисует', () => {
@@ -44,7 +51,7 @@ describe('Суверены за ролик прямо в забеге (реше�
       'data-wallet="watch"',
     );
     const open = runWalletHtml(w, { amount: 2, left: 3, open: true });
-    expect(open).toMatch(/data-wallet="watch"[^>]*>\+2 ◆ за рекламу · осталось 3</);
+    expect(open).toMatch(/data-wallet="watch"[^>]*>\+2 <img [^>]*alt="Суверены"[^>]*> за рекламу · осталось 3</);
   });
 });
 
@@ -108,8 +115,8 @@ describe('кошелёк: ролик только по раскрытой кно
     await Promise.resolve();
     expect(calls.ads).toEqual(['run.sovereigns']);
     expect(calls.applied).toBe(1);
-    expect(calls.notes).toEqual(['Получено: +2 ◆.']);
-    expect(root.innerHTML).toMatch(/tw-sovereigns[^>]*><i aria-hidden="true"><svg.*<\/svg><\/i>9<\/button>/);
+    expect(calls.notes).toEqual(['Получено: +2 Суверены.']);
+    expect(root.innerHTML).toMatch(/tw-sovereigns[^>]*><i aria-hidden="true"><img [^>]*alt="Суверены"[^>]*><\/i>9<\/button>/);
   });
 
   it('не досмотрел или адаптер сломан — ничего не начислено', async () => {
@@ -142,17 +149,19 @@ describe('шапка забега — проводка в кадре', () => {
   it('поля основной игры прячутся в забеге и возвращаются вне его', () => {
     // Каждое поле — вместе со своим дублем в другом месте интерфейса (кнопка «Производство»
     // в рельсе, решение владельца 2026-09-26).
-    expect(main).toMatch(
+    // Прячет их оболочка Sector Zero (`syncSectorZeroTools`, REFM-243).
+    expect(shell).toMatch(
       /for \(const \[field, id\] of Object\.entries\(SECTOR_ZERO_ABSENT_HUD\)\) \{[\s\S]*?SECTOR_ZERO_ABSENT_TWINS\[[\s\S]*?el\.style\.display = run \? 'none' : '';/,
     );
   });
 
   it('кошелёк — только в забеге, из профиля, и кадр перерисовывает его', () => {
-    // Признак забега для интерфейса — `sectorZeroToolsHidden` в `main.ts`, оболочка зовёт его хуком.
+    // Признак забега для интерфейса — `sectorZeroToolsHidden` забега (`sectorRun.ts`), оболочке
+    // его отдаёт `main.ts` хуком.
     expect(shell).toContain('wallet: () => (game.runOnScreen() ? sectorProgress : null),');
     expect(main).toContain('runOnScreen: () => sectorZeroToolsHidden(),');
     expect(bar).toMatch(/\n {2}runWallet\.render\(\);/);
-    expect(main).toMatch(/\n {2}renderTopBar\(nowReal, preparingMap, missions\);/);
+    expect(main).toMatch(/\n {2}renderTopBar\(missions\);/);
   });
 
   it('ролик в кошельке — те же порция и дневной лимит, что у магазина, по сегодняшним суткам', () => {
@@ -163,20 +172,25 @@ describe('шапка забега — проводка в кадре', () => {
   });
 
   it('основная игра не показывает выдуманные Суверены, кошелёк забега остаётся из профиля', () => {
-    // Неподтверждённый баланс не подменяется числом вне забега. Сама плашка с «+» осталась
-    // дверью в магазин (решение владельца 2026-10-15), но числа на ней нет.
+    // Неподтверждённый баланс не подменяется числом вне забега. Плашка с «+» — дверь в
+    // магазин (решение владельца 2026-10-15); число на ней — только баланс из ответа
+    // аккаунта, который прочёл «Магазин», а гостю — знак без числа.
     expect(main).not.toMatch(/\bSOVEREIGNS\b/);
     expect(bar).not.toMatch(/\bSOVEREIGNS\b/);
     // Строка статуса — у владельца верхней полосы (`matchTopBar.ts`, REFM-222).
     const status = bar.slice(bar.indexOf('  const statusHtml ='), bar.indexOf('  if (statusHtml !== lastClockText)'));
     expect(status).toContain('data-solo-save');
-    expect(status).toContain('data-donate="1"');
+    expect(status).not.toContain('data-donate="1"');
     expect(status).not.toMatch(/dl-donate[^\n]*<b>/);
-    expect(main).toContain('wallet: () => ({ sovereigns: null, warrants: metaMarket?.balance() ?? 0 }),');
+    // Кошелёк хаба — у хаба (`hubScreen.ts`, REFM-220).
+    const hub = readFileSync(new URL('./hubScreen.ts', import.meta.url), 'utf8');
+    expect(hub).toContain(
+      'wallet: () => ({ sovereigns: matchSovereigns(), warrants: metaMarket?.balance() ?? 0 }),',
+    );
     // Отдельный настоящий баланс Sector Zero по-прежнему приходит из профиля.
     expect(shell).toContain('wallet: () => (game.runOnScreen() ? sectorProgress : null),');
     expect(runWalletHtml({ research: 0, warrants: 0, sovereigns: 7 })).toMatch(
-      /tw-sovereigns[^>]*><i aria-hidden="true"><svg.*<\/svg><\/i>7<\/button>/,
+      /tw-sovereigns[^>]*><i aria-hidden="true"><img [^>]*alt="Суверены"[^>]*><\/i>7<\/button>/,
     );
   });
 });
@@ -243,3 +257,6 @@ function walletHarness() {
     click({ target: { closest: () => ({ dataset: { wallet: which, ...(cur ? { cur } : {}) } }) } });
   return { root, wallet, press };
 }
+
+// Exercise the retained opt-in behaviour independently of the release switch.
+vi.mock('../../packages/protocol/src/matchPurchases', () => ({ MATCH_PURCHASES_ENABLED: true }));

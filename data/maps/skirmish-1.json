@@ -1,6 +1,7 @@
 {
   "id": "skirmish-1",
   "seed": "skirmish-1",
+  "edge": "hull",
   "time": 0,
   "sectors": {
     "nexus": {
@@ -21,7 +22,7 @@
       "owner": "green",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "radar"
@@ -48,7 +49,7 @@
       "owner": "red",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",

@@ -13,20 +13,12 @@ import { INTROS } from './intros';
 import { FIRST_GOALS } from './firstGoals';
 import { HUD_ORIENTATION_TOUR } from './onboardingTour';
 import { buildFirstMatchTour } from './firstMatchTour';
+import { firstMatchFixture } from './firstMatchTour.fixture';
 import { refusalKeyOf } from '../../decisions/refusalText';
 import { PHONE_EDGE_LABEL, PHONE_ITEMS } from '../../decisions/phoneNav';
 
 /** Тур первого матча строится из предикатов хоста — для разбора копии они не важны. */
-const TOUR_DEPS_STUB = {
-  mouse: () => true,
-  homeOpened: () => false,
-  cardLayout: () => false,
-  panelOpen: () => false,
-  shipsTabOpen: () => false,
-  hasFleet: () => false,
-  capturedWorld: () => false,
-  scoreRose: () => false,
-};
+const TOUR_DEPS_STUB = firstMatchFixture().deps;
 
 // Гейт локализации. Текст живёт в /localization, в коде — только ключи
 // (`t('err.no-capacity')`). Эти тесты держат три инварианта:
@@ -58,10 +50,10 @@ const coreModuleFiles = (): string[] =>
  *  виду литерала однозначно понятно, ключ это или мост. */
 const KEY_RE = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
 
-/** Every retained `/localization` consumer source.
+/** Every `/localization` consumer's source: prototype, PWA and host email adapter.
  *  They read the same catalogs; orphan/leak checks must include all consumers. */
 const srcFiles = (): string[] => [
-  ...readdirSync(path.join(repoRoot, 'prototype/src'), { recursive: true, encoding: 'utf8' })
+  ...readdirSync(path.join(repoRoot, 'prototype/src'))
     .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
     .map((f) => `prototype/src/${f}`),
   ...readdirSync(path.join(repoRoot, 'packages/client/src'))
@@ -74,6 +66,7 @@ const srcFiles = (): string[] => [
   ...readdirSync(path.join(repoRoot, 'decisions'))
     .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
     .map((f) => `decisions/${f}`),
+  'prototype/src/platform/cloudflare.ts',
 ];
 
 /** Шипнутый каталог — ВТОРОЙ источник живых ключей, наравне с исходниками (CONV-12c).
@@ -131,12 +124,17 @@ const unescape_ = (lit: string): string =>
 
 /** Ключи, которых НЕТ в коде литералом — они собираются из идентификатора в рантайме.
  *  Каждая запись объясняет, кто их строит; иначе тест на сирот снесёт живой перевод. */
+const markupFiles = [
+  'prototype/build.mjs',
+  'prototype/startupScreens.mjs',
+];
+
 /** Ключи статичной разметки (`prototype/build.mjs`): `data-i18n="hub.play"` и
  *  атрибутные близнецы `-title` / `-ph` / `-aria`. Возвращает ЗНАЧЕНИЕ атрибута, а
  *  `null` — для старой формы без значения (ключ брался из текста узла): такой слот
  *  localizeStaticDom больше не переводит, поэтому он обязан всплыть как провал. */
 function staticMarkupKeys(): Array<string | null> {
-  const src = readFileSync(path.join(repoRoot, 'prototype/build.mjs'), 'utf8');
+  const src = markupFiles.map(read).join('\n');
   const out: Array<string | null> = [];
   for (const tag of src.match(/<[a-z]+\b[^>]*>/g) ?? [])
     for (const marker of ['data-i18n', 'data-i18n-title', 'data-i18n-ph', 'data-i18n-aria'])
@@ -192,17 +190,96 @@ function shippedNames(): Array<[string, string]> {
 const DATA_KEY_GAPS = new Set<string>([]);
 
 const DYNAMIC: Array<{ prefix: string; built_by: string }> = [
-  { prefix: 'meta.material.', built_by: 'metaEconomyScreen.ts: server meta economy material catalog nameKey' },
+  { prefix: 'gw.lesson.', built_by: 'lessonTitle(GalacticLesson)' },
+  { prefix: 'gw.brief.', built_by: 'short lesson objectives keyed by GalacticLesson' },
+  { prefix: 'gw.survey.', built_by: 'inspect the objective of each academy act' },
+  { prefix: 'gw.air.', built_by: 'aviationSteps selects the instruction for each aircraft type' },
+  { prefix: 'gw.result.', built_by: 'completed academy act outcome' },
+  { prefix: 'gw.stage.', built_by: 'staged() names the links of an academy act (ONB-20)' },
+  { prefix: 'report.reason.', built_by: 'Player report category selected in the form or returned by the server' },
+  { prefix: 'report.measure.', built_by: 'Game measure returned by the moderation ledger' },
+  { prefix: 'report.state.', built_by: 'Player-visible case state' },
+  {
+    prefix: 'spy.callsign.',
+    built_by: 'spyWindow.ts: callsignIndex(id, gen) → позывной; checked by spyWindow.test.ts',
+  },
+  {
+    prefix: 'spy.task.',
+    built_by: 'spyWindow.ts: SPY_TASKS → name/desc; checked by spyWindow.test.ts',
+  },
+  {
+    prefix: 'spy.block.',
+    built_by: 'spyWindow.ts: TaskBlock → причина серой карточки; checked by spyWindow.test.ts',
+  },
+  {
+    prefix: 'spy.status.',
+    built_by: 'spyWindow.ts: SpyStatus → чем занят шпион; checked by spyWindow.test.ts',
+  },
+  {
+    prefix: 'spy.line.',
+    built_by: 'spyDossier.ts: SPY_LINES → имя ветки шпиона; checked by spyWindow.test.ts',
+  },
+  {
+    prefix: 'spy.rank.title.',
+    built_by: 'spyDossier.ts: ранг ветки 1–5 → звание; checked by spyWindow.test.ts',
+  },
+  {
+    prefix: 'spy.effect.',
+    built_by: 'spyDossier.ts: SpyRankEffect → что даёт ранг; checked by spyWindow.test.ts',
+  },
+  {
+    prefix: 'spy.ability.',
+    built_by: 'spyDossier.ts: ветка × ранг 3/5 → умение и его состояние; checked by spyWindow.test.ts',
+  },
+  {
+    prefix: 'onb.guide.',
+    built_by: 'firstMatchTour.ts: step id → copy; checked by tourCopy.test.ts',
+  },
+  {
+    prefix: 'onb.stage.',
+    built_by:
+      'firstMatchTour.ts / firstMatchOperation.ts: chapter id → stage title; checked by tourCopy.test.ts',
+  },
+  {
+    prefix: 'meta.material.',
+    built_by: 'metaEconomyScreen.ts: server meta economy material catalog nameKey',
+  },
   { prefix: 'meta.season.', built_by: 'metaEconomyScreen.ts: server season catalog nameKey' },
-  { prefix: 'meta.reward.', built_by: 'metaEconomyScreen.ts: server season milestone localization keys' },
-  { prefix: 'commerce.offer.', built_by: 'metaEconomyScreen.ts: Commerce offer nameKey and contentsKey' },
-  { prefix: 'profile.portrait.', built_by: 'profileStudio.ts: static portrait index 1..40; completeness checked by profileStudio.test.ts' },
-  { prefix: 'profile.medal.', built_by: 'profileStudio.ts: PROFILE_MEDALS ids; completeness checked by profileStudio.test.ts' },
-  { prefix: 'profile.metric.', built_by: 'profileStudio.ts: PROFILE_MEDALS metrics; completeness checked by profileStudio.test.ts' },
+  { prefix: 'meta.card.', built_by: 'metaEconomyScreen.ts: server card catalog nameKey (TEC-5)' },
+  {
+    prefix: 'meta.reward.',
+    built_by: 'metaEconomyScreen.ts: server season milestone localization keys',
+  },
+  {
+    prefix: 'commerce.offer.',
+    built_by: 'metaEconomyScreen.ts: Commerce offer nameKey and contentsKey',
+  },
+  {
+    prefix: 'shop.offer.',
+    built_by:
+      'shopScreen.ts: store offer id of a set; completeness checked by the catalogue test below',
+  },
+  {
+    prefix: 'profile.portrait.',
+    built_by:
+      'profileStudio.ts: static portrait index 1..40; completeness checked by profileStudio.test.ts',
+  },
+  {
+    prefix: 'profile.medal.',
+    built_by: 'profileStudio.ts: PROFILE_MEDALS ids; completeness checked by profileStudio.test.ts',
+  },
+  {
+    prefix: 'profile.metric.',
+    built_by:
+      'profileStudio.ts: PROFILE_MEDALS metrics; completeness checked by profileStudio.test.ts',
+  },
   { prefix: 'err.', built_by: 'errText() — из кода отказа ядра: E_NO_CAPACITY → err.no-capacity' },
   { prefix: 'data.', built_by: 'tData() через dataKey() — из имени в data/*.json' },
   { prefix: 'hud.resource.', built_by: 'renderHud() — из id ресурса в chip()' },
-  { prefix: 'rarity.', built_by: 'карточка предмета Sector Zero — из ступени редкости модуля (PVR-6.4)' },
+  {
+    prefix: 'rarity.',
+    built_by: 'карточка предмета Sector Zero — из ступени редкости модуля (PVR-6.4)',
+  },
   {
     prefix: 'swarm.journal.tier.',
     built_by: 'swarmDossierHtml() — из уверенности строки журнала (PVR-4.5)',
@@ -224,11 +301,13 @@ const DYNAMIC: Array<{ prefix: string; built_by: string }> = [
   },
   {
     prefix: 'ally.kind.',
-    built_by: 'allyBoxHtml() в allyScreen.ts — из вида приказа союзнику (guard/attack/scout, PVR-7.5)',
+    built_by:
+      'allyBoxHtml() в allyScreen.ts — из вида приказа союзнику (guard/attack/scout, PVR-7.5)',
   },
   {
     prefix: 'ally.step.',
-    built_by: 'allyBoxHtml() — из шага плана операции союзника (`decisions/allyOperation.ts`, PVR-7.5)',
+    built_by:
+      'allyBoxHtml() — из шага плана операции союзника (`decisions/allyOperation.ts`, PVR-7.5)',
   },
   {
     prefix: 'ally.reason.',
@@ -236,7 +315,8 @@ const DYNAMIC: Array<{ prefix: string; built_by: string }> = [
   },
   {
     prefix: 'chain.',
-    built_by: 'панель задач строит подпись шага главной цепочки главы из `ChapterStep.key` (`decisions/chapterChain.ts`, PVR-7.5)',
+    built_by:
+      'панель задач строит подпись шага главной цепочки главы из `ChapterStep.key` (`decisions/chapterChain.ts`, PVR-7.5)',
   },
   {
     prefix: 'mission.',
@@ -278,9 +358,9 @@ const DYNAMIC: Array<{ prefix: string; built_by: string }> = [
       '(TRN-2); полноту держит prototype/src/trainingTour.test.ts',
   },
   {
-    prefix: 'training.tour.',
+    prefix: 'training.guide.',
     built_by:
-      'buildTrainingTour() — `training.tour.<этап>.<шаг>` из id шага (TRN-2); ' +
+      'buildTrainingTour() — `training.guide.<этап>.<шаг>` из id шага (TRN-2); ' +
       'полноту держит prototype/src/trainingTour.test.ts',
   },
 ];
@@ -303,7 +383,9 @@ describe('локализация — ключи', () => {
     // таких записей в каждой локали). tsc словари не проверяет — держим тут.
     for (const file of ['localization/ru.ts', 'localization/en.ts']) {
       const seen = new Map<string, number>();
-      for (const m of readFileSync(path.join(repoRoot, file), 'utf8').matchAll(/^ {2}'([^']+)':/gm)) {
+      for (const m of readFileSync(path.join(repoRoot, file), 'utf8').matchAll(
+        /^ {2}'([^']+)':/gm,
+      )) {
         seen.set(m[1]!, (seen.get(m[1]!) ?? 0) + 1);
       }
       const dupes = [...seen].filter(([, n]) => n > 1).map(([k]) => k);
@@ -333,18 +415,28 @@ describe('локализация — ключи', () => {
   });
 
   it('каталог снабжения и известное содержимое магазина переведены', () => {
-    const catalog = JSON.parse(readFileSync(path.join(repoRoot, 'data/metaEconomy.json'), 'utf8')) as Record<string, unknown>;
+    const catalog = JSON.parse(
+      readFileSync(path.join(repoRoot, 'data/metaEconomy.json'), 'utf8'),
+    ) as Record<string, unknown>;
     const keys: string[] = [];
     const walk = (node: unknown): void => {
       if (!node || typeof node !== 'object') return;
       for (const [field, value] of Object.entries(node as Record<string, unknown>)) {
-        if ((field === 'nameKey' || field === 'labelKey') && typeof value === 'string') keys.push(value);
+        if ((field === 'nameKey' || field === 'labelKey') && typeof value === 'string')
+          keys.push(value);
         else walk(value);
       }
     };
     walk(catalog);
     const products = (catalog.commerce as { products: Record<string, unknown> }).products;
-    for (const id of Object.keys(products)) keys.push(`commerce.offer.${id}.name`, `commerce.offer.${id}.contents`);
+    for (const id of Object.keys(products))
+      keys.push(`commerce.offer.${id}.name`, `commerce.offer.${id}.contents`);
+    // Наборы модулей и материалов магазин называет по id товара (`shopScreen.ts`, storeTitle).
+    const store = (
+      catalog.store as { offers: Record<string, { modules?: string[]; materials?: unknown }> }
+    ).offers;
+    for (const [id, offer] of Object.entries(store))
+      if ((offer.modules?.length ?? 0) > 1 || offer.materials) keys.push(`shop.offer.${id}.name`);
     expect(keys.filter((key) => !(key in ru) || !(key in en))).toEqual([]);
   });
 
@@ -376,6 +468,10 @@ describe('локализация — ключи', () => {
     // (`technology.ts`) запирает постройку до исследования — им заперты и форт, и
     // орбитальное ПКО (ORB-1). Хук отдаёт код значением, поэтому разбор его не видит.
     codes.add('E_TECH_LOCKED');
+    // Тот же хук у лимита управления (`control.ts`, BAL-19): юниты на планете вне лимита.
+    codes.add('E_NOT_CONTROLLED');
+    // И у освоения (`integration.ts`, BAL-19): юниты на взятой планете, пока она осваивается.
+    codes.add('E_INTEGRATING');
     const missing = [...codes]
       .map((code) => [code, refusalKeyOf(code)] as const)
       .filter(([, key]) => !(key in ru) || !(key in en))
@@ -411,7 +507,7 @@ describe('локализация — ключи', () => {
     const hay = [
       ...srcFiles().map(read),
       ...catalogFiles().map(read),
-      read('prototype/build.mjs'),
+      ...markupFiles.map(read),
     ].join('\n');
     const quoted = new Set([
       ...[...hay.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map((m) => m[1]!),
@@ -451,13 +547,20 @@ describe('локализация — ключи', () => {
     // у русского — дробные) можно не писать: её заменит последняя форма.
     const bad: string[] = [];
     let seen = 0;
-    for (const [id, table] of [['ru', ru], ['en', en]] as const) {
+    for (const [id, table] of [
+      ['ru', ru],
+      ['en', en],
+    ] as const) {
       const cats = pluralCategories(id).length;
       for (const [key, text] of Object.entries(table))
         for (const m of text.matchAll(/\{\w+((?:\|[^|{}]*)+)\}/g)) {
           seen++;
           const forms = m[1]!.slice(1).split('|');
-          if (forms.length < Math.max(2, cats - 1) || forms.length > cats || forms.some((f) => !f.trim()))
+          if (
+            forms.length < Math.max(2, cats - 1) ||
+            forms.length > cats ||
+            forms.some((f) => !f.trim())
+          )
             bad.push(`${id} ${key}: ${m[0]}`);
         }
     }
@@ -546,13 +649,17 @@ describe('локализация — ключи', () => {
       named.set(k, at);
       if (!(k in ru) || !(k in en)) uncovered.add(k);
     }
-    const fresh = [...uncovered].filter((k) => !DATA_KEY_GAPS.has(k)).map((k) => `${named.get(k)} → ${k}`);
+    const fresh = [...uncovered]
+      .filter((k) => !DATA_KEY_GAPS.has(k))
+      .map((k) => `${named.get(k)} → ${k}`);
     expect(fresh.sort(), 'новая сущность без перевода — заведите ключ в ru.ts и en.ts').toEqual([]);
 
     // Обратная половина: без неё список никогда не сократится. Запись, для которой ключ
     // уже появился (или чьё имя переименовали), обязана уйти из DATA_KEY_GAPS в том же
     // PR — иначе allowlist зарастает мёртвыми строками, как это было с мостом LOC-2.
     const stale = [...DATA_KEY_GAPS].filter((k) => !uncovered.has(k));
-    expect(stale.sort(), 'ключ появился или имя ушло — снимите запись из DATA_KEY_GAPS').toEqual([]);
+    expect(stale.sort(), 'ключ появился или имя ушло — снимите запись из DATA_KEY_GAPS').toEqual(
+      [],
+    );
   });
 });

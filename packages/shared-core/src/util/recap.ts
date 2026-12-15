@@ -2,7 +2,7 @@
  * ONB-5 · Return digest ("пока тебя не было") — aggregate the events that piled up
  * during an offline/away window into a briefing, grouped by importance, so a
  * returning player lands on a meaningful summary instead of a silently-changed map.
- * Port of the prototype's `recap.ts` (`prototype/src/recap.ts`) into `shared-core`
+ * Port of the prototype's `recap.ts` (`game-client/src/recap.ts`) into `shared-core`
  * so both the client (on return) and the server (`packages/server/src/push.ts`,
  * a future push digest) can build off the SAME logic instead of forking it.
  *

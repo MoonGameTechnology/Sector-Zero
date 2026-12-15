@@ -14,6 +14,9 @@
  * 3. **Сохранения нет, обучение не пройдено и не пропущено — «Начать обучение».**
  * 4. **Иначе двери нет.** Список режимов и есть выбор; кнопка, повторяющая «Одиночную
  *    игру» строкой ниже, была бы шумом.
+ * 5. **Сборка без одиночной схватки — сохранение не дверь.** Боевая сборка — только сеть
+ *    (заказ владельца 2026-11-25): «Продолжить» вело бы в режим, которого в ней нет.
+ *    Сохранение не удаляется — его откроет тестовая сборка.
  */
 
 /** Одиночное сохранение, как его прочитал клиент. */
@@ -31,9 +34,10 @@ export type HubDoor =
   | { kind: 'tutorial' }
   | { kind: 'none' };
 
-/** Какая дверь стоит над режимами (правила 1–4). `newcomer` — обучение не пройдено и не
- *  пропущено (`welcomeMode` прототипа). */
-export function hubDoor(save: SoloSaveSlot, newcomer: boolean): HubDoor {
+/** Какая дверь стоит над режимами (правила 1–5). `newcomer` — обучение не пройдено и не
+ *  пропущено (`welcomeMode` прототипа); `solo` — есть ли в сборке одиночная схватка. */
+export function hubDoor(save: SoloSaveSlot, newcomer: boolean, solo = true): HubDoor {
+  if (!solo) return newcomer ? { kind: 'tutorial' } : { kind: 'none' };
   if (typeof save === 'object') return { kind: 'continue', mapId: save.mapId, time: save.time };
   if (save === 'unreadable') return { kind: 'broken' };
   return newcomer ? { kind: 'tutorial' } : { kind: 'none' };

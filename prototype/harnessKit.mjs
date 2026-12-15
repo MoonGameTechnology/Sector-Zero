@@ -1,4 +1,4 @@
-/* global document, location, getComputedStyle, window, MutationObserver -- эти имена живут внутри page.evaluate */
+/* global document, location, getComputedStyle -- эти имена живут внутри page.evaluate */
 /**
  * Общая база браузерных харнесов (BRWH-3).
  *
@@ -49,7 +49,7 @@ export function builtPage(name = 'sector-zero-dev.html') {
   try {
     return readFileSync(`prototype/dist/${name}`);
   } catch {
-    throw new Error(`нет prototype/dist/${name} — сначала pnpm run prototype`);
+    throw new Error(`нет prototype/dist/${name} — сначала pnpm run build:game`);
   }
 }
 
@@ -166,6 +166,15 @@ export async function waitForApp(page, { timeout = 15000 } = {}) {
   if (failed !== null) throw new Error(`игра не запустилась: ${failed}`);
 }
 
+/** Вход по позывному на локальном сервере без аккаунтов; общая дверь UI-харнесов. */
+export async function enterHubByCallsign(page, nick, tap = false) {
+  const press = (el) => el[tap ? 'tap' : 'click']();
+  if (!(await page.locator('#cwnick').isVisible())) await press(page.locator('#clogin'));
+  await page.locator('#cwnick').fill(nick);
+  await press(page.locator('#cwgo'));
+  await page.locator('.hub-nav [data-hub="games"]').waitFor({ state: 'visible' });
+}
+
 /**
  * Хаб → сетап → запуск соло-партии, с подтверждением «Заменить сохранённую партию?».
  * `fromWelcome` — начать с карточки входа («Новый командир»). `tap` — сенсорный ввод.
@@ -193,54 +202,36 @@ export async function pressSpeed(page, selector, { tap = false } = {}) {
   const press = (locator) => (tap ? locator.tap() : locator.click());
   const target = page.locator(selector);
   const toggle = page.locator('#phone-speed');
-  // Кнопка скорости появляется кадром позже входа в партию — ждём её или сам ряд.
-  await target.or(toggle).filter({ visible: true }).first().waitFor();
-  if (!(await target.isVisible())) await press(toggle);
+  // На телефоне (`tap`) решает раскрытость ряда (класс `phone-speed-open` на `body`), а не
+  // мгновенная видимость кнопки. Вид телефона (`mobile-ui`) встаёт, только когда партия уже
+  // отрисована, а до того полоса стоит по-настольному и видна: снимок того кадра говорил «видна»,
+  // и робот жал кнопку, которую тут же прятали. Поэтому сперва ждём вид телефона. Нажатие кнопки
+  // скорости повторяется, пока ряд не раскроется (до трёх раз): эмулятор телефона изредка теряет
+  // касание целиком — в документ не приходит ни одного события.
+  const phone =
+    tap &&
+    (await page
+      .waitForFunction(() => document.body.classList.contains('mobile-ui'), null, { timeout: 5000 })
+      .then(
+        () => true,
+        () => false,
+      ));
+  if (phone) {
+    const open = () => document.body.classList.contains('phone-speed-open');
+    // Кнопка скорости появляется кадром позже входа в партию.
+    await toggle.waitFor({ state: 'visible' });
+    // На паузе одиночной партии кнопка — «▶ Продолжить» (decisions/phoneSpeed.ts, правило 4):
+    // нажатие продолжает, а ряд раскрывает уже следующее.
+    if (await toggle.evaluate((el) => el.hasAttribute('data-resume'))) {
+      await press(toggle);
+      await page.waitForFunction(() => !document.getElementById('phone-speed')?.hasAttribute('data-resume'));
+    }
+    for (let attempt = 0; attempt < 3 && !(await page.evaluate(open)); attempt++) {
+      await press(toggle);
+      await page.waitForFunction(open, null, { timeout: 2000 }).catch(() => {});
+    }
+  }
   await press(target);
-}
-
-/**
- * Запись «+N» у плашек ресурсов (UIX-4.1): каждое всплывшее число — текст, знак, плашка, под
- * которой оно встало, его анимация (уплывает или, без движения, гаснет на месте) и время
- * экрана. Число живёт секунду, поэтому его ловит наблюдатель, а не опрос. Новая запись на той
- * же странице заменяет прежнюю; `read()` отдаёт записанное, `settle(n)` — то же, дождавшись
- * n чисел (не дольше 5 с: сверку с ожидаемым делает тест, и её сообщение понятнее таймаута).
- */
-export async function recordPurseFloats(page) {
-  await page.evaluate(() => {
-    window.__purseFloatsObserver?.disconnect();
-    const floats = [];
-    window.__purseFloats = floats;
-    window.__purseFloatsObserver = new MutationObserver((list) => {
-      for (const change of list)
-        for (const node of change.addedNodes) {
-          if (!node.classList?.contains('purse-float')) continue;
-          const x = parseFloat(node.style.left);
-          const chip = [...document.querySelectorAll('#purse .res')].find((c) => {
-            const r = c.getBoundingClientRect();
-            return Math.abs(r.left + r.width / 2 - x) <= 1;
-          });
-          floats.push({
-            text: node.textContent,
-            sign: node.classList.contains('up') ? 'up' : 'dn',
-            res: chip?.dataset.res ?? null,
-            motion: getComputedStyle(node).animationName,
-            at: performance.now(),
-          });
-        }
-    });
-    window.__purseFloatsObserver.observe(document.body, { childList: true });
-  });
-  const read = () => page.evaluate(() => window.__purseFloats);
-  return {
-    read,
-    settle: async (n) => {
-      await page
-        .waitForFunction((n) => window.__purseFloats.length >= n, n, { timeout: 5000 })
-        .catch(() => {});
-      return read();
-    },
-  };
 }
 
 /** Что было на экране в момент падения: то, что иначе приходится выяснять руками. */

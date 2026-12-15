@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { setLocale } from '../../localization/runtime';
+import { historyHtml } from './sessionMarketHistory';
 import { newGame, order, marketList, MARKET_COMMISSION } from './game';
 import type { Action, GameState } from '../../packages/shared-core/src/index';
 import {
@@ -25,10 +26,10 @@ function booked(): GameState {
     if (r.error) throw new Error(r.error);
     s = r.state;
   };
-  // p1 asks 10 metal @ 4; p2 asks the same at a WORSE price and bids for metal too
-  place(marketList('p1', 'sell', 'metal', 10, 4));
+  // p1 asks 10 metal @ 5; p2 asks the same at a WORSE price and bids for metal too
+  place(marketList('p1', 'sell', 'metal', 10, 5));
   place(marketList('p2', 'sell', 'metal', 10, 9));
-  place(marketList('p2', 'buy', 'metal', 5, 2));
+  place(marketList('p2', 'buy', 'metal', 5, 5));
   place(marketList('p2', 'buy', 'metal', 5, 7));
   return s;
 }
@@ -38,12 +39,16 @@ function booked(): GameState {
 function fakeWin(): HTMLElement & {
   html: () => string;
   net: () => string;
+  fillPrice: (value: number) => void;
   fire: (target: unknown) => void;
   shown: () => boolean;
 } {
   let handler: ((ev: unknown) => void) | null = null;
   const classes = new Set<string>();
   const net = { textContent: '' };
+  let priceChanged = (): void => {};
+  const price = { value: '5', addEventListener: (_t: string, h: () => void) => { priceChanged = h; } };
+  const place = { disabled: false };
   const el = {
     innerHTML: '',
     // the window scopes every lookup to itself; the box is a string here, so the
@@ -52,10 +57,10 @@ function fakeWin(): HTMLElement & {
       sel === '#mk-amt'
         ? { value: '10', addEventListener: () => {} }
         : sel === '#mk-price'
-          ? { value: '3', addEventListener: () => {} }
+          ? price
           : sel === '#mk-net'
             ? net
-            : null,
+            : sel === '[data-mkgo]' ? place : null,
     classList: {
       add: (c: string) => classes.add(c),
       remove: (c: string) => classes.delete(c),
@@ -66,12 +71,14 @@ function fakeWin(): HTMLElement & {
     },
     html: () => el.innerHTML,
     net: () => net.textContent,
+    fillPrice: (value: number) => { price.value = String(value); priceChanged(); },
     fire: (target: unknown) => handler?.({ target }),
     shown: () => classes.has('show'),
   };
   return el as unknown as HTMLElement & {
     html: () => string;
     net: () => string;
+    fillPrice: (value: number) => void;
     fire: (t: unknown) => void;
     shown: () => boolean;
   };
@@ -122,9 +129,9 @@ describe('рынок — книга заявок', () => {
   it('аски идут от дешёвых, биды — от дорогих (лучшее предложение сверху)', () => {
     const html = marketBoxHtml(s, 'p1', 'metal', 'sell');
     const asks = [...html.matchAll(/@ (\d+) /g)].map((m) => Number(m[1]));
-    // первые два числа — аски (4, 9), следующие два — биды (7, 2)
-    expect(asks.slice(0, 2)).toEqual([4, 9]);
-    expect(asks.slice(2, 4)).toEqual([7, 2]);
+    // первые два числа — аски (5, 9), следующие два — биды (7, 5)
+    expect(asks.slice(0, 2)).toEqual([5, 9]);
+    expect(asks.slice(2, 4)).toEqual([7, 5]);
   });
 
   it('свой лот предлагает ОТМЕНУ, чужой — исполнение', () => {
@@ -146,6 +153,19 @@ describe('рынок — книга заявок', () => {
     expect(html).toMatch(/data-mktake="[^"]+" disabled/);
   });
 
+  it('кнопка гаснет, когда денег хватает на штуку, но не на весь лот', () => {
+    const short = booked();
+    // аск p2: 10 металла по 9 = 90 кредитов; у p1 есть 50 — хватит на 5 штук, не на лот.
+    // Бид p2 на 7: 5 металла, у p1 металла 3 — продать весь лот нечем.
+    short.players.p1!.resources = { credits: 50, metal: 3 };
+    const html = marketBoxHtml(short, 'p1', 'metal', 'sell');
+    const takes = [...html.matchAll(/data-mktake="[^"]+"( disabled)?/g)].map((m) => !!m[1]);
+    expect(takes).toEqual([true, true, true]);
+    short.players.p1!.resources = { credits: 90, metal: 5 };
+    const rich = [...marketBoxHtml(short, 'p1', 'metal', 'sell').matchAll(/data-mktake="[^"]+"( disabled)?/g)];
+    expect(rich.map((m) => !!m[1])).toEqual([false, false, false]);
+  });
+
   it('в биде видно, сколько исполнитель получит ЧИСТЫМИ', () => {
     const html = marketBoxHtml(s, 'p1', 'metal', 'sell');
     // бид p2 на 5 @ 7 = 35 gross → исполнителю floor(29.75) = 29
@@ -160,7 +180,7 @@ describe('рынок — книга заявок', () => {
 
   it('открытая вкладка и сторона формы подсвечены', () => {
     const html = marketBoxHtml(s, 'p1', 'food', 'buy');
-    expect(html).toContain('<button class="mk-tab on" data-mtab="food">');
+    expect(html).toContain('data-mtab="food" aria-pressed="true"');
     expect(html).toContain('class="on" data-mkside="buy"');
   });
 
@@ -171,6 +191,14 @@ describe('рынок — книга заявок', () => {
     expect(html).toContain('&lt;img');
     expect(html).not.toContain('<img src=x');
   });
+});
+
+it('история экранирует ключ ресурса из снимка', () => {
+  const s = booked();
+  s.marketHistory = [{
+    at: 0, buyer: 'p1', seller: 'p2', resource: 'metal "A&B"', amount: 5, price: 3, fee: 2,
+  }];
+  expect(historyHtml(s, 'p1', '', 10)).toContain('class="rc-metal &quot;A&amp;B&quot; ri"');
 });
 
 describe('рынок — окно', () => {
@@ -189,10 +217,33 @@ describe('рынок — окно', () => {
     const win = fakeWin();
     const { open } = initMarket(hostOf({ root: () => win }));
     open();
-    // значения формы по умолчанию 10 × 3 = 30 → продавцу floor(25.5) = 25
-    expect(win.net()).toContain('25');
+    // значения формы по умолчанию 10 × 5 = 50 → продавцу floor(42.5) = 42
+    expect(win.net()).toContain('42');
     win.fire(click('.mk-seg button', { mkside: 'buy' }));
-    expect(win.net()).toContain('30'); // в эскроу уходит вся сумма
+    expect(win.net()).toContain('50'); // в эскроу уходит вся сумма
+  });
+
+  it.each(['sell', 'buy'])('форма %s показывает минимум выбранного товара и блокирует дешёвый лот', (side) => {
+    const win = fakeWin();
+    const sent: Action[] = [];
+    const { open } = initMarket(hostOf({ root: () => win, order: (action) => sent.push(action) }));
+    open();
+    win.fire(click('.mk-seg button', { mkside: side }));
+    for (const [resource, floor] of [['metal', 5], ['food', 3]] as const) {
+      win.fire(click('.mk-tab', { mtab: resource }));
+      expect(win.html()).toContain(`мин. ${floor}`);
+      expect(win.html()).toMatch(new RegExp(`id="mk-price"[^>]+min="${floor}"[^>]+value="${floor}"`));
+      const button = win.querySelector<HTMLButtonElement>('[data-mkgo]')!;
+      const count = sent.length;
+      win.fillPrice(floor - 0.01);
+      expect(button.disabled).toBe(true);
+      win.fire(click('[data-mkgo]'));
+      expect(sent).toHaveLength(count);
+      win.fillPrice(floor);
+      expect(button.disabled).toBe(false);
+      win.fire(click('[data-mkgo]'));
+      expect(sent.at(-1)?.payload).toEqual({ side, resource, amount: 10, price: floor });
+    }
   });
 
   it('крестик закрывает окно', () => {
@@ -207,9 +258,9 @@ describe('рынок — окно', () => {
     const win = fakeWin();
     const { open } = initMarket(hostOf({ root: () => win }));
     open();
-    expect(win.html()).toContain('<button class="mk-tab on" data-mtab="metal">');
+    expect(win.html()).toContain('data-mtab="metal" aria-pressed="true"');
     win.fire(click('.mk-tab', { mtab: 'food' }));
-    expect(win.html()).toContain('<button class="mk-tab on" data-mtab="food">');
+    expect(win.html()).toContain('data-mtab="food" aria-pressed="true"');
   });
 
   it('переключение стороны формы меняет подсветку сегмента', () => {

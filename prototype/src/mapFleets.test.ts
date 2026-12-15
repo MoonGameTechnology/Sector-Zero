@@ -15,12 +15,14 @@ import { readFileSync } from 'node:fs';
 
 import type { Battle, Fleet, GameState } from '../../packages/shared-core/src/index';
 import { rgba } from '../../packages/client/src/holoDraw';
-import type { MapLod } from '../../packages/client/src/mapLod';
+import { MIN_SCALE } from '../../packages/client/src/camera';
+import { mapLod, type MapLod } from '../../packages/client/src/mapLod';
 import { battleBadgePoint } from '../../decisions/battleTap';
 import { fleetAloftPlaces, fleetHolds } from '../../decisions/fleetHolds';
 import { isEmplacementFleet } from '../../decisions/emplacement';
 import { orbitSeats } from '../../decisions/orbitSeats';
 import { bracketStrokes } from './mapShapes';
+import { ORBIT_R_MAX } from './orbitRing';
 import { phaseOfId } from './pulseFx';
 
 interface Call {
@@ -33,13 +35,18 @@ interface Call {
   font: unknown;
   dash: unknown;
   offset: unknown;
+  /** Матрица холста `[a, b, c, d, e, f]` в момент вызова. */
+  matrix: number[];
 }
 
 /** Градиент поддельного холста — один на всех: кадр и эталон сравниваются по значению. */
 const GRADIENT = { addColorStop() {} };
+/** Экранная матрица: без поворотов и сдвигов. */
+const SCREEN = [1, 0, 0, 1, 0, 0];
 
-/** Холст, чей контекст записывает каждый вызов с цветом, шириной, прозрачностью и шрифтом.
- *  `save`/`restore` держат стек состояния, как настоящий холст. */
+/** Холст, чей контекст записывает каждый вызов с цветом, шириной, прозрачностью, шрифтом и
+ *  матрицей. `save`/`restore` держат стек состояния, как настоящий холст; `translate`,
+ *  `rotate` и `scale` умножают матрицу, `setTransform` ставит её, `getTransform` отдаёт. */
 function fakeCanvas() {
   const calls: Call[] = [];
   const props: Record<string, unknown> = {
@@ -51,20 +58,32 @@ function fakeCanvas() {
     lineDashOffset: 0,
   };
   let dash: unknown = [];
-  const stack: Array<[Record<string, unknown>, unknown]> = [];
+  let m = SCREEN;
+  /** Матрица, умноженная справа на `[a, b, c, d, e, f]`, — как у настоящего холста. */
+  const times = ([a, b, c, d, e, f]: number[]) => {
+    const [ma, mb, mc, md, me, mf] = m as [number, number, number, number, number, number];
+    m = [ma * a! + mc * b!, mb * a! + md * b!, ma * c! + mc * d!, mb * c! + md * d!, ma * e! + mc * f! + me, mb * e! + md * f! + mf];
+  };
+  const stack: Array<[Record<string, unknown>, unknown, number[]]> = [];
   const ctx = new Proxy(props, {
     get(target, name) {
       if (typeof name !== 'string') return undefined;
       if (name in target) return target[name];
       if (name === 'getContextAttributes') return () => ({});
       return (...args: unknown[]) => {
+        const n = args as number[];
         if (name === 'setLineDash') dash = args[0];
-        if (name === 'save') stack.push([{ ...target }, dash]);
+        if (name === 'translate') times([1, 0, 0, 1, n[0]!, n[1]!]);
+        if (name === 'rotate') times([Math.cos(n[0]!), Math.sin(n[0]!), -Math.sin(n[0]!), Math.cos(n[0]!), 0, 0]);
+        if (name === 'scale') times([n[0]!, 0, 0, n[1]!, 0, 0]);
+        if (name === 'setTransform') m = n.slice(0, 6);
+        if (name === 'save') stack.push([{ ...target }, dash, m]);
         if (name === 'restore') {
           const top = stack.pop();
           if (top) {
             Object.assign(target, top[0]);
             dash = top[1];
+            m = top[2];
           }
         }
         calls.push({
@@ -77,9 +96,11 @@ function fakeCanvas() {
           font: target.font,
           dash,
           offset: target.lineDashOffset,
+          matrix: m,
         });
         if (name.startsWith('create')) return GRADIENT;
         if (name === 'measureText') return { width: 40 };
+        if (name === 'getTransform') return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] };
         return undefined;
       };
     },
@@ -120,7 +141,7 @@ const HOUR = 3_600_000;
 
 /** Детализация карты: по умолчанию — крупная карта во всей красе. */
 const LOD = (over: Partial<MapLod> = {}): MapLod =>
-  ({ scale: 1, art: 1, detail: 1, provinceDetail: 1, markerRadius: 3, ...over }) as MapLod;
+  ({ scale: 1, art: 1, detail: 1, provinceDetail: 1, showFleetCounts: true, markerRadius: 3, ...over }) as MapLod;
 
 async function boot() {
   vi.stubGlobal('__PLAYER_BUILD__', false); // туман читает профиль сборки
@@ -166,6 +187,7 @@ async function boot() {
     net: () => false,
     contacts: () => [],
     sight: () => sightCircles(env.world, 'p1', game.data),
+    planets: () => Object.values(env.world.planets),
   });
   fog.refreshVision();
   const geo = await import('./fleetGeometry');
@@ -311,7 +333,7 @@ describe('REFM-235 — флоты на карте', () => {
     const [badge] = badges(frame.calls);
     const [bx, by, w, h] = badge!;
     expect([bx, by]).toEqual([A.x - w! / 2, A.y + 18]);
-    const holds = fleetHolds(f, game.data, env.world.time, fleetAloftPlaces(env.world, f, game.data));
+    const holds = fleetHolds(f, game.data, fleetAloftPlaces(env.world, f, game.data));
     expect(h).toBe(Math.max(26, holds.length * 12 + 4));
     const count = call(frame.calls, 'fillText', String(ships(f)), bx! + 20, by! + h! / 2)!;
     expect([count.fill, count.font, count.alpha]).toEqual(['#f4f8fc', `700 16px ${MONO}`, 1]);
@@ -323,7 +345,7 @@ describe('REFM-235 — флоты на карте', () => {
     const { fleets, frame, geo, game, env, interaction, home, at, fleet, patchFleet } = await boot();
     env.world = { ...env.world, heroes: {} };
     const f = fleet('p1-1');
-    const holds = fleetHolds(f, game.data, env.world.time, fleetAloftPlaces(env.world, f, game.data));
+    const holds = fleetHolds(f, game.data, fleetAloftPlaces(env.world, f, game.data));
     expect(holds.length).toBeGreaterThan(0);
     fleets.drawFleets(0, LOD());
     const A = geo.fleetAnchor(f)!;
@@ -372,6 +394,39 @@ describe('REFM-235 — флоты на карте', () => {
     expect(halo(frame.calls)).toBe(false);
     const [bx, by, , h] = badges(frame.calls)[0]!;
     expect(call(frame.calls, 'fillText', '2', bx! + 20, by! + h! / 2)).toBeTruthy();
+  });
+
+  it('флот у мира за краем экрана рисуется, пока его место на кольце — в пределах запаса', async () => {
+    const { fleets, frame, geo, camera, env, game, home, fleet, keepFleets } = await boot();
+    keepFleets('p1-1');
+    expect(fleet('p1-1').location).toBe(home.id);
+    // Кольцо во всю ширину — край, который обязан покрыть отбор флотов за экраном: вблизи
+    // раздутие упирается в потолок, а зазор до соседа велик.
+    geo.initFleetGeometry({
+      world: () => env.world,
+      me: () => 'p1',
+      now: () => env.world.time,
+      lod: () => LOD({ scale: 9 }),
+      forkMarks: () => [],
+      orbits: () =>
+        orbitSeats(Object.values(env.world.fleets), (g) => isEmplacementFleet(g, game.data)),
+    });
+    camera.setView({ scale: 6, x: 0, y: 0 });
+    const r = geo.orbitRingRadius(home);
+    expect(r).toBe(ORBIT_R_MAX);
+    const base = camera.world(home.position);
+    // Мир ниже края экрана, место флота на «12 часах»: последний пиксель запаса и пиксель за ним.
+    for (const [below, drawn] of [
+      [120 + r - 1, true],
+      [120 + r + 1, false],
+    ] as const) {
+      frame.calls.length = 0;
+      camera.setView({ scale: 6, x: 800 - base.x, y: 900 + below - base.y });
+      const A = geo.fleetAnchor(fleet('p1-1'))!;
+      expect(A.y).toBeCloseTo(900 + below - r, 6);
+      fleets.drawFleets(0, LOD({ scale: 9 }));
+      expect(translateAt(frame.calls, A) >= 0, `${below}`).toBe(drawn);
+    }
   });
 
   it('чужой флот в тумане не рисуется; опознанный — цветом владельца', async () => {
@@ -442,16 +497,46 @@ describe('REFM-235 — флоты на карте', () => {
     }
     // Стоит у мира и бомбит его — луч от флота к миру.
     frame.calls.length = 0;
-    patchFleet('p1-1', { location: next.id, movement: null, bombarding: true } as Partial<Fleet>);
+    env.world.planets[home.id] = { ...home, owner: null };
+    patchFleet('p1-1', { location: home.id, movement: null, orbit: 'near', bombarding: true, units: [{ unit: 'cruiser', count: 1 }] });
     fleets.drawFleets(700, LOD());
     const B = geo.fleetAnchor(fleet('p1-1'))!;
-    const pc = at(next.position);
-    const spark = breath(f, 700, 90, 0.45, 0.55);
+    const pc = at(home.position);
     const ray = frame.calls.findIndex((c) => c.name === 'moveTo' && near(c.args[0] as number, B.x) && near(c.args[1] as number, B.y));
     expect(call(frame.calls.slice(ray), 'lineTo', pc.x, pc.y)).toBeTruthy();
     const beam = frame.calls.slice(ray).find((c) => c.name === 'stroke')!;
-    expect([beam.stroke, beam.width]).toEqual([rgba('#ffb15f', 0.3 + 0.3 * spark), 1.2 + spark]);
+    expect(beam.stroke).toMatch(/^rgba\(255,90,77,/);
+    expect(beam.width).toBe(1);
     expect(frame.named('arc').some((c) => near(c.args[3] as number, 0) && (c.args[2] as number) < 2.5)).toBe(false);
+  });
+
+  it('повторяет огонь до отмены приказа и учитывает состав флота, видимость и настройки движения', async () => {
+    const { env, home, far, frame, prefs, fleet, fleets, patchFleet } = await boot();
+    const id = 'p1-1';
+    env.world.planets[home.id] = { ...home, owner: null };
+    patchFleet(id, { location: home.id, orbit: 'near', bombarding: true, units: [{ unit: 'cruiser', count: 1 }] });
+    const trace = (elapsed: number) => {
+      env.clock = elapsed + 6000 - phaseOfId(id) * 1000;
+      frame.calls.length = 0;
+      fleets.drawFleets(env.clock, LOD());
+      return frame.calls.flatMap((c, i) => c.name === 'stroke' && c.stroke === '#fff3ce' ? [frame.calls[i - 1]!.args] : []);
+    };
+    prefs.setMotion(true);
+    const first = trace(150);
+    expect(first.length).toBeGreaterThan(0);
+    expect(trace(270)).not.toEqual(first);
+    expect(trace(1350)).toEqual(first);
+    prefs.setMotion(false);
+    expect(trace(150)).toEqual([]);
+    prefs.setMotion(true);
+    patchFleet(id, { bombarding: false });
+    expect(trace(150)).toEqual([]);
+    patchFleet(id, { bombarding: true, units: [{ unit: 'scout', count: 1 }] });
+    expect(trace(150)).toEqual([]);
+    patchFleet(id, { units: [...fleet(id).units, { unit: 'cruiser', count: 1 }] });
+    expect(trace(150)).toEqual(first);
+    patchFleet(id, { location: far.id });
+    expect(trace(150)).toEqual([]);
   });
 
   it('LOD: на схеме — контур того же корпуса и голый счёт, рамка выбора меньше; портрет только у выбранного', async () => {
@@ -496,6 +581,29 @@ describe('REFM-235 — флоты на карте', () => {
     frame.calls.length = 0;
     fleets.drawFleets(0, LOD({ detail: 0.42 }));
     expect(portraits(frame.calls)).toEqual([]);
+  });
+
+  it('скрывает плашку и её прямоугольник на предельном отдалении и возвращает при приближении', async () => {
+    const { fleets, frame, geo, interaction, fleet } = await boot();
+    const id = 'p1-1';
+    const anchor = geo.fleetAnchor(fleet(id))!;
+    interaction.pickFleets([id], () => true);
+    const zoomedIn = mapLod(200, MIN_SCALE + 0.01);
+
+    fleets.drawFleets(0, zoomedIn);
+    expect(fleets.fleetBadgeBox(id)).not.toBeNull();
+
+    frame.calls.length = 0;
+    fleets.drawFleets(0, mapLod(200, MIN_SCALE));
+    expect(badges(frame.calls)).toEqual([]);
+    expect(fleets.fleetBadgeBox(id)).toBeNull();
+    expect(hulls(frame.calls).length).toBeGreaterThan(0);
+    expect(bracketsAt(frame.calls, anchor, 12)).toBe(true);
+
+    frame.calls.length = 0;
+    fleets.drawFleets(0, zoomedIn);
+    expect(badges(frame.calls).length).toBeGreaterThan(0);
+    expect(fleets.fleetBadgeBox(id)).not.toBeNull();
   });
 
   it('два героя у одного мира: второй портрет встаёт над первым, а не на него', async () => {
@@ -546,6 +654,35 @@ describe('REFM-235 — флоты на карте', () => {
     const mark = frame.calls.findIndex((c) => c.name === 'stroke' && c.stroke === col);
     expect(mark).toBeGreaterThanOrEqual(0);
     expect(mark).toBeLessThan(translateAt(frame.calls, A));
+  });
+
+  it('корпус крутится в своих координатах, а следующий флот и бейдж начинают с экрана; save() — один на слой', async () => {
+    // save() на каждый флот оставлял в куче браузера мусор, который на слабом телефоне при
+    // быстром зуме валил вкладку. Теперь блоки возвращают холст сами, и здесь проверено, что
+    // поворот корпуса не утекает ни в бейдж, ни в соседний флот.
+    const { fleets, frame, geo, env, home, next, fleet, putFleet, keepFleets } = await boot();
+    env.world = { ...env.world, heroes: {} };
+    keepFleets('p1-1');
+    putFleet({ ...fleet('p1-1'), id: 'p1-a', location: next.id });
+    putFleet({ ...fleet('p1-1'), id: 'p1-b', location: home.id });
+    const anchors = ['p1-1', 'p1-a', 'p1-b'].map((id) => geo.fleetAnchor(fleet(id))!);
+    const screen = (calls: Call[]) => calls.every((k) => k.matrix.every((v, i) => near(v, SCREEN[i]!)));
+    for (const detail of [1, 0.5, 0]) {
+      frame.calls.length = 0;
+      fleets.drawFleets(0, LOD({ detail }));
+      // Каждый корпус переносится в свою точку от экранной матрицы — и контур схемы, и полный.
+      for (const A of anchors) {
+        const moves = frame.calls.filter((k) => k.name === 'translate' && near(k.args[0] as number, A.x) && near(k.args[1] as number, A.y));
+        expect(moves.length, `${detail}`).toBe(detail === 0.5 ? 2 : 1);
+        expect(moves.every((k) => k.matrix.every((v, i) => near(v, [1, 0, 0, 1, A.x, A.y][i]!))), `${detail}`).toBe(true);
+      }
+      const badgeCalls = frame.calls.filter((k) => k.name === 'fillRect' && k.fill === 'rgba(3,14,22,.88)');
+      expect(badgeCalls, `${detail}`).toHaveLength(3);
+      expect(screen(badgeCalls), `${detail}`).toBe(true);
+      expect(screen(frame.named('fillText')), `${detail}`).toBe(true);
+      expect(frame.named('save'), `${detail}`).toHaveLength(1);
+      expect(frame.calls.at(-1)!.matrix, `${detail}`).toEqual(SCREEN);
+    }
   });
 });
 
@@ -600,6 +737,133 @@ describe('REFM-235 — орбиты', () => {
 });
 
 describe('REFM-235 — бои', () => {
+  it('встречный курс разводит только видимые корпуса, без сигнала боя и изменения координат', async () => {
+    const { env, home, next, patchFleet, fleet, geo, hullScale } = await boot();
+    const { spaceApproaches, rememberApproach, clashBadgeSide, roadClash } = await import('./roadClash');
+    const { pairKey } = await import('../../packages/shared-core/src/index');
+    const now = env.world.time;
+    const leg = { departedAt: now - 500, arrivesAt: now + 500 };
+    patchFleet('p1-1', { location: null, movement: { ...leg, from: next.id, to: home.id } });
+    patchFleet('p2-1', { location: null, movement: { ...leg, from: home.id, to: next.id } });
+    const a = fleet('p1-1'), b = fleet('p2-1');
+    const key = pairKey(a.owner, b.owner);
+    env.world = { ...env.world, diplomacy: { [key]: 'peace' } };
+    const origin = geo.fleetOriginPx(a)!;
+    for (const f of [a, b]) rememberApproach(f.id, geo.fleetAnchor(f)!.ang);
+    const space = (seen: (f: Fleet) => boolean, t: number) =>
+      spaceApproaches(env.world, [a, b], 1, seen, geo.fleetOriginPx, () => t);
+    space(() => true, 0.499);
+    expect(geo.fleetAnchor(a)).toMatchObject(origin);
+    env.world = { ...env.world, diplomacy: { [key]: 'war' } };
+    space(f => f === a, 0.499);
+    expect(geo.fleetAnchor(a)).toMatchObject(origin);
+    space(() => true, 0.499);
+    const anchor = geo.fleetAnchor(a)!;
+    expect(Math.hypot(anchor.x - origin.x, anchor.y - origin.y)).toBeCloseTo(11.5 * hullScale(a));
+    expect(clashBadgeSide(a) * clashBadgeSide(b)).toBe(-1);
+    expect(roadClash('clash')).toBeUndefined();
+    expect(geo.fleetOriginPx(a)).toEqual(origin);
+    space(() => true, 0.501);
+    expect(geo.fleetAnchor(a)).toMatchObject(origin);
+  });
+
+  async function roadFight(moving: boolean) {
+    const b = await boot();
+    const { env, home, next, patchFleet, fleet, fleets, fog, geo, putBattle, frame, keepFleets } = b;
+    keepFleets('p1-1', 'p2-1');
+    const edge = { from: home.id, to: next.id, t: 0.3 };
+    const ids = ['p1-1', 'p2-1'];
+    const battle: Battle = {
+      id: 'clash', phase: 'orbital', location: home.id, round: 0, nextRoundAt: HOUR,
+      sides: ids.map((id, i) => ({
+        ref: { kind: 'fleet', fleetId: id }, owner: fleet(id).owner, role: i ? 'defender' : 'attacker',
+      })),
+    };
+    let heading = 0;
+    if (moving) {
+      // The first ship is approaching AGAINST the canonical direction of the pinned edge.
+      patchFleet('p1-1', { location: null, movement: {
+        from: next.id, to: home.id, departedAt: env.world.time - 690, arrivesAt: env.world.time + 310,
+      } });
+      fleets.drawBattles(50, 1);
+      fleets.drawFleets(50, LOD());
+      heading = geo.fleetAnchor(fleet('p1-1'))!.ang;
+    }
+    for (const id of ids) patchFleet(id, { location: null, movement: null, battleId: battle.id, edge });
+    putBattle(battle);
+    fog.refreshVision();
+    const center = geo.fleetOriginPx(fleet('p1-1'))!;
+    const draw = (age: number) => {
+      frame.calls.length = 0;
+      fleets.drawBattles(100 + age, 1);
+      return geo.fleetAnchor(fleet('p1-1'))!;
+    };
+    return { ...b, battle, center, heading, draw };
+  }
+
+  it('перехват: касание по курсу, один импульс, рамка и плавный переход в обычный бой', async () => {
+    const { fleet, fleets, geo, frame, center, heading, hullScale, draw, patchFleet } = await roadFight(true);
+    const { battleScreenPoint } = await import('./roadClash');
+    const distance = (a: XY) => Math.hypot(a.x - center.x, a.y - center.y);
+    const a = draw(0);
+    expect(Math.cos(a.ang - heading)).toBeCloseTo(1);
+    expect(distance(a)).toBeCloseTo(11.5 * hullScale(fleet('p1-1')));
+    const other = geo.fleetAnchor(fleet('p2-1'))!;
+    expect(Math.cos(a.ang - other.ang)).toBeCloseTo(-1);
+    expect(geo.fleetOriginPx(fleet('p2-1'))).toEqual(center);
+    expect(battleScreenPoint('clash', center)).toBeNull();
+    draw(100);
+    expect(frame.named('arc').length).toBeGreaterThan(1);
+    fleets.drawBattleTracers(200);
+    expect(frame.named('setLineDash')).toEqual([]);
+    patchFleet('p1-1', {}); // fresh snapshot
+    const half = draw(570);
+    expect(distance(half)).toBeCloseTo(distance(a) + 8);
+    expect(frame.named('strokeRect').some(c => c.stroke === '#ffae87')).toBe(true);
+    fleets.drawFleets(670, LOD());
+    const left = fleets.fleetBadgeBox('p1-1')!;
+    const right = fleets.fleetBadgeBox('p2-1')!;
+    expect(left.x + left.w <= right.x || right.x + right.w <= left.x).toBe(true);
+    draw(1100);
+    const rising = battleScreenPoint('clash', center)!;
+    expect(rising.y).toBeLessThan(center.y);
+    expect(frame.named('fillText')[0]!.alpha).toBeLessThan(1);
+    const end = draw(2000);
+    expect(distance(end)).toBeCloseTo(distance(a) + 16);
+    expect(battleScreenPoint('clash', center)!.y).toBeLessThan(rising.y);
+    expect(frame.named('strokeRect')).toEqual([]);
+    expect(frame.named('fillText')[0]!.alpha).toBe(1);
+    expect(geo.fleetOriginPx(fleet('p1-1'))).toEqual(center);
+    fleets.drawBattleTracers(2100);
+    expect(frame.named('moveTo').some(c => c.args[0] === end.x && c.args[1] === end.y)).toBe(true);
+  });
+
+  it('вход во время боя и отключённое движение сразу дают конечный строй без повтора', async () => {
+    const { draw, prefs, frame, env, fleet, geo } = await roadFight(false);
+    const { clearMapOutcomes, receiveMapOutcomes } = await import('./mapOutcomes');
+    const end = draw(0);
+    expect(frame.named('fillText')[0]!.alpha).toBe(1);
+    const start = () => {
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(500);
+      receiveMapOutcomes(env.world, 'p1', [{ type: 'battle.started', payload: { battleId: 'clash' } }]);
+      clock.mockRestore();
+    };
+    start();
+    expect(draw(100)).toEqual(end);
+    clearMapOutcomes();
+    prefs.setMotion(false);
+    start();
+    expect(draw(200)).toEqual(end);
+    prefs.setMotion(true);
+    expect(draw(300)).toEqual(end);
+    clearMapOutcomes();
+    expect(geo.fleetAnchor(fleet('p1-1'))).toMatchObject(geo.fleetOriginPx(fleet('p1-1'))!);
+    start();
+    expect(draw(400)).not.toEqual(end);
+    env.world = { ...env.world, battles: {} };
+    expect(draw(500)).toMatchObject(geo.fleetOriginPx(fleet('p1-1'))!);
+  });
+
   /** Бой у своей столицы: свой флот против чужого. */
   async function battleAtHome(extra: Partial<Battle> = {}) {
     const b = await boot();
@@ -692,7 +956,8 @@ describe('REFM-235 — бои', () => {
     fleets.drawOrbitRings(0, 1);
     fleets.drawBattles(0, 1);
     fleets.drawBattleTracers(0);
-    expect(frame.calls).toEqual([]);
+    // Слой флотов бережёт состояние холста раз на кадр — это не рисование.
+    expect(frame.calls.filter((k) => !['save', 'getTransform', 'restore'].includes(k.name))).toEqual([]);
   });
 
   it('бой в тумане не виден вовсе', async () => {

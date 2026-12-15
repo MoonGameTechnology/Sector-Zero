@@ -117,10 +117,10 @@ describe('AI-BAL-3 — наземная армия и десант (тест-п�
     // Слабый бот знает то же, что сильный (гандикап 2026-09-28), поэтому казарму и
     // войска он строит; проверяется правило владельца №5 — трюм грузится только под атаку.
     const s0 = game2();
-    // Ничьи планеты без ополчения — брать десантом нечего (BAL-10).
+    // Из ничьих целей остались только пустые астероиды.
     const planets = { ...s0.planets };
     for (const p of Object.values(planets))
-      if (p.owner === null) planets[p.id] = { ...p, garrison: [] };
+      if (p.owner === null) planets[p.id] = { ...p, kind: 'asteroid', garrison: [] };
     const s = { ...s0, planets };
     expect(loads(aiOrders(s, 'p2', 'expand'))).toHaveLength(0);
     expect(loads(aiOrders(s, 'p2', 'expand', 'strong'))).toHaveLength(0);
@@ -129,11 +129,8 @@ describe('AI-BAL-3 — наземная армия и десант (тест-п�
   it('НА ВОЙНЕ десант грузится по вместимости трюма, но ПОЛ гарнизона остаётся', () => {
     const s = atWar(game2());
     const home = homeOf(s, 'p2');
-    // ПОЛ СТОЛИЦЫ выше пола голого мира (правило владельца №4): три здания первого
-    // уровня дают развитость 3, то есть 16 + 4×3 = 28 очков обороны. Дома 6 ополченцев
-    // (48) + тяжёлый (20) = 68, значит увезти можно 40 очков: тяжёлого (20) и двух
-    // ополченцев (16) — трое, и первым уезжает УДАРНЫЙ род, а не ополчение.
-    // Связывает здесь ПОЛ, а не трюм: крейсер увёз бы и пятерых.
+    // Mine I, radar I, shipyard II and Capitol I give a defense floor of 36.
+    // Of the 68 points, the fleet can take one heavy infantry (20) and one militia (8).
     const staged = withPlanet(s, home, {
       garrison: [
         { unit: 'militia', count: 6 },
@@ -148,10 +145,10 @@ describe('AI-BAL-3 — наземная армия и десант (тест-п�
       fleets: { 'f:test': fleetAt('f:test', home, [{ unit: 'cruiser', count: 1 }]) },
     };
     const lifted = loads(aiOrders(withFleet, 'p2', 'expand', 'strong'));
-    expect(lifted.reduce((n, l) => n + l.count, 0)).toBe(3);
+    expect(lifted.reduce((n, l) => n + l.count, 0)).toBe(2);
     expect(lifted[0]!.unit).toBe('heavy_infantry'); // ударное вперёд
-    // Дом не вычерпан досуха: четверо остались, и это ровно пол столицы.
-    expect(7 - lifted.reduce((n, l) => n + l.count, 0)).toBe(4);
+    // The remaining five militia (40) keep the home above its floor.
+    expect(7 - lifted.reduce((n, l) => n + l.count, 0)).toBe(5);
   });
 
   it('В МИРНОЕ ВРЕМЯ НЕ ГРУЗИТ ВОВСЕ — войска ждут операции на планете (правило №5)', () => {
@@ -159,9 +156,9 @@ describe('AI-BAL-3 — наземная армия и десант (тест-п�
     // и `landing` уходит с ним без отдельного броска. Возить их «на всякий случай»
     // значит держать ресурсы под списание.
     const s0 = game2(); // мир, войны нет
-    // Ничьи планеты уже заняты — брать десантом нечего.
+    // Остались только астероиды без гарнизона.
     const planets = { ...s0.planets };
-    for (const p of Object.values(planets)) if (p.owner === null) planets[p.id] = { ...p, garrison: [] };
+    for (const p of Object.values(planets)) if (p.owner === null) planets[p.id] = { ...p, kind: 'asteroid', garrison: [] };
     const s = { ...s0, planets };
     const home = homeOf(s, 'p2');
     const staged = withPlanet(s, home, { garrison: [{ unit: 'militia', count: 9 }] });
@@ -190,8 +187,8 @@ describe('AI-BAL-3 — наземная армия и десант (тест-п�
     const staged = withPlanet(s, home, { garrison: [{ unit: 'militia', count: 9 }] });
     const withFleet: GameState = {
       ...staged,
-      // scout: cargoCapacity 1
-      fleets: { 'f:small': fleetAt('f:small', home, [{ unit: 'scout', count: 1 }]) },
+      // frigate: cargoCapacity 1
+      fleets: { 'f:small': fleetAt('f:small', home, [{ unit: 'frigate', count: 1 }]) },
     };
     expect(loads(aiOrders(withFleet, 'p2', 'expand', 'strong')).reduce((n, l) => n + l.count, 0)).toBe(1);
   });

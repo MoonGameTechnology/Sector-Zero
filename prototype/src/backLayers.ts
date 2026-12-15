@@ -73,22 +73,32 @@ export type LayerVerdict =
 // `missions` — панель задач забега (`#missionpanel`): раскрытость у неё атрибут `hidden`, а не
 // класс, и опись CSS её не видит. Без ветки в лестнице Escape её не закрывал (нашёл прогон
 // «потыкать все кнопки», 2026-09-25).
+// `control-list` — список планет чипа «⊙ Планеты N/M» (`#controlpanel`): тот же атрибут `hidden`.
 // `phone-more` — лист «Ещё» нижней панели телефона (`#phone-more`, UIX-3.1): узел создаёт
 // `phoneNav.ts`, открытость — атрибут `hidden`, стили — в `mobile-console.css`, вне описи.
 // `phone-speed` — раскрытый ряд скорости телефона (UIX-3.2): узел — полоса скорости, которая
 // живёт всегда, раскрытость — класс `phone-speed-open` на `body` (`phoneSpeed.ts`).
+// `match-description` — нативный dialog: открытость задаёт showModal(), а не CSS display.
 export const EXTRA_LAYERS: readonly string[] = [
+  'hero-reward',
+  'match-hero-reward',
+  'match-description',
+  'fortress-order',
+  'defector-offer',
+  'chat-diplomacy',
+  'profile-award',
   'chain',
   'aim',
   'rail',
   'mobile-picker',
   'missions',
+  'control-list',
   'phone-more',
   'phone-speed',
 ];
 
 /**
- * ОПИСЬ ВСЕХ ОВЕРЛЕЕВ. Ключ — id из CSS (`prototype/build.mjs`), значение — вердикт.
+ * ОПИСЬ ВСЕХ ОВЕРЛЕЕВ. Ключ — id из CSS (`prototype/styles/`), значение — вердикт.
  *
  * Тест `backLayers.test.ts` сверяет опись с реальным CSS в обе стороны: оверлей без
  * вердикта роняет гейт, вердикт `'layer'` без ветки в лестнице main.ts — тоже. Поэтому
@@ -117,26 +127,36 @@ export const LAYER_INVENTORY: ReadonlyMap<string, LayerVerdict> = new Map<string
   ['recap', 'layer'], // ONB-5 брифинг возвращения, z57
   ['profile', 'layer'], // профиль командира, z57
   ['rescard', 'layer'], // карточка ресурса (RC-1), z51
-  ['spotlight', 'layer'], // подсветка обучающего тура, z50 — панели глотают клики, значит
-  //                         игрок в ней заперт: Back = «Пропустить», штатный выход тура
+  ['spotlight', 'layer'], // Back сворачивает открытую подсказку текущего шага
   ['playercard', 'layer'], // карточка игрока, z50
   ['diplo', 'layer'], // окно дипломатии, z49
+  ['spywin', 'layer'], // окно «Шпионаж», z49
+  ['spypick', 'layer'], // выбор мира для задания шпиона, z60 — Back отменяет выдачу
+  ['coalwin', 'layer'], // окно коалиций, z49 (COAL-1)
   ['warprompt', 'layer'], // подтверждение объявления войны, z48
   ['abandon', 'layer'], // «Флот потерян» / «Завершить экспедицию?» (PVR-6.29), z48
+  ['pushask', 'layer'], // вопрос о push-уведомлениях (UIX-4.4), z48; Back — «Не сейчас»
   ['pingmenu', 'layer'], // композер пинга провинции, z47
   ['tech', 'layer'], // дерево технологий, z47
-  ['buildwin', 'layer'], // окно построек мира (BUILD-1), z45 — ниже кодекса
   ['steward', 'layer'], // окно «Хранителя», z47 — тот самый ST-4, чинившийся поштучно
   ['battlewin', 'layer'], // окно боя, z47 — открывается тапом по значку боя на карте
   ['market', 'layer'], // сессионный рынок, z47
   ['trader', 'layer'], // торговец экспедиции («живой курс»), z47
   ['ally', 'layer'], // связь с союзником главы IV (PVR-7.5), z47
   ['constructor', 'layer'], // «Производство» — заказ и оснащение (REFM-13, ROS-3.1), z47
+  ['heroes', 'layer'], // «Герои» — своё окно с карты (HPR-1.8.3), z47
+  ['troopswin', 'layer'], // separate loading/unloading dialog, z47
   ['codex', 'layer'], // кодекс объекта, z46
   ['tgted', 'layer'], // меню точки в режиме «Приказ» (CHAIN-UX), z46
   ['logwin', 'layer'], // журнал, z46
   ['codexhub', 'layer'], // кодекс из хаба, z45
+  ['arsenal-sheet', 'layer'], // шторка арсенала хаба на телефоне — внутри хаба (z52), под кодексом из неё
+  ['shop-sheet', 'layer'], // шторка магазина хаба на телефоне — внутри хаба (z52), как у арсенала
+  ['news-sheet', 'layer'], // шторка ленты новостей «Домой» и карточка корпорации — внутри хаба (z52)
+  ['corp-sheet', 'layer'], // шторка вкладки «Корпорация»: здание, уровни, участник — внутри хаба (z52)
   ['pingpanel', 'layer'], // окно «Метки коалиции», z60
+  ['aviapanel', 'layer'], // список «◇ Авиация» (UIX-10.15), z44, на телефоне z41
+  ['qd-spies', 'layer'], // шпионы колонки быстрого доступа ПК (quickDock.ts), z44
   ['pingpop', 'layer'], // всплывашка пинга, z45
   ['splitdlg', 'layer'], // диалог разделения флота, z45
   ['statpop', 'layer'], // надбавки параметра флота (тап по числу), z43 — над окном флота

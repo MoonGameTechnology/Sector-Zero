@@ -101,6 +101,10 @@ describe('разведка — решается ходьбой', () => {
     });
   });
 
+  it('развилка сгенерированной карты в разведку не засчитывается (M5.1)', () => {
+    expect(objectiveProgress(recon, world([], ['a', 'junction~a~b~c']), 'p1')).toMatchObject({ done: 1 });
+  });
+
   it('без памяти тумана — ноль, а не падение', () => {
     // Забег может идти на хосте, который тумана не ведёт; задача обязана это пережить.
     expect(objectiveProgress(recon, world([]), 'p1')).toMatchObject({ done: 0, complete: false });

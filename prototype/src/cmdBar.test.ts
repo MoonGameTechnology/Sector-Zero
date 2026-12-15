@@ -54,6 +54,8 @@ function fakePage() {
         : sel === '.cmdpop' && html.includes('class="cmdpop')
           ? pop
           : null,
+    // Живой патч (`liveTimers.ts`) ищет свои узлы; цифры проверяет `liveRender`.
+    querySelectorAll: () => [],
   };
   const menuClasses = new Set<string>();
   const menu = {
@@ -89,6 +91,7 @@ async function boot() {
   });
   const env = {
     world,
+    troopsHtml: '',
     mobile: false,
     holo: false,
     console: null as Fleet | null,
@@ -114,13 +117,14 @@ async function boot() {
     net: () => false,
     contacts: () => [],
     sight: () => [],
+    planets: () => Object.values(env.world.planets),
   });
   const geo = await import('./fleetGeometry');
   geo.initFleetGeometry({
     world: () => env.world,
     me: () => 'p1',
     now: () => 0,
-    lod: () => ({ scale: 2, art: 1, detail: 1, provinceDetail: 1, markerRadius: 3 }),
+    lod: () => ({ scale: 2, art: 1, detail: 1, provinceDetail: 1, showFleetCounts: true, markerRadius: 3 }),
     forkMarks: () => [],
     orbits: () => orbitSeats(Object.values(env.world.fleets), (g) => isEmplacementFleet(g, data)),
   });
@@ -131,6 +135,7 @@ async function boot() {
     note: () => {},
     seatName: () => undefined,
     selectFleets: () => {},
+    clearSelection: () => {},
   });
   const ch = await import('./chainComposer');
   ch.initChainComposer({
@@ -157,6 +162,7 @@ async function boot() {
     mobileOrderKind: () => env.orderKind,
     mobileTargetAvailable: () => env.targetOk,
     mobileTargetLabel: (target: MobileOrderTarget) => `цель ${target.kind}`,
+    troopsMenu: (html) => { env.troopsHtml = html; },
   });
   const inter = await import('./interaction');
   const home = Object.values(world.planets).find((p) => p.owner === 'p1')!;
@@ -257,24 +263,144 @@ describe('REFM-226 — что ряд показывает выделению', (
     expect(page.bar.innerHTML).toContain(t('cmd.merge'));
   });
 
-  it('штурм есть только с десантом; у планшета его гасит мир под флотом', async () => {
-    const { cb, env, fleet, foe, select, patch, buttons } = await boot();
+  it('offers target selection with both loaded and embarking troops', async () => {
+    const { cb, env, fleet, home, select, patch, buttons } = await boot();
     select(fleet.id);
-    patch(fleet.id, { landing: [{ unit: 'militia', count: 2 }] });
+    patch(fleet.id, { landing: [] });
     cb.renderCmdBar();
-    // Свой мир под флотом — штурмовать нечего.
-    expect(buttons().find((b) => b.cmd === 'attack')).toMatchObject({ off: true });
-    patch(fleet.id, { location: foe.id, orbit: 'near' });
-    cb.invalidateCmdBar();
+    expect(buttons().find(b => b.cmd === 'attack')).toBeUndefined();
+    patch(fleet.id, { loading: [{ from: home.id, unit: 'militia', count: 2, startAt: 0, doneAt: 3600000 }] });
+    env.capturable = false; // The world under the fleet is irrelevant to selecting another.
     cb.renderCmdBar();
-    expect(buttons().find((b) => b.cmd === 'attack')).toMatchObject({ off: false });
-    env.capturable = false; // сектор, который не берут
-    cb.renderCmdBar();
-    expect(buttons().find((b) => b.cmd === 'attack')).toMatchObject({ off: true });
-    // Телефон целится после нажатия: цель неизвестна, кнопка не гаснет.
+    expect(buttons().find(b => b.cmd === 'attack')).toMatchObject({ off: false });
+    patch(fleet.id, { loading: [], landing: [{ unit: 'militia', count: 2 }] });
     env.mobile = true;
     cb.renderCmdBar();
-    expect(buttons().find((b) => b.cmd === 'attack')).toMatchObject({ off: false });
+    expect(buttons().find(b => b.cmd === 'attack')).toMatchObject({ off: false });
+  });
+
+  // Правило 3г `cmdPresence` (заказ владельца 2026-11-01): бомбардировка и штурм с места
+  // стоят в ряду, а не разделом «Удар» листа, и видны, только когда ядро их пропустит.
+  it('удар по миру под флотом — в ряду и только когда ядро его пропустит', async () => {
+    const { cb, env, page, fleet, foe, select, patch, buttons, cmds } = await boot();
+    const game = await import('./game');
+    const war = game.order(env.world, game.declareWar('p1', 'p2'), env.world.time);
+    if (!war.error) env.world = war.state;
+    // Орбиту чужого мира никто не держит — иначе ядро ответит `E_ORBIT_CONTESTED`.
+    env.world = {
+      ...env.world,
+      fleets: Object.fromEntries(
+        Object.entries(env.world.fleets).filter(([, f]) => f.owner === 'p1'),
+      ),
+    };
+    select(fleet.id);
+    cb.renderCmdBar();
+    // Свой мир под флотом — ни бомбардировать, ни штурмовать нечего.
+    expect(cmds()).not.toContain('bombard');
+    expect(cmds()).not.toContain('attack');
+    // Чужой мир с гарнизоном, корабли есть, десанта нет: бомбардировка — да, штурм — нет.
+    patch(fleet.id, { location: foe.id, orbit: 'near', landing: [] });
+    cb.renderCmdBar();
+    expect(buttons().find((b) => b.cmd === 'bombard')).toMatchObject({ on: false, off: false });
+    expect(cmds()).not.toContain('attack');
+    // Бомбардирует — переключатель горит, нажатие её прекратит.
+    patch(fleet.id, { bombarding: true });
+    cb.renderCmdBar();
+    expect(buttons().find((b) => b.cmd === 'bombard')?.on).toBe(true);
+    expect(page.bar.innerHTML).toContain(t('cmd.bombard.stop.hint'));
+    // Десант на борту — штурм мира под флотом, и телефон не прячет его под «Ещё».
+    patch(fleet.id, { bombarding: false, landing: [{ unit: 'militia', count: 2 }] });
+    cb.renderCmdBar();
+    expect(page.bar.innerHTML).toContain('data-cmd="attack" class="btn-second ctx"');
+    expect(page.bar.innerHTML).toContain(t('cmd.assault.hint'));
+    // На пустой планете штурм тоже требует десант.
+    const here = env.world.planets[foe.id]!;
+    env.world = {
+      ...env.world,
+      planets: { ...env.world.planets, [foe.id]: { ...here, garrison: [] } },
+    };
+    patch(fleet.id, { landing: [] });
+    cb.renderCmdBar();
+    expect(cmds()).not.toContain('attack');
+    patch(fleet.id, { landing: [{ unit: 'militia', count: 1 }] });
+    cb.renderCmdBar();
+    expect(cmds()).toContain('attack');
+    const { useNetworkRules } = await import('./matchRulesCatalog');
+    const rules = { id: 'a'.repeat(64), data, version: env.world.version,
+      config: { timeScale: 1 }, actions: ['fleet.assault'] };
+    patch(fleet.id, { landing: [] });
+    try {
+      useNetworkRules(rules);
+      cb.renderCmdBar();
+      expect(cmds()).toContain('attack');
+      useNetworkRules({ ...rules, view: { planetAssaultLanding: true } });
+      cb.renderCmdBar();
+      expect(cmds()).not.toContain('attack');
+    } finally {
+      useNetworkRules();
+    }
+    // Транспорт без кораблей: бомбардировать нечем — кнопки нет.
+    patch(fleet.id, { units: [], landing: [{ unit: 'militia', count: 1 }] });
+    cb.renderCmdBar();
+    expect(cmds()).not.toContain('bombard');
+  });
+
+  it('в сети наличие команды в старом пакете правил не обещает бомбардировку любой точки', async () => {
+    const { cb, env, fleet, home, foe, select, patch, cmds, buttons } = await boot();
+    const { useNetworkRules } = await import('./matchRulesCatalog');
+    const { canOrder, bombardFleet } = await import('./game');
+    env.world = {...env.world, diplomacy: {'p1|p2': 'war'}};
+    useNetworkRules({id: 'a'.repeat(64), data, version: env.world.version,
+      config: {timeScale: 1}, actions: ['fleet.bombard']});
+    select(fleet.id);
+    // The network probe checks support only; the command bar must check the scene.
+    expect(canOrder(env.world, bombardFleet('p1', fleet.id, true))).toBeNull();
+    cb.renderCmdBar();
+    expect(cmds()).not.toContain('bombard');
+    const check = (change: Partial<Fleet>, shown: boolean) => {
+      patch(fleet.id, { ...fleet, battleId: undefined, assaultLanding: undefined, bombarding: false,
+        location: foe.id, orbit: 'near', ...change });
+      cb.renderCmdBar();
+      expect(cmds().includes('bombard')).toBe(shown);
+    };
+    check({}, true);
+    check({location: home.id}, false);
+    check({location: null}, false);
+    check({location: 'missing'}, false);
+    check({orbit: undefined}, false);
+    check({movement: {from: home.id, to: foe.id, departedAt: 0, arrivesAt: 1000}}, false);
+    check({battleId: 'battle'}, false);
+    check({assaultLanding: {planetId: foe.id, startAt: 0, doneAt: 1000}}, false);
+    check({units: []}, false);
+    check({units: [{unit: 'cruiser', count: 0}]}, false);
+    for (const stance of ['peace', 'pact', 'alliance', 'war'] as const) {
+      env.world = {...env.world, diplomacy: {'p1|p2': stance}};
+      check({}, stance === 'war');
+    }
+    for (const kind of ['asteroid', 'void_station', 'planet']) {
+      env.world = {...env.world, planets: {...env.world.planets,
+        [foe.id]: {...env.world.planets[foe.id]!, kind, owner: null}}};
+      check({}, kind === 'planet');
+    }
+    // A stale active order can still be cancelled after capture or peace.
+    env.world = {...env.world, planets: {...env.world.planets,
+      [foe.id]: {...env.world.planets[foe.id]!, owner: 'p1'}}};
+    check({bombarding: true}, true);
+    expect(buttons().find(b => b.cmd === 'bombard')?.on).toBe(true);
+    // The UI follows that match's historical catalogue, rather than today's kinds.
+    const {data: liveData, useMatchCatalog} = await import('./gameData');
+    const {hashGameDataBundle} = await import('../../packages/shared-core/src/index');
+    const historical = structuredClone(liveData);
+    historical.sectorKinds.void_station!.bombardable = true;
+    const id = 'a'.repeat(64);
+    useMatchCatalog({id, data: historical, config: {timeScale: 1}, actions: ['fleet.bombard'],
+      version: {data: historical.version, dataHash: hashGameDataBundle(historical), manifest: `ruleset:${id}`}});
+    env.world = {...env.world, planets: {...env.world.planets,
+      [foe.id]: {...env.world.planets[foe.id]!, kind: 'void_station', owner: 'p2'}}};
+    check({}, true);
+    useMatchCatalog();
+    check({}, false);
+    useNetworkRules();
   });
 
   it('☰ раскрывает стоячие приказы; подсвечено то, что стоит на всей группе', async () => {
@@ -330,6 +456,8 @@ describe('REFM-226 — поповеры ряда', () => {
   it('✨ только у флота с героем; поповер — по пункту на навык, на кулдауне погашен', async () => {
     const { cb, inter, env, page, fleet, select, cmds } = await boot();
     const { esc, fmtHrs } = await import('./format');
+    const { liveText } = await import('./liveTimers.fixture');
+    const { HOUR } = await import('./game');
     select(fleet.id);
     env.world = { ...env.world, heroes: {} } as GameState;
     inter.arm('castMenu', true);
@@ -346,7 +474,13 @@ describe('REFM-226 — поповеры ряда', () => {
     const corridor = data.heroAbilities['corridor']!;
     expect(casts[0]).toContain('data-ab="corridor" data-hero="h-test" data-desc="ab:corridor"');
     expect(casts[0]).toContain(' disabled');
-    expect(casts[0]).toContain(t('cmd.cast.cooldown', { h: fmtHrs(2) }));
+    // Срок — живой узел: ряд с кнопками удара не пересобирается с часами кулдауна.
+    const seen = liveText(casts[0]!, env.world.time);
+    expect(seen).toContain(t('cmd.cast.cooldown', { h: fmtHrs(2) }));
+    const writes = page.bar.writes;
+    env.world = { ...env.world, time: env.world.time + 0.75 * HOUR };
+    cb.renderCmdBar();
+    expect(page.bar.writes).toBe(writes);
     expect(casts[0]).toContain(tData(corridor.name));
     expect(casts[0]).toContain(`title="${esc(t(corridor.description!))}"`);
     expect(casts[1]).not.toContain(' disabled');
@@ -382,10 +516,11 @@ describe('REFM-226 — поповеры ряда', () => {
     expect(cmds()).toContain('troops');
     inter.arm('troopsPlan', { fleetId: fleet.id, plan: {} });
     cb.renderCmdBar();
-    expect(page.bar.innerHTML).toContain('class="trow');
+    expect(env.troopsHtml).toContain('class="trow');
     select('x');
     cb.renderCmdBar();
     expect(inter.troopsPlan).toBeNull();
+    expect(env.troopsHtml).toBe('');
     expect(page.bar.innerHTML).not.toContain('class="trow');
   });
 });
@@ -429,16 +564,16 @@ describe('REFM-226 — телефон и окно ПК', () => {
       `<div class="fc-title fc-orders"><b>${esc(t('fleet.console.orders'))}</b></div>`,
     );
     expect(cmds()).not.toContain('troops');
-    // Меню десанта встаёт поверх колонки листа, а не в ряд.
-    const [row, aside] = page.bar.innerHTML.split('</div><div class="cmdpop');
-    expect(row).not.toContain('class="trow');
-    expect(aside ?? page.bar.innerHTML).toContain('class="trow');
+    // Transfer controls live in a separate dialog on desktop too.
+    expect(page.bar.innerHTML).not.toContain('class="trow');
+    expect(env.troopsHtml).toContain('class="trow');
     // Набор группы без флотов — это режим, а не «0 флотов».
     env.console = null;
     select();
     inter.arm('pickMode', true);
     cb.renderCmdBar();
     expect(page.bar.innerHTML).toContain(`<b>${esc(t('cmd.multiselect'))}</b>`);
+    expect(env.troopsHtml).toBe('');
   });
 
   it('только что открытый поповер окна ПК докручивается в вид, дальше прокрутка за игроком', async () => {
@@ -497,6 +632,19 @@ describe('REFM-226 — полоска «Приказ» на месте ряда'
     expect(ch.chainMode).toBeNull();
     expect(cmds()).not.toContain('chsend');
     expect(cmds()).toContain('move'); // тот же кадр собрал обычный ряд
+  });
+
+  it('пока взведён ручной отход, ряд уходит с карты: точку отхода ловит карта (PT-01)', async () => {
+    const { cb, inter, page, fleet, select } = await boot();
+    select(fleet.id);
+    cb.renderCmdBar();
+    expect(page.shown()).toBe(true);
+    inter.arm('retreatAim', fleet.id);
+    cb.renderCmdBar();
+    expect(page.shown()).toBe(false);
+    inter.drop('retreatAim');
+    cb.renderCmdBar();
+    expect(page.shown()).toBe(true);
   });
 
   it('пока каст целится, полоска уходит с экрана', async () => {

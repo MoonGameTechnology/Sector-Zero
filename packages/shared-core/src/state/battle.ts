@@ -1,4 +1,5 @@
 import type { Battle, BattleSide, Fleet, GameState, PlanetId } from './gameState';
+import { forkSiteInBattle } from './forkSite';
 
 /**
  * MSB-1 — ОДИН доступ к сторонам боя на все поверхности.
@@ -35,13 +36,17 @@ export function combatantKey(ref: BattleSide['ref']): string {
     : ref.kind === 'beachhead' ? [ref.kind, ref.planetId, ref.owner] : [ref.kind, ref.planetId]);
 }
 
-/** Первая сторона с ролью `role`, или `undefined`. */
+/** Report anchor, without changing fire orders when a role's last fleet retreats. */
 function sideByRole(battle: Battle, role: BattleSide['role']): BattleSide | undefined {
-  return battle.sides.find((s) => s.role === role);
+  const anchored = battle.sides.find((s) => s.role === role);
+  if (anchored) return anchored;
+  const opposite = battle.sides.find((s) => s.role !== role);
+  return battle.sides.find((s) => s !== opposite);
 }
 
 /** Атакующая сторона дуэли. При N сторонах атакующих может быть несколько — тогда это
- *  ПЕРВАЯ из них, и звать её стоит только там, где бой заведомо парный. */
+ *  ПЕРВАЯ из них. Если роль ушла с отступившим, остаётся только опорой отчёта;
+ *  режим огня каждой стороны по-прежнему задаёт {@link attacks}. */
 export function attackerOf(battle: Battle): BattleSide | undefined {
   return sideByRole(battle, 'attacker');
 }
@@ -99,6 +104,7 @@ export function landingBattleOf(
  * каждый узел.
  */
 export function battleAt(state: GameState, planetId: PlanetId): boolean {
+  if (state.planets[planetId]?.fortress && forkSiteInBattle(state, state.planets[planetId])) return true;
   for (const b of Object.values(state.battles)) {
     if (b.location === planetId) return true;
   }
@@ -109,5 +115,10 @@ export function battleAt(state: GameState, planetId: PlanetId): boolean {
 export function battleLocations(state: GameState): Set<PlanetId> {
   const set = new Set<PlanetId>();
   for (const b of Object.values(state.battles)) set.add(b.location);
+  if (set.size > 0) {
+    for (const site of Object.values(state.planets)) {
+      if (site.fortress && forkSiteInBattle(state, site)) set.add(site.id);
+    }
+  }
   return set;
 }

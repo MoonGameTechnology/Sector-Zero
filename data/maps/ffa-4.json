@@ -1,6 +1,7 @@
 {
   "id": "ffa-4",
   "seed": "ffa-4",
+  "edge": "hull",
   "sectors": {
     "home_1": {
       "position": {
@@ -12,7 +13,7 @@
       "owner": "slot_1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -36,7 +37,7 @@
       "owner": "slot_2",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -60,7 +61,7 @@
       "owner": "slot_3",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -84,7 +85,7 @@
       "owner": "slot_4",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -232,7 +233,7 @@
         "x": -380,
         "y": -70
       },
-      "kind": "void_station",
+      "kind": "empty",
       "terrain": "empty_space"
     },
     "riftward": {
@@ -243,14 +244,6 @@
       "kind": "dense_nebula",
       "terrain": "dense_nebula",
       "planetType": "energy_nexus"
-    },
-    "cinder": {
-      "position": {
-        "x": 70,
-        "y": -410
-      },
-      "kind": "solar_flare",
-      "terrain": "solar_flare_zone"
     },
     "drift": {
       "position": {
@@ -300,7 +293,7 @@
         "x": 250,
         "y": 540
       },
-      "kind": "void_station",
+      "kind": "empty",
       "terrain": "empty_space"
     },
     "shoal": {
@@ -369,6 +362,634 @@
       },
       "kind": "asteroid",
       "terrain": "dust_lane"
+    },
+    "hollow": {
+      "position": {
+        "x": 70,
+        "y": -410
+      },
+      "kind": "empty",
+      "terrain": "deep_void"
+    },
+    "fringe_1": {
+      "position": {
+        "x": -777,
+        "y": -1233
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_2": {
+      "position": {
+        "x": -460,
+        "y": -1256
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_3": {
+      "position": {
+        "x": -143,
+        "y": -1278
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_4": {
+      "position": {
+        "x": 174,
+        "y": -1301
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_5": {
+      "position": {
+        "x": 491,
+        "y": -1323
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_6": {
+      "position": {
+        "x": 1557,
+        "y": -416
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_7": {
+      "position": {
+        "x": 1608,
+        "y": -116
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_8": {
+      "position": {
+        "x": 1659,
+        "y": 185
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_9": {
+      "position": {
+        "x": 805,
+        "y": 1285
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_10": {
+      "position": {
+        "x": 483,
+        "y": 1328
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_11": {
+      "position": {
+        "x": 161,
+        "y": 1371
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_12": {
+      "position": {
+        "x": -161,
+        "y": 1415
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_13": {
+      "position": {
+        "x": -483,
+        "y": 1458
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_14": {
+      "position": {
+        "x": -1528,
+        "y": 540
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_15": {
+      "position": {
+        "x": -1563,
+        "y": 208
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "fringe_16": {
+      "position": {
+        "x": -1598,
+        "y": -124
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_1": {
+      "position": {
+        "x": -1317,
+        "y": -845
+      },
+      "kind": "star",
+      "terrain": "red_giant",
+      "buildings": [],
+      "garrison": [],
+      "size": 1.4
+    },
+    "home_sun_2": {
+      "position": {
+        "x": 1099,
+        "y": -1014
+      },
+      "kind": "star",
+      "terrain": "blue_giant",
+      "buildings": [],
+      "garrison": [],
+      "size": 1.4
+    },
+    "home_sun_3": {
+      "position": {
+        "x": 1413,
+        "y": 840
+      },
+      "kind": "star",
+      "terrain": "yellow_dwarf",
+      "buildings": [],
+      "garrison": [],
+      "size": 1.4
+    },
+    "home_sun_4": {
+      "position": {
+        "x": -1104,
+        "y": 1189
+      },
+      "kind": "star",
+      "terrain": "white_dwarf",
+      "buildings": [],
+      "garrison": [],
+      "size": 1.4
+    },
+    "home_sun_1_rim_1": {
+      "position": {
+        "x": -1597,
+        "y": -512
+      },
+      "kind": "solar_flare",
+      "terrain": "solar_flare_zone"
+    },
+    "home_sun_1_rim_2": {
+      "position": {
+        "x": -1730,
+        "y": -781
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_1_rim_3": {
+      "position": {
+        "x": -1658,
+        "y": -1073
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_1_rim_4": {
+      "position": {
+        "x": -1416,
+        "y": -1251
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_1_rim_5": {
+      "position": {
+        "x": -1116,
+        "y": -1231
+      },
+      "kind": "solar_flare",
+      "terrain": "solar_flare_zone"
+    },
+    "home_sun_2_rim_1": {
+      "position": {
+        "x": 830,
+        "y": -1356
+      },
+      "kind": "ion_storm",
+      "terrain": "ion_storm"
+    },
+    "home_sun_2_rim_2": {
+      "position": {
+        "x": 1121,
+        "y": -1431
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_2_rim_3": {
+      "position": {
+        "x": 1393,
+        "y": -1302
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_2_rim_4": {
+      "position": {
+        "x": 1517,
+        "y": -1028
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_2_rim_5": {
+      "position": {
+        "x": 1437,
+        "y": -739
+      },
+      "kind": "dense_nebula",
+      "terrain": "dense_nebula"
+    },
+    "home_sun_3_rim_1": {
+      "position": {
+        "x": 1466,
+        "y": 362
+      },
+      "kind": "solar_flare",
+      "terrain": "solar_flare_zone"
+    },
+    "home_sun_3_rim_2": {
+      "position": {
+        "x": 1812,
+        "y": 624
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_3_rim_3": {
+      "position": {
+        "x": 1796,
+        "y": 1059
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_3_rim_4": {
+      "position": {
+        "x": 1431,
+        "y": 1295
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_3_rim_5": {
+      "position": {
+        "x": 1028,
+        "y": 1131
+      },
+      "kind": "asteroid",
+      "terrain": "asteroid_field"
+    },
+    "home_sun_4_rim_1": {
+      "position": {
+        "x": -829,
+        "y": 1527
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "home_sun_4_rim_2": {
+      "position": {
+        "x": -1118,
+        "y": 1607
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_4_rim_3": {
+      "position": {
+        "x": -1392,
+        "y": 1482
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_4_rim_4": {
+      "position": {
+        "x": -1521,
+        "y": 1211
+      },
+      "kind": "empty",
+      "terrain": "empty_space"
+    },
+    "home_sun_4_rim_5": {
+      "position": {
+        "x": -1446,
+        "y": 920
+      },
+      "kind": "nebula",
+      "terrain": "nebula"
+    },
+    "home_sun_1_ring_1": {
+      "position": {
+        "x": -1111,
+        "y": -759
+      },
+      "kind": "dust_shell",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_1_ring_2": {
+      "position": {
+        "x": -1231,
+        "y": -639
+      },
+      "kind": "dust_shell",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_1_ring_3": {
+      "position": {
+        "x": -1403,
+        "y": -639
+      },
+      "kind": "dust_shell",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_1_ring_4": {
+      "position": {
+        "x": -1523,
+        "y": -759
+      },
+      "kind": "dust_shell",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_1_ring_5": {
+      "position": {
+        "x": -1523,
+        "y": -931
+      },
+      "kind": "dust_shell",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_1_ring_6": {
+      "position": {
+        "x": -1403,
+        "y": -1051
+      },
+      "kind": "dust_shell",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_1_ring_7": {
+      "position": {
+        "x": -1231,
+        "y": -1051
+      },
+      "kind": "dust_shell",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_1_ring_8": {
+      "position": {
+        "x": -1111,
+        "y": -931
+      },
+      "kind": "dust_shell",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_2_ring_1": {
+      "position": {
+        "x": 1305,
+        "y": -928
+      },
+      "kind": "stellar_wind",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_2_ring_2": {
+      "position": {
+        "x": 1185,
+        "y": -808
+      },
+      "kind": "stellar_wind",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_2_ring_3": {
+      "position": {
+        "x": 1013,
+        "y": -808
+      },
+      "kind": "stellar_wind",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_2_ring_4": {
+      "position": {
+        "x": 893,
+        "y": -928
+      },
+      "kind": "stellar_wind",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_2_ring_5": {
+      "position": {
+        "x": 893,
+        "y": -1100
+      },
+      "kind": "stellar_wind",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_2_ring_6": {
+      "position": {
+        "x": 1013,
+        "y": -1220
+      },
+      "kind": "stellar_wind",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_2_ring_7": {
+      "position": {
+        "x": 1185,
+        "y": -1220
+      },
+      "kind": "stellar_wind",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_2_ring_8": {
+      "position": {
+        "x": 1305,
+        "y": -1100
+      },
+      "kind": "stellar_wind",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_3_ring_1": {
+      "position": {
+        "x": 1619,
+        "y": 926
+      },
+      "kind": "corona",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_3_ring_2": {
+      "position": {
+        "x": 1499,
+        "y": 1046
+      },
+      "kind": "corona",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_3_ring_3": {
+      "position": {
+        "x": 1327,
+        "y": 1046
+      },
+      "kind": "corona",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_3_ring_4": {
+      "position": {
+        "x": 1207,
+        "y": 926
+      },
+      "kind": "corona",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_3_ring_5": {
+      "position": {
+        "x": 1207,
+        "y": 754
+      },
+      "kind": "corona",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_3_ring_6": {
+      "position": {
+        "x": 1327,
+        "y": 634
+      },
+      "kind": "corona",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_3_ring_7": {
+      "position": {
+        "x": 1499,
+        "y": 634
+      },
+      "kind": "corona",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_3_ring_8": {
+      "position": {
+        "x": 1619,
+        "y": 754
+      },
+      "kind": "corona",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_4_ring_1": {
+      "position": {
+        "x": -898,
+        "y": 1275
+      },
+      "kind": "planetary_nebula",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_4_ring_2": {
+      "position": {
+        "x": -1018,
+        "y": 1395
+      },
+      "kind": "planetary_nebula",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_4_ring_3": {
+      "position": {
+        "x": -1190,
+        "y": 1395
+      },
+      "kind": "planetary_nebula",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_4_ring_4": {
+      "position": {
+        "x": -1310,
+        "y": 1275
+      },
+      "kind": "planetary_nebula",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_4_ring_5": {
+      "position": {
+        "x": -1310,
+        "y": 1103
+      },
+      "kind": "planetary_nebula",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_4_ring_6": {
+      "position": {
+        "x": -1190,
+        "y": 983
+      },
+      "kind": "planetary_nebula",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_4_ring_7": {
+      "position": {
+        "x": -1018,
+        "y": 983
+      },
+      "kind": "planetary_nebula",
+      "terrain": "empty_space",
+      "size": 0.62
+    },
+    "home_sun_4_ring_8": {
+      "position": {
+        "x": -898,
+        "y": 1103
+      },
+      "kind": "planetary_nebula",
+      "terrain": "empty_space",
+      "size": 0.62
     }
   },
   "regions": [
@@ -381,7 +1002,26 @@
         "shale",
         "mist",
         "haze",
-        "watch"
+        "watch",
+        "fringe_1",
+        "fringe_2",
+        "fringe_3",
+        "fringe_4",
+        "fringe_5",
+        "home_sun_1",
+        "home_sun_1_ring_1",
+        "home_sun_1_ring_2",
+        "home_sun_1_ring_3",
+        "home_sun_1_ring_4",
+        "home_sun_1_ring_5",
+        "home_sun_1_ring_6",
+        "home_sun_1_ring_7",
+        "home_sun_1_ring_8",
+        "home_sun_1_rim_1",
+        "home_sun_1_rim_2",
+        "home_sun_1_rim_3",
+        "home_sun_1_rim_4",
+        "home_sun_1_rim_5"
       ]
     },
     {
@@ -393,7 +1033,21 @@
         "riftward",
         "drift",
         "shelf",
-        "spur"
+        "spur",
+        "home_sun_2",
+        "home_sun_2_ring_1",
+        "home_sun_2_ring_2",
+        "home_sun_2_ring_3",
+        "home_sun_2_ring_4",
+        "home_sun_2_ring_5",
+        "home_sun_2_ring_6",
+        "home_sun_2_ring_7",
+        "home_sun_2_ring_8",
+        "home_sun_2_rim_1",
+        "home_sun_2_rim_2",
+        "home_sun_2_rim_3",
+        "home_sun_2_rim_4",
+        "home_sun_2_rim_5"
       ]
     },
     {
@@ -405,7 +1059,29 @@
         "storm",
         "wreck",
         "outpost",
-        "shoal"
+        "shoal",
+        "fringe_6",
+        "fringe_7",
+        "fringe_8",
+        "fringe_9",
+        "fringe_10",
+        "fringe_11",
+        "fringe_12",
+        "fringe_13",
+        "home_sun_3",
+        "home_sun_3_ring_1",
+        "home_sun_3_ring_2",
+        "home_sun_3_ring_3",
+        "home_sun_3_ring_4",
+        "home_sun_3_ring_5",
+        "home_sun_3_ring_6",
+        "home_sun_3_ring_7",
+        "home_sun_3_ring_8",
+        "home_sun_3_rim_1",
+        "home_sun_3_rim_2",
+        "home_sun_3_rim_3",
+        "home_sun_3_rim_4",
+        "home_sun_3_rim_5"
       ]
     },
     {
@@ -416,14 +1092,31 @@
         "world_8",
         "flotsam",
         "reach",
-        "veil"
+        "veil",
+        "fringe_14",
+        "fringe_15",
+        "fringe_16",
+        "home_sun_4",
+        "home_sun_4_ring_1",
+        "home_sun_4_ring_2",
+        "home_sun_4_ring_3",
+        "home_sun_4_ring_4",
+        "home_sun_4_ring_5",
+        "home_sun_4_ring_6",
+        "home_sun_4_ring_7",
+        "home_sun_4_ring_8",
+        "home_sun_4_rim_1",
+        "home_sun_4_rim_2",
+        "home_sun_4_rim_3",
+        "home_sun_4_rim_4",
+        "home_sun_4_rim_5"
       ]
     },
     {
       "id": "depleted_node",
       "sectors": [
         "ember",
-        "cinder",
+        "hollow",
         "cloud",
         "belt"
       ]
@@ -434,32 +1127,32 @@
       "team": "slot_1",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     },
     "slot_2": {
       "team": "slot_2",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     },
     "slot_3": {
       "team": "slot_3",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     },
     "slot_4": {
       "team": "slot_4",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     }
   },
@@ -512,5 +1205,28 @@
     ],
     "dayGates": true,
     "exclude": []
+  },
+  "pricing": {
+    "cost": {
+      "metal": 1.5,
+      "microelectronics": 2,
+      "credits": 3
+    },
+    "hours": 2,
+    "buildingCost": 1.5,
+    "researchCost": 0.5,
+    "buildingHours": 2,
+    "unitHours": 2,
+    "start": {
+      "metal": 1.5,
+      "microelectronics": 2,
+      "credits": 2
+    },
+    "groundUnitCost": 10,
+    "shipCost": {
+      "metal": 2.5,
+      "credits": 2,
+      "microelectronics": 1.5
+    }
   }
 }

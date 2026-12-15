@@ -1,7 +1,13 @@
+import { GRADUATION_MAP } from '../../decisions/academyGraduation';
+import { graduationSetup } from './graduationSetup';
+import { attachJunctions } from './galaxyGenerator';
+import { trainingWorld } from './trainingMap';
+import type { GalacticLesson } from '../../decisions/galacticLessons';
+import { seedCapitols } from '../../packages/shared-core/src/state/capitol';
 /**
  * Match setup — seat/setup config types and `newGame`, the pure builder that
  * turns a `SetupConfig` into a playable `GameState`. Extracted from `game.ts`
- * (REFP-20): depends on `map.ts`/`formations.ts`/`botFavour.ts`/`heroes.ts`/
+ * (REFP-20): depends on `map.ts`/`formations.ts`/`heroes.ts`/
  * `ships.ts`/`economy.ts` (all already extracted) + `gameData.ts` + core
  * shared-core helpers. `player`/`fleet`/`ARCHETYPE_OF_GRADE` were private
  * `game.ts` helpers used only by `newGame` — moved here with it rather than
@@ -10,10 +16,15 @@
  * re-exports it unchanged.
  */
 import {
+  applyHeroSkillPreset,
+  type HeroSkillPresets,
   createInitialState,
   buildStateFromMap,
+  matchStart,
   deriveRoads,
   factionStart,
+  NEUTRAL_PLANET_MILITIA,
+  neutralSector,
   shareRoadNetwork,
   pairKey,
   type DiplomaticStance,
@@ -22,12 +33,13 @@ import {
   type Planet,
   type Player,
   type Fleet,
+  FAVOUR_BASE,
+  seedTeamCoalitions,
 } from '../../packages/shared-core/src/index';
 import { data } from './gameData';
 import { botCouncil } from './botCouncil';
 import { SECTOR_TYPES, START_CANDIDATES } from './map';
 import { fixedSideMode, isFrontier, isCurrentMap, mapPreset, teamForStart, type MapId } from './mapCatalog';
-import { FAVOUR_BASE } from './botFavour';
 import { DEFAULT_HEROES, heroSlots, type HeroGrade, type HeroLoadout } from './heroes';
 import { DEFAULT_SHIP_LOADOUTS, type ShipLoadout } from './ships';
 import { hpOfLevel } from './economy';
@@ -83,6 +95,7 @@ export interface SeatConfig {
   team?: string;
 }
 export interface SetupConfig {
+  trainingLesson?: GalacticLesson;
   mapId?: MapId;
   /** Режим партии (`data.modes`) — «во что играем»: `standard`, `pve_waves`, `duel`,
    *  `team_*`. НЕ путать с `NetworkMatchMode` ниже: тот описывает РАССАДКУ («кто за
@@ -95,6 +108,7 @@ export interface SetupConfig {
    *  (M4) varies it per run — with the fixed seed an identical setup plays out
    *  identically every time (the determinism the core guarantees). */
   seed?: string;
+  layoutSeed?: string;
   /** The human player's chosen research-leader council — up to 2 scientist ids from
    *  `data.scientists`, picked BEFORE the start-point at setup (a start consecration,
    *  GDD §5.2). Absent → the command leader «overseer» by default. */
@@ -102,14 +116,10 @@ export interface SetupConfig {
   /** The player's hero roster (up to 3 loadouts), composed in the main menu. Absent →
    *  DEFAULT_HEROES. In-match instances / capital / respawn land in a later phase. */
   heroes?: HeroLoadout[];
+  heroSkillPresets?: HeroSkillPresets;
   /** The player's ship blueprints — a module loadout per hull class (the "Верфь"
    *  designer). Frozen at session start (GDD §2). Absent → DEFAULT_SHIP_LOADOUTS. */
   ships?: ShipLoadout[];
-  /** Meta-progression grant for the HUMAN seat (prototype/src/meta.ts metaGrant),
-   *  snapshotted at match start like scientists: hidden techs land as
-   *  `completed`, the council starts higher, the treasury opens fatter. Earned by
-   *  play only — never sold (main-menu.md §5). Absent = a fresh commander. */
-  meta?: { tech: string[]; scientistLevel: number; resourceMult: number };
 }
 
 /** Default solo skirmish: you (p1) vs one AI (p2), at two of the start candidates. */
@@ -189,7 +199,7 @@ export function parseNetworkMatchMode(value: string | undefined): NetworkMatchMo
   throw new Error(`TEAMS must be one of ${NETWORK_MODES.join(', ')}, got: ${raw}`);
 }
 
-/** Claimable human chairs for the prototype host. Empty chairs are driven by server AI. */
+/** Claimable human chairs for the game server. Empty chairs are driven by server AI. */
 export function networkSeats(mode: NetworkMatchMode = 'ffa', mapId: MapId = 'nexus'): SeatConfig[] {
   const START_CANDIDATES = mapPreset(mapId).starts;
   // Published maps own their capacity and sides; TEAMS applies only to legacy maps.
@@ -241,10 +251,10 @@ export function networkSeatPlan(mode: NetworkMatchMode, mapId: MapId): SeatConfi
  * пересказывал бы их тому, кто туман в игре не пробивает. `null` — у места нет мира в
  * раскладе или карта больше не известна каталогу.
  */
-export function networkStartsOf(
+export function networkLayoutOf(
   state: GameState,
   mode: NetworkMatchMode,
-): Record<string, string | null> {
+): SeatConfig[] {
   // Режим, с которым партия создана, в состоянии не записан, а `TEAMS` хоста мог смениться
   // после её создания. Поэтому `mode` — только первая догадка, а берётся самый полный
   // расклад, все места которого есть среди игроков партии. Сверяются только id мест: дом
@@ -262,6 +272,11 @@ export function networkStartsOf(
       plan = seats;
     }
   }
+  return plan;
+}
+
+export function networkStartsOf(state: GameState, mode: NetworkMatchMode): Record<string, string | null> {
+  const plan = networkLayoutOf(state, mode);
   const starts: Record<string, string | null> = {};
   for (const id of Object.keys(state.players)) {
     starts[id] = plan.find((seat) => seat.id === id)?.start ?? null;
@@ -269,38 +284,8 @@ export function networkStartsOf(
   return starts;
 }
 
-/** Militia holding each neutral planet at match start (BAL-10: two break the snowball's
- *  free early grab, and more left ~half the planets neutral all match in self-play). */
-export const NEUTRAL_PLANET_MILITIA = 2;
-
-export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
-  const preset = mapPreset(setup.mapId);
-  const seed = setup.seed ?? 'prototype-1';
-  const inhabitants = new Set(Object.keys(preset.map?.players ?? {}));
-  // Load authored geography through the same core path as other JSON maps. The
-  // skirmish start kit below belongs to the selected seats, not to fixed slot ids.
-  const base = preset.map
-    ? buildStateFromMap({
-        ...preset.map,
-        seed,
-        avaEligible: false,
-        slots: {},
-        fleets: Object.fromEntries(Object.entries(preset.map.fleets)
-          .filter(([, fleet]) => inhabitants.has(fleet.owner))),
-        sectors: Object.fromEntries(Object.entries(preset.map.sectors).map(([id, sector]) => [id, sector.owner && inhabitants.has(sector.owner) ? sector : {
-          ...sector,
-          owner: null,
-          buildings: [],
-          garrison: sector.kind === 'planet' ? [{ unit: 'militia', count: NEUTRAL_PLANET_MILITIA }] : [],
-        }])),
-      }, data)
-    : createInitialState({
-        seed,
-        version: { data: '0.1.0', manifest: '1' },
-      });
-  const researchStart = base.techRules?.starting;
-  // Every province starts NEUTRAL; the chosen seats below claim + fortify their homeworld.
-  const planets: Record<string, Planet> = base.planets;
+function prepareMapRoads(planets: Record<string, Planet>, preset: ReturnType<typeof mapPreset>): void {
+  if (preset.junctions) attachJunctions(planets, preset.junctions);
   for (const n of preset.map ? [] : preset.nodes) {
     planets[n.id] = {
       id: n.id,
@@ -337,6 +322,40 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
   // Сеть за партию не меняется — клон ядра делит её, а не копирует (`shareRoadNetwork`):
   // на карте в 831 провинцию копия сети стоила каждому шагу мира около полутора миллисекунд.
   shareRoadNetwork(planets);
+}
+
+export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
+  // Act X (owner's resolution 2026-12-03): a plain skirmish against the main-match bot,
+  // marked as the act by its map id; a plain duel, so the capital ends the act, not the match.
+  if (setup.trainingLesson === 'graduation') {
+    const duel = newGame({ ...graduationSetup(setup), trainingLesson: undefined });
+    return { ...duel, mapId: GRADUATION_MAP, modeId: 'duel' };
+  }
+  if (setup.trainingLesson) return trainingWorld(setup.trainingLesson, setup.seats[0]!, data);
+  const preset = mapPreset(setup.mapId, setup.layoutSeed ?? setup.seed);
+  const seed = setup.seed ?? 'prototype-1';
+  const inhabitants = new Set(Object.keys(preset.map?.players ?? {}));
+  // Load authored geography through the same core path as other JSON maps. The
+  // skirmish start kit below belongs to the selected seats, not to fixed slot ids.
+  const base = preset.map
+    ? buildStateFromMap({
+        ...preset.map,
+        seed,
+        avaEligible: false,
+        slots: {},
+        fleets: Object.fromEntries(Object.entries(preset.map.fleets)
+          .filter(([, fleet]) => inhabitants.has(fleet.owner))),
+        sectors: Object.fromEntries(Object.entries(preset.map.sectors).map(([id, sector]) =>
+          [id, sector.owner && inhabitants.has(sector.owner) ? sector : neutralSector(sector)])),
+      }, data)
+    : createInitialState({
+        seed,
+        version: { data: '0.1.0', manifest: '1' },
+      });
+  const researchStart = base.techRules?.starting;
+  // Every province starts NEUTRAL; the chosen seats below claim + fortify their homeworld.
+  const planets: Record<string, Planet> = base.planets;
+  prepareMapRoads(planets, preset);
   const players: Record<string, Player> = { ...base.players };
   const fleets: Record<string, Fleet> = { ...base.fleets };
   const heroes: Record<string, Hero> = {};
@@ -393,7 +412,9 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
       seat.id,
       seat.name,
       seat.faction,
-      { credits: 260, metal: 320, food: 120, energy: 90, microelectronics: 40 },
+      // Стартовый запас — по ценам партии (`pricing.start`): в основной игре всё дороже,
+      // и запас растёт вместе с ценами, но медленнее их (резолюция владельца 2026-10-18).
+      matchStart(base.pricing, { credits: 260, metal: 320, food: 120, energy: 90, microelectronics: 40 }),
       seat.ai,
     );
     // Human seats get the research-leader council chosen at setup (before the start-point
@@ -401,25 +422,12 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
     // line stays reachable when unset; the has_scientist + day-15 gates still apply.
     if (!seat.ai) {
       const ids = setup.scientists?.length ? setup.scientists.slice(0, 2) : ['overseer'];
-      // Meta-progression raises the whole council's level (snapshot at match start).
-      const lvl = 1 + Math.max(0, setup.meta?.scientistLevel ?? 0);
-      players[seat.id]!.scientists = ids.map((id) => ({ id, level: lvl }));
-      // …opens the treasury fatter…
-      const mult = 1 + Math.max(0, setup.meta?.resourceMult ?? 0);
-      if (mult > 1) {
-        const bag = players[seat.id]!.resources;
-        for (const r of Object.keys(bag)) bag[r] = Math.round((bag[r] ?? 0) * mult);
-      }
-      // …and lands the unlocked hidden techs as completed (bonuses ride the normal
-      // technology hooks from the first second — the C3 pre-match seam, reused).
-      const grant = (setup.meta?.tech ?? []).filter((id) => data.technologies[id]?.grantOnly);
-      if (grant.length) players[seat.id]!.technologies = { completed: [...new Set(grant)] };
+      players[seat.id]!.scientists = ids.map((id) => ({ id, level: 1 }));
     } else {
       // BAL-12: бот тоже посвящает совет. Без этого `state.players.*.scientists` у
       // ботового места оставался `undefined`, и `technologyLock` отбивал КАЖДЫЙ
       // `has_scientist`-узел — в self-play, где ботовые оба места, целый слой дерева не
-      // измерялся ни разу. Уровень первый: рост совета даёт мета-прокачка, а она
-      // принадлежит аккаунту игрока, не боту.
+      // измерялся ни разу. Как и у человека, совет начинает с первого уровня.
       players[seat.id]!.scientists = botCouncil(seed, seat.id, Object.keys(data.scientists)).map(
         (id) => ({ id, level: 1 }),
       );
@@ -448,6 +456,8 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
       0,
       roster.findIndex((x) => x.grade === 'main'),
     );
+    const presets = (!seat.ai && setup.heroSkillPresets) || {};
+    players[seat.id]!.heroSkillPresets = structuredClone(presets);
     roster.forEach((loadout, i) => {
       const archetype = ARCHETYPE_OF_GRADE[loadout.grade] ?? 'commander';
       const def = data.heroes[archetype];
@@ -484,6 +494,7 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
         home: seat.start,
         ...(main && !researchStart ? { alive: true, fleetId: `${seat.id}-1` } : {}),
       };
+      applyHeroSkillPreset(heroes[heroId]!, presets, data);
     });
   }
   // Free-for-all seeds every pair at PEACE (not the core's war default): no marching
@@ -557,13 +568,15 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
     shipLoadouts[seat.id] = !seat.ai && setup.ships ? setup.ships : DEFAULT_SHIP_LOADOUTS;
     capital[seat.id] = seat.start; // capital defaults to the homeworld; re-designatable in-match
   }
-  // `heroRoster` / `shipLoadouts` / `approval` are prototype-only state (preserved by
+  // `heroRoster` / `shipLoadouts` / `approval` extend the shared match state (preserved by
   // deepClone); cast past GameState's shape. The market's own keys are NOT seeded here
   // anymore: с CONV-9 книга — это ядерный `state.market`, и модуль заводит её сам при
   // первой заявке (`??= []`), как и до сведения делало ядро.
-  return {
+  const world = {
     ...base,
     mapId: preset.id,
+    ...(preset.junctions ? { mapGeography: { version: 1 as const, seed: preset.map!.seed, regions: preset.map!.regions } } : {}),
+    match: { ...base.match, flagshipModules: false, buildingScoreDivisor: data.scoring.buildingDivisor },
     // Режим пишется ТОЛЬКО когда он задан: пустое поле в состоянии и отсутствие поля —
     // разные вещи для ленты браузера, которая молчание читает как «режим неизвестен».
     ...(fixedMode ? { modeId: fixedMode }
@@ -578,4 +591,8 @@ export function newGame(setup: SetupConfig = DEFAULT_SETUP): GameState {
     shipLoadouts,
     capital,
   } as GameState;
+  seedCapitols(world, data);
+  // «Команда = коалиция» (2026-11-21): each side of a team mode is one coalition.
+  seedTeamCoalitions(world);
+  return world;
 }

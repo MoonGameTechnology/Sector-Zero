@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { gameCss } from '../gameSheets.mjs';
 import {
   defaultGlowFx,
   fxBlur,
@@ -20,6 +21,11 @@ import {
   setUiScale,
   uiScalePct,
   UI_SCALE_DEFAULT,
+  mapSharpChosen,
+  mapSharpOn,
+  mapSlowSeen,
+  markMapSlow,
+  setMapSharp,
 } from './graphicsPrefs';
 
 // REFM-21. Модуль читает окружающее хранилище на импорте, поэтому тесты работают с ЖИВЫМ
@@ -106,7 +112,8 @@ describe('графика — счётчик кадров', () => {
 // никакой тест этого не замечает (`#buildwin` так и прожил). Окна-братья по оболочке
 // `.twbox` объявлены в разметке одинаково, поэтому список сверяется с ней.
 describe('CSS: ни одно окно не забыто в списке ПК-зума', () => {
-  const css = readFileSync(fileURLToPath(new URL('../build.mjs', import.meta.url)), 'utf8');
+  const css = gameCss();
+  const markup = readFileSync(fileURLToPath(new URL('../build.mjs', import.meta.url)), 'utf8');
   // Комментарии вырезаются ПЕРЕД разбором: они называют те же id (в т.ч. «#buildwin
   // здесь забыли»), и сканер, читающий их наравне с селекторами, охранял бы сам себя.
   const zoomList = css.slice(0, css.indexOf('{zoom:var(--pcz')).replace(/\/\*[\s\S]*?\*\//g, '');
@@ -117,7 +124,7 @@ describe('CSS: ни одно окно не забыто в списке ПК-з�
   });
 
   it('каждое окно с оболочкой .twbox зумится вместе с остальным интерфейсом', () => {
-    const windows = [...css.matchAll(/id="([\w-]+)"><div class="twbox"/g)].map((m) => m[1]);
+    const windows = [...markup.matchAll(/id="([\w-]+)"><div class="twbox"/g)].map((m) => m[1]);
     expect(windows.length).toBeGreaterThanOrEqual(4);
     for (const id of windows) expect(zoomed.has(`#${id}`), id).toBe(true);
   });
@@ -206,5 +213,65 @@ describe('движение слоёв', () => {
         expect(fxBreath(now, b)).toBe(b.base);
       }
     });
+  });
+});
+
+it('названия областей включены по умолчанию, а выключение переживает загрузку', async () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  });
+  try {
+    vi.resetModules();
+    const prefs = await import('./graphicsPrefs');
+    expect(prefs.regionNamesOn()).toBe(true);
+    prefs.setRegionNames(false);
+    vi.resetModules();
+    expect((await import('./graphicsPrefs')).regionNamesOn()).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+// Чёткая карта (`decisions/mapSharpness.ts`). Вердикт «слабое» назад не отменяется, поэтому
+// блок стоит последним в файле: после него устройство остаётся слабым.
+describe('графика — чёткая карта', () => {
+  it('без выбора и вердикта карта чёткая, слабое устройство её снимает', () => {
+    expect(mapSharpChosen()).toBeNull();
+    expect(mapSlowSeen()).toBe(false);
+    expect(mapSharpOn()).toBe(true);
+    markMapSlow();
+    expect(mapSlowSeen()).toBe(true);
+    expect(mapSharpOn()).toBe(false);
+  });
+
+  it('ВЫБОР ИГРОКА СИЛЬНЕЕ ВЕРДИКТА в обе стороны', () => {
+    markMapSlow();
+    setMapSharp(true);
+    expect(mapSharpChosen()).toBe(true);
+    expect(mapSharpOn()).toBe(true);
+    setMapSharp(false);
+    expect(mapSharpChosen()).toBe(false);
+    expect(mapSharpOn()).toBe(false);
+  });
+});
+
+// Движение на слабом устройстве (`decisions/mapSharpness.ts`, правило 5) — на свежей загрузке
+// модуля: блоки выше уже выбрали движение тумблером.
+describe('графика — слабое устройство останавливает слои', () => {
+  it('без выбора игрока вердикт «слабое» выключает движение, а выбор сильнее вердикта', async () => {
+    vi.resetModules();
+    const prefs = await import('./graphicsPrefs');
+    expect(prefs.motionChosen()).toBeNull();
+    expect(prefs.reducedMotionAsked()).toBe(false);
+    expect(prefs.motionOn()).toBe(true);
+    prefs.markMapSlow();
+    expect(prefs.motionOn()).toBe(false);
+    // Слой стоит в середине размаха — виден, но не качается.
+    expect(prefs.fxBreath(1234, { period: 200, base: 0.5, amp: 0.5 })).toBe(0.5);
+    prefs.setMotion(true);
+    expect(prefs.motionChosen()).toBe(true);
+    expect(prefs.motionOn()).toBe(true);
   });
 });

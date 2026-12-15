@@ -18,7 +18,11 @@ import { clampCam, zoomAt, type Cam, type Viewport, type Bounds } from './camera
 import { renderMap } from './mapRender';
 import { openLiveMatch } from './net';
 import { nearestPlanet, myFleetAt } from './matchInput';
-import { browserIo, createSession, type NetSession } from './session';
+import { browserIo, createSession, JOIN_REASON_KEY, type NetSession } from './session';
+import { startPlayerActivity } from './playerActivity';
+import { anyToken } from '../../../decisions/sessionStore';
+import { startDiscordOAuth, consumeOAuthCallback } from './oauthDiscord';
+import { httpBase } from '../../../decisions/matchQuery';
 import { browserUpdateIo, watchForUpdate } from './appUpdate';
 import { indexedDbStore, isRestorable, rememberLatest } from './snapshotCache';
 import { socketBase } from '../../../decisions/serverAddress';
@@ -125,7 +129,7 @@ function render(model: WelcomeModel): void {
     model.providers
       .map(
         (p) =>
-          `<button class="btn stub" data-act="signIn" data-provider="${p.id}" title="${p.available ? '' : t('client.provider.soon')}">${esc(p.label)}</button>`,
+          `<button class="btn${p.available ? '' : ' stub'}" data-act="signIn" data-provider="${p.id}" title="${p.available ? '' : t('client.provider.soon')}">${esc(p.label)}</button>`,
       )
       .join('') +
     `</div>` +
@@ -133,7 +137,8 @@ function render(model: WelcomeModel): void {
     // Пароль — обычное поле рядом с позывным: у сервера вход ОДИН (`POST /auth/login`),
     // и первый вход им же заводит учётку (`authRules`/`authRequest`, порядок
     // login→register). Отдельного экрана регистрации поэтому нет и не нужно.
-    `<input id="pass" type="password" maxlength="72" placeholder="${esc(t('client.auth.password'))}" autocomplete="current-password" />` +
+    `<input id="pass" type="password" maxlength="128" placeholder="${esc(t('client.auth.password'))}" autocomplete="current-password" />` +
+    `<label><input id="login-age" type="checkbox" autocomplete="off" /> ${esc(t('welcome.age-confirm'))}</label>` +
     `<button class="btn" data-act="login">${esc(model.loginLabel)}</button></div>` +
     `<footer>${model.legal.map((l) => `<a data-legal="${l.id}">${esc(l.label)}</a>`).join('<span>·</span>')}</footer>` +
     // Language picker: the ids come from `/localization`, so a new locale file shows up
@@ -169,8 +174,11 @@ function loginPass(): string {
  *  на них РАЗНЫЕ: «пароль не подошёл» чинится паролем, «сервер недоступен» — повтором,
  *  а «слишком часто» — паузой. Слить их в одно «не вышло» значит отправить чинить не то. */
 const AUTH_TEXT: Record<string, string> = {
+  'age-required': 'welcome.age-required',
   'wrong-password': 'client.auth.wrong-password',
   'mail-taken': 'client.auth.mail-taken',
+  'password-rule': 'acc.pass.rule',
+  'nickname-blocked': 'acc.nick.blocked',
   'rate-limited': 'client.auth.rate-limited',
   'register-refused': 'client.auth.refused',
   'login-refused': 'client.auth.refused',
@@ -185,7 +193,8 @@ async function submitLogin(): Promise<void> {
     document.getElementById('nick')?.focus();
     return;
   }
-  const res = await session.signIn(nick, loginPass());
+  const age = document.querySelector<HTMLInputElement>('#login-age');
+  const res = await session.signIn(nick, loginPass(), undefined, age?.checked);
   if (res.kind === 'invalid') {
     setStatus(t(res.field === 'login' ? 'client.auth.bad-login' : 'client.auth.bad-password'));
     document.getElementById(res.field === 'login' ? 'nick' : 'pass')?.focus();
@@ -196,6 +205,7 @@ async function submitLogin(): Promise<void> {
     return;
   }
   if (res.outcome === 'ok' || res.outcome === 'created') {
+    activity.refresh();
     setStatus(t(res.outcome === 'created' ? 'client.auth.created' : 'client.auth.hello', { nick }));
     void showMatches();
     return;
@@ -215,6 +225,7 @@ function wire(model: WelcomeModel): void {
         break;
       case 'signIn': {
         const provider = target.dataset.provider;
+        if (provider === 'discord') { void startDiscordOAuth({ base: serverBase, status: setStatus }); break; }
         if (provider) {
           setStatus(statusText(resolveWelcomeAction({ kind: 'signIn', provider: provider as AuthProviderId }, model)));
         }
@@ -224,8 +235,10 @@ function wire(model: WelcomeModel): void {
         void submitLogin();
         break;
       case 'signOut':
-        session.signOut();
-        location.reload(); // экран строится из t() на импорте — проще перезайти начисто
+        void session.signOut().then((ok) => {
+          if (ok) location.reload();
+          else setStatus(t('auth.logout.failed'));
+        });
         break;
       case 'refresh':
         void showMatches();
@@ -411,6 +424,10 @@ function serverBase(): string {
 }
 
 const session: NetSession = createSession(serverBase(), browserIo());
+const activity = startPlayerActivity(()=>{
+  const base=serverBase(); const token=anyToken(localStorage,base);
+  return token ? {base:httpBase(base),token} : null;
+});
 
 /** Одна строка списка. Всё, что показано, приезжает из read-model сервера
  *  (`@void/protocol`) — клиент ничего про партию не выводит сам. */
@@ -464,16 +481,7 @@ async function joinMatch(matchId: string): Promise<void> {
     connectLive(res.wsUrl);
     return;
   }
-  // Каждая причина названа отдельно: «вход просрочен» чинится повторным входом, «мест
-  // нет» — другой партией, «сервер недоступен» — повтором. Общее «не вышло» не помогло бы.
-  const TEXT: Record<string, string> = {
-    'session-expired': 'client.join.expired',
-    'entry-closed': 'net.join-closed',
-    'seats-full': 'net.match-full',
-    offline: 'client.join.offline',
-    failed: 'client.join.failed',
-  };
-  setStatus(t(TEXT[res.reason] ?? 'client.join.failed'));
+  setStatus(t(JOIN_REASON_KEY[res.reason]));
   // Сессии больше нет — на карточку входа, иначе игрок жмёт по списку впустую.
   if (res.reason === 'session-expired') {
     render(welcome);
@@ -821,7 +829,9 @@ function connectLive(url: string): void {
       case 'pick': {
         const unit = target.dataset.unit;
         if (!unit) return;
-        const made = createLoadoutEditor(unit, HUD_DATA, live.players[me]?.resources ?? {});
+        const made = createLoadoutEditor(unit, HUD_DATA, live.players[me]?.resources ?? {}, {
+          pricing: live.pricing,
+        });
         if (!made.ok) {
           setNetStatus(t('client.rejected', { text: refusalText(made.code) }));
           return;
@@ -997,6 +1007,10 @@ const welcome = createWelcomeModel();
 render(welcome);
 wire(welcome);
 showEngine();
+
+// AC-1.1: возврат из Discord OAuth — сессия уже сохранена, ведём сразу в партии.
+const oauthLogin = consumeOAuthCallback({ base: serverBase, status: setStatus });
+if (oauthLogin) { setStatus(t('client.auth.hello', { nick: oauthLogin })); void showMatches(); }
 
 // CP1.1 deep-link: `?join=<url-encoded ws url>` connects straight to a live match (a shared
 // invite, or the dev proto-server). The ws url is encoded so its own ?query survives.

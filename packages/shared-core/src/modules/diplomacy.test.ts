@@ -131,6 +131,26 @@ describe('diplomacyModule — declarations (D2)', () => {
     expect(done.diplomacyOffers).toBeUndefined(); // p1's stale pact offer cleared too
   });
 
+  it('withdraws only the sender’s matching proposal without changing relations', () => {
+    const state = baseState();
+    setStance(state, 'p1', 'p2', 'peace');
+    const proposed = okApply(kernel.applyAction(state, declare('p1', 'p2', 'pact'), ctx())).state;
+    const pending = okApply(kernel.applyAction(proposed, declare('p2', 'p1', 'alliance', 2), ctx())).state;
+    const withdraw = { id: 'withdraw', type: 'diplomacy.withdraw', playerId: 'p1',
+      payload: { target: 'p2', stance: 'pact' }, issuedAt: 0 };
+    const result = okApply(kernel.applyAction(deepFreeze(pending), withdraw, ctx()));
+    expect(getOffer(result.state, 'p1', 'p2')).toBeNull();
+    expect(getOffer(result.state, 'p2', 'p1')).toBe('alliance');
+    expect(getStance(result.state, 'p1', 'p2')).toBe('peace');
+    expect(result.events).toContainEqual({ type: 'diplomacy.withdrawn', payload: { from: 'p1', to: 'p2', stance: 'pact' } });
+    expect(errCode(kernel.applyAction(result.state, withdraw, ctx()))).toBe('E_NO_OFFER');
+    expect(errCode(kernel.applyAction(pending, { ...withdraw, playerId: 'p2',
+      payload: { target: 'p1', stance: 'pact' } }, ctx()))).toBe('E_NO_OFFER');
+    const accepted = okApply(kernel.applyAction(proposed, declare('p2', 'p1', 'pact', 3), ctx())).state;
+    expect(errCode(kernel.applyAction(accepted, withdraw, ctx()))).toBe('E_NO_OFFER');
+    expect(getStance(accepted, 'p1', 'p2')).toBe('pact');
+  });
+
   it('an escalation voids the pair’s standing offers (war ends the negotiation)', () => {
     const state = baseState();
     setStance(state, 'p1', 'p2', 'peace');

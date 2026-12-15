@@ -148,7 +148,13 @@ const rallyFleets = (s: GameState): Fleet[] =>
 
 describe('autoRally module', () => {
   it('sends a freshly built ship to orbit as a rally fleet', () => {
-    const s = built(stateWith(), 'cruiser', 2);
+    const ordered = okApply(kernel.applyAction(stateWith(), build('cruiser', 2), ctx(0)));
+    const { state: s, events } = okAdvance(kernel.advanceTo(ordered.state, ctx(HOUR)));
+    const launches = events.filter(e => e.type === 'ship.launched');
+    expect(launches).toHaveLength(2);
+    for (const launch of launches) expect(launch.payload).toEqual({
+      owner: 'p1', planetId: 'A', unit: 'cruiser', count: 1, fleetId: rallyFleets(s)[0]!.id,
+    });
     expect(s.planets.A?.garrison).toEqual([]); // it did not stay planetside
     const rally = rallyFleets(s);
     expect(rally).toHaveLength(1);
@@ -170,10 +176,9 @@ describe('autoRally module', () => {
     // Уносится РОВНО построенное количество, а не весь стек, — остальные остаются.
     const moved = rally[0]?.units[0];
     expect(moved?.count).toBe(2);
-    // Постройка сперва разбавила стек (2 отмеченных + 2 новобранца той же выслуги), и
-    // уехавшие юниты несут уже разбавленную величину на юнит — а не ноль, как было до правки.
-    expect(moved?.promoted).toBeCloseTo(0.5, 9);
-    expect(s.planets.A?.garrison[0]?.promoted).toBeCloseTo(0.5, 9); // у оставшихся то же
+    // Первый новобранец уносит 2/3 отметки, второй — 4/9. Во флоте их заслуга усредняется.
+    expect(moved?.promoted).toBeCloseTo(5 / 9, 9);
+    expect(s.planets.A?.garrison[0]?.promoted).toBeCloseTo(4 / 9, 9);
   });
 
   it('новостройка к ВЕТЕРАНАМ не доливается и уезжает одна (решение владельца 2026-09-25)', () => {
@@ -300,6 +305,7 @@ describe('autoRally — точка сбора (RALLY-1)', () => {
   }
   const apply = (s: GameState, a: Action) => full.applyAction(s, a, ctx(s.time));
   const pointed = (to: string, s = front()) => okApply(apply(s, rally('A', to))).state;
+  const atWar = (): GameState => ({ ...front(), diplomacy: { 'p1|p2': 'war' } });
   /** Заказ и выпуск в тот же миг: часы НЕ уходят вперёд, флот ещё в пути. */
   function launched(s: GameState, unit = 'cruiser', count = 1): GameState {
     const ordered = okApply(full.applyAction(s, build(unit, count), ctx(s.time)));
@@ -309,14 +315,18 @@ describe('autoRally — точка сбора (RALLY-1)', () => {
   const idleAt = (s: GameState, at: string) =>
     Object.values(s.fleets).filter((f) => f.location === at && !f.movement);
 
-  it('построенный заказ сам вылетает к точке своим флотом', () => {
-    const s = launched(pointed('B'), 'cruiser', 2);
+  it('каждый выпущенный корабль сразу вылетает к точке сбора', () => {
+    const started = launched(pointed('B'), 'cruiser', 2);
+    const s = okAdvance(full.advanceTo(started, ctx(1000))).state;
     expect(s.planets.A?.garrison).toEqual([]);
-    expect(idleAt(s, 'A')).toEqual([]); // на орбите верфи ничего не осталось
-    const [wave] = flying(s);
-    expect(wave?.units).toEqual([{ unit: 'cruiser', count: 2 }]);
-    expect(wave?.movement?.destination).toBe('B');
-    expect(wave?.traits).toEqual(['rally']);
+    expect(idleAt(s, 'A')).toEqual([]);
+    const waves = flying(s);
+    expect(waves).toHaveLength(2);
+    for (const wave of waves) {
+      expect(wave.units).toEqual([{ unit: 'cruiser', count: 1 }]);
+      expect(wave.movement?.destination).toBe('B');
+      expect(wave.traits).toEqual(['rally']);
+    }
   });
 
   it('на месте подкрепление вливается во флот, который стоит у цели', () => {
@@ -366,12 +376,45 @@ describe('autoRally — точка сбора (RALLY-1)', () => {
     expect(rallyFleets(s).map((f) => f.location)).toEqual(['A']);
   });
 
-  it('ставится только со своего мира на свой другой мир', () => {
-    expect(apply(front(), rally('A', 'C'))).toMatchObject({ ok: false, code: 'E_FORBIDDEN' });
+  it('ставится только со своего мира; цель — любой другой мир (RALLY-2)', () => {
     expect(apply(front(), rally('C', 'A'))).toMatchObject({ ok: false, code: 'E_FORBIDDEN' });
     expect(apply(front(), rally('A', 'A'))).toMatchObject({ ok: false, code: 'E_SAME_LOCATION' });
     expect(apply(front(), rally('A', 'Z'))).toMatchObject({ ok: false, code: 'E_NO_PLANET' });
     expect(pointed('B').rallyPoints).toEqual({ p1: { A: 'B' } });
+    // Чужой мир, с которым война, — годится.
+    expect(pointed('C', atWar()).rallyPoints).toEqual({ p1: { A: 'C' } });
+  });
+
+  it('видимая закрытая территория (мир с хозяином) не годится; скрытая туманом — годится', () => {
+    const peace = (known: boolean): GameState => {
+      const s = front();
+      s.diplomacy = { 'p1|p2': 'peace' };
+      s.fog = { p1: known ? { C: { owner: 'p2', garrison: [], buildings: [], at: 0 } } : {} };
+      return s;
+    };
+    expect(apply(peace(true), rally('A', 'C'))).toMatchObject({ ok: false, code: 'E_NO_RIGHT_OF_WAY' });
+    // Отказ по неразведанному миру был бы разведкой: точка встаёт, как на ничью землю.
+    expect(okApply(apply(peace(false), rally('A', 'C'))).state.rallyPoints).toEqual({ p1: { A: 'C' } });
+  });
+
+  it('закрытая граница на пути без обхода: корабли долетают до неё и встают', () => {
+    // A — B — P (мир с p2) — T: обход через P не идёт, корабли встают в B.
+    const s0 = front();
+    s0.planets.B!.links = ['A', 'P'];
+    s0.planets.P = { ...planet('P', 'p2'), position: { x: 200, y: 0 }, links: ['B', 'T'] };
+    s0.planets.T = { ...planet('T', null), position: { x: 300, y: 0 }, links: ['P'] };
+    s0.diplomacy = { 'p1|p2': 'peace' };
+    const s1 = okApply(apply(s0, rally('A', 'T'))).state;
+    const [wave] = flying(launched(s1));
+    expect(wave?.movement?.destination).toBe('B');
+    const after = okAdvance(full.advanceTo(launched(s1), ctx(s1.time + 100 * HOUR))).state;
+    expect(flying(after)).toEqual([]);
+    expect(idleAt(after, 'B').flatMap((f) => f.units)).toEqual([{ unit: 'cruiser', count: 1 }]);
+    // Граница у самой верфи: лететь некуда — заказ ложится на орбиту.
+    const s2 = okApply(apply(s0, rally('A', 'T'))).state;
+    s2.planets.B!.owner = 'p2';
+    expect(flying(launched(s2))).toEqual([]);
+    expect(rallyFleets(launched(s2)).map((f) => f.location)).toEqual(['A']);
   });
 
   it('снятие точки убирает запись целиком', () => {
@@ -380,7 +423,7 @@ describe('autoRally — точка сбора (RALLY-1)', () => {
     expect(okApply(apply(front(), rally('A', null))).state.rallyPoints).toBeUndefined();
   });
 
-  it('потеря мира-верфи или цели снимает точку', () => {
+  it('потеря мира-верфи снимает точку, смена хозяина цели — нет', () => {
     const capture = (planetId: string): Action => ({
       id: `cap:${planetId}`,
       type: 'test.capture',
@@ -389,17 +432,18 @@ describe('autoRally — точка сбора (RALLY-1)', () => {
       issuedAt: 0,
     });
     const lostTarget = okApply(apply(pointed('B'), capture('B'))).state;
-    expect(lostTarget.rallyPoints).toBeUndefined();
+    expect(lostTarget.rallyPoints).toEqual({ p1: { A: 'B' } });
+    expect(rallyPointOf(lostTarget, 'p1', 'A')).toBe('B');
     const lostSource = okApply(apply(pointed('B'), capture('A'))).state;
     expect(lostSource.rallyPoints).toBeUndefined();
     // Захватчик не наследует чужую точку и не получает подкреплений.
     expect(rallyPointOf(lostSource, 'p2', 'A')).toBeNull();
   });
 
-  it('rallyPointOf не верит записи, ставшей чужой', () => {
+  it('rallyPointOf не верит записи мира, ставшего чужим', () => {
     const s = pointed('B');
     expect(rallyPointOf(s, 'p1', 'A')).toBe('B');
-    s.planets.B!.owner = 'p2'; // мир ушёл мимо события захвата
+    s.planets.A!.owner = 'p2'; // мир ушёл мимо события захвата
     expect(rallyPointOf(s, 'p1', 'A')).toBeNull();
   });
 });

@@ -1,13 +1,36 @@
+import { projectMarketHistory } from './marketHistory';
+import { projectTreaties } from './treaties';
+import { projectSessionFactions } from './sessionFactions';
 import { buildingLevel, type GameData, type UnitDef } from '../data/schemas';
 import { observedSwarm } from './swarmIntel';
-import { deepClone } from '../util/clone';
-import { effectiveStats } from '../util/loadout';
+import { peekValues } from '../util/draft';
+import { effectiveStat } from '../util/loadout';
+import { recordValues } from '../util/records';
+import { isForkSite, isProvinceSite } from './forkSite';
+import { withLandmarks } from './landmarks';
+import { spyStands, trackingFleet } from './spyKnowledge';
 import { getStance, hasMapShare, offerInvolves } from './diplomacy';
 import { laneIsPublic } from './corridor';
 import { fleetNodeAt, fleetPositionAt } from './fleetPosition';
-import { emptyOrdnance, inRadius, isMissileFleet, rocketMineModule } from './ordnance';
+import { hideSquadronPlans } from './shuttle';
+import { patrolRadarCircles, patrolRadarSources } from './patrolRadar';
+export { visibleOrdnance } from './ordnance';
+import { projectOrdnance, inRadius, isMissileFleet, rocketMineModule } from './ordnance';
+import { cloakedReach, eyeReach, fleetCloak } from './cloak';
+import { fleetSightBonus } from './fleetSight';
 import { visibleMinefields, isMineFleet, mineDetectionRange, mineFleetVisible } from './minefields';
+import {
+  airEmitters as foreignAirEmitters,
+  hangingPatrolsSeen,
+  liveStacks,
+  sortiesInSight,
+  type AircraftView,
+  type SeenSortie,
+} from './aircraftSight';
 import { detectSignals, fleetSignalStrength, type RadarSource, type SignalEmitter, type SignatureContact } from './radarSignals';
+import { coverageInCircles, withProjectedSensors, type Coverage, type SightCircle } from './sensorView';
+export type { Coverage, SightCircle } from './sensorView';
+export { fleetSightBonus } from './fleetSight';
 export type { SignatureContact, SignatureSize } from './radarSignals';
 import type { DomainEvent } from '../action/types';
 import type {
@@ -122,7 +145,7 @@ export function stackRadarRange(
   stack: Pick<UnitStack, 'modules'>,
   data: GameData,
 ): number {
-  return def.radarRange + (effectiveStats(def, stack, data).radarRange ?? 0);
+  return def.radarRange + (effectiveStat(def, stack, data, 'radarRange') ?? 0);
 }
 
 /** Radar reach (distance, in map units) a fleet projects, from its loudest radar-ship.
@@ -169,14 +192,6 @@ function radarMultiplier(state: GameState, viewerId: PlayerId, data: GameData): 
   }
   const mult = Math.max(0, 1 + bonus); // a (mis)configured negative pile-up darkens, never inverts
   return player.arrears?.includes('energy') ? mult * BLACKOUT_MULT : mult;
-}
-
-/** What a viewer senses right now: full detail (`identify`) and the wider
- *  signatures-only ring (`radar`). Exported because a RENDERER needs both halves —
- *  `identifiedNodes` alone answers only the inner one. */
-export interface Coverage {
-  identify: Set<PlanetId>;
-  radar: Set<PlanetId>;
 }
 
 /** The players whose sensors feed `viewerId`'s screen: the viewer plus everyone they
@@ -231,42 +246,35 @@ export function fleetRadarReach(state: GameState, fleet: Fleet, data: GameData):
   return fleetRadarRange(fleet, data) * scale * radarMultiplier(state, fleet.owner, data);
 }
 
-/**
- * Один круг зрения: где он стоит, чей он и какие у него два радиуса. Внутренний —
- * полный обзор (опознание), внешний — засечка сигнатур; внешний не меньше внутреннего.
- * Туман считается ТОЛЬКО по этим кругам, и граница обзора на карте рисуется из них же:
- * видно ровно то, что внутри нарисованной границы.
- */
-export interface SightCircle {
-  owner: PlayerId;
-  /** Чей это круг: свой мир, флот, скан героя, ракетная мина или висящий патруль шаттлов
-   *  (SHU-6.7) — клиент выделяет круг выбранного. */
-  source: { kind: 'world' | 'fleet' | 'reveal' | 'mine' | 'patrol'; id: string };
-  x: number;
-  y: number;
-  identify: number;
-  signature: number;
-}
-
-/** Круги одного игрока — его собственные глаза и радары. Множитель радара у каждого свой:
- *  технологии союзника расширяют его радары, а союзник в блэкауте даёт тусклую картинку
- *  (ECON-2) — ровно как на его собственном экране. Базовые круги мира и флота — «глаза»,
- *  а не радар: множители радара (и блэкаут) их не трогают. */
-function playerCircles(
+/** Круги игроков `owners` — их собственные глаза и радары, по списку на владельца. Множитель
+ *  радара у каждого свой: технологии союзника расширяют его радары, а союзник в блэкауте даёт
+ *  тусклую картинку (ECON-2) — ровно как на его собственном экране. Базовые круги мира и
+ *  флота — «глаза», а не радар: множители радара (и блэкаут) их не трогают.
+ *
+ *  Один проход по мирам и флотам на всех владельцев сразу, а не проход на каждого: туман на
+ *  двадцать игроков иначе перебирал бы карту двадцать раз за шаг. Круги владельца идут в том
+ *  же порядке, что и при проходе по нему одному: миры, флоты, патрули, герои. */
+function circlesByOwner(
   state: GameState,
-  ownerId: PlayerId,
+  owners: readonly PlayerId[],
   data: GameData,
   rules: Readonly<SightRules>,
-  out: SightCircle[],
-): void {
-  const mult = radarMultiplier(state, ownerId, data) * rules.radarScale;
+  planets: readonly Planet[] = peekValues(state.planets),
+): Map<PlayerId, SightCircle[]> {
+  const byOwner = new Map<PlayerId, SightCircle[]>();
+  const multOf = new Map<PlayerId, number>();
+  for (const ownerId of owners) {
+    byOwner.set(ownerId, []);
+    multOf.set(ownerId, radarMultiplier(state, ownerId, data) * rules.radarScale);
+  }
   const circle = (
+    ownerId: PlayerId,
     source: SightCircle['source'],
     at: { x: number; y: number },
     base: number,
     radar: number,
   ): void => {
-    out.push({
+    byOwner.get(ownerId)!.push({
       owner: ownerId,
       source,
       x: at.x,
@@ -275,106 +283,104 @@ function playerCircles(
       signature: Math.max(base, radar),
     });
   };
-  for (const planet of Object.values(state.planets)) {
-    if (planet.owner !== ownerId) continue;
+  for (const planet of planets) {
+    const mult = planet.owner === null ? undefined : multOf.get(planet.owner);
+    if (mult === undefined) continue;
     const radar = worldRadarRaw(planet, data) * mult;
-    circle({ kind: 'world', id: planet.id }, planet.position, worldSightOf(rules, planet.kind), radar);
+    circle(planet.owner!, { kind: 'world', id: planet.id }, planet.position, worldSightOf(rules, planet.kind), radar);
   }
-  for (const fleet of Object.values(state.fleets)) {
-    if (fleet.owner !== ownerId) continue;
+  for (const fleet of peekValues(state.fleets)) {
+    const mult = multOf.get(fleet.owner);
+    if (mult === undefined) continue;
+    const ownerId = fleet.owner;
     // Круг стоит там, где КОРАБЛЬ, а не в узле назначения и не в ближайшем узле.
     const pos = fleetPosition(state, fleet);
     if (isMineFleet(fleet, data)) {
-      // Контактная мина не глаз (SM-3.6). Ракетная — глаз и радар своего модуля, как и
-      // прежде, когда она лежала вне `fleets` (SM-3.7a): опознаёт по позиции (`seesByPosition`).
-      const rocket = rocketMineModule(fleet, data);
-      if (rocket && pos) out.push({
-        owner: ownerId, source: { kind: 'mine', id: fleet.id }, ...pos,
-        identify: rocket.def.sightRange, signature: rocket.def.radarRange,
-      });
+      const eye = pos && mineEye(fleet, pos, data);
+      if (eye) byOwner.get(ownerId)!.push(eye);
       continue;
     }
     // Ракета (SM-3.7b) не глаз и не радар: она летит к цели, а не смотрит.
     if (isMissileFleet(fleet, data)) continue;
-    if (pos) circle({ kind: 'fleet', id: fleet.id }, pos, rules.fleet, fleetRadarRange(fleet, data) * mult);
+    if (pos) circle(ownerId, { kind: 'fleet', id: fleet.id }, pos, rules.fleet + fleetSightBonus(fleet, data), fleetRadarRange(fleet, data) * mult);
   }
-  // SHU-6.7: висящий патруль шаттлов — глаза эскадры над её точкой. Круг тот же, в котором
-  // патруль бьёт (`patrol.radius`), и это глаза, а не радар: опознание и засечка совпадают,
-  // множители радара и блэкаут его не трогают. Только нога `patrol`: эскадра на пути к точке
-  // или домой карту не открывает.
-  for (const strike of state.strikes ?? []) {
-    if (strike.owner !== ownerId || strike.leg !== 'patrol' || !strike.patrol) continue;
-    const r = strike.patrol.radius;
-    if (r > 0) out.push({
-      owner: ownerId, source: { kind: 'patrol', id: strike.id }, ...strike.to,
-      identify: r, signature: r,
-    });
-  }
-  // SHU-6.12: те же глаза у патруля СОЮЗНИКА в спроецированном мире. Проекция снимает чужие
-  // вылеты целиком, и висящий патруль партнёра по блоку доходит до клиента сети только
-  // строкой `seenPatrols` (точка и круг — ровно то, из чего круг выше и собран). Без этой
-  // ветки клиент сети не видел глазами союзного патруля, хотя сервер по ним уже прислал
-  // опознанные миры. В авторитетном мире поля нет, и ветка молчит: там патруль союзника
-  // уже учтён по `strikes`.
-  (state.seenPatrols ?? []).forEach((p, i) => {
-    if (p.owner !== ownerId || !(p.radius > 0)) return;
-    out.push({
-      owner: ownerId, source: { kind: 'patrol', id: `seen:${ownerId}:${i}` }, x: p.at.x, y: p.at.y,
-      identify: p.radius, signature: p.radius,
-    });
-  });
+  for (const [ownerId, out] of byOwner) out.push(...patrolRadarCircles(state, ownerId, IDENTIFY_REACH_FRACTION));
   // HERO-FX3 `reveal` (scan): the owner's OWN living heroes' active time-boxed reveals
   // light a full-identify zone around their target node until it expires.
-  for (const hero of Object.values(state.heroes ?? {})) {
-    if (hero.owner !== ownerId || hero.alive !== true) continue; // deployed only (BF-24)
+  for (const hero of recordValues(state.heroes ?? {})) {
+    if (!byOwner.has(hero.owner) || hero.alive !== true) continue; // deployed only (BF-24)
     for (const r of hero.activeReveals ?? []) {
       const at = state.planets[r.center]?.position;
-      if (r.until > state.time && at) circle({ kind: 'reveal', id: hero.id }, at, r.radius, 0);
+      if (r.until > state.time && at) circle(hero.owner, { kind: 'reveal', id: hero.id }, at, r.radius, 0);
     }
   }
+  return byOwner;
+}
+
+/** Глаз ракетной мины в точке `pos`, а у контактной — `null`. Контактная мина не глаз
+ *  (SM-3.6). Ракетная — глаз и радар своего модуля, как и прежде, когда она лежала вне
+ *  `fleets` (SM-3.7a): опознаёт по позиции. */
+function mineEye(fleet: Fleet, pos: { x: number; y: number }, data: GameData): SightCircle | null {
+  const rocket = rocketMineModule(fleet, data);
+  return rocket
+    ? {
+        owner: fleet.owner,
+        source: { kind: 'mine', id: fleet.id },
+        ...pos,
+        identify: rocket.def.sightRange,
+        signature: rocket.def.radarRange,
+      }
+    : null;
 }
 
 /** Все круги, которыми видит `viewerId`: его собственные и его блока зрения (союз, обмен
- *  картами). Порядок фиксирован — зритель, затем `state.players` (инвариант №1). */
-export function sightCircles(state: GameState, viewerId: PlayerId, data: GameData): SightCircle[] {
-  const rules = sightRulesOf(state);
-  const out: SightCircle[] = [];
-  for (const memberId of visionBloc(state, viewerId)) playerCircles(state, memberId, data, rules, out);
-  return out;
+ *  картами). Порядок фиксирован — зритель, затем `state.players` (инвариант №1).
+ *  `planets` — миры `state.planets` в порядке записи (`recordValues`), если они у
+ *  вызывающего уже есть: ответ тот же, без своего обхода записи. */
+export function sightCircles(
+  state: GameState,
+  viewerId: PlayerId,
+  data: GameData,
+  planets?: readonly Planet[],
+): SightCircle[] {
+  const bloc = visionBloc(state, viewerId);
+  const byOwner = circlesByOwner(state, bloc, data, sightRulesOf(state), planets);
+  return bloc.flatMap((memberId) => byOwner.get(memberId)!);
 }
 
-/** Опознаёт ли круг корабль по его ПОЗИЦИИ, а не по ближайшему узлу: ракетная мина и
- *  висящий патруль (SHU-6.7) висят над дорогой вдали от миров, и правило «опознан узел —
- *  виден флот» не видело бы ровно того, что под ними. */
-function seesByPosition(c: SightCircle): boolean {
-  return c.source.kind === 'mine' || c.source.kind === 'patrol';
-}
-
-/** Круги зрителя, опознающие корабль по позиции ({@link seesByPosition}). */
-function positionEyes(state: GameState, viewerId: PlayerId, data: GameData): SightCircle[] {
-  return sightCircles(state, viewerId, data).filter(seesByPosition);
-}
-
-/**
- * Чужие флоты, которые зритель опознаёт по ПОЗИЦИИ — в круге ракетной мины или висящего
- * патруля (SHU-6.7), где бы ни стоял их ближайший узел. Мина-флот сюда не входит: у неё
- * своё правило «только вблизи» (`mineFleetVisible`). Экспорт — для клиента, который
- * считает туман сам (соло): копия правила разъехалась бы с проекцией.
- */
+/** Fleets identified at their actual position by any shared sight circle.
+ * Nearest worlds only anchor radar markers; they cannot identify a ship in transit.
+ * Mines and missiles retain their own visibility rules. */
 export function fleetsSeenByPosition(
   state: GameState,
   viewerId: PlayerId,
   data: GameData,
-  eyes: readonly SightCircle[] = positionEyes(state, viewerId, data),
+  eyes: readonly SightCircle[] = sightCircles(state, viewerId, data),
+  fleets: readonly Fleet[] = Object.values(state.fleets),
 ): Set<FleetId> {
   const seen = new Set<FleetId>();
   if (eyes.length === 0) return seen;
-  for (const fleet of Object.values(state.fleets)) {
+  for (const fleet of fleets) {
     if (fleet.owner === viewerId || isMineFleet(fleet, data) || isMissileFleet(fleet, data)) continue;
     const at = fleetPosition(state, fleet);
-    if (at && eyes.some((c) => inRadius(at, c, c.identify))) seen.add(fleet.id);
+    const cloak = fleetCloak(state, fleet, data);
+    if (at && eyes.some((c) => inRadius(at, c, eyeReach(c, cloak)))) seen.add(fleet.id);
   }
   return seen;
+}
+
+/** Опознан ли флот тем, что стоит у опознанного мира. Флот под маскировочным полем этим не
+ *  выдаётся (его ищут глаза по позиции, {@link fleetsSeenByPosition}) — кроме шпиона на
+ *  самом мире. */
+export function seenAtNode(
+  state: GameState,
+  viewerId: PlayerId,
+  fleet: Fleet,
+  identify: ReadonlySet<PlanetId>,
+  data: GameData,
+): boolean {
+  if (fleet.location === null || !identify.has(fleet.location)) return false;
+  return fleetCloak(state, fleet, data) === 0 || spiedPlanets(state, viewerId).has(fleet.location);
 }
 
 /**
@@ -394,59 +400,41 @@ export function missileVisible(
   data: GameData,
   circles: readonly SightCircle[] = sightCircles(state, viewerId, data),
 ): boolean {
-  if (fleet.owner === viewerId) return true;
-  const spied = (state.intel?.[viewerId] ?? []).some(
-    (g) => g.kind === 'fleets' && g.target === fleet.owner && g.until > state.time,
-  );
-  if (spied) return true;
+  if (fleet.owner === viewerId) return !fleet.flight?.blindLaunch;
   const at = fleetPosition(state, fleet);
   return !!at && circles.some((c) => inRadius(at, c, c.identify));
 }
 
-/**
- * Чужие висящие патрули, которые видит зритель (SHU-6.10; рекомендация карточки
- * владельцу 2026-10-04 — «видно в обзоре», как самолёты в Conflict of Nations).
- *
- * 1. **Только висящий.** Эскадра на пути к точке и домой скрыта, как любой чужой вылет
- *    (SHU-3.1): налёт остаётся внезапным.
- * 2. **Точка в обзоре зрителя** — внутри опознания хоть одного его круга, с блоком зрения.
- *    Это та же граница, что нарисована на карте: видно то, что внутри неё.
- * 3. **Или в круге патруля стоит флот блока.** Обзор флота (40 по умолчанию) меньше
- *    круга патруля (90), и без этого правила патруль бил бы флот, оставаясь невидимым.
- *    Граница круга включительна — та же мерка, по которой патруль выбирает цель. Ракета
- *    (SM-3.7b) не в счёт: она не глаз, и её пролёт не разведывает патрули по пути.
- * 4. **Со стороны видно круг и состав**, а не базу, эскадру, удержание и срок
- *    ({@link SeenPatrol}). Свой патруль сюда не входит: он целиком в `strikes`.
- */
+/** Чужие висящие патрули, которые видит зритель (SHU-6.10): круг и состав. Правила —
+ *  `hangingPatrolsSeen` (`aircraftSight.ts`); свой патруль сюда не входит, он в `strikes`. */
 export function patrolsSeenBy(state: GameState, viewerId: PlayerId, data: GameData): SeenPatrol[] {
-  const hanging = (state.strikes ?? []).filter(
-    (st) => st.owner !== viewerId && st.leg === 'patrol' && (st.patrol?.radius ?? 0) > 0,
-  );
-  if (hanging.length === 0) return [];
-  const eyes = sightCircles(state, viewerId, data);
-  const bloc = new Set(visionBloc(state, viewerId));
-  const guarded: Array<{ x: number; y: number }> = [];
-  for (const fleet of Object.values(state.fleets)) {
-    if (!bloc.has(fleet.owner) || !fleet.units.some((u) => u.count > 0)) continue;
-    if (isMissileFleet(fleet, data)) continue; // правило 3: ракета — не глаз
-    const at = fleetPosition(state, fleet);
-    if (at) guarded.push(at);
-  }
-  const out: SeenPatrol[] = [];
-  for (const st of hanging) {
-    const radius = st.patrol!.radius;
-    const seen =
-      eyes.some((c) => inRadius(st.to, c, c.identify)) || // правило 2
-      guarded.some((at) => inRadius(at, st.to, radius)); // правило 3
-    if (!seen) continue;
-    out.push({
-      owner: st.owner,
-      at: { x: st.to.x, y: st.to.y },
-      radius,
-      units: st.units.filter((u) => u.count > 0).map((u) => ({ unit: u.unit, count: u.count })),
-    });
-  }
-  return out;
+  return hangingPatrolsSeen(state, viewerId, data, aircraftView(state, viewerId, data)).map((st) => ({
+    owner: st.owner,
+    at: { x: st.to.x, y: st.to.y },
+    radius: st.patrol!.radius,
+    units: liveStacks(st),
+  }));
+}
+
+/** Чужие эскадры в полёте, которые видит зритель (SHU-6.16): правила — `sortiesInSight`. */
+export function sortiesSeenBy(state: GameState, viewerId: PlayerId, data: GameData): SeenSortie[] {
+  return sortiesInSight(state, viewerId, aircraftView(state, viewerId, data));
+}
+
+/** Глаза и блок зрения зрителя для правил авиации (`aircraftSight.ts`); круги — лениво. */
+function aircraftView(state: GameState, viewerId: PlayerId, data: GameData, planets?: readonly Planet[], known?: readonly SightCircle[]): AircraftView {
+  let eyes = known;
+  return { bloc: new Set(visionBloc(state, viewerId)), eyes: () => (eyes ??= sightCircles(state, viewerId, data, planets)) };
+}
+
+/** Чужая авиация в проекции: висящие патрули и эскадры в полёте; пустой список — без поля. */
+function writeSeenAircraft(view: GameState, state: GameState, viewerId: PlayerId, data: GameData): void {
+  const patrols = patrolsSeenBy(state, viewerId, data);
+  if (patrols.length > 0) view.seenPatrols = patrols;
+  else delete view.seenPatrols;
+  const sorties = sortiesSeenBy(state, viewerId, data);
+  if (sorties.length > 0) view.seenSorties = sorties;
+  else delete view.seenSorties;
 }
 
 /** What `viewerId` can sense this instant: an identify range (full detail) and a
@@ -457,25 +445,189 @@ export function patrolsSeenBy(state: GameState, viewerId: PlayerId, data: GameDa
  *  (`project`), the remembered-fog writer (`visibilityModule`), the broadcast event
  *  filter (`matchRoom`) and threat scanning all route through here, so shared vision
  *  stays consistent across every surface instead of being re-derived per caller.
- *  Squared distances — exact and deterministic, no sqrt. */
-export function sensorCoverage(state: GameState, viewerId: PlayerId, data: GameData): Coverage {
-  const identify = new Set<PlanetId>();
-  const radar = new Set<PlanetId>();
-  const circles = sightCircles(state, viewerId, data);
-  for (const planet of Object.values(state.planets)) {
-    for (const c of circles) {
-      const dx = planet.position.x - c.x;
-      const dy = planet.position.y - c.y;
+ *
+ *  `planets` — the worlds of `state.planets` in record order (`recordValues`) when the
+ *  caller already holds them: the same answer without a walk of its own. */
+export function sensorCoverage(
+  state: GameState,
+  viewerId: PlayerId,
+  data: GameData,
+  planets?: readonly Planet[],
+): Coverage {
+  return sensorCoverageOf(state, [viewerId], data, planets).get(viewerId)!;
+}
+
+/** Сторона клетки сетки миров в `sensorCoverageOf`. Ответ от неё не зависит: сетка лишь
+ *  отсеивает миры заведомо вне круга, а решает точное сравнение квадратов расстояний. */
+const COVERAGE_CELL = 256;
+
+/** Номер клетки сетки по паре её координат. Уникален, пока клетка по модулю меньше 2^19 —
+ *  это сотня миллионов единиц карты при стороне 256. */
+function cellKey(cx: number, cy: number): number {
+  return cx * 0x100000 + cy;
+}
+
+/** Миры на сетке `sensorCoverageOf`: координаты плоскими массивами и номера миров по клеткам. */
+interface PlanetGrid {
+  planets: readonly Planet[];
+  xs: Float64Array;
+  ys: Float64Array;
+  cells: Map<number, number[]>;
+}
+
+/** Сетка прошлого вызова. Ход мира правит одну копию состояния на весь вызов, и память
+ *  тумана за кадр спрашивает зрение десяток раз по тем же мирам. */
+let lastGrid: PlanetGrid | null = null;
+
+/** Сетка миров `planets`. Те же объекты миров в том же порядке — та же сетка: мир на карте
+ *  не двигается, а заменённый или новый мир (станция) — уже другой объект. */
+function planetGrid(planets: readonly Planet[]): PlanetGrid {
+  const last = lastGrid;
+  if (
+    last &&
+    last.planets.length === planets.length &&
+    planets.every((p, i) => p === last.planets[i])
+  ) {
+    return last;
+  }
+  // Координаты миров — плоскими массивами: проверка круга читает их десятки тысяч раз за
+  // отрезок, и два перехода по ссылкам (мир → позиция) стоили дороже самой проверки.
+  const xs = new Float64Array(planets.length);
+  const ys = new Float64Array(planets.length);
+  const cells = new Map<number, number[]>();
+  planets.forEach((planet, i) => {
+    xs[i] = planet.position.x;
+    ys[i] = planet.position.y;
+    const key = cellKey(
+      Math.floor(planet.position.x / COVERAGE_CELL),
+      Math.floor(planet.position.y / COVERAGE_CELL),
+    );
+    const cell = cells.get(key);
+    if (cell) cell.push(i);
+    else cells.set(key, [i]);
+  });
+  return (lastGrid = { planets, xs, ys, cells });
+}
+
+/**
+ * {@link sensorCoverage} для многих зрителей за один заход — те же множества в том же
+ * порядке (порядке `state.planets`). Память тумана пишет каждого активного игрока на
+ * каждом отрезке времени, и прежний перебор «каждый мир × каждый круг» на двадцать
+ * игроков съедал треть хода мира.
+ *
+ * Отсюда два приёма. Круги всех нужных владельцев собраны одним проходом по карте
+ * (`circlesByOwner`). Миры разложены по сетке, и круг смотрит только клетки под своим
+ * квадратом: мир вне квадрата дальше радиуса засечки, а значит, и старый перебор его
+ * пропускал. Внутри квадрата — то же точное сравнение квадратов расстояний, что и
+ * всегда, без корней. Круг, чей квадрат шире самой карты (или с нечисловым радиусом),
+ * перебирает все миры — тем же сравнением.
+ */
+export function sensorCoverageOf(
+  state: GameState,
+  viewerIds: readonly PlayerId[],
+  data: GameData,
+  planets: readonly Planet[] = recordValues(state.planets),
+  eyesByViewer?: Map<PlayerId, SightCircle[]>,
+): Map<PlayerId, Coverage> {
+  const { xs, ys, cells } = planetGrid(planets);
+  const blocs = viewerIds.map((viewerId) => visionBloc(state, viewerId));
+  const byOwner = circlesByOwner(
+    state,
+    [...new Set(blocs.flat())],
+    data,
+    sightRulesOf(state),
+    planets,
+  );
+  const coverage = new Map<PlayerId, Coverage>();
+  viewerIds.forEach((viewerId, v) => {
+    // 0 — не видно, 1 — засечка, 2 — опознание (опознание всегда и засечка).
+    const seen = new Uint8Array(planets.length);
+    // Миры, отмеченные хоть раз: множества ниже собираются из них, а не перебором карты.
+    const hit: number[] = [];
+    let cx = 0;
+    let cy = 0;
+    let signature2 = 0;
+    let identify2 = 0;
+    const check = (i: number): void => {
+      const dx = xs[i]! - cx;
+      const dy = ys[i]! - cy;
       const d2 = dx * dx + dy * dy;
-      if (d2 > c.signature * c.signature) continue;
-      radar.add(planet.id); // identify implies radar: identify ≤ signature by construction
-      if (d2 <= c.identify * c.identify) {
-        identify.add(planet.id);
-        break;
+      if (d2 > signature2) return;
+      if (seen[i] === 0) hit.push(i);
+      if (d2 <= identify2) seen[i] = 2;
+      else if (seen[i] === 0) seen[i] = 1;
+    };
+    for (const memberId of blocs[v]!) {
+      for (const c of byOwner.get(memberId)!) {
+        cx = c.x;
+        cy = c.y;
+        signature2 = c.signature * c.signature;
+        identify2 = c.identify * c.identify;
+        // Запас в единицу — против округления на краю квадрата; лишний мир отсеет `check`.
+        const r = Math.sqrt(signature2) + 1;
+        const x0 = Math.floor((c.x - r) / COVERAGE_CELL);
+        const x1 = Math.floor((c.x + r) / COVERAGE_CELL);
+        const y0 = Math.floor((c.y - r) / COVERAGE_CELL);
+        const y1 = Math.floor((c.y + r) / COVERAGE_CELL);
+        if (!((x1 - x0 + 1) * (y1 - y0 + 1) <= cells.size)) {
+          for (let i = 0; i < planets.length; i++) check(i);
+          continue;
+        }
+        for (let gx = x0; gx <= x1; gx++) {
+          for (let gy = y0; gy <= y1; gy++) {
+            const cell = cells.get(cellKey(gx, gy));
+            if (cell) for (const i of cell) check(i);
+          }
+        }
       }
     }
+    // Порядок множеств — порядок `state.planets`, как у перебора карты целиком.
+    hit.sort((a, b) => a - b);
+    const identify = new Set<PlanetId>();
+    const radar = new Set<PlanetId>();
+    for (const i of hit) {
+      const id = planets[i]!.id;
+      radar.add(id);
+      if (seen[i] === 2) identify.add(id);
+    }
+    coverage.set(viewerId, { identify, radar });
+    eyesByViewer?.set(viewerId, blocs[v]!.flatMap(id => byOwner.get(id)!));
+  });
+  return coverage;
+}
+
+/** Worlds under the viewer's LIVE recon windows (espionage, SPY-8). */
+function spiedPlanets(state: GameState, viewerId: PlayerId): Set<PlanetId> {
+  return new Set(
+    (state.intel?.[viewerId] ?? []).filter((g) => g.until > state.time).map((g) => g.target),
+  );
+}
+
+/** What the viewer's live recon has dug up beyond the world itself (SPY-13): the owners
+ *  whose treasury (layer 2), the worlds whose build queue and the owners whose research
+ *  (layer 3), and the owners whose pending diplomatic offers (layer 4) it opens. The owner
+ *  is whoever holds the world NOW — the agent digs into the world, not into a past owner. */
+export interface IntelDepth {
+  treasury: Set<PlayerId>;
+  queues: Set<PlanetId>;
+  research: Set<PlayerId>;
+  offers: Set<PlayerId>;
+}
+
+export function intelDepth(state: GameState, viewerId: PlayerId): IntelDepth {
+  const depth: IntelDepth = { treasury: new Set(), queues: new Set(), research: new Set(), offers: new Set() };
+  for (const g of state.intel?.[viewerId] ?? []) {
+    const layer = g.layer ?? 1;
+    const owner = state.planets[g.target]?.owner;
+    if (g.until <= state.time || layer < 2 || !owner || owner === viewerId) continue;
+    depth.treasury.add(owner);
+    if (layer >= 3) {
+      depth.queues.add(g.target);
+      depth.research.add(owner);
+    }
+    if (layer >= 4) depth.offers.add(owner);
   }
-  return { identify, radar };
+  return depth;
 }
 
 /** The set of nodes `viewerId` currently identifies (full detail). Exported so
@@ -489,20 +641,24 @@ export function identifiedNodes(
 }
 
 /** Shared radar projection for the server and solo client. It deliberately contains
- * no fleet identity, owner, count or loadout; identification remains a separate rule. */
+ * no fleet identity, owner, count or loadout; identification remains a separate rule.
+ * `planets` — the worlds of `state.planets` in record order, as `sensorCoverageOf` takes them. */
 export function radarSources(
   state: GameState,
   viewerId: PlayerId,
   data: GameData,
+  planets: readonly Planet[] = recordValues(state.planets),
+  sharedOnly = false,
 ): RadarSource[] {
   const sources: RadarSource[] = [];
   const scale = sightRulesOf(state).radarScale;
   for (const owner of visionBloc(state, viewerId)) {
+    if (sharedOnly && owner === viewerId) continue;
     const mult = scale * radarMultiplier(state, owner, data);
     const add = (at: { x: number; y: number }, range: number, level: number): void => {
       if (range * mult > 0) sources.push({ ...at, range: range * mult, level });
     };
-    for (const planet of Object.values(state.planets)) {
+    for (const planet of planets) {
       if (planet.owner !== owner) continue;
       for (const b of planet.buildings) {
         const def = data.buildings[b.type];
@@ -529,6 +685,7 @@ export function radarSources(
         if (def && stack.count > 0) add(at, stackRadarRange(def, stack, data), def.radarLevel);
       }
     }
+    sources.push(...patrolRadarSources(state, owner));
   }
   return sources;
 }
@@ -538,7 +695,7 @@ export function radarSources(
 function publicProvinces(state: GameState): PlanetId[] {
   return Object.keys(state.planets)
     .sort()
-    .filter((id) => !state.planets[id]!.fork);
+    .filter((id) => isProvinceSite(state.planets[id]!));
 }
 
 /** Ближайший к точке мир из `ids`; при равенстве — первый по порядку. */
@@ -566,15 +723,16 @@ export function radarSignatures(
   data: GameData,
   identify: ReadonlySet<PlanetId> = identifiedNodes(state, viewerId, data),
   seenAt: ReadonlySet<FleetId> = fleetsSeenByPosition(state, viewerId, data),
+  planets?: readonly Planet[],
 ): SignatureContact[] {
-  const sources = radarSources(state, viewerId, data);
+  if (state.match.status === 'ended') return [];
+  const sources = radarSources(state, viewerId, data, planets);
   if (!sources.length) return [];
-  const spied = new Set((state.intel?.[viewerId] ?? [])
-    .filter((g) => g.kind === 'fleets' && g.until > state.time).map((g) => g.target));
   // A fleet in the viewer's own battle is shown in full (`engagementOf`) — no blip on top.
   const engaged = engagementOf(state, viewerId).fleets;
   const emitters: SignalEmitter[] = [];
   const mineEmitters: Array<{ emitter: SignalEmitter; reach: number }> = [];
+  const cloakEmitters: Array<{ emitter: SignalEmitter; cloak: number }> = [];
   let eyes: SightCircle[] | undefined;
   let provinces: PlanetId[] | undefined;
   for (const fleet of Object.values(state.fleets)) {
@@ -600,24 +758,30 @@ export function radarSignatures(
     // от того, кто её не видел, и её id в отметке выдал бы её (замечание Codex на #1503).
     if (isMissileFleet(fleet, data)) {
       const at = fleetPosition(state, fleet);
-      if (spied.has(fleet.owner) || !at) continue;
-      if (missileVisible(state, fleet, viewerId, data, (eyes ??= sightCircles(state, viewerId, data)))) continue;
+      if (!at) continue;
+      if (missileVisible(state, fleet, viewerId, data, (eyes ??= sightCircles(state, viewerId, data, planets)))) continue;
       const location = nearestOf((provinces ??= publicProvinces(state)), state, at);
       if (location === null) continue;
       emitters.push({ location, ...at, inTransit: true, strength: fleetSignalStrength(fleet, data) });
       continue;
     }
-    // Опознанный кругом мины или патруля виден целиком — отметка поверх была бы вторым
+    // Опознанный кругом зрения виден целиком — отметка поверх была бы вторым
     // значком одного корабля.
-    if (spied.has(fleet.owner) || engaged.has(fleet.id) || seenAt.has(fleet.id)) continue;
+    if (engaged.has(fleet.id) || seenAt.has(fleet.id)) continue;
     const location = fleetNode(state, fleet);
     const at = fleetPosition(state, fleet);
-    if (location === null || identify.has(location) || !at) continue;
+    if (location === null || seenAtNode(state, viewerId, fleet, identify, data) || !at) continue;
     const emitter: SignalEmitter = { location, ...at, strength: fleetSignalStrength(fleet, data) };
     const node = state.planets[location]?.position;
     if (node && (node.x !== at.x || node.y !== at.y)) emitter.inTransit = true;
-    emitters.push(emitter);
+    const cloak = fleetCloak(state, fleet, data);
+    if (cloak > 0) cloakEmitters.push({ emitter, cloak });
+    else emitters.push(emitter);
   }
+  // Чужая авиация, не увиденная глазами, — отметка по сигнатуре машин (SHU-6.16).
+  const air = foreignAirEmitters(state, viewerId, data, aircraftView(state, viewerId, data, planets, eyes), (at) =>
+    nearestOf((provinces ??= publicProvinces(state)), state, at),
+  );
   // Decoys obey the same sensitivity, proximity and expiry rules as real emissions.
   for (const hero of Object.values(state.heroes ?? {})) {
     if (hero.owner === viewerId || hero.alive !== true) continue;
@@ -632,6 +796,11 @@ export function radarSignatures(
   // A coarse blip carries no mine id, owner, launch doctrine or module configuration.
   for (const { emitter, reach } of mineEmitters)
     contacts.push(...detectSignals([emitter], sources.map((r) => ({ ...r, range: Math.min(r.range, reach) }))));
+  // Маскировочное поле (SM-4.3): тот же радар, но с меньшей дальностью для этого флота.
+  for (const { emitter, cloak } of cloakEmitters)
+    contacts.push(...detectSignals([emitter], sources.map((r) => ({ ...r, range: cloakedReach(r.range, cloak) }))));
+  // Авиация группируется только с авиацией: эскадра над флотом не прибавляет ему размера.
+  for (const contact of detectSignals(air, sources)) contacts.push({ ...contact, air: true });
   return contacts;
 }
 
@@ -706,16 +875,16 @@ export function engagementOf(state: GameState, viewerId: PlayerId): Engagement {
 
 /** Ad-hoc query (A4): can `viewerId` see this object at IDENTIFY detail right
  *  now? Exactly the rule `visibleState` projects by — own objects always, a fleet in
- *  the viewer's own battle always (`engagementOf`), others when their node is
- *  currently identified. A radar-only contact answers false
+ *  the viewer's own battle always (`engagementOf`), others by their actual position
+ *  in shared sight circles (or stationed at an identified world). A radar-only contact answers false
  *  (detected is not seen), remembered fog answers false (stale is not now), and
  *  an unknown id answers false (fail-secure). Fog is opt-in: a host that does
  *  not enforce it simply never consults this and everything stays visible.
  *
  *  Computing coverage is the expensive part — a caller checking MANY objects for
  *  one viewer should hoist `identifiedNodes(state, viewerId, data)` once and pass
- *  it as `identified` (the matchRoom event-filter pattern); each call is then a
- *  set lookup. Omitted, the coverage is computed per call. */
+ *  it as `identified` (the matchRoom event-filter pattern); stationed fleets then use a
+ *  set lookup; travelling fleets still require a position check. Omitted, the coverage is computed per call. */
 export function isVisibleTo(
   state: GameState,
   viewerId: PlayerId,
@@ -726,27 +895,30 @@ export function isVisibleTo(
   if ('planetId' in target) {
     const planet = state.planets[target.planetId];
     if (!planet) return false;
+    if (state.match.status === 'ended') return true;
     if (planet.owner === viewerId) return true;
     return (identified ?? identifiedNodes(state, viewerId, data)).has(target.planetId);
   }
   const fleet = state.fleets[target.fleetId];
   if (!fleet) return false;
-  if (fleet.owner === viewerId) return true;
+  if (state.match.status === 'ended') return true;
+  if (fleet.owner === viewerId) return !fleet.flight?.blindLaunch;
   // Мина видна только вблизи — ни опознанный узел, ни круг мины её не раскрывают (SM-3.6).
   if (isMineFleet(fleet, data)) return mineFleetVisible(state, fleet, viewerId, data);
-  // Окно шпионажа `fleets` открывает все флоты цели, как и в проекции (`visibleView`).
-  const spied = (state.intel?.[viewerId] ?? []).some(
-    (g) => g.kind === 'fleets' && g.target === fleet.owner && g.until > state.time,
-  );
-  if (spied) return true;
   // Ракета — по своей позиции, глазами блока зрения, и в окне шпионажа (SM-3.7b).
   if (isMissileFleet(fleet, data)) return missileVisible(state, fleet, viewerId, data);
+  if (trackingFleet(state, viewerId, fleet.id)) return true;
   const battle = fleet.battleId ? state.battles[fleet.battleId] : undefined;
   if (battle && fightsIn(battle, new Set(visionBloc(state, viewerId)))) return true;
+  // A world intel window covers ships stationed there, not a whole outgoing lane.
+  const cloak = fleetCloak(state, fleet, data);
+  if (fleet.location !== null) {
+    if (spiedPlanets(state, viewerId).has(fleet.location)) return true;
+    // Под маскировочным полем опознанный мир флот не выдаёт — только глаза по позиции.
+    if (cloak === 0) return (identified ?? identifiedNodes(state, viewerId, data)).has(fleet.location);
+  }
   const at = fleetPositionAt(state, fleet, state.time);
-  if (at && positionEyes(state, viewerId, data).some((c) => inRadius(at, c, c.identify))) return true;
-  const node = fleetNode(state, fleet);
-  return node !== null && (identified ?? identifiedNodes(state, viewerId, data)).has(node);
+  return !!at && sightCircles(state, viewerId, data).some((c) => inRadius(at, c, eyeReach(c, cloak)));
 }
 
 /**
@@ -762,7 +934,8 @@ export function visibleState(state: GameState, viewerId: PlayerId, data: GameDat
 /** A player's projection plus the identify set it was computed from. */
 export interface VisibleView {
   view: VisibleState;
-  /** Nodes the viewer currently identifies — the same set `identifiedNodes` returns. */
+  /** Nodes visible in this projection, including the display-only post-match reveal.
+   * Actual exploration facts use sensorCoverage / identifiedNodes instead. */
   identified: Set<PlanetId>;
 }
 
@@ -782,11 +955,16 @@ function hideRivalCorridors(state: GameState, view: VisibleState, viewerId: Play
   const shown = lanes.filter(
     (l) => l.owner === viewerId || laneIsPublic(l) || l.heroId === undefined,
   );
+  // Видимый коридор поверх ребра, добавленного скрытым: для зрителя ребро добавил он, иначе
+  // `isCorridorEdge` у клиента счёл бы ребро дорогой, а у сервера — коридором (BAL-19).
+  const riders = new Set<TempLane>();
   for (const lane of lanes) {
     if (shown.includes(lane) || !lane.addedLink) continue;
     const join = (l: TempLane): boolean =>
       (l.from === lane.from && l.to === lane.to) || (l.from === lane.to && l.to === lane.from);
-    if (shown.some(join)) continue; // то же ребро держит видимый коридор
+    const over = shown.filter(join);
+    for (const l of over) riders.add(l);
+    if (over.length > 0) continue; // то же ребро держит видимый коридор
     for (const [a, b] of [[lane.from, lane.to], [lane.to, lane.from]] as const) {
       const planet = view.planets[a];
       if (planet?.links) planet.links = planet.links.filter((id) => id !== b);
@@ -797,7 +975,7 @@ function hideRivalCorridors(state: GameState, view: VisibleState, viewerId: Play
     delete view.topology;
     return;
   }
-  view.tempLanes = shown.map((l) => ({ ...l }));
+  view.tempLanes = shown.map((l) => (riders.has(l) ? { ...l, addedLink: true } : { ...l }));
   const ids = shown.map((l) => l.id).sort();
   let fp = 0x811c9dc5; // FNV-1a по id видимых коридоров
   for (const ch of ids.join('\0')) {
@@ -812,32 +990,50 @@ function hideRivalCorridors(state: GameState, view: VisibleState, viewerId: Play
  * events); computing them together halves the per-player coverage work.
  */
 export function visibleView(state: GameState, viewerId: PlayerId, data: GameData): VisibleView {
-  const coverage = sensorCoverage(state, viewerId, data);
+  const coverage = viewCoverage(state, viewerId, data);
   return { view: project(state, viewerId, data, coverage), identified: coverage.identify };
 }
 
-/** One visibility boundary reused by networking and the local map/UI. */
-export function visibleOrdnance(state: GameState, viewerId: PlayerId): GameState['ordnance'] {
-  if (!state.ordnance) return undefined;
-  {
-    const cloned = deepClone(state.ordnance);
-    const ord = emptyOrdnance();
-    const source = state.ordnance;
-    if (source.serials[viewerId] !== undefined) ord.serials[viewerId] = source.serials[viewerId]!;
-    if (source.cooldowns[viewerId] !== undefined) ord.cooldowns[viewerId] = source.cooldowns[viewerId]!;
-    ord.installations = cloned.installations.filter((m) => m.owner === viewerId);
-    // The standing mine itself is a fleet (SM-3.7a) and passes the fleet fog («только
-    // вблизи»); its doctrine, next scan and warhead stay with its owner.
-    for (const [id, control] of Object.entries(cloned.controls ?? {}))
-      if (state.fleets[id]?.owner === viewerId) (ord.controls ??= {})[id] = control;
-    // The flying missile is a fleet too (SM-3.7b) and passes the ordinary fog; its warhead
-    // stays with its owner. No special warning reaches the target (owner's resolution
-    // 2026-10-06): a target without eyes learns of the missile by the hit.
-    for (const [id, warhead] of Object.entries(cloned.warheads ?? {}))
-      if (state.fleets[id]?.owner === viewerId) (ord.warheads ??= {})[id] = warhead;
-    if (Object.keys(ord.controls ?? {}).length || Object.keys(ord.warheads ?? {}).length || ord.installations.length || Object.keys(ord.serials).length || Object.keys(ord.cooldowns).length) return ord;
-    return undefined;
+/** Display-only coverage. Actual sensors must never gain post-match knowledge:
+ * visibilityModule records them as exploration facts for rewards and career. */
+export function viewCoverage(
+  state: GameState,
+  viewerId: PlayerId,
+  data: GameData,
+  planets: readonly Planet[] = recordValues(state.planets),
+): Coverage {
+  if (state.match.status !== 'ended') {
+    const sensors = state.sensorView;
+    const live =
+      sensors?.viewerId === viewerId
+        ? coverageInCircles(planets, sensors.circles)
+        : sensorCoverage(state, viewerId, data, planets);
+    // Stars, black holes and their rings are on every map from the start (`landmarks.ts`).
+    return withLandmarks(live, planets, data);
   }
+  return {
+    identify: new Set(planets.map((p) => p.id)),
+    radar: new Set(planets.map((p) => p.id)),
+  };
+}
+
+/** Strip every other player's intel windows, spies and reconnoitred worlds from `view` —
+ *  and the key entirely when the viewer has none: no empty-map blip in third-party deltas. */
+function keepOwnSpying(view: GameState, viewerId: PlayerId): void {
+  for (const key of ['intel', 'spies', 'scouted'] as const) {
+    const own: unknown = view[key]?.[viewerId];
+    const some = Array.isArray(own) ? own.length > 0 : !!own && Object.keys(own).length > 0;
+    if (some) (view as unknown as Record<string, unknown>)[key] = { [viewerId]: own };
+    else delete view[key];
+  }
+}
+
+/** Последний увиденный владелец провинций — знание ИГРОКА, как `surveyed`: зрителю уходит
+ *  только своя память, пустая не передаётся. */
+function keepOwnProvinceOwners(view: GameState, state: GameState, viewerId: PlayerId): void {
+  const owners = state.provinceOwners?.[viewerId];
+  if (owners && Object.keys(owners).length) view.provinceOwners = { [viewerId]: { ...owners } };
+  else delete view.provinceOwners;
 }
 
 /** The projection body, over a precomputed coverage (see `visibleView`). */
@@ -845,12 +1041,16 @@ function project(
   state: GameState,
   viewerId: PlayerId,
   data: GameData,
-  { identify }: Coverage,
+  coverage: Coverage,
 ): VisibleState {
-  const view = deepClone(state) as VisibleState;
-  const ord = visibleOrdnance(state, viewerId);
-  if (ord) view.ordnance = ord;
-  else delete view.ordnance;
+  // Stolen recon windows (espionage, SPY-8): the viewer's LIVE grants make their worlds
+  // read as identified — contents and orbit alike. Expired grants open nothing — expiry
+  // is enforced HERE, at the security boundary, not only by the module's housekeeping.
+  const spied = spiedPlanets(state, viewerId);
+  const identify = spied.size ? new Set([...coverage.identify, ...spied]) : coverage.identify;
+  const depth = intelDepth(state, viewerId);
+  const view = withProjectedSensors(state, viewerId, data) as VisibleState;
+  projectOrdnance(view, state, viewerId);
   // EVT-2 bookkeeping is SERVER-SIDE ONLY. It is keyed by node and priced from what
   // died there, so shipping it would report a battle's toll on worlds the viewer
   // cannot see — including ones they have never scouted. The player learns what they
@@ -878,6 +1078,12 @@ function project(
   const contacts = { ...view.swarmIntel?.[viewerId], ...observedSwarm(state, viewerId, identify) };
   if (Object.keys(contacts).length) view.swarmIntel = { [viewerId]: contacts };
   else delete view.swarmIntel;
+
+  // Обследованные провинции — знание ИГРОКА: свои уходят ему, чужие сняты. Чужой список
+  // показал бы, где летали корабли соседа.
+  if (view.surveyed?.[viewerId]) view.surveyed = { [viewerId]: view.surveyed[viewerId]! };
+  else delete view.surveyed;
+  keepOwnProvinceOwners(view, state, viewerId);
 
   // PVR-4.5: журнал адаптаций — знание ИГРОКА, поэтому фильтруется по зрителю тем же
   // правилом, что досье: своё видно, чужое снято целиком. Чужой журнал показал бы, что
@@ -912,53 +1118,52 @@ function project(
     if (Object.keys(mine).length) view.missionFacts = mine;
     else delete view.missionFacts;
   }
-
-  // Stolen intel windows (espionage): the viewer's LIVE grants open narrow holes in
-  // the fog below. Expired grants open nothing — expiry is enforced HERE, at the
-  // security boundary, not only by the module's housekeeping.
-  const grants = (state.intel?.[viewerId] ?? []).filter((g) => g.until > state.time);
-  const spiedTreasury = new Set(grants.filter((g) => g.kind === 'treasury').map((g) => g.target));
-  const spiedPlanets = new Set(grants.filter((g) => g.kind === 'planet').map((g) => g.target));
-  const spiedFleets = new Set(grants.filter((g) => g.kind === 'fleets').map((g) => g.target));
-
   // Other players' private data: keep identity, drop treasury and research (incl. the
-  // chosen research leader — its branch focus / +slot is strategic, not public).
+  // chosen research leader — its branch focus / +slot is strategic, not public). A posted
+  // recon agent's deeper layers (SPY-13) keep the treasury and the research of its world's owner.
   for (const player of Object.values(view.players)) {
     if (player.id === viewerId) continue;
-    if (!spiedTreasury.has(player.id)) player.resources = {};
-    delete player.technologies;
+    if (!depth.treasury.has(player.id)) player.resources = {};
+    if (!depth.research.has(player.id)) delete player.technologies;
     delete player.scientist;
     delete player.scientists; // the council (branch focus / +slot) — same intel as the legacy field
     delete player.arrears; // unpaid bills read as treasury intel — owner-private
     // Autopilot status is «спит — можно бить» intel, the SITREP journal narrates
     // the owner's defenses, and hold points are targeting intel («вот его якоря»)
     // — all strictly owner-private (ST-2.4 / ST-2.1).
-    delete player.steward;
-    delete player.stewardLog;
-    delete player.stewardHoldPoints;
+    for (const key of ['steward', 'stewardLog', 'stewardHoldPoints', 'heroSkillPresets'] as const) delete player[key];
     delete player.arsenal; // what an enemy CAN build is strategic intel (ARS-3)
+    delete player.speedup; // how much a rival has paid to hurry is owner-private (TEC-3)
+    delete player.territoryTransferReadyAt; // a rival's gift cooldown is owner-private
   }
   // Scoreboard: each player's live planet/fleet/unit totals aggregate territory
   // the viewer can't see, so an enemy's `scores` line is fog-sensitive intel
   // (its `total`/`fleets` tick reveals a build-up or a capture behind the fog).
-  // Keep only the viewer's own line — the client renders just `scores[ME]`.
-  // `status`/`winner` stay: the match's end result is public to everyone.
-  if (view.match?.scores) {
+  // While ongoing, keep only the viewer's own line. Final scores are public
+  // alongside the finished map; status/winner always stay.
+  if (view.match?.scores && state.match.status !== 'ended') {
     const own = view.match.scores[viewerId];
     view.match.scores = own ? { [viewerId]: own } : {};
   }
-  // Stolen intel is the thief's secret: strip everyone else's grants (and the key
-  // entirely when the viewer has none — no empty-map blip in third-party deltas).
-  if (view.intel) {
-    const own = view.intel[viewerId];
-    if (own?.length) view.intel = { [viewerId]: own };
-    else delete view.intel;
+  // Боевые очки (BAL-16) — та же разведка: их рост у соперника выдаёт бой за туманом.
+  if (view.match?.battlePoints && state.match.status !== 'ended') {
+    const own = view.match.battlePoints[viewerId];
+    if (own !== undefined) view.match.battlePoints = { [viewerId]: own };
+    else delete view.match.battlePoints;
   }
+  // Stolen intel is the thief's secret, and so are the spy network (SPY-6: where a rival's
+  // spies are says whom they spy on, turned agents — SPY-18 — who caught whom) and what the
+  // spies found (SPY-24): only the viewer's own stays (`keepOwnSpying`).
+  keepOwnSpying(view, viewerId);
+  const offers = view.spyOffers?.[viewerId];
+  if (offers?.length) view.spyOffers = { [viewerId]: offers };
+  else delete view.spyOffers;
   // Diplomatic OFFERS are private to the two negotiating parties (the committed
   // stances themselves are public): a third party must not see who is suing for
   // peace with whom. Keep only offers the viewer sends or receives; a map left
-  // EMPTY after the strip is removed entirely — otherwise the undefined→{} flip
-  // rides a third party's delta and leaks "someone made the match's first offer".
+  // Drop empty maps too so another viewer’s delta reveals nothing.
+  projectTreaties(view, viewerId);
+  projectMarketHistory(view, viewerId);
   if (view.mapShareOffers) {
     // MAPSHARE-1: предложение обмена картами — переговоры двоих, как и стоечный оффер.
     for (const key of Object.keys(view.mapShareOffers)) {
@@ -967,8 +1172,11 @@ function project(
     if (Object.keys(view.mapShareOffers).length === 0) delete view.mapShareOffers;
   }
   if (view.diplomacyOffers) {
+    // SPY-13, layer 4: a posted recon agent reads its world's owner's offers too.
+    const spiedOffers = [...depth.offers];
     for (const key of Object.keys(view.diplomacyOffers)) {
-      if (!offerInvolves(key, viewerId)) delete view.diplomacyOffers[key];
+      if (offerInvolves(key, viewerId) || spiedOffers.some((o) => offerInvolves(key, o))) continue;
+      delete view.diplomacyOffers[key];
     }
     if (Object.keys(view.diplomacyOffers).length === 0) delete view.diplomacyOffers;
   }
@@ -1010,134 +1218,17 @@ function project(
     if (Object.keys(view.rallyPoints).length === 0) delete view.rallyPoints;
   }
 
-  // Челночные удары (SHU-1.2): свои видны, чужие сняты целиком. Иначе игрок заранее
-  // знает о налёте, и внезапность, ради которой челнок и летит мимо линий, исчезает.
+  // Челночные удары (SHU-1.2): свои видны, чужие сняты целиком — база, цель, эскадра и
+  // срок остаются тылом хозяина. Что о чужом вылете видно со стороны, пишут списки ниже.
   if (view.strikes) {
     const mine = view.strikes.filter((s) => s.owner === viewerId);
     if (mine.length === 0) delete view.strikes;
     else view.strikes = mine.map((s) => ({ ...s, units: s.units.map((u) => ({ ...u })) }));
   }
-  // SHU-6.10: чужой ВИСЯЩИЙ патруль в обзоре виден — отдельным списком, а не вылетом: у
-  // вылета база, эскадра и срок, а со стороны видно только круг и состав.
-  const patrols = patrolsSeenBy(state, viewerId, data);
-  if (patrols.length > 0) view.seenPatrols = patrols;
-  else delete view.seenPatrols;
+  // SHU-6.10, SHU-6.16: чужой патруль и чужая эскадра в полёте в обзоре — своими списками.
+  writeSeenAircraft(view, state, viewerId, data);
 
-  // Planets: keep topology (id/position/links) but strip contents you can't see.
-  // A world you have seen before shows its remembered snapshot (variant B);
-  // one never identified shows nothing.
-  const remembered: PlanetId[] = [];
-  const memory = state.fog?.[viewerId];
-  // Миры, на земле которых идёт СВОЙ наземный бой зрителя (или его блока зрения). Бой
-  // проекция и так оставляет (`engagementOf`), а обе его стороны живут в самом мире —
-  // гарнизон и плацдармы. Без них неопознанный мир отдавал бы бой с пустыми сторонами или
-  // протухший снимок памяти (замечание Codex на #1408).
-  // Мир → владельцы плацдармов, стоящих СТОРОНАМИ этих боёв: берег, оставшийся на земле без
-  // боя (после перемирия или ничьей), в бою не участвует и остаётся в тумане (замечание Codex
-  // на #1417).
-  const engagedBattles = engagementOf(state, viewerId).battles;
-  const groundFights = new Map<PlanetId, Set<PlayerId>>();
-  for (const b of Object.values(state.battles)) {
-    if (b.phase !== 'ground' || !engagedBattles.has(b.id)) continue;
-    const shores = groundFights.get(b.location) ?? new Set<PlayerId>();
-    for (const side of b.sides) if (side.ref.kind === 'beachhead') shores.add(side.ref.owner);
-    groundFights.set(b.location, shores);
-  }
-  for (const planet of Object.values(view.planets)) {
-    // BLD-1. Очередь стройки — БУДУЩЕЕ НАМЕРЕНИЕ, ровно то, за что ниже режут
-    // `scheduled` и выше — цепочки приказов: «что он собирается построить» это разведка
-    // планов, а не наблюдение мира. Поэтому режется РАНЬШЕ развилки видимости: чужой
-    // мир не отдаёт очередь, даже когда ты смотришь на него в упор.
-    if (planet.owner !== viewerId) {
-      delete planet.buildQueue;
-      // SHU-6.6. «Держать патруль» — постоянный приказ эскадры, то же намерение, что
-      // цепочки и авто-штурм: точка, где хозяин снова встанет кругом, — разведка планов.
-      // Ангар опознанного мира виден, флаг удержания в нём — нет.
-      for (const squad of planet.hangar ?? []) delete squad.hold;
-      // FOG-9. Приостановленная стройка — то же НАМЕРЕНИЕ, только с паузой: вид, уровень
-      // и остаток цены рассказывают, что хозяин собирался тут поставить и сколько уже
-      // вложил. Резалось всё вокруг (`scheduled`, цепочки приказов, очередь), а это
-      // поле — нет, поэтому опознанный чужой мир отдавал планы прежнего владельца
-      // целиком. Режем там же и по той же причине.
-      delete planet.pausedConstruction;
-      // Счётчик вылетов порта (`sortie`): чужие удары сняты целиком (`strikes` выше), а
-      // убыль топлива и начавшаяся перезарядка выдали бы скрытый вылет и без них.
-      delete planet.sortie;
-    }
-    // FORT-5.13. `priorKind` — СЛУЖЕБНАЯ память конверсии («чем узел был до крепости»),
-    // и наружу она не идёт НИКОМУ: само её наличие выдаёт стоящую крепость, а значение —
-    // исходный вид местности под ней. Неопознанный узел отдавал бы и то и другое, а
-    // запомненный — конверсию, случившуюся уже после последнего наблюдения (в снимке
-    // памяти этого поля нет). Режется до развилки видимости и у всех сразу, как `fog` и
-    // поток ГСЧ: внутреннее поле ядра, которому в проекции делать нечего.
-    delete planet.priorKind;
-    // Ждущий флот (`joinsOnArrival`) ещё не в игре: зритель знает только свой — он и есть
-    // цель, куда вести флот. Чужой выдал бы состав и место до всякой разведки.
-    if (planet.awaitingFleets) {
-      const own = planet.awaitingFleets.filter((f) => f.owner === viewerId);
-      if (own.length > 0) planet.awaitingFleets = own;
-      else delete planet.awaitingFleets;
-    }
-    if (planet.owner === viewerId || identify.has(planet.id) || spiedPlanets.has(planet.id))
-      continue;
-    // FORT-6.1: площадка крепости на развилке — не топология карты, а сооружение, и само
-    // её существование говорит «здесь стоит (или стояла) крепость». Провинции видны всем
-    // (они и есть карта), а площадку, которую зритель не видел ни разу, он не получает
-    // вовсе — иначе туман выдавал бы каждую крепость на дорогах. Увиденную помнит, как и
-    // любой мир.
-    if (planet.fork && !memory?.[planet.id]) {
-      delete view.planets[planet.id];
-      continue;
-    }
-    // Ангар чужого мира не виден НИКОГДА (SHU-1.1): челнок стоит внутри порта, а не на
-    // орбите — снаружи видно здание, но не то, сколько машин в нём. Единственное
-    // исключение выше по функции: шпионаж (`spiedPlanets`) вскрывает мир целиком и
-    // сюда не доходит.
-    delete planet.hangar;
-    // ROS-1.5: плацдарм — войска НА ЗЕМЛЕ чужого мира, и виден он ровно там же, где
-    // виден гарнизон. На неопознанном мире его быть не должно: иначе десант соседа
-    // выдавал бы и сам факт вторжения, и место, куда игрок не смотрит. В памятном
-    // снимке его нет намеренно — плацдарм живёт часы, и «помнить» его значило бы
-    // показывать заведомо протухшее.
-    delete planet.beachheads;
-    const snap = memory?.[planet.id];
-    if (snap) {
-      planet.owner = snap.owner;
-      planet.garrison = snap.garrison.map((s) => ({ ...s }));
-      planet.buildings = snap.buildings.map((b) => ({ ...b }));
-      planet.resources = {};
-      if (snap.terrain === undefined) delete planet.terrain;
-      else planet.terrain = snap.terrain;
-      if (snap.planetType === undefined) delete planet.planetType;
-      else planet.planetType = snap.planetType;
-      if (snap.kind === undefined) delete planet.kind;
-      else planet.kind = snap.kind;
-      remembered.push(planet.id);
-    } else {
-      planet.owner = null;
-      planet.garrison = [];
-      planet.buildings = [];
-      planet.resources = {};
-      delete planet.terrain;
-      delete planet.planetType;
-      delete planet.kind;
-    }
-    // Свой наземный бой: его стороны — живые. Хозяин, гарнизон и плацдармы боя — то, с чем и
-    // против кого зритель дерётся прямо сейчас; постройки, склады и посторонние берега мира
-    // остаются в тумане.
-    const shores = groundFights.get(planet.id);
-    if (shores) {
-      const live = state.planets[planet.id]!;
-      planet.owner = live.owner;
-      planet.garrison = live.garrison.map((st) => ({ ...st }));
-      const fighting = (live.beachheads ?? []).filter((b) => shores.has(b.owner));
-      if (fighting.length > 0) {
-        planet.beachheads = fighting.map((b) => ({ ...b, units: b.units.map((st) => ({ ...st })) }));
-      }
-    }
-  }
-  remembered.sort();
-  view.remembered = remembered;
+  projectPlanets(view, state, viewerId, identify, depth);
   delete view.fog; // memory is authoritative-internal — never shipped raw
   // The seeded RNG stream (sfc32 a/b/c/d) is the world's dice: a client holding it can
   // roll every upcoming combat round / dark event before the server does — the sharpest
@@ -1178,14 +1269,13 @@ function project(
   let eyes: SightCircle[] | undefined;
   for (const id of Object.keys(view.fleets).sort()) {
     const fleet = view.fleets[id];
-    if (!fleet || fleet.owner === viewerId) continue;
+    if (!fleet || fleet.owner === viewerId || state.match.status === 'ended') continue;
     // Чужая мина — только вблизи; шпионаж, бой и опознанный узел её не раскрывают (SM-3.6).
     if (isMineFleet(fleet, data)) {
       const original = state.fleets[id];
       if (!original || !mineFleetVisible(state, original, viewerId, data)) delete view.fleets[id];
       continue;
     }
-    if (spiedFleets.has(fleet.owner)) continue;
     // Ракета (SM-3.7b) — глазами по её позиции; под одним радаром она — отметка выше.
     if (isMissileFleet(fleet, data)) {
       const original = state.fleets[id];
@@ -1193,12 +1283,10 @@ function project(
         delete view.fleets[id];
       continue;
     }
-    if (engaged.fleets.has(id)) continue; // the enemy in YOUR battle is not a secret
-    const node = fleetNode(view, fleet);
-    // Rocket mines and hanging shuttle patrols (SHU-6.7) identify ships at their
-    // continuous positions, including roads far from any node.
+    if (engaged.fleets.has(id) || trackingFleet(state, viewerId, id)) continue;
+    // All sight sources identify the actual ship position, including mid-lane.
     if (seenAt.has(id)) continue;
-    if (node !== null && identify.has(node)) continue; // fully identified
+    if (seenAtNode(state, viewerId, state.fleets[id]!, identify, data)) continue; // stationed at an identified world
     delete view.fleets[id];
   }
   // SHU-6.6: удержание патруля у чужого корабля — намерение, как и у мира выше. Режется у
@@ -1206,16 +1294,19 @@ function project(
   // показывают ангар, но не планы.
   for (const fleet of Object.values(view.fleets)) {
     if (fleet.owner === viewerId) continue;
-    for (const squad of fleet.hangar ?? []) delete squad.hold;
+    for (const squad of fleet.hangar ?? []) hideSquadronPlans(squad);
     // Счётчик вылетов носителя — как у порта выше: по нему читался бы скрытый удар.
     delete fleet.sortie;
-    // Маршрут чужого флота — тоже намерение, как цепочки приказов: виден текущий участок
-    // (откуда, куда, когда пришёл и придёт, где на нём встанет — `startT`/`endT`), но не
-    // оставшиеся прыжки, не конечная цель, не точка стоянки в её конце и не то, куда флот
-    // пойдёт после боя (`resume`).
+    // The current leg is observable; later waypoints and post-battle orders are private.
     delete fleet.resume;
     // Намерение слиться (`mergeInto`, MRG-1) — тот же план: выдало бы, к кому флот идёт.
     delete fleet.mergeInto;
+    delete fleet.aircraftLoading;
+    delete fleet.refit; // заказ снаряжения героя (HPR-1.6.1) — тоже план
+    // Offensive reserves and radar readings are private to the fleet's owner.
+    delete fleet.overcharge;
+    delete fleet.radarPulse;
+    delete fleet.radarPulseReadyAt;
     if (fleet.movement) {
       delete fleet.movement.path;
       delete fleet.movement.destination;
@@ -1230,7 +1321,14 @@ function project(
     const battle = view.battles[id];
     if (battle && !identify.has(battle.location) && !engaged.battles.has(id)) delete view.battles[id];
   }
-  view.scheduled = view.scheduled.filter((e) => scheduledOwnedBy(e, viewerId, state));
+  // SPY-13, layer 3: the orders now under way on a spied world (`construction.complete`)
+  // are its build queue's head — the same plans the layer opens.
+  view.scheduled = view.scheduled.filter(
+    (e) =>
+      scheduledOwnedBy(e, viewerId, state) ||
+      (e.type === 'construction.complete' &&
+        depth.queues.has(String((e.payload as { planetId?: unknown } | null)?.planetId))),
+  );
 
   // Контракт операции (PVR-8.3): очаги, пороги и факты разгрома — правила главы, их видят
   // все. Флоты соединений — только те, что зритель видит и так: учёт идёт и за частями,
@@ -1243,5 +1341,161 @@ function project(
     delete view.operation.counterattack;
   }
 
-  return view;
+  return projectSessionFactions(view, viewerId, data, view.remembered);
+}
+
+/** Planets of the projection: topology (id / position / links) stays, contents the viewer
+ *  cannot see are stripped. A world seen before shows its remembered snapshot (variant B);
+ *  one never identified shows nothing. Lifted out of `project` (SLIM-6). */
+function projectPlanets(
+  view: VisibleState,
+  state: GameState,
+  viewerId: PlayerId,
+  identify: ReadonlySet<PlanetId>,
+  depth: IntelDepth,
+): void {
+  const remembered: PlanetId[] = [];
+  const memory = state.fog?.[viewerId];
+  const surveyed = state.surveyed?.[viewerId];
+  // Миры, на земле которых идёт СВОЙ наземный бой зрителя (или его блока зрения). Бой
+  // проекция и так оставляет (`engagementOf`), а обе его стороны живут в самом мире —
+  // гарнизон и плацдармы. Без них неопознанный мир отдавал бы бой с пустыми сторонами или
+  // протухший снимок памяти (замечание Codex на #1408).
+  // Мир → владельцы плацдармов, стоящих СТОРОНАМИ этих боёв: берег, оставшийся на земле без
+  // боя (после перемирия или ничьей), в бою не участвует и остаётся в тумане (замечание Codex
+  // на #1417).
+  const spiedOn = new Set((state.spies?.[viewerId] ?? []).filter(spyStands).map((spy) => spy.location));
+  const engagedBattles = engagementOf(state, viewerId).battles;
+  const groundFights = new Map<PlanetId, Set<PlayerId>>();
+  for (const b of Object.values(state.battles)) {
+    if (b.phase !== 'ground' || !engagedBattles.has(b.id)) continue;
+    const shores = groundFights.get(b.location) ?? new Set<PlayerId>();
+    for (const side of b.sides) if (side.ref.kind === 'beachhead') shores.add(side.ref.owner);
+    groundFights.set(b.location, shores);
+  }
+  for (const planet of Object.values(view.planets)) {
+    // BLD-1. Очередь стройки — БУДУЩЕЕ НАМЕРЕНИЕ, ровно то, за что ниже режут
+    // `scheduled` и выше — цепочки приказов: «что он собирается построить» это разведка
+    // планов, а не наблюдение мира. Поэтому режется РАНЬШЕ развилки видимости: чужой
+    // мир не отдаёт очередь, даже когда ты смотришь на него в упор.
+    // SPY-13, layer 3: a posted recon agent reads the plans of its world — the queue and a
+    // paused site; the rest stays cut.
+    const queueSpied = depth.queues.has(planet.id);
+    if (planet.owner !== viewerId) {
+      delete planet.groundRally;
+      if (!queueSpied) delete planet.buildQueue;
+      // SHU-6.6. «Держать патруль» — постоянный приказ эскадры, то же намерение, что
+      // цепочки и авто-штурм: точка, где хозяин снова встанет кругом, — разведка планов.
+      // Ангар опознанного мира виден, флаг удержания и срок заправки в нём — нет.
+      for (const squad of planet.hangar ?? []) hideSquadronPlans(squad);
+      // FOG-9. Приостановленная стройка — то же НАМЕРЕНИЕ, только с паузой: вид, уровень
+      // и остаток цены рассказывают, что хозяин собирался тут поставить и сколько уже
+      // вложил. Резалось всё вокруг (`scheduled`, цепочки приказов, очередь), а это
+      // поле — нет, поэтому опознанный чужой мир отдавал планы прежнего владельца
+      // целиком. Режем там же и по той же причине.
+      if (!queueSpied) delete planet.pausedConstruction;
+      // SPY-15: подрыв экономики — тайна владельца мира: чужой срок подрыва рассказал бы,
+      // что на мир работает чужой агент.
+      delete planet.disruptedUntil;
+      // BAL-19: освоение знают двое — кто взял и у кого взяли; третьему оно выдало бы чужой захват.
+      if (planet.integration?.claim !== viewerId) delete planet.integration;
+      // Счётчик вылетов порта (`sortie`): чужие удары сняты целиком (`strikes` выше), а
+      // убыль топлива и начавшаяся перезарядка выдали бы скрытый вылет и без них.
+      delete planet.sortie;
+      for (const building of planet.buildings) delete building.repair;
+      if (planet.fortress) {
+        if (identify.has(planet.id)) {
+          planet.fortress = { level: planet.fortress.level, damageCursor: planet.fortress.damageCursor };
+        } else delete planet.fortress;
+      }
+    }
+    // FORT-5.13. `priorKind` — СЛУЖЕБНАЯ память конверсии («чем узел был до крепости»),
+    // и наружу она не идёт НИКОМУ: само её наличие выдаёт стоящую крепость, а значение —
+    // исходный вид местности под ней. Неопознанный узел отдавал бы и то и другое, а
+    // запомненный — конверсию, случившуюся уже после последнего наблюдения (в снимке
+    // памяти этого поля нет). Режется до развилки видимости и у всех сразу, как `fog` и
+    // поток ГСЧ: внутреннее поле ядра, которому в проекции делать нечего.
+    delete planet.priorKind;
+    // Ждущий флот (`joinsOnArrival`) ещё не в игре: зритель знает только свой — он и есть
+    // цель, куда вести флот. Чужой выдал бы состав и место до всякой разведки.
+    if (planet.awaitingFleets) {
+      const own = planet.awaitingFleets.filter((f) => f.owner === viewerId);
+      if (own.length > 0) planet.awaitingFleets = own;
+      else delete planet.awaitingFleets;
+    }
+    if (planet.owner === viewerId || identify.has(planet.id)) continue;
+    // FORT-6.1: площадка крепости на развилке — не топология карты, а сооружение, и само
+    // её существование говорит «здесь стоит (или стояла) крепость». Провинции видны всем
+    // (они и есть карта), а площадку, которую зритель не видел ни разу, он не получает
+    // вовсе — иначе туман выдавал бы каждую крепость на дорогах. Увиденную помнит, как и
+    // любой мир.
+    if (isForkSite(planet) && !memory?.[planet.id]) {
+      delete view.planets[planet.id];
+      continue;
+    }
+    // Ангар чужого мира не виден НИКОГДА (SHU-1.1): челнок стоит внутри порта, а не на
+    // орбите — снаружи видно здание, но не то, сколько машин в нём. Единственное
+    // исключение выше по функции: шпионаж (окно разведки опознаёт мир) вскрывает его
+    // целиком и сюда не доходит.
+    delete planet.hangar;
+    // ROS-1.5: плацдарм — войска НА ЗЕМЛЕ чужого мира, и виден он ровно там же, где
+    // виден гарнизон. На неопознанном мире его быть не должно: иначе десант соседа
+    // выдавал бы и сам факт вторжения, и место, куда игрок не смотрит. В памятном
+    // снимке его нет намеренно — плацдарм живёт часы, и «помнить» его значило бы
+    // показывать заведомо протухшее.
+    delete planet.beachheads;
+    const snap = memory?.[planet.id];
+    if (snap) {
+      planet.owner = snap.owner;
+      planet.garrison = snap.garrison.map((s) => ({ ...s }));
+      planet.buildings = snap.buildings.map((b) => {
+        const visible = { ...b };
+        delete visible.repair;
+        return visible;
+      });
+      planet.resources = {};
+      if (snap.terrain === undefined) delete planet.terrain;
+      else planet.terrain = snap.terrain;
+      if (snap.planetType === undefined) delete planet.planetType;
+      else planet.planetType = snap.planetType;
+      if (snap.kind === undefined) delete planet.kind;
+      else planet.kind = snap.kind;
+      remembered.push(planet.id);
+    } else {
+      planet.owner = null;
+      planet.garrison = [];
+      planet.buildings = [];
+      planet.resources = {};
+      // A province the viewer's ship has been inside keeps the type that ship found there
+      // (`surveyed`), and only the type: owner and contents still take a scan.
+      const found = surveyed?.[planet.id];
+      if (found?.terrain === undefined) delete planet.terrain;
+      else planet.terrain = found.terrain;
+      if (found?.planetType === undefined) delete planet.planetType;
+      else planet.planetType = found.planetType;
+      if (found?.kind === undefined) delete planet.kind;
+      else planet.kind = found.kind;
+    }
+    // SPM-1 (owner's report 2026-11-20): a world the viewer's own spy stands on — waiting
+    // there or at work — is one whose holder they know, live, as the core checks spy
+    // orders by it (`spyKnownOwner`). Its owner only: contents still take a scan. Without
+    // it a network client read the fog's «nobody» and greyed every task against the world
+    // its spy had just reached.
+    if (spiedOn.has(planet.id)) planet.owner = state.planets[planet.id]!.owner;
+    // Свой наземный бой: его стороны — живые. Хозяин, гарнизон и плацдармы боя — то, с чем и
+    // против кого зритель дерётся прямо сейчас; постройки, склады и посторонние берега мира
+    // остаются в тумане.
+    const shores = groundFights.get(planet.id);
+    if (shores) {
+      const live = state.planets[planet.id]!;
+      planet.owner = live.owner;
+      planet.garrison = live.garrison.map((st) => ({ ...st }));
+      const fighting = (live.beachheads ?? []).filter((b) => shores.has(b.owner));
+      if (fighting.length > 0) {
+        planet.beachheads = fighting.map((b) => ({ ...b, units: b.units.map((st) => ({ ...st })) }));
+      }
+    }
+  }
+  remembered.sort();
+  view.remembered = remembered;
 }

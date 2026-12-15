@@ -9,7 +9,7 @@
  * мифо-астрономический колорит; номер различает миры с одним именем (`worldNames`).
  */
 
-import { isForkSite, type GameState } from '../../packages/shared-core/src/index';
+import { isProvinceSite, isRouteJunction, type GameState } from '../../packages/shared-core/src/index';
 import { t } from '../../localization/runtime';
 import { provinceName } from '../../decisions/provinceName';
 
@@ -117,7 +117,7 @@ function namesOf(planets: GameState['planets']): ReadonlyMap<string, string> {
   if (cached?.planets === planets) return cached.names;
   // Крепость на развилке (FORT-6.1) номер не занимает: построенная посреди партии, она
   // сдвинула бы имена соседей.
-  const ids = Object.keys(planets).filter((id) => !isForkSite(planets[id]));
+  const ids = Object.keys(planets).filter((id) => isProvinceSite(planets[id]!));
   const prev = cached?.names;
   const same = prev !== undefined && prev.size === ids.length && ids.every((id) => prev.has(id));
   cached = { planets, names: same ? prev : worldNames(ids) };
@@ -130,6 +130,8 @@ function namesOf(planets: GameState['planets']): ReadonlyMap<string, string> {
  *  не провинция: её имя по провинции её развилки. Узла нет на карте — остаётся его id:
  *  выдуманное имя назвало бы мир, которого нет. */
 export function worldName(state: Pick<GameState, 'mapId' | 'planets'>, id: string): string {
+  const host = state.planets[id]?.stationHost;
+  if (host) return t('place.province-fortress', { planet: worldName(state, host) });
   const fork = state.planets[id]?.fork;
   if (fork) return t('place.fork-fortress', { planet: worldName(state, fork.province) });
   return provinceName(state.mapId, id) ?? namesOf(state.planets).get(id) ?? id;
@@ -140,6 +142,6 @@ const nodeNames = new WeakMap<readonly { id: string }[], ReadonlyMap<string, str
  *  тех же узлов, поэтому и имена в ней те же. */
 export function mapWorldName(mapId: string, nodes: readonly { id: string }[], id: string): string {
   let names = nodeNames.get(nodes);
-  if (!names) nodeNames.set(nodes, (names = worldNames(nodes.map((n) => n.id))));
+  if (!names) nodeNames.set(nodes, (names = worldNames(nodes.filter(n => !isRouteJunction(n.id)).map(n => n.id))));
   return provinceName(mapId, id) ?? names.get(id) ?? id;
 }

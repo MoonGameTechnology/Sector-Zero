@@ -1,14 +1,15 @@
 /**
  * Окно дипломатии и связи — у одного владельца (REFM-214, второй PR): ростер мест с
  * сортировкой и фильтрами, полоса расположения бота, кнопки стоек и договора карт,
- * карточка места и своя карточка, вкладка и журнал разведки, вкладка сообщений с
+ * карточка места и своя карточка, вкладка сообщений с
  * составлением реплики и метки, разница дипломатии между снимками сервера.
  *
  * Всё это жило в `main.ts` пятью кусками. Состояние окна (открыто ли, вкладка, сортировка,
  * раскрытая строка, фильтры) теперь пишут только функции модуля: `main.ts` читает
  * {@link diploOpen} и {@link diploTab} живыми привязками (`export let`), а открывает и
- * закрывает окно дверями {@link openDiplo} и {@link closeDiplo}. Журнал разведки пишет
- * одна дверь {@link pushSpyLog}.
+ * закрывает окно дверями {@link openDiplo} и {@link closeDiplo}. Шпионаж ушёл в своё окно
+ * (`spyWindow.ts`, заказ владельца 2026-11-10): окно дипломатии поднимает его в
+ * {@link initDiploWindow} теми же хуками и передаёт дальше его двери.
  *
  * Ленту сообщений модуль не держит: ею владеет `messageLog.ts` (первый PR кирпича), окно
  * её только читает и пишет через двери владельца.
@@ -21,8 +22,12 @@
  * и плавающий чат живут в `main.ts`; модуль получает их хуками {@link initDiploWindow} —
  * импорт оттуда был бы циклом.
  */
-import { espionageShown, victoryPointsShown } from '../../decisions/sectorZeroTools';
-import { t, tData } from '../../localization/runtime';
+import { selectDiploRoster, nextDiploSort, type DiploParticipant, type DiploSortOrder, type DiploSort } from '../../decisions/diploRoster';
+import { diploRosterHtml, rememberRosterUi } from './diploRosterView';
+import { membershipLabel } from './coalitionOffers';
+import { coalitionInviteBlock, coalitionTreatyLocked } from '../../decisions/coalitionCreation';
+import { victoryPointsShown } from '../../decisions/sectorZeroTools';
+import { LOCALE, t, tData } from '../../localization/runtime';
 import {
   getOffer,
   getStance,
@@ -33,36 +38,45 @@ import {
   type IntelGrant,
 } from '../../packages/shared-core/src/index';
 import { isOrdnanceFleet } from '../../packages/shared-core/src/state/ordnance';
-import { COALITION, initConversations, type StampOpts } from './conversations';
+import { CH_SESSION, COALITION, initConversations, type StampOpts } from './conversations';
+import { supportsMatchAction } from './matchRulesCatalog';
 import { diploIntent } from './diploClick';
 import { diploDelivery } from './diploDelivery';
 import { diffDiplomacy, STANCES } from './diploEvents';
-import { clockHM, esc, fmtEta, gameDay, gameStamp, kfmt, resLine } from './format';
+import { clockHM, esc, fmtEta, gameDay, gameStamp, kfmt } from './format';
 import {
   botFavour,
   data,
   declareWar,
+  declineOffer,
+  withdrawOffer,
   FAVOUR_BASE,
   FAVOUR_EMBARGO,
   FAVOUR_WAR,
+  favourBelow,
   hasMapShare,
   hasMapShareOffer,
   HOUR,
   shareMap,
-  spyOn,
-  STANCE_RANK,
 } from './game';
-import { grantLeftMs, pushSpyEntry, SPY_COST, type SpyEntry } from './intel';
+import { grantLeftMs } from './intel';
 import { selPlanet } from './interaction';
-import { dispatchChat, markUnread, pushMsg, readMessages, sessionMessages } from './messageLog';
+import { requestChatPage, scrollback, dispatchChat, markUnread, pushMsg, pushOffer, readMessages, readThread, unreadFrom, sessionMessages } from './messageLog';
 import { offerAffordance, offerClass, offerDisabled, offerMark } from './offerAffordance';
 import { pingRoute } from './relayIntake';
 import { seatBadgeOf, seatKind } from './seatBadge';
 import { factionBonusLine } from './setupScreen';
 import { houseDisplayName } from './setupSeats';
+import { marketGoods } from '../../packages/shared-core/src/data/marketGoods';
+import { openChatDiplomacy } from './chatDiplomacy';
+import { openTreatyDialog } from './treatyDialog';
+import { mountChatTranslation } from './chatTranslation';
+import { openReports, type ReportSession } from './playerReports';
+import { initSpyWindow } from './spyWindow';
 
 /** Что окну нужно от игры. Мир, имена, цвета, приказы и карта живут в `main.ts`. */
 export interface DiploWindowHost {
+  reportSession?():ReportSession|null;
   /** Мир, который видит игрок (в сети — снимок сервера). */
   state(): GameState;
   /** Место игрока. */
@@ -107,6 +121,10 @@ export interface DiploWindowHost {
   openProfile(login?: string): void;
   /** Перерисовать плавающий чат, если он открыт. */
   refreshChat(): void;
+  /** Ник игрока в кресле (сеть); `undefined` — неизвестен: соло, бот, старый сервер. */
+  seatNick(id: string): string | undefined;
+  /** Переспросить ники у сервера (сам решает, пора ли). */
+  refreshNicks(): void;
 }
 
 let game: DiploWindowHost;
@@ -117,26 +135,34 @@ const sumUnits = (stacks: ReadonlyArray<{ count: number }>): number =>
   stacks.reduce((a, s) => a + s.count, 0);
 
 export let diploOpen = false;
-export let diploTab: 'diplo' | 'msgs' | 'intel' = 'diplo';
-let diploSort: 'name' | 'worlds' | 'stance' = 'stance';
-let diploExpanded: string | null = null; // participant row showing its action buttons
+export let diploTab: 'diplo' | 'msgs' = 'diplo';
+let diploSort: DiploSortOrder = { key: 'stance', direction: 'asc' };
+let diploQuery = '';
+let diploToolsOpen = false; // phone: the sorting/filter panel under the search field
+/** Phone: «Сообщения» is two screens, the chat list and one open chat (PC shows both). */
+let msgsView: 'list' | 'thread' = 'list';
 // Roster filters (alongside sort): show only seats matching the picked stance(s) and
 // type(s). Empty set = no constraint from that category. They AND across categories,
 // OR within one. A stance filter excludes your own seat (you have no self-stance).
 const diploStanceFilter = new Set<DiplomaticStance>();
 const diploTypeFilter = new Set<'human' | 'ai'>();
 
-// SPY-UX: сессионный журнал исходов шпионажа (моих и контрразведки по мне) — питает
-// вкладку «Шпионаж» в дипломатии. Хранит уже локализованную строку.
-const spyLog: SpyEntry[] = [];
-export function pushSpyLog(text: string): void {
-  pushSpyEntry(spyLog, { at: game.state().time, text });
-  if (diploOpen && diploTab === 'intel') renderDiplo();
-}
+// Шпионаж живёт в своём окне (`spyWindow.ts`); его двери идут дальше отсюда, чтобы
+// `main.ts`, лента событий и сейв не меняли адрес.
+export {
+  pushSpyLog,
+  refreshSpyWindow as refreshIntelTab,
+  restoreSpyArchive,
+  spyArchive,
+  spyWindow,
+} from './spyWindow';
 
 // --- player card (tap the top-left crest) ------------------------------------
 /** Your dossier in this session: faction, worlds, fleets, score, and the treasury.
  *  Opened by tapping the crest in the top-left corner. */
+function sessionName(id: string): string {
+  return game.seatNick(id) ?? game.names()[id] ?? id;
+}
 function playerCardHtml(): string {
   const s = game.state();
   const ME = game.me();
@@ -144,7 +170,7 @@ function playerCardHtml(): string {
   const SCORE_LIMIT = game.scoreLimit();
   const killStats = game.killStats();
   const pl = s.players[ME];
-  const name = NAME[ME] ?? houseDisplayName(pl?.name ?? ME);
+  const name = game.seatNick(ME) ?? NAME[ME] ?? houseDisplayName(pl?.name ?? ME);
   // H3: the LIVE faction (chosen at setup, stamped on the player) — name + its passive.
   const fid = pl?.faction ?? game.seats.find((m) => m.id === ME)?.faction ?? '';
   const fdef = data.factions[fid];
@@ -182,8 +208,9 @@ function playerCardHtml(): string {
     row(t('card.losses'), kfmt(killStats.lost)) +
     // This card is the MATCH dossier (it dies with the session); the career one
     // lives in the account. One tap between them instead of two similar screens.
-    `</div><button class="pc-dossier">${t('card.dossier')}</button>` +
-    `<button class="pc-close">${t('card.close')}</button>`
+    `</div><button type="button" class="pc-dossier btn-second btn-cut" title="${t('diplo.profile')}">${t('card.dossier')}</button>` +
+    (game.net() && game.reportSession?.() ? `<button type="button" class="pc-reports btn-second btn-cut">${t('report.mine')}</button>` : '') +
+    `<button type="button" class="pc-close btn-main btn-cut">${t('card.close')}</button>`
   );
 }
 export function openPlayerCard(): void {
@@ -200,7 +227,7 @@ export function openPlayerCard(): void {
 function seatCardHtml(id: string): string {
   const s = game.state();
   const ME = game.me();
-  const NAME = game.names();
+  const faction = s.players[ME]?.knownFactions?.[id];
   const bdg = seatBadge(id);
   const col = game.ownerColor(id);
   const st = getStance(s, ME, id);
@@ -209,19 +236,21 @@ function seatCardHtml(id: string): string {
     `<div class="pc-row"><span class="pc-k">${k}</span><span class="pc-v">${v}</span></div>`;
   return (
     `<div class="pc-head"><span class="pc-dia" style="background:${col};box-shadow:0 0 10px ${col}"></span>` +
-    `<b>${esc(NAME[id] ?? id)}</b><span class="pc-tag">${esc(bdg.tag)}</span></div>` +
+    `<b>${esc(sessionName(id))}</b><span class="pc-tag">${esc(bdg.tag)}</span></div>` +
     `<div class="pc-stats">` +
     row(
       t('card.stances'),
       `<span class="dp-stance" style="color:${game.stanceCol(st)};border-color:${game.stanceCol(st)}">${stanceRu(st)}</span>`,
     ) +
+    (faction ? row(t('card.faction'), esc(tData(data.factions[faction]?.name ?? faction))) : '') +
     row(t('card.worlds'), String(worldsOf(id))) +
     `</div>` +
     (favBar ? `<div class="pc-stats">${favBar}</div>` : '') +
     `<div class="pc-sec">${t('card.diplomacy')}</div>` +
     seatDiploActionsHtml(id) +
-    (!isAiSeat(id) ? `<button class="pc-dossier">${t('card.dossier')}</button>` : '') +
-    `<button class="pc-close">${t('card.close')}</button>`
+    (game.seatNick(id) ? `<button type="button" class="pc-dossier btn-second btn-cut" title="${t('diplo.profile')}">${t('card.dossier')}</button>` : '') +
+    (game.net() && game.seatNick(id) && game.reportSession?.() ? `<button type="button" class="pc-reports btn-second btn-cut">${t('report.player')}</button>` : '') +
+    `<button type="button" class="pc-close btn-main btn-cut">${t('card.close')}</button>`
   );
 }
 export function openSeatCard(id: string): void {
@@ -270,6 +299,9 @@ export function isAiSeat(id: string): boolean {
   // NET play the server state is the single source — a human-claimed seat is human.
   return game.state().players[id]?.ai === true || (!game.net() && game.localAi(id));
 }
+export function canMessageSeat(id: string): boolean {
+  return id !== game.me() && Object.hasOwn(game.state().players, id) && !isAiSeat(id);
+}
 /** Seats taking part in the match, in the fixed seat order. */
 export function diploSeats(): string[] {
   return Object.keys(game.state().players);
@@ -308,13 +340,15 @@ export function diffNetDiplomacy(prev: GameState, next: GameState): boolean {
     // Куда уходит событие и какими словами — `diploDelivery.ts` (REFM-174): война зовётся
     // своим текстом, сдвиг и ВХОДЯЩЕЕ предложение идут в ленту, в тред и в счётчик
     // непрочитанных, а своё ИСХОДЯЩЕЕ — только в ленту.
-    const d = diploDelivery(ev.kind, ev.stance, ev.other);
+    const d = diploDelivery(ev.kind, ev.stance, ev.other, game.me());
     game.note(d.noteNeedsStance ? t(d.noteKey, { who, stance }) : t(d.noteKey, { who }));
-    if (d.message) pushMsg(ev.other, t(d.message.key, { stance }), true, d.message.from);
+    const line = t(d.message.key, { stance });
+    if (d.message.offer) pushOffer(ev.other, ev.stance, d.message.from, line);
+    else pushMsg(ev.other, line, true, d.message.from);
     if (d.unread) markUnread();
   }
   // Перерисовку ростера решает вызывающий — ОДИН раз на всю пачку, а не на событие.
-  return events.length > 0;
+  return events.length > 0 || JSON.stringify([prev.diplomacyOffers, prev.treaties, prev.resourceEmbargoes]) !== JSON.stringify([next.diplomacyOffers, next.treaties, next.resourceEmbargoes]);
 }
 
 /** Player-driven stance change toward `target`. Escalation (toward war) is
@@ -331,8 +365,11 @@ function proposeStance(target: string, to: DiplomaticStance): void {
     game.note(t('comms.bots-no-coalition'));
     return;
   }
+  const block = stanceBlock(target, to);
+  if (block) { game.note(t(block)); return; }
   // diplomacy.declare escalates / files the offer / commits a matching counter-offer;
   // feedback comes back uniformly via handleEvents (solo and NET alike).
+  if (getOffer(s, ME, target) === to && getOffer(s, target, ME) !== to) return;
   game.playerOrder(declareWar(ME, target, to));
 }
 
@@ -345,9 +382,11 @@ function toggleMapShare(target: string): void {
   game.playerOrder(shareMap(ME, target, !hasMapShare(s, ME, target)));
 }
 
-export function openDiplo(tab: 'diplo' | 'msgs' | 'intel'): void {
+export function openDiplo(tab: 'diplo' | 'msgs'): void {
   diploOpen = true;
   diploTab = tab;
+  if (tab === 'msgs') msgsView = 'list'; // a caller that opens one chat sets 'thread' after
+  game.refreshNicks(); // кто-то мог сесть в партию, пока окно было закрыто
   renderDiplo();
   document.getElementById('diplo')?.classList.add('show');
 }
@@ -363,26 +402,19 @@ export function seatBadge(id: string): { icon: string; tag: string } {
   return seatBadgeOf(seatKind(id === game.me(), isAiSeat(id)));
 }
 
-/** Does a seat pass the active roster filters? Stance filter never matches ME (no
- *  self-stance); an empty category imposes no constraint. */
-function diploPasses(id: string): boolean {
-  const ME = game.me();
-  if (diploStanceFilter.size) {
-    if (id === ME || !diploStanceFilter.has(getStance(game.state(), ME, id))) return false;
-  }
-  if (diploTypeFilter.size && !diploTypeFilter.has(isAiSeat(id) ? 'ai' : 'human')) return false;
-  return true;
-}
 /** A bot's approval-of-you meter (game.ts botDiplomacyModule). A bot only ever sits at
  *  ≤ FAVOUR_BASE, so a full bar = its passive-friendly baseline; your aggression drains it
  *  past the embargo tick (won't trade on the market) and then the war tick (declares war).
  *  Only shown for AI seats — humans have no favour meter. */
 function favourBarHtml(bot: string): string {
+  // At war the meter has nothing left to warn about, and a full «friendly» bar beside
+  // «War» reads as a contradiction (UI audit 2026-11-20).
+  if (getStance(game.state(), game.me(), bot) === 'war') return '';
   const f = botFavour(game.state(), bot, game.me());
   const pct = clamp(f / FAVOUR_BASE, 0, 1) * 100;
   const embPct = (FAVOUR_EMBARGO / FAVOUR_BASE) * 100;
   const warPct = (FAVOUR_WAR / FAVOUR_BASE) * 100;
-  const tier = f < FAVOUR_WAR ? 'war' : f < FAVOUR_EMBARGO ? 'embargo' : 'ok';
+  const tier = favourBelow(f, FAVOUR_WAR) ? 'war' : favourBelow(f, FAVOUR_EMBARGO) ? 'embargo' : 'ok';
   const label =
     tier === 'war'
       ? t('comms.favour.brink')
@@ -405,32 +437,27 @@ function favourBarHtml(bot: string): string {
     `<span class="dp-fav-lbl">${label}</span></div>`
   );
 }
-/** Live stolen-intel readout for one seat (under its expanded actions): the
- *  treasury window prints the victim's actual resources, a fleets window says the
- *  map shows them, planet windows list the scanned worlds. Empty when nothing lives. */
+/** Live stolen-intel readout for one seat (under its expanded actions): the worlds
+ *  of theirs under a recon window (SPY-8). Empty when nothing lives. */
 function intelRowHtml(target: string): string {
   const s = game.state();
   const bits: string[] = [];
   for (const g of game.myIntel()) {
-    const left = fmtEta(grantLeftMs(g, s.time) / HOUR);
-    if (g.kind === 'treasury' && g.target === target) {
-      const r = s.players[target]?.resources ?? {};
-      const bag = resLine(
-        Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.floor(v as number)])),
-      );
-      bits.push(t('comms.intel.treasury', { bag: bag || '—', left }));
-    } else if (g.kind === 'fleets' && g.target === target) {
-      bits.push(t('comms.intel.fleets', { left }));
-    } else if (g.kind === 'planet' && s.planets[g.target]?.owner === target) {
-      bits.push(t('comms.intel.world', { id: esc(game.placeName(g.target)), left }));
+    if (s.planets[g.target]?.owner !== target) continue;
+    // SPY-13: a posted agent holds its world until recalled — the layer, not a countdown.
+    if (g.layer !== undefined) {
+      bits.push(t('comms.intel.world.layer', { id: esc(game.placeName(g.target)), n: g.layer }));
+      continue;
     }
+    const left = fmtEta(grantLeftMs(g, s.time) / HOUR);
+    bits.push(t('comms.intel.world', { id: esc(game.placeName(g.target)), left }));
   }
   if (!bits.length) return '';
   return `<div class="dp-intel">🕵 ${bits.join(' · ')}</div>`;
 }
 /** The diplomacy affordances for one other seat `id`: stance proposals (with the
- *  consent state — их предложение ✓ / наше ⏳), the two spy buttons, and the DM
- *  button, followed by the live intel row. Shared by the roster's expanded row and
+ *  consent state — их предложение ✓ / наше ⏳) and the DM button (spy orders live in
+ *  `spyWindow.ts`), followed by the live intel row. Shared by the roster's expanded row and
  *  the player card opened from a chat nick, so both stay in lockstep. */
 /**
  * MAPSHARE-1 — кнопка договора об обмене картами. Отдельная от лестницы стоек, потому
@@ -463,84 +490,162 @@ function mapShareBtnHtml(id: string): string {
   const cls = offerClass('dp-map', live, aff);
   return `<button class="${cls}" data-mapseat="${id}"${offerDisabled(aff, atWar) ? ' disabled' : ''} title="${esc(title)}">🗺 ${label}</button>`;
 }
-function seatDiploActionsHtml(id: string): string {
+/**
+ * COAL-1: почему союз с местом сейчас невозможен — ключ подсказки или null. Боты не
+ * вступают в коалиции; член чужой коалиции сначала выходит из неё; полная коалиция
+ * никого не принимает. Ядро отобьёт то же самое, кнопка лишь не обещает лишнего.
+ */
+function allianceBar(id: string): string | null {
+  if (isAiSeat(id)) return 'comms.bots-no-coalition';
+  const s = game.state();
+  const ME = game.me();
+  if (getStance(s, ME, id) === 'alliance') return null;
+  return coalitionInviteBlock(s, ME, id);
+}
+/** Кнопки стоек и договора карт для места — общие у ростера, карточки и лички. */
+function stanceBlock(id: string, stance: DiplomaticStance): string | null {
+  return stance === 'alliance' ? allianceBar(id) : coalitionTreatyLocked(game.state(), game.me(), id) ? 'err.coalition-leaving' : null;
+}
+function showDiplomacy(seat: string, warOnly = false): void {
+  if (warOnly) {
+    const block = stanceBlock(seat, 'war');
+    if (block) { game.note(t(block)); return; }
+  }
+  openChatDiplomacy({
+    state: () => game.state(), me: () => game.me(), name: sessionName, stanceLabel: stanceRu, stanceBlock,
+    declare: (target, stance) => {
+      proposeStance(target, stance);
+      if (warOnly) {
+        refreshOpenPlayerCard();
+        if (diploOpen && diploTab === 'diplo') renderDiplo();
+      }
+    },
+    maps: toggleMapShare,
+    withdraw: withdrawTo,
+    treaty: (target, op) => openTreatyDialog(game, target, marketGoods(data), sessionName(target), op),
+  }, seat, warOnly);
+}
+function stanceButtonsHtml(id: string): string {
   const s = game.state();
   const ME = game.me();
   const NAME = game.names();
   const st = getStance(s, ME, id);
   return (
-    `<div class="dp-actions">` +
     STANCES.map((sk) => {
-      const barred = sk === 'alliance' && isAiSeat(id); // боты не вступают в коалиции
+      const barKey = stanceBlock(id, sk);
+      const barred = barKey !== null;
       // Чей ход — `offerAffordance.ts` (REFM-201), та же формула, что у кнопки карт.
       // ЗДЕСЬ подавитель — запрет: предложить коалицию боту нельзя вовсе, поэтому и
       // аффорданса быть не должно. Текущая стойка помечается ОТДЕЛЬНО (`sk === st`).
       const aff = offerAffordance(barred, getOffer(s, id, ME) === sk, getOffer(s, ME, id) === sk);
       const mark = offerMark(aff);
       const cls = offerClass('dp-act', sk === st, aff);
-      const label = mark ? `${mark} ${stanceRu(sk)}` : stanceRu(sk);
-      const title = barred
-        ? t('comms.bots-no-coalition')
-        : aff === 'accept'
-          ? t('comms.offer.incoming', { who: NAME[id] ?? id })
-          : aff === 'waiting'
-            ? t('comms.offer.sent')
-            : '';
+      const membership = sk === 'alliance' ? membershipLabel(s, ME, id, aff) : null;
+      const name = membership ? t(membership) : stanceRu(sk);
+      const label = mark ? `${mark} ${name}` : name;
+      const title = barKey ? t(barKey)
+        : aff === 'accept' ? t('comms.offer.incoming', { who: NAME[id] ?? id })
+          : aff === 'waiting' ? t('comms.offer.sent') : '';
       return `<button class="${cls}" data-stance="${sk}" data-seat="${id}" style="--sc:${game.stanceCol(sk)}"${offerDisabled(aff, barred) ? ' disabled' : ''}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
-    }).join('') +
-    mapShareBtnHtml(id) +
-    (espionageShown(game.sectorZeroToolsHidden())
-      ? `<button class="dp-spy" data-spy="treasury" data-seat="${id}" title="${t('comms.spy.treasury', { c: SPY_COST })}">🕵 ${t('log.spy.kind.treasury')}</button>` +
-        `<button class="dp-spy" data-spy="fleets" data-seat="${id}" title="${t('comms.spy.fleets', { c: SPY_COST })}">🕵 ${t('spy.op.fleets')}</button>`
-      : '') +
-    `<button class="dp-msg" data-msgseat="${id}">✉</button></div>` +
+    }).join('') + mapShareBtnHtml(id)
+  );
+}
+/** Предложение обмена картами и ответ в ленте личной переписки. */
+function mapOffersHtml(id: string): string {
+  const s = game.state();
+  const ME = game.me();
+  if (!s.players[id] || id === ME) return '';
+  const who = esc(sessionName(id));
+  const cards: string[] = [];
+  const incoming = (what: string, accept: string, kind: 'stance' | 'map'): string =>
+    `<div class="dp-offer in"><span>${t('diplo.offer.in', { who, what })}</span>` +
+    accept +
+    `<button class="btn-x" data-decline="${kind}" data-seat="${id}" aria-label="${esc(t('diplo.offer.decline'))}">✕</button></div>`;
+  if (hasMapShareOffer(s, id, ME) && !hasMapShare(s, ME, id)) {
+    cards.push(
+      incoming(
+        t('comms.mapshare'),
+        `<button class="dp-map dp-acc" data-mapseat="${id}" aria-label="${esc(t('diplo.offer.accept'))}">✓</button>`,
+        'map',
+      ),
+    );
+  }
+  if (hasMapShareOffer(s, ME, id)) {
+    cards.push(
+      `<div class="dp-offer out">⏳ ${t('diplo.offer.out', { what: t('comms.mapshare') })}</div>`,
+    );
+  }
+  return cards.join('');
+}
+/** Ответ на висящее предложение стойки прямо в строке переписки: входящее — «принять /
+ *  отказаться» (те же кнопки и запреты, что в ростере), своё — «ждём ответа». */
+function offerControlsHtml(id: string, st: DiplomaticStance, mine: boolean): string {
+  if (mine) return `<span class="dp-wait">⏳ ${t('diplo.offer.waiting')}</span>` + withdrawButton(id, st);
+  const s = game.state();
+  const ME = game.me();
+  // Союз сверх вместимости или с членом чужой коалиции ядро отобьёт: кнопка гаснет
+  // с той же причиной, что и кнопка союза в ростере.
+  const bar = st === 'alliance' ? allianceBar(id) : coalitionTreatyLocked(s, ME, id) ? 'err.coalition-leaving' : null;
+  const barAttr = bar ? ` disabled title="${esc(t(bar))}"` : '';
+  return (
+    `<button class="dp-act dp-acc" data-stance="${st}" data-seat="${id}" style="--sc:${game.stanceCol(st)}"${barAttr} aria-label="${esc(t('diplo.offer.accept'))}">✓</button>` +
+    `<button class="btn-x" data-decline="stance" data-seat="${id}" aria-label="${esc(t('diplo.offer.decline'))}">✕</button>`
+  );
+}
+/** COAL-1: отказ от предложения места — стойки или обмена картами. */
+function declineFrom(seat: string, kind: string | undefined): void {
+  const ME = game.me();
+  if (kind === 'map') game.playerOrder(shareMap(ME, seat, false));
+  else game.playerOrder(declineOffer(ME, seat));
+}
+function withdrawButton(seat: string, stance: DiplomaticStance | null): string {
+  if (!stance || !supportsMatchAction('diplomacy.withdraw') || game.state().players[game.me()]?.status !== 'active') return '';
+  const label = t('diplo.offer.withdraw', { stance: stanceRu(stance) });
+  return `<button type="button" class="dp-dec" data-withdraw="${stance}" data-seat="${esc(seat)}">${esc(label)}</button>`;
+}
+
+function withdrawTo(seat: string, stance: DiplomaticStance): void {
+  const me = game.me();
+  if (supportsMatchAction('diplomacy.withdraw') && getOffer(game.state(), me, seat) === stance)
+    game.playerOrder(withdrawOffer(me, seat, stance));
+}
+
+export function showWithdrawnOffer(from: string, to: string, stance: DiplomaticStance): void {
+  const me = game.me();
+  if (me === from || me === to) {
+    const line = t('log.diplo.withdrawn', { who: sessionName(from), stance: stanceRu(stance) });
+    game.note(line);
+    pushMsg(me === from ? to : from, line, true, from);
+  }
+  if (diploOpen && diploTab === 'diplo') renderDiplo();
+}
+
+function seatDiploActionsHtml(id: string): string {
+  return (
+    `<div class="dp-actions">` +
+    stanceButtonsHtml(id) +
+    withdrawButton(id, getOffer(game.state(), game.me(), id)) +
+    (canMessageSeat(id) ? `<button class="dp-msg" data-msgseat="${esc(id)}">✉</button>` : '') +
+    '</div>' +
     intelRowHtml(id)
   );
 }
-function diploRowsHtml(): string {
+function diploRoster(): string {
   const s = game.state();
-  const ME = game.me();
-  const NAME = game.names();
-  const others = diploSeats().filter((id) => id !== ME);
-  const byName = (a: string, b: string) => (NAME[a] ?? a).localeCompare(NAME[b] ?? b);
-  if (diploSort === 'name') others.sort(byName);
-  else if (diploSort === 'worlds') others.sort((a, b) => worldsOf(b) - worldsOf(a) || byName(a, b));
-  else
-    others.sort(
-      (a, b) => STANCE_RANK[getStance(s, ME, a)] - STANCE_RANK[getStance(s, ME, b)] || byName(a, b),
-    );
-  const ordered = [ME, ...others].filter(diploPasses);
-  // Keep the expansion in sync with visibility: if a filter (or a stance/capture change
-  // that re-renders) hides the expanded seat, drop the expansion — otherwise the row
-  // re-opens itself when that seat later re-enters the list.
-  if (diploExpanded && !ordered.includes(diploExpanded)) diploExpanded = null;
-  if (!ordered.length) return `<div class="dp-empty">${t('comms.filter.empty')}</div>`;
-  return ordered
-    .map((id) => {
-      const bdg = seatBadge(id);
-      const col = game.ownerColor(id);
-      const w = worldsOf(id);
-      const isMe = id === ME;
-      const st = isMe ? null : getStance(s, ME, id);
-      const stanceTag = isMe
-        ? `<span class="dp-tag">${t('comms.you')}</span>`
-        : `<span class="dp-stance" style="color:${game.stanceCol(st!)};border-color:${game.stanceCol(st!)}">${stanceRu(st!)}</span>`;
-      // Bots (AI seats) carry a favour meter toward you; humans/you don't.
-      const favBar = !isMe && isAiSeat(id) ? favourBarHtml(id) : '';
-      const expanded = diploExpanded === id && !isMe;
-      const actions = expanded ? seatDiploActionsHtml(id) : '';
-      return (
-        `<div class="dp-row${expanded ? ' open' : ''}${isMe ? ' me' : ''}"${isMe ? '' : ` data-seat="${id}"`}>` +
-        `<span class="dp-ic" style="color:${col}">${bdg.icon}</span>` +
-        `<span class="dp-name">${esc(NAME[id] ?? id)} <em>${bdg.tag}</em></span>` +
-        `<span class="dp-w" title="${t('comms.provinces')}">⬣ ${w}</span>` +
-        stanceTag +
-        favBar +
-        `</div>` +
-        actions
-      );
-    })
-    .join('');
+  const worlds: Record<string, number> = {};
+  for (const p of Object.values(s.planets))
+    if (p.owner && !isForkSite(p)) worlds[p.owner] = (worlds[p.owner] ?? 0) + 1;
+  const all: DiploParticipant[] = diploSeats().map((id) => ({
+    id, name: sessionName(id),
+    kind: isAiSeat(id) ? 'ai' : 'human', worlds: worlds[id] ?? 0,
+    stance: id === game.me() ? null : getStance(s, game.me(), id),
+  }));
+  const options = { sort: diploSort, query: diploQuery, stances: diploStanceFilter,
+    kinds: diploTypeFilter, locale: LOCALE };
+  const rows = selectDiploRoster(all, options);
+  return diploRosterHtml({ ...options, rows, total: all.length, unread: unreadFrom, toolsOpen: diploToolsOpen,
+    ownerColor: (id) => game.ownerColor(id), stanceCol: (st) => game.stanceCol(st),
+    stanceLabel: stanceRu, badge: seatBadge, favour: favourBarHtml });
 }
 
 // --- conversations (messages tab: list of chats + the open thread) -----------
@@ -551,108 +656,101 @@ export const conversations = initConversations({
   state: () => game.state(),
   me: () => game.me(),
   messages: () => sessionMessages,
-  nameOf: (id) => game.names()[id] ?? id,
+  unread: (seat) => unreadFrom(seat),
+  history: (key, recent) => scrollback.view(key, recent),
+  nameOf: sessionName,
+  placeName: id => game.placeName(id),
   seats: diploSeats,
+  canMessageSeat,
   seatBadge,
   fmtStamp,
   ownerColor: (owner) => game.ownerColor(owner),
+  mapOffersHtml,
+  offerControlsHtml,
+  stanceLabel: stanceRu,
 });
 
-/** SPY-UX (плейтест, вариант 1): весь шпионаж в одном месте — активные окна интела
- *  с таймерами, операции по каждому противнику (те же .dp-spy обработчики, что и в
- *  ростере) и сессионный журнал попыток. Разведка мира остаётся на карточке планеты
- *  (нужна цель) — вкладка ведёт к ней подсказкой. */
-function intelTabHtml(): string {
-  const s = game.state();
-  const ME = game.me();
-  const NAME = game.names();
-  const grantLabel = (g: IntelGrant): string =>
-    g.kind === 'treasury'
-      ? t('log.spy.what.treasury', { who: NAME[g.target] ?? g.target })
-      : g.kind === 'fleets'
-        ? t('log.spy.what.fleets', { who: NAME[g.target] ?? g.target })
-        : t('log.spy.what.world', { at: game.placeName(g.target) });
-  const rows = game
-    .myIntel()
-    .sort((a, b) => a.until - b.until)
-    .map((g) => {
-      const left = Math.max(0, Math.ceil((g.until - s.time) / HOUR));
-      const jump = g.kind === 'planet' ? ` data-iw="${esc(g.target)}"` : '';
-      return (
-        `<div class="in-row"${jump}><span class="in-k">🗝</span><b>${esc(grantLabel(g))}</b>` +
-        `<span class="in-t">⏳ ${t('fmt.hours', { n: left })}</span>${g.kind === 'planet' ? '<span class="in-go">↪</span>' : ''}</div>`
-      );
-    })
-    .join('');
-  const ops = Object.keys(s.players)
-    .filter((id) => id !== ME)
-    .map(
-      (id) =>
-        `<div class="in-row"><b>${esc(NAME[id] ?? id)}</b>` +
-        `<button class="dp-spy" data-spy="treasury" data-seat="${id}">🕵 ${t('log.spy.kind.treasury')}</button>` +
-        `<button class="dp-spy" data-spy="fleets" data-seat="${id}">🕵 ${t('spy.op.fleets')}</button></div>`,
-    )
-    .join('');
-  const log = [...spyLog]
-    .reverse()
-    .map((e) => `<div class="in-log">${gameStamp(e.at)} · ${esc(e.text)}</div>`)
-    .join('');
-  return (
-    `<div class="dp-list in-list">` +
-    `<div class="in-hint">${t('spy.note', { c: SPY_COST })}</div>` +
-    `<div class="in-sec">${t('spy.windows.title')}</div>` +
-    (rows || `<div class="in-empty">${t('spy.windows.empty')}</div>`) +
-    `<div class="in-sec">${t('spy.ops.title')}</div>` +
-    (ops || `<div class="in-empty">${t('spy.ops.empty')}</div>`) +
-    `<div class="in-sec">${t('spy.log.title')}</div>` +
-    (log || `<div class="in-empty">${t('spy.log.empty')}</div>`) +
-    `</div>`
-  );
+/** The seat lookup arrives after welcome. Keep an open conversation's draft and focus. */
+export function refreshSessionIdentities(): void {
+  if (diploOpen && diploTab === 'msgs') {
+    refreshThreadDiplo();
+    const heading = document.querySelector('#diplo .dp-thhead [data-nickseat]');
+    if (heading) heading.textContent = sessionName(conversations.current());
+  } else if (diploOpen) renderDiplo();
+  refreshOpenPlayerCard();
+  game.refreshChat();
 }
-export function renderDiplo(): void {
+export function refreshOpenPlayerCard(): void {
+  const el = document.getElementById('playercard');
+  if (!el?.classList.contains('show')) return;
+  el.innerHTML = `<div class="pcbox">${el.dataset.seat ? seatCardHtml(el.dataset.seat) : playerCardHtml()}</div>`;
+}
+export function renderDiplo(resetRosterScroll = false): void {
   const el = document.getElementById('diplo');
   if (!el) return;
-  // Вкладки «Шпионаж» в забеге Sector Zero нет: открытая до забега не переживает вход в него.
-  const spyTab = espionageShown(game.sectorZeroToolsHidden());
-  if (!spyTab && diploTab === 'intel') diploTab = 'diplo';
-  const tabBtn = (k: 'diplo' | 'msgs' | 'intel', label: string) =>
+  const restoreUi = diploTab === 'diplo' ? rememberRosterUi(el, resetRosterScroll) : () => {};
+  const tabBtn = (k: 'diplo' | 'msgs', label: string) =>
     `<button class="dp-tab${diploTab === k ? ' on' : ''}" data-tab="${k}">${label}</button>`;
-  const sortBtn = (k: typeof diploSort, label: string) =>
-    `<button class="dp-sortb${diploSort === k ? ' on' : ''}" data-sort="${k}">${label}</button>`;
-  const stChip = (k: DiplomaticStance) =>
-    `<button class="dp-fchip${diploStanceFilter.has(k) ? ' on' : ''}" data-fstance="${k}" style="--sc:${game.stanceCol(k)}">${stanceRu(k)}</button>`;
-  const tyChip = (k: 'human' | 'ai', label: string) =>
-    `<button class="dp-fchip ty${diploTypeFilter.has(k) ? ' on' : ''}" data-ftype="${k}">${label}</button>`;
-  const anyFilter = diploStanceFilter.size || diploTypeFilter.size;
-  const filterRow =
-    `<div class="dp-filters"><span>${t('diplo.filter')}:</span>` +
-    STANCES.map(stChip).join('') +
-    `<span class="dp-fsep"></span>${tyChip('human', '☻ ' + t('diplo.filter.human'))}${tyChip('ai', '⌬ ' + t('diplo.filter.ai'))}` +
-    (anyFilter
-      ? `<button class="dp-fclear" data-fclear="1">${t('diplo.filter.reset')}</button>`
-      : '') +
-    `</div>`;
+  readVisibleThread();
   const body =
     diploTab === 'diplo'
-      ? `<div class="dp-sorts"><span>${t('diplo.sort')}:</span>${sortBtn('name', t('diplo.sort.name'))}${sortBtn('worlds', t('diplo.sort.provinces'))}${sortBtn('stance', t('diplo.sort.stance'))}</div>` +
-        filterRow +
-        `<div class="dp-list">${diploRowsHtml()}</div>`
-      : diploTab === 'intel'
-        ? intelTabHtml()
-        : `<div class="dp-convo">${conversations.listHtml()}${conversations.threadHtml()}</div>`;
+      ? diploRoster()
+      : `<div class="dp-convo ${msgsView}">${conversations.listHtml()}${conversations.threadHtml()}</div>`;
   el.innerHTML =
     `<div class="dpbox">` +
-    `<div class="dp-head"><b>${t('diplo.win.title')}</b>${tabBtn('diplo', t('diplo.tab.diplomacy'))}${tabBtn('msgs', t('diplo.tab.messages'))}${spyTab ? tabBtn('intel', t('diplo.tab.espionage')) : ''}<button class="dp-close btn-x">✕</button></div>` +
+    `<div class="dp-head"><b>${t('diplo.win.title')}</b>${tabBtn('diplo', t('diplo.tab.diplomacy'))}${tabBtn('msgs', t('diplo.tab.messages'))}<button class="dp-close btn-x">✕</button></div>` +
     body +
     `</div>`;
-  if (diploTab === 'msgs') scrollFeedToEnd();
+  restoreUi();
+  if (diploTab === 'msgs') { requestChatPage(conversations.current()); renderDiploFeed(); scrollFeedToEnd(); }
+}
+function readVisibleThread(): void {
+  if (diploOpen && diploTab === 'msgs' && (msgsView === 'thread' || !document.body?.classList.contains('mobile-ui')))
+    readThread(conversations.current());
+}
+/** COAL-1: после дипломатического пакета — список чатов и карточки предложений в
+ *  открытой личке, не трогая поле ввода (полу-набранная реплика переживает). */
+export function refreshThreadDiplo(): void {
+  if (!diploOpen || diploTab !== 'msgs') return;
+  // Список может сам сменить открытый канал (распалась коалиция → общий чат). Тогда
+  // перерисовывается вся вкладка: иначе шапка и поле ввода остались бы от старого
+  // канала, и реплика для союзников ушла бы в общий чат.
+  readVisibleThread();
+  const was = conversations.current();
+  const listHtml = conversations.listHtml();
+  if (conversations.current() !== was) return renderDiplo();
+  requestChatPage(was);
+  const list = document.querySelector('#diplo .dp-cvlist');
+  if (list) {
+    const scrolled = list.scrollTop;
+    list.outerHTML = listHtml;
+    const fresh = document.querySelector('#diplo .dp-cvlist');
+    if (fresh) fresh.scrollTop = scrolled;
+  }
+  const relation = document.querySelector('#diplo .dp-relation');
+  if (relation) relation.textContent = stanceRu(getStance(game.state(), game.me(), was));
+  document.querySelector('dialog.dp-menu[open]')?.dispatchEvent(new Event('diplo-refresh'));
+  // Запросы в самой переписке тоже живые: принятое или отозванное гасит свои кнопки.
+  renderDiploFeed();
 }
 /** Patch just the open thread's feed (so a new line doesn't wipe a half-typed reply). */
 export function renderDiploFeed(): void {
   const feed = document.getElementById('dp-feed');
   if (!feed) return;
-  feed.innerHTML = conversations.feedInnerHtml();
-  feed.scrollTop = feed.scrollHeight;
+  const bottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 12;
+  const key = conversations.current();
+  const previous = scrollback.canLoad(key) ? `<button class="dp-older btn-quiet">${t('chat.older')}</button>` : '';
+  feed.innerHTML = previous + conversations.feedInnerHtml();
+  if (bottom) feed.scrollTop = feed.scrollHeight;
+}
+export function takeChatPage(query: import('../../packages/protocol/src/index').ChatHistoryQuery,
+  messages: import('../../packages/protocol/src/index').ChatMessage[], more: boolean): void {
+  if (!scrollback.accept(query, messages, more)) return;
+  const feed = document.getElementById('dp-feed');
+  if (!feed) return;
+  const height = feed.scrollHeight, top = feed.scrollTop;
+  renderDiploFeed();
+  feed.scrollTop = query.before ? top + feed.scrollHeight - height : feed.scrollHeight;
 }
 function scrollFeedToEnd(): void {
   const feed = document.getElementById('dp-feed');
@@ -670,7 +768,6 @@ function sendDiploMsg(): void {
   dispatchChat(conversations.current(), text); // NET: server relay + echo; solo: local append
   if (input) {
     input.value = '';
-    input.focus();
   }
 }
 /** Ping the selected province into the coalition channel — also a clickable map
@@ -697,7 +794,6 @@ function pingSelected(): void {
   }
   if (input) {
     input.value = '';
-    input.focus();
   }
 }
 
@@ -705,14 +801,29 @@ function pingSelected(): void {
  *  `main.ts` один раз. */
 export function initDiploWindow(host: DiploWindowHost): void {
   game = host;
+  initSpyWindow(host);
+  mountChatTranslation();
   const playerCardEl = document.getElementById('playercard');
   if (playerCardEl) {
     playerCardEl.addEventListener('click', (e) => {
       const tg = e.target as HTMLElement;
       // Match dossier → career dossier: close this card, open the profile sheet.
+      if (tg.closest('.pc-reports') && game.reportSession) {
+        const seat = playerCardEl.dataset.seat;
+        const nick = seat && game.seatNick(seat);
+        if (seat && !nick) return;
+        if (seat && nick) {
+          const messages = [seat, CH_SESSION, COALITION].flatMap(conversations.messagesOf);
+          openReports(game.reportSession, { seat, nick }, messages);
+        } else openReports(game.reportSession);
+        return;
+      }
       if (tg.closest('.pc-dossier')) {
         const seat = playerCardEl.dataset.seat;
-        const login = seat ? game.state().players[seat]?.name : undefined;
+        // Логин — ник кресла: имя игрока в мире у сетевой партии — имя дома, и по нему
+        // профиль открывался бы пустым.
+        const login = seat ? game.seatNick(seat) : undefined;
+        if (seat && !login) return;
         playerCardEl.classList.remove('show');
         delete playerCardEl.dataset.seat;
         game.openProfile(login);
@@ -731,19 +842,19 @@ export function initDiploWindow(host: DiploWindowHost): void {
       // перерисовать после — дело экрана, и здесь это сама карточка (правило 1).
       const intent = diploIntent(tg);
       if (intent && intent.kind !== 'message') {
+        if (intent.kind === 'stance' && intent.stance === 'war') return showDiplomacy(intent.seat, true);
         if (intent.kind === 'stance') proposeStance(intent.seat, intent.stance as DiplomaticStance);
         else if (intent.kind === 'map') toggleMapShare(intent.seat);
-        else game.playerOrder(spyOn(game.me(), intent.seat, intent.what as 'treasury' | 'fleets'));
         refreshSeatCard(seat);
         return;
       }
       if (intent?.kind === 'message') {
+        if (!conversations.open(intent.seat)) return;
         playerCardEl.classList.remove('show');
         delete playerCardEl.dataset.seat;
-        openDiplo('msgs'); // hand off to the full message thread
-        conversations.open(intent.seat);
+        openDiplo('msgs');
+        msgsView = 'thread';
         renderDiplo();
-        document.getElementById('dp-text')?.focus();
       }
     });
   }
@@ -762,67 +873,98 @@ export function initDiploWindow(host: DiploWindowHost): void {
   if (diploEl) {
     diploEl.addEventListener('click', (e) => {
       const tg = e.target as HTMLElement;
+      const menuSeat = tg.closest<HTMLElement>('[data-diplomacy]')?.dataset.diplomacy;
+      if (menuSeat) return showDiplomacy(menuSeat);
+      const treaty = tg.closest<HTMLElement>('[data-treaty]');
+      if (treaty) {
+        const seat = conversations.current();
+        openTreatyDialog(game, seat, marketGoods(data), sessionName(seat), treaty.dataset.treaty!, treaty.dataset.id ? Number(treaty.dataset.id) : undefined);
+        return;
+      }
       if (tg.id === 'diplo' || tg.closest('.dp-close')) return closeDiplo();
+      // Ник в строке — профиль игрока, а не раскрытие строки под ним.
+      const prof = (tg.closest('.dp-prof') as HTMLElement | null)?.dataset.prof;
+      if (prof) return openSeatCard(prof);
       const tab = (tg.closest('.dp-tab') as HTMLElement | null)?.dataset.tab;
       if (tab) {
-        diploTab = tab as 'diplo' | 'msgs' | 'intel';
+        diploTab = tab as 'diplo' | 'msgs';
         renderDiplo();
         return;
       }
-      const sort = (tg.closest('.dp-sortb') as HTMLElement | null)?.dataset.sort;
-      if (sort) {
-        diploSort = sort as typeof diploSort;
+      if (tg.closest('.dp-ftoggle')) {
+        diploToolsOpen = !diploToolsOpen;
         renderDiplo();
+        return;
+      }
+      const sort = tg.closest('[data-sort-worlds]') ? 'worlds'
+        : (tg.closest('.dp-sortb') as HTMLElement | null)?.dataset.sort;
+      if (sort === 'name' || sort === 'worlds' || sort === 'stance') {
+        diploSort = nextDiploSort(diploSort, sort as DiploSort);
+        renderDiplo(true);
         return;
       }
       const fstance = (tg.closest('.dp-fchip[data-fstance]') as HTMLElement | null)?.dataset
         .fstance;
       if (fstance) {
         toggleSet(diploStanceFilter, fstance as DiplomaticStance);
-        renderDiplo();
+        renderDiplo(true);
         return;
       }
       const ftype = (tg.closest('.dp-fchip[data-ftype]') as HTMLElement | null)?.dataset.ftype;
       if (ftype) {
         toggleSet(diploTypeFilter, ftype as 'human' | 'ai');
-        renderDiplo();
+        renderDiplo(true);
         return;
       }
       if (tg.closest('.dp-fclear')) {
         diploStanceFilter.clear();
         diploTypeFilter.clear();
-        renderDiplo();
+        diploQuery = '';
+        renderDiplo(true);
+        return;
+      }
+      // COAL-1: «отказаться» в карточке предложения внутри лички.
+      const withdrawal = tg.closest<HTMLElement>('[data-withdraw][data-seat]');
+      if (withdrawal?.dataset.seat) {
+        const stance = STANCES.find(value => value === withdrawal.dataset.withdraw);
+        if (stance) withdrawTo(withdrawal.dataset.seat, stance);
+        return;
+      }
+      const dec = tg.closest('[data-decline]') as HTMLElement | null;
+      if (dec?.dataset.seat) {
+        declineFrom(dec.dataset.seat, dec.dataset.decline);
+        refreshThreadDiplo();
         return;
       }
       // Тот же разбор, что и у карточки игрока (`diploClick.ts`, REFM-139) — а перерисовку
-      // здесь делает окно целиком. Письмо ниже: между ним и шпионом стоит окно интела, и
-      // порядок ветвей сохранён (правило 3).
+      // здесь делает окно целиком. Письмо ниже: перед ним стоит окно интела, и порядок
+      // ветвей сохранён (правило 3).
       const intent = diploIntent(tg);
       if (intent && intent.kind !== 'message') {
+        if (intent.kind === 'stance' && intent.stance === 'war') return showDiplomacy(intent.seat, true);
         if (intent.kind === 'stance') proposeStance(intent.seat, intent.stance as DiplomaticStance);
         else if (intent.kind === 'map') toggleMapShare(intent.seat);
-        else game.playerOrder(spyOn(game.me(), intent.seat, intent.what as 'treasury' | 'fleets'));
-        renderDiplo(); // the intel row (or the rejection note) reflects the outcome
-        return;
-      }
-      const iw = (tg.closest('[data-iw]') as HTMLElement | null)?.dataset.iw;
-      if (iw) {
-        closeDiplo(); // карта должна быть видна — перелетаем к миру из окна интела
-        game.focusWorld(iw);
+        if (diploTab === 'msgs') refreshThreadDiplo();
+        else renderDiplo();
         return;
       }
       if (intent?.kind === 'message') {
-        conversations.open(intent.seat);
+        if (!conversations.open(intent.seat)) return;
         diploTab = 'msgs';
+        msgsView = 'thread';
         renderDiplo();
-        document.getElementById('dp-text')?.focus();
         return;
       }
       const convo = (tg.closest('.dp-cv') as HTMLElement | null)?.dataset.convo;
       if (convo) {
-        conversations.open(convo);
+        if (!conversations.open(convo)) return;
+        msgsView = 'thread';
         renderDiplo();
-        document.getElementById('dp-text')?.focus();
+        return;
+      }
+      if (tg.closest('.dp-back')) {
+        msgsView = 'list';
+        renderDiplo();
         return;
       }
       if (tg.closest('.dp-ping')) return pingSelected();
@@ -830,12 +972,14 @@ export function initDiploWindow(host: DiploWindowHost): void {
       if (nick) return openSeatCard(nick);
       const ping = (tg.closest('.dp-line.ping') as HTMLElement | null)?.dataset.ping;
       if (ping) return game.jumpToPing(ping);
+      if (tg.closest('.dp-older')) return requestChatPage(conversations.current(), true);
       if (tg.closest('.dp-send')) return sendDiploMsg();
-      const row = tg.closest('.dp-row') as HTMLElement | null;
-      if (row?.dataset.seat) {
-        diploExpanded = diploExpanded === row.dataset.seat ? null : row.dataset.seat;
-        renderDiplo();
-      }
+    });
+    diploEl.addEventListener('input', (e) => {
+      const input = e.target as HTMLInputElement;
+      if (input.id !== 'dp-search') return;
+      diploQuery = input.value.slice(0, 120);
+      renderDiplo(true);
     });
     // Enter sends the composed message.
     diploEl.addEventListener('keydown', (e) => {

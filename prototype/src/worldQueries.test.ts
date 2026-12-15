@@ -79,6 +79,7 @@ function host(world: GameState, opts: { me?: string; lock?: TileLock } = {}) {
     lock: opts.lock ?? null,
     notes: [] as string[],
     orders: [] as Action[],
+    accepted: true,
   };
   initWorldQueries({
     world: () => h.world,
@@ -87,7 +88,7 @@ function host(world: GameState, opts: { me?: string; lock?: TileLock } = {}) {
     placeName: (id) => `«${id}»`,
     playerOrder: (a) => {
       h.orders.push(a);
-      return true;
+      return h.accepted;
     },
     buildingLocked: () => h.lock,
   });
@@ -164,7 +165,7 @@ describe('REFM-242 — очередь стройки из ядра', () => {
     expect(coreQueue(pid, 'buildings').map((q) => [q.kind, q.building])).toEqual([
       ['upgrade', 'radar'],
     ]);
-    expect(coreQueue(pid, 'units')).toEqual([]);
+    expect(coreQueue(pid, 'ships')).toEqual([]);
     expect(coreQueue('нет-такого', 'buildings')).toEqual([]);
   });
 
@@ -184,7 +185,7 @@ describe('REFM-242 — очередь стройки из ядра', () => {
     host(s);
     const active = activeConstruction(pid, 'buildings');
     expect(active?.payload).toMatchObject({ kind: 'upgrade', building: 'mine' });
-    expect(activeConstruction(pid, 'units')).toBeNull();
+    expect(activeConstruction(pid, 'ships')).toBeNull();
   });
 
   it('остаток и процент стройки считаются по часам мира хоста', () => {
@@ -259,6 +260,16 @@ describe('REFM-242 — подписи стройки', () => {
 });
 
 describe('REFM-242 — заказ стройки', () => {
+  it('does not announce a queued order rejected by the host', () => {
+    const start = newGame();
+    const pid = home(start);
+    const h = host(after(start, upgradeBuilding('p1', pid, 'mine')));
+    h.accepted = false;
+    expect(enqueueBuild(pid, { kind: 'upgrade', id: 'radar', count: 1 })).toBe(false);
+    expect(h.orders).toHaveLength(1);
+    expect(h.notes).toEqual([]);
+  });
+
   it('свободная полоса: заказ уходит приказом своего места, тоста нет', () => {
     const s = newGame();
     const h = host(s);
@@ -349,7 +360,7 @@ describe('REFM-242 — стык с main.ts', () => {
       /\bfunction (myRes|afford|coreQueue|buildCost|queuedAction|activeConstruction|constructionLabel|buildDurationHours|timeLeft|progressPct|queuedLabel|enqueueBuild)\(/,
     );
     expect(MAIN).not.toMatch(/^const planet = /m);
-    expect(MAIN).toMatch(/import \{[^}]*\benqueueBuild\b[^}]*\} from '\.\/worldQueries';/);
+    expect(MAIN).toContain("from './worldQueries'");
     expect(OWNER).not.toMatch(/from '\.\/main'/);
   });
 });

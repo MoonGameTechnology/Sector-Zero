@@ -12,7 +12,7 @@ import {
 describe('createWelcomeModel', () => {
   it('describes the screen from the default strings', () => {
     const m = createWelcomeModel();
-    expect(m.title).toBe('VOID DOMINION');
+    expect(m.title).toBe('AVERION');
     expect(m.tagline).toBe(defaultStrings.tagline);
     expect(m.language).toBe(LOCALE);
     expect(m.legal.map((l) => l.id)).toEqual(['imprint', 'terms', 'privacy', 'support']);
@@ -27,10 +27,11 @@ describe('createWelcomeModel', () => {
     expect(m.languages.filter((l) => l.active).map((l) => l.id)).toEqual([LOCALE]);
   });
 
-  it('exposes Google + Apple as not-yet-available stubs (no Facebook)', () => {
+  it('exposes Discord as a real provider; Google + Apple stay stubs (no Facebook)', () => {
     const m = createWelcomeModel();
-    expect(m.providers.map((p) => p.id)).toEqual(['google', 'apple']);
-    expect(m.providers.every((p) => !p.available)).toBe(true);
+    expect(m.providers.map((p) => p.id)).toEqual(['discord', 'google', 'apple']);
+    expect(m.providers.find((p) => p.id === 'discord')?.available).toBe(true);
+    expect(m.providers.filter((p) => p.id !== 'discord').every((p) => !p.available)).toBe(true);
   });
 
   it('is i18n-driven — a custom strings bundle flows through', () => {
@@ -38,11 +39,11 @@ describe('createWelcomeModel', () => {
       ...defaultStrings,
       title: 'VD',
       newPlayer: 'New',
-      providerLabels: { google: 'G', apple: 'A' },
+      providerLabels: { google: 'G', apple: 'A', discord: 'D' },
     });
     expect(m.title).toBe('VD');
     expect(m.newPlayerLabel).toBe('New');
-    expect(m.providers.map((p) => p.label)).toEqual(['G', 'A']);
+    expect(m.providers.map((p) => p.label)).toEqual(['D', 'G', 'A']);
   });
 
   it('produces a JSON-serialisable model', () => {
@@ -94,6 +95,15 @@ describe('resolveWelcomeAction', () => {
       route: 'browse',
       mode: 'returning',
       provider: 'apple',
+    });
+  });
+
+  it('routes Discord as a real returning sign-in (AC-1.1)', () => {
+    expect(resolveWelcomeAction({ kind: 'signIn', provider: 'discord' }, model)).toEqual({
+      ok: true,
+      route: 'browse',
+      mode: 'returning',
+      provider: 'discord',
     });
   });
 

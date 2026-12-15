@@ -17,7 +17,9 @@
     "capturable": true,
     "buildable": true,
     "orbit": false,
-    "allowedBuildings": ["metal_station"],
+    "allowedBuildings": [
+      "metal_station"
+    ],
     "appearance": {
       "color": "#d6a645",
       "label": "asteroid field",
@@ -65,7 +67,9 @@
     "capturable": true,
     "buildable": true,
     "orbit": false,
-    "allowedBuildings": ["metal_station"],
+    "allowedBuildings": [
+      "metal_station"
+    ],
     "appearance": {
       "color": "#5a4a4a",
       "label": "dead world",
@@ -190,7 +194,8 @@
       "label": "Black Hole",
       "shape": "marker"
     },
-    "traversable": false
+    "traversable": false,
+    "overflight": false
   },
   "asteroid_cluster": {
     "name": "Dense Asteroid Cluster",
@@ -198,7 +203,9 @@
     "capturable": true,
     "buildable": true,
     "orbit": false,
-    "allowedBuildings": ["metal_station"],
+    "allowedBuildings": [
+      "metal_station"
+    ],
     "appearance": {
       "color": "#c98a3a",
       "label": "dense cluster",
@@ -218,5 +225,150 @@
       "shape": "marker"
     },
     "traversable": false
+  },
+  "accretion_disk": {
+    "name": "Accretion Disk",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#ff9a4a",
+      "label": "accretion disk",
+      "shape": "marker"
+    },
+    "traversable": false,
+    "overflight": false
+  },
+  "star": {
+    "name": "Star",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#ffd36a",
+      "label": "star",
+      "shape": "marker"
+    },
+    "traversable": false,
+    "overflight": false
+  },
+  "corona": {
+    "name": "Corona",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#ffd36a",
+      "label": "corona",
+      "shape": "marker"
+    },
+    "traversable": false,
+    "overflight": false
+  },
+  "dust_shell": {
+    "name": "Dust Shell",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#ff6f4f",
+      "label": "dust shell",
+      "shape": "marker"
+    },
+    "traversable": false,
+    "overflight": false
+  },
+  "stellar_wind": {
+    "name": "Stellar Wind",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#8fc0ff",
+      "label": "stellar wind",
+      "shape": "marker"
+    },
+    "traversable": false,
+    "overflight": false
+  },
+  "planetary_nebula": {
+    "name": "Planetary Nebula",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#7ff0d0",
+      "label": "planetary nebula",
+      "shape": "marker"
+    },
+    "traversable": false,
+    "overflight": false
+  },
+  "pulsar_wind": {
+    "name": "Pulsar Wind",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#8ff0ff",
+      "label": "pulsar wind",
+      "shape": "marker"
+    },
+    "traversable": false,
+    "overflight": false
+  },
+  "circumbinary_disk": {
+    "name": "Circumbinary Disk",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": false,
+    "orbit": false,
+    "allowedBuildings": [],
+    "appearance": {
+      "color": "#ffe7a8",
+      "label": "circumbinary disk",
+      "shape": "marker"
+    },
+    "traversable": false,
+    "overflight": false
+  },
+  "station_site": {
+    "name": "Space Fortress",
+    "scoreValue": 0,
+    "capturable": false,
+    "buildable": true,
+    "orbit": false,
+    "traversable": false,
+    "allowedBuildings": [
+      "station_shipyard",
+      "station_sensor",
+      "station_reactor",
+      "station_fabricator",
+      "station_hangar",
+      "station_medbay",
+      "station_shield",
+      "station_defense"
+    ],
+    "appearance": {
+      "color": "#5f8f8c",
+      "label": "fork fortress",
+      "shape": "station"
+    },
+    "stationable": false,
+    "bombardable": false
   }
 }

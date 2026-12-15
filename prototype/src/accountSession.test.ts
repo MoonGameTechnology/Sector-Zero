@@ -29,7 +29,6 @@ const BASE = 'ws://srv.test:8080';
 const HTTP = 'http://srv.test:8080';
 
 let cell: Map<string, string>;
-let page: Map<string, { style: { display: string }; value: string }>;
 let calls: Call[];
 let server: (url: string) => Reply;
 let href: string;
@@ -43,10 +42,6 @@ const reply = (status: number, body?: unknown): Reply => ({
     return body;
   },
 });
-const el = (id: string) => {
-  if (!page.has(id)) page.set(id, { style: { display: 'unset' }, value: '' });
-  return page.get(id)!;
-};
 /** Что ушло в теле запроса по этому пути. */
 const sent = (path: string): Record<string, string> => {
   const call = calls.find((c) => c.url === `${HTTP}${path}`);
@@ -55,7 +50,6 @@ const sent = (path: string): Record<string, string> => {
 
 beforeEach(() => {
   cell = new Map();
-  page = new Map();
   calls = [];
   server = () => {
     throw new Error('сервер не должны были спрашивать');
@@ -67,7 +61,6 @@ beforeEach(() => {
     setItem: (k: string, v: string) => void cell.set(k, v),
     removeItem: (k: string) => void cell.delete(k),
   });
-  vi.stubGlobal('document', { getElementById: el });
   vi.stubGlobal('fetch', async (url: string, init?: Call['init']) => {
     calls.push({ url, init });
     return server(url);
@@ -113,21 +106,19 @@ describe('REFM-215 — режим сервера', () => {
     expect(acc.authMode).toBe('unknown');
   });
 
-  it('живое «да» включает аккаунты и показывает строку пароля обозревателя', async () => {
+  it('живое «да» включает аккаунты', async () => {
     const { acc } = await boot();
     server = () => reply(200, { enabled: true });
     expect(await acc.probeAuthMode(BASE)).toBe('accounts');
     expect(acc.authMode).toBe('accounts');
     expect(calls.map((c) => c.url)).toEqual([`${HTTP}/auth/status`]);
-    expect(el('cpassrow').style.display).toBe('');
   });
 
-  it('404 — аккаунтов нет и строка пароля спрятана; обрыв — снова «не знаю»', async () => {
+  it('404 — аккаунтов нет; обрыв — снова «не знаю»', async () => {
     const { acc } = await boot();
     server = () => reply(404);
     expect(await acc.probeAuthMode(BASE)).toBe('nicks');
     expect(acc.authMode).toBe('nicks');
-    expect(el('cpassrow').style.display).toBe('none');
     server = () => {
       throw new TypeError('Failed to fetch');
     };
@@ -156,32 +147,27 @@ describe('REFM-215 — вход или регистрация', () => {
     const { acc, env } = await boot();
     expect(await acc.ensureSession(BASE, 'ab', 'long-enough')).toBeNull();
     expect(await acc.ensureSession(BASE, 'Ivan')).toBeNull();
-    expect(env.status).toEqual([t('acc.nick.rule'), t('acc.pass.rule')]);
+    expect(env.status).toEqual([t('acc.nick.rule'), t('acc.login-pass.rule')]);
     expect(calls).toEqual([]);
   });
 
-  it('пароль — с карточки, иначе из строки обозревателя; явный не перебивается даже пустой', async () => {
+  it('пароль — с карточки; явный не перебивается ею даже пустой', async () => {
     const { acc, env } = await boot();
     server = () => reply(200, { token: 'T' });
-    el('cpass').value = 'browser-pass';
-    await acc.ensureSession(BASE, 'Ivan');
-    expect(sent('/auth/login').password).toBe('browser-pass');
-    cell.clear();
-    calls = [];
     env.welcomePass = 'welcome-pass';
     await acc.ensureSession(BASE, 'Ivan');
     expect(sent('/auth/login').password).toBe('welcome-pass');
     cell.clear();
     calls = [];
     expect(await acc.ensureSession(BASE, 'Ivan', '')).toBeNull();
-    expect(env.status).toEqual([t('acc.pass.rule')]);
+    expect(env.status).toEqual([t('acc.login-pass.rule')]);
     expect(calls).toEqual([]);
   });
 
   it('вход пустил — сессия записана за позывным, регистрации и строки в ленте нет', async () => {
     const { acc, env } = await boot();
     server = () => reply(200, { token: 'T-old' });
-    expect(await acc.ensureSession(BASE, 'Ivan', 'secret-pass', 'a@b.c')).toBe('T-old');
+    expect(await acc.ensureSession(BASE, 'Ivan', 'secret-pass')).toBe('T-old');
     expect(calls.map((c) => c.url)).toEqual([`${HTTP}/auth/login`]);
     expect(calls[0]!.init?.method).toBe('POST');
     expect(sent('/auth/login')).toEqual({ login: 'Ivan', password: 'secret-pass' });
@@ -190,25 +176,26 @@ describe('REFM-215 — вход или регистрация', () => {
     expect(env.status).toEqual([]);
   });
 
-  it('новый позывной: 401 на входе → регистрация с почтой и «Аккаунт создан»', async () => {
+  it('новый позывной: явная регистрация с почтой и «Аккаунт создан»', async () => {
     const { acc, env } = await boot();
     server = (url) =>
       url.endsWith('/auth/login') ? reply(401, {}) : reply(201, { token: 'T-new' });
-    expect(await acc.ensureSession(BASE, 'Ivan', 'secret-pass', 'a@b.c')).toBe('T-new');
+    expect(await acc.ensureSession(BASE, 'Ivan', 'secret-pass', { email: 'a@b.c', terms: 'test-edition', ageConfirmed: true, emailTicket: 'challenge', emailCode: '123456' })).toBe('T-new');
     expect(sent('/auth/register')).toEqual({
       login: 'Ivan',
       password: 'secret-pass',
-      email: 'a@b.c',
+      email: 'a@b.c', emailTicket: 'challenge', emailCode: '123456', acceptedTerms: 'test-edition',
+      ageConfirmed: true,
     });
     expect(acc.sessionToken(BASE)).toBe('T-new');
     expect(env.notes).toEqual(['✔ ' + t('acc.created')]);
   });
 
-  it('401 на входе и 409 на регистрации — неверный пароль; почты не ввели — поля нет', async () => {
+  it('401 при входе — ошибка пароля, без скрытой регистрации', async () => {
     const { acc, env } = await boot();
     server = (url) => (url.endsWith('/auth/login') ? reply(401) : reply(409, {}));
     expect(await acc.ensureSession(BASE, 'Ivan', 'wrong-pass')).toBeNull();
-    expect(sent('/auth/register')).toEqual({ login: 'Ivan', password: 'wrong-pass' });
+    expect(calls.map(c => c.url)).toEqual([`${HTTP}/auth/login`]);
     expect(env.status).toEqual([t('acc.bad-pass')]);
     expect(cell.has(sessionKey(BASE))).toBe(false);
   });
@@ -227,6 +214,16 @@ describe('REFM-215 — вход или регистрация', () => {
 });
 
 describe('REFM-215 — билет на место', () => {
+  it('отказ дома называет отдельно и не стирает действующую сессию', async () => {
+    const { acc, env } = await boot();
+    const rec = JSON.stringify({ login: 'Ivan', token: 'S' });
+    cell.set(sessionKey(BASE), rec);
+    server = () => reply(400, { error: 'E_UNKNOWN_FACTION' });
+    expect(await acc.fetchJoinToken(BASE, 'm1', 'S', 'p1', 'crimson')).toBeNull();
+    expect(env.status).toEqual([t('acc.house-unavailable')]);
+    expect(cell.get(sessionKey(BASE))).toBe(rec);
+  });
+
   it('просит место с выбором и пропуском сессии, отдаёт оба поля', async () => {
     const { acc, env } = await boot();
     server = () => reply(200, { token: 'J', playerId: 'p3' });
@@ -347,5 +344,178 @@ describe('REFM-215 — проводка в main.ts', () => {
     expect(MAIN).not.toMatch(/\bholdJoinToken\b/);
     expect(JOIN.match(/holdJoinToken\(join\.token\);/g)).toHaveLength(1);
     expect(NETS.match(/holdJoinToken\(join\.token\);/g)).toHaveLength(1);
+  });
+});
+
+describe('acknowledged logout', () => {
+  it.each([204, 401, 500])('response %s only clears the local token after revocation or expiry', async (status) => {
+    const { acc } = await boot();
+    cell.set(sessionKey(BASE), JSON.stringify({ login: 'Pilot', token: 'private-token' }));
+    server = () => reply(status);
+    expect(await acc.signOutEverywhere(BASE)).toBe(status !== 500);
+    expect(acc.sessionToken(BASE)).toBe(status === 500 ? 'private-token' : null);
+    expect(calls[0]).toMatchObject({ url: `${HTTP}/auth/logout`, init: { method: 'POST', headers: { authorization: 'Bearer private-token' } } });
+  });
+
+  it.each([204, 401])('a delayed %s for the old account preserves a newer login and join pass', async (status) => {
+    const { acc } = await boot();
+    cell.set(sessionKey(BASE), JSON.stringify({ login: 'Ivan', token: 'old-session' }));
+    let finish!: (response: Reply) => void;
+    vi.stubGlobal('fetch', () => new Promise<Reply>(resolve => { finish = resolve; }));
+    const pending = acc.signOutEverywhere(BASE);
+    cell.set(sessionKey(BASE), JSON.stringify({ login: 'Petr', token: 'new-session' }));
+    acc.holdJoinToken('new-join-pass');
+    finish(reply(status));
+    expect(await pending).toBeNull();
+    expect(acc.sessionToken(BASE)).toBe('new-session');
+    expect(acc.takeJoinToken()).toBe('new-join-pass');
+  });
+});
+
+describe('account changes while joining or deleting', () => {
+  const remember = (login: string, token: string): void =>
+    void cell.set(sessionKey(BASE), JSON.stringify({ login, token }));
+  const requestId = '11111111-1111-4111-8111-111111111111';
+  const deletionKey = `vd.deletion.${HTTP}`;
+
+  it.each([200, 401])('a delayed join %s cannot use or clear a different account', async (status) => {
+    const { acc, env } = await boot();
+    remember('Ivan', 'old-session');
+    let finish!: (response: Reply) => void;
+    vi.stubGlobal('fetch', () => new Promise<Reply>(resolve => { finish = resolve; }));
+    const pending = acc.fetchJoinToken(BASE, 'm1', 'old-session');
+    remember('Petr', 'new-session');
+    finish(reply(status, { token: 'old-join-pass', playerId: 'p1' }));
+    expect(await pending).toBeNull();
+    expect(acc.sessionToken(BASE)).toBe('new-session');
+    expect(env.status).toEqual([]);
+  });
+
+  it.each([400, 401])('a delayed error body %s cannot report for or clear a newer account', async status => {
+    const { acc, env } = await boot();
+    remember('Ivan', 'old-session');
+    let finish!: (body: unknown) => void;
+    server = () => ({ ...reply(status), json: () => new Promise(resolve => { finish = resolve; }) });
+    const pending = acc.fetchJoinToken(BASE, 'm1', 'old-session');
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    remember('Petr', 'new-session');
+    finish({ error: status === 401 ? 'E_AUTH' : 'E_UNKNOWN_FACTION' });
+    expect(await pending).toBeNull();
+    expect(acc.sessionToken(BASE)).toBe('new-session');
+    expect(env.status).toEqual([]);
+  });
+
+  it('a join pass whose response body arrives after logout is discarded', async () => {
+    const { acc } = await boot();
+    remember('Ivan', 'old-session');
+    let finish!: (body: unknown) => void;
+    server = () => ({ ...reply(200), json: () => new Promise(resolve => { finish = resolve; }) });
+    const pending = acc.fetchJoinToken(BASE, 'm1', 'old-session');
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    cell.delete(sessionKey(BASE));
+    finish({ token: 'old-join-pass', playerId: 'p1' });
+    expect(await pending).toBeNull();
+  });
+
+  it.each(['digest', 'response', 'body'] as const)('deletion does not touch a new session while awaiting its %s', async phase => {
+    const { acc } = await boot();
+    remember('Ivan', 'old-session');
+    let finishDigest!: (digest: ArrayBuffer) => void;
+    let finishResponse!: (response: Reply) => void;
+    let finishBody!: (body: unknown) => void;
+    vi.stubGlobal('crypto', {
+      randomUUID: () => requestId,
+      subtle: { digest: () => phase === 'digest'
+        ? new Promise<ArrayBuffer>(resolve => { finishDigest = resolve; })
+        : Promise.resolve(new ArrayBuffer(32)) },
+    });
+    vi.stubGlobal('fetch', () => phase === 'response'
+      ? new Promise<Reply>(resolve => { finishResponse = resolve; })
+      : Promise.resolve(phase === 'body'
+        ? { ...reply(202), json: () => new Promise(resolve => { finishBody = resolve; }) }
+        : reply(202, { status: 'pending', requestId })));
+    const pending = acc.requestAccountDeletion(BASE, 'secret phrase');
+    if (phase !== 'digest') await vi.waitFor(() =>
+      expect(phase === 'response' ? finishResponse : finishBody).toBeTypeOf('function'));
+    remember('Petr', 'new-session');
+    acc.holdJoinToken('new-join-pass');
+    if (phase === 'digest') finishDigest(new ArrayBuffer(32));
+    else if (phase === 'response') finishResponse(reply(202, { status: 'pending', requestId }));
+    else finishBody({ status: 'pending', requestId });
+    expect(await pending).toBe('superseded');
+    expect(acc.sessionToken(BASE)).toBe('new-session');
+    expect(acc.takeJoinToken()).toBe('new-join-pass');
+    if (phase === 'digest') expect(cell.has(deletionKey)).toBe(false);
+  });
+
+  it.each([
+    '{broken-json',
+    JSON.stringify({ session: '0'.repeat(64), requestId: 'invalid-request-id' }),
+  ])('a damaged deletion retry record %s does not block a confirmed deletion', async record => {
+    const { acc } = await boot();
+    remember('Ivan', 'old-session');
+    cell.set(deletionKey, record);
+    vi.stubGlobal('crypto', {
+      randomUUID: () => requestId,
+      subtle: { digest: async () => new ArrayBuffer(32) },
+    });
+    server = () => reply(202, { status: 'pending', requestId });
+    expect(await acc.requestAccountDeletion(BASE, 'secret phrase')).toBe('pending');
+    expect(sent('/auth/delete-account')).toEqual({ password: 'secret phrase', confirm: 'DELETE', requestId });
+    expect(acc.sessionToken(BASE)).toBeNull();
+    expect(cell.has(deletionKey)).toBe(false);
+  });
+});
+
+describe('AC-0.2 — запомнить вход', () => {
+  const remembered = (login: string, token: string): void =>
+    void cell.set(sessionKey(BASE), JSON.stringify({ login, token }));
+
+  it('живая сессия заменяется продлённой — пароль не нужен', async () => {
+    const { acc } = await boot();
+    remembered('Ivan', 'T-old');
+    server = () => reply(200, { accountId: 'a1', login: 'Ivan', token: 'T-new' });
+    expect(await acc.resumeSession(BASE, 'ivan')).toBe('live');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      url: `${HTTP}/auth/refresh`,
+      init: { method: 'POST', headers: { authorization: 'Bearer T-old' } },
+    });
+    expect(acc.sessionRecord(BASE)).toEqual({ login: 'Ivan', token: 'T-new' });
+  });
+
+  it('401 стирает сессию, обрыв и сбой сервера её не трогают', async () => {
+    const { acc } = await boot();
+    remembered('Ivan', 'T-old');
+    server = () => reply(503, { error: 'E_AUTH_BUSY' });
+    expect(await acc.resumeSession(BASE, 'Ivan')).toBe('unknown');
+    server = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    expect(await acc.resumeSession(BASE, 'Ivan')).toBe('unknown');
+    expect(acc.sessionToken(BASE)).toBe('T-old');
+    server = () => reply(401, { error: 'E_AUTH' });
+    expect(await acc.resumeSession(BASE, 'Ivan')).toBe('gone');
+    expect(acc.sessionRecord(BASE)).toBeNull();
+  });
+
+  it('чужую сессию не продлевает и сервер не спрашивает', async () => {
+    const { acc } = await boot();
+    expect(await acc.resumeSession(BASE, 'Ivan')).toBeNull();
+    remembered('Petr', 'T-petr');
+    expect(await acc.resumeSession(BASE, 'Ivan')).toBeNull();
+    expect(calls).toEqual([]);
+    expect(acc.sessionToken(BASE)).toBe('T-petr');
+  });
+
+  it('запись, сменившуюся во время запроса, ответ не перезаписывает', async () => {
+    const { acc } = await boot();
+    remembered('Ivan', 'T-old');
+    server = () => {
+      remembered('Petr', 'T-petr'); // пока летел запрос, вошёл другой командир
+      return reply(200, { token: 'T-new' });
+    };
+    expect(await acc.resumeSession(BASE, 'Ivan')).toBe('unknown');
+    expect(acc.sessionRecord(BASE)).toEqual({ login: 'Petr', token: 'T-petr' });
   });
 });

@@ -87,14 +87,21 @@ async function boot(opts: { net?: boolean } = {}) {
   camera.frameMap(nodes);
   camera.setView({ scale: 1, x: 0, y: 0 });
   const fog = await import('./mapFog');
-  fog.initMapFog({ world: () => env.world, me: () => 'p1', net: () => opts.net ?? false, contacts: () => [], sight: () => [] });
+  fog.initMapFog({
+    world: () => env.world,
+    me: () => 'p1',
+    net: () => opts.net ?? false,
+    contacts: () => [],
+    sight: () => [],
+    planets: () => Object.values(env.world.planets),
+  });
   fog.refreshVision();
   const geo = await import('./fleetGeometry');
   geo.initFleetGeometry({
     world: () => env.world,
     me: () => 'p1',
     now: () => env.now,
-    lod: () => ({ scale: 1, art: 1, detail: 1, provinceDetail: 1, markerRadius: 3 }),
+    lod: () => ({ scale: 1, art: 1, detail: 1, provinceDetail: 1, showFleetCounts: true, markerRadius: 3 }),
     forkMarks: () => [],
     orbits: () => new Map() as never,
   });
@@ -194,31 +201,66 @@ describe('REFM-233 — наложения на карте', () => {
     expect(frame.named('stroke')).toHaveLength(0);
   });
 
+  it('у своего флота отсчёт до прибытия, на мелкой карте только у выбранного', async () => {
+    const { ov, pick, env, frame, home, next, camera } = await boot();
+    const { drawFlightTags } = await import('./flightTag');
+    const own = Object.values(env.world.fleets).find((f) => f.owner === 'p1' && f.location === home.id)!;
+    const movement = { from: home.id, to: next.id, departedAt: env.now, arrivesAt: env.now + 65_000 };
+    const moving = { ...own, location: null, movement };
+    const timers = () => {
+      frame.calls.length = 0;
+      ov.drawFleetRoutes();
+      drawFlightTags(frame.ctx);
+      return frame.named('fillText').map((c) => c.args[0]);
+    };
+    expect(timers()).toEqual([]);
+    env.world = { ...env.world, fleets: { [own.id]: moving } };
+    expect(timers()).toEqual(['01:05']);
+    env.world = { ...env.world, orders: { [own.id]: { steps: [{ kind: 'assault' }] } } };
+    env.now += 1000;
+    expect(timers()).toEqual(['01:04']);
+    expect(frame.named('stroke')[0]!.stroke).toMatch(/^rgba\(255,90,77,/);
+    camera.setView({ scale: 0.8, x: 0, y: 0 });
+    expect(timers()).toEqual([]);
+    pick.pickFleets([own.id], () => true);
+    expect(timers()).toEqual(['01:04']);
+    env.world = { ...env.world, fleets: { [own.id]: { ...moving, owner: 'p2' } } };
+    expect(timers()).toEqual([]);
+    env.world = { ...env.world, fleets: { [own.id]: moving } };
+    env.now = movement.arrivesAt;
+    expect(timers()).toEqual([]);
+  });
+
   it('трасса вылета: линия от базы к цели, корпус и позывной с числом бортов; выбранный — в уголках', async () => {
     const { ov, pick, palette, env, frame, home, next, at, camera } = await boot();
+    const { drawFlightTags } = await import('./flightTag');
     const { squadronCallsignOf } = await import('./squadronPanel');
     env.world = {
       ...env.world,
       strikes: [strike({ base: { kind: 'planet', id: home.id }, to: { ...next.position }, departedAt: env.now - 1000, arrivesAt: env.now + 3000 })],
     };
     ov.drawStrikeTrails(0);
+    drawFlightTags(frame.ctx);
     const a = at(home.position);
     const b = at(next.position);
     expect(frame.named('moveTo')[0]!.args).toEqual([a.x, a.y]);
     expect(frame.named('lineTo')[0]!.args).toEqual([b.x, b.y]);
     expect(frame.named('stroke')[0]!.stroke).toBe(rgba(palette.R_WING, 0.55));
-    expect(frame.named('fillText').map((c) => c.args[0])).toEqual([`${squadronCallsignOf('sq:p1:1')} ·2`]);
+    expect(frame.named('fillText').map((c) => c.args[0])).toEqual([`${squadronCallsignOf('sq:p1:1')} ·2`, '00:03']);
     const brackets = () => frame.named('translate').length;
     const before = brackets();
     frame.calls.length = 0;
     pick.pickStrike('st:1');
     ov.drawStrikeTrails(0);
+    drawFlightTags(frame.ctx);
     expect(frame.named('stroke')[0]!.stroke).toBe(rgba(palette.R_WING, 0.85));
     expect(brackets()).toBe(before + 1); // уголки выбранной эскадры
     // Мельче зума 0.9 позывного нет: подписи слиплись бы.
     frame.calls.length = 0;
+    pick.pickWorld(home.id);
     camera.setView({ scale: 0.8, x: 0, y: 0 });
     ov.drawStrikeTrails(0);
+    drawFlightTags(frame.ctx);
     expect(frame.named('fillText')).toHaveLength(0);
     camera.setView({ scale: 1, x: 0, y: 0 });
     // Обратная нога бледнее летящей в бой.
@@ -226,6 +268,7 @@ describe('REFM-233 — наложения на карте', () => {
     env.world = { ...env.world, strikes: [{ ...env.world.strikes![0]!, leg: 'back' }] };
     pick.pickWorld(home.id);
     ov.drawStrikeTrails(0);
+    drawFlightTags(frame.ctx);
     expect(frame.named('stroke')[0]!.stroke).toBe(rgba(palette.R_WING, 0.3));
   });
 
@@ -273,6 +316,20 @@ describe('REFM-233 — наложения на карте', () => {
     camera.setView({ scale: 0.8, x: 0, y: 0 });
     ov.drawSeenPatrols();
     expect(frame.named('fillText')).toHaveLength(0);
+  });
+
+  it('чужая эскадра в полёте в обзоре — корпус цветом хозяина по курсу и число бортов', async () => {
+    const { ov, palette, fog, env, frame, next, at } = await boot({ net: true });
+    env.world = {
+      ...env.world,
+      seenSorties: [{ owner: 'p2', at: { ...next.position }, velocity: { x: 0, y: 0 }, leg: 'out', units: [{ unit: 'interceptor', count: 4 }] }],
+    };
+    fog.refreshVision();
+    ov.drawSeenSorties();
+    const c = at(next.position);
+    expect(frame.named('translate')[0]!.args).toEqual([c.x, c.y]);
+    expect(frame.calls.some((k) => k.stroke === rgba(palette.ownerColor('p2'), 0.95))).toBe(true);
+    expect(frame.named('fillText').map((k) => k.args[0])).toEqual(['·4']);
   });
 
   it('коридоры героев: одноразовый мигает без срока, временный — со сроком; чужой в тумане не виден', async () => {
@@ -415,7 +472,7 @@ describe('REFM-233 — стык наложений с main.ts', () => {
       'me: () => ME,',
       'ctx: () => cx,',
       'now: () => mapNow(),',
-      "aa: () => perWorld('aa', () => aaRings(s, data, ME, known)),",
+      "aa: () => perWorld('aa', () => aaRings(s, data, ME, known, worldPlanets())),",
       'aimSquadron,',
     ])
       expect(init, hook).toContain(hook);
@@ -423,10 +480,10 @@ describe('REFM-233 — стык наложений с main.ts', () => {
 
   it('рисовалки живут только в модуле, кадр зовёт их оттуда', () => {
     expect(MAIN).not.toMatch(
-      /\bfunction (targetBrackets|drawBattlePulse|drawSelectionBox|drawSwarmNet|drawFleetRoutes|drawStrikeTrails|drawPatrolRings|drawPatrolCircle|drawSeenPatrols|drawCorridors|drawCombatRanges|drawAbilityCircle|drawAbilityRings)\(/,
+      /\bfunction (targetBrackets|drawBattlePulse|drawSelectionBox|drawSwarmNet|drawFleetRoutes|drawStrikeTrails|drawPatrolRings|drawPatrolCircle|drawSeenPatrols|drawSeenSorties|drawSeenAircraft|drawCorridors|drawCombatRanges|drawAbilityCircle|drawAbilityRings)\(/,
     );
     expect(MAIN).not.toContain('const PATROL_LOOK');
-    for (const call of ['drawSelectionBox(selectionBox);', 'drawSwarmNet();', 'drawFleetRoutes();', 'drawPatrolRings();', 'drawSeenPatrols();', 'drawCombatRanges();', 'drawAbilityRings();'])
+    for (const call of ['drawSelectionBox(selectionBox);', 'drawSwarmNet();', 'drawFleetRoutes();', 'drawPatrolRings();', 'drawSeenAircraft(now);', 'drawCombatRanges();', 'drawAbilityRings();'])
       expect(MAIN, call).toContain(call);
   });
 

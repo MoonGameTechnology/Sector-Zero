@@ -5,9 +5,9 @@
  * них свой тест. Здесь — то, что собирается только вместе: слой стоит на выпечке слоя карты,
  * рисуется целиком в покое и потом по полосе за кадр на часах голограммы, едет за камерой в
  * панораме, растягивается в зуме, забывает картинку дверью и при потере своего холста, а
- * без выпечки или над малым числом границ отдаёт обводку кадру. Холсты поддельные и
- * записывают вызовы; мир, камера, туман и выпечка карты — настоящие. Каждый тест — свежая
- * загрузка модулей.
+ * без выпечки или над малым числом границ, пока голограмма движется, отдаёт обводку кадру.
+ * Холсты поддельные и записывают вызовы; мир, камера, туман и выпечка карты — настоящие.
+ * Каждый тест — свежая загрузка модулей.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -108,7 +108,7 @@ async function boot() {
       { id: 'p2', name: 'B', faction: 'crimson', start: game.START_CANDIDATES[1]!, ai: false },
     ],
   });
-  const env = { world, clock: 0, vw: 1600, vh: 900, segment: 26 };
+  const env = { world, clock: 0, still: false, vw: 1600, vh: 900, segment: 26 };
   const nodes = (await import('./mapCatalog')).mapNodesFromState(world);
   const camera = await import('./mapCamera');
   camera.initMapCamera({
@@ -122,7 +122,14 @@ async function boot() {
   camera.frameMap(nodes);
   camera.setView({ scale: 1, x: 0, y: 0 });
   const fog = await import('./mapFog');
-  fog.initMapFog({ world: () => env.world, me: () => 'p1', net: () => false, contacts: () => [], sight: () => [] });
+  fog.initMapFog({
+    world: () => env.world,
+    me: () => 'p1',
+    net: () => false,
+    contacts: () => [],
+    sight: () => [],
+    planets: () => Object.values(env.world.planets),
+  });
   fog.refreshVision();
   const ctx = () => frame.getContext() as CanvasRenderingContext2D;
   (await import('./mapPalette')).initMapPalette({ world: () => env.world, me: () => 'p1', ctx, dpr: () => 1 } as never);
@@ -147,9 +154,11 @@ async function boot() {
     },
     lod: () => mapLod(camera.worldDist(mapSpacing(nodes)), camera.cam.scale),
     surfacesLost: bl.forgetBorderLayer,
+    clock: () => env.clock,
+    still: () => env.still,
   });
-  bl.initBorderLayer({ ctx, vw: () => env.vw, vh: () => env.vh, dpr: () => 1, clock: () => env.clock });
-  const border = made[3]!;
+  bl.initBorderLayer({ ctx, vw: () => env.vw, vh: () => env.vh, dpr: () => 1, clock: () => env.clock, still: () => env.still });
+  const border = made[4]!;
   /** Кадр: слой карты под живыми границами, потом сами границы при полной детализации. */
   const show = (now: number, detail = 1): boolean => {
     ml.blitStaticLayer(now);
@@ -179,6 +188,27 @@ describe('REFM-232 — слой живых границ', () => {
     expect(borders).toBeNull();
     const fake = { ownedFront: new Map(), neutralEdge: [] } as unknown as Parameters<typeof bl.blitBorderLayer>[1];
     expect(bl.blitBorderLayer(1, fake)).toBe(false);
+  });
+
+  it('кадр обводит границы в пикселях экрана: растянутая выпечка линию не утолщает (правило 7)', async () => {
+    const { ml, bl, show, frame, camera } = await boot();
+    // Без выпечки нет и геометрии провинций: обводить нечего.
+    const fake = { ownedFront: new Map(), neutralEdge: [] } as unknown as Parameters<typeof bl.strokeLiveBorders>[1];
+    bl.strokeLiveBorders(1, fake);
+    expect(frame.calls).toEqual([]);
+    show(1000);
+    show(1000 + SETTLE_MS);
+    camera.zoomAt(800, 450, 1.5);
+    show(2000);
+    expect(ml.mapView.k).toBeCloseTo(1.5, 6);
+    frame.calls.length = 0;
+    bl.strokeLiveBorders(1, ml.livingBorders()!);
+    const first = frame.calls.findIndex((c) => c.name === 'stroke');
+    expect(first).toBeGreaterThan(0);
+    const placed = frame.calls.slice(0, first).filter((c) => c.name === 'setTransform');
+    // Стекло обрезает на растянутой выпечке, а линии ложатся пиксель в пиксель экрана.
+    expect(placed.at(-2)!.args.slice(0, 4)).toEqual([1.5, 0, 0, 1.5]);
+    expect(placed.at(-1)!.args).toEqual([1, 0, 0, 1, 0, 0]);
   });
 
   it('в покое слой рисуется целиком, потом по полосе за кадр на часах голограммы', async () => {
@@ -320,6 +350,22 @@ describe('REFM-232 — слой живых границ', () => {
     expect(painted().whole).toBe(0);
   });
 
+  it('движение выключено — слой держит и малые границы, а кадр только кладёт его (правило 5)', async () => {
+    const { show, painted, blits, env } = await boot();
+    env.still = true;
+    expect(show(1000, 0)).toBe(true);
+    expect(show(1000 + SETTLE_MS, 0)).toBe(true);
+    expect(painted().whole).toBe(1);
+    blits();
+    // Часы не пойдут: ни одной полосы, слой ложится как есть.
+    expect(show(1100 + SETTLE_MS, 0)).toBe(true);
+    expect(painted()).toEqual({ whole: 0, rects: 0 });
+    expect(blits()).toHaveLength(1);
+    // Движение включено снова: малые границы опять обводит кадр.
+    env.still = false;
+    expect(show(1200 + SETTLE_MS, 0)).toBe(false);
+  });
+
   it('панорама везёт слой копией и дорисовывает открывшуюся полосу', async () => {
     const { show, painted, blits, camera, border, env } = await boot();
     // Стекло шире экрана: панорама открывает его край, которого на слое ещё нет.
@@ -386,6 +432,37 @@ describe('REFM-232 — слой живых границ', () => {
     expect(dh! / sh!).toBeCloseTo(1.25, 6);
   });
 
+  it('медленное устройство: слой растягивается не дальше MAX_STRETCH, как и на быстром (правило 7)', async () => {
+    const { ml, show, painted, blits, camera, env } = await boot();
+    // Движение выключено, как у медленного телефона: слой держит и немногие границы (правило 5).
+    env.still = true;
+    // Каждое чтение часов — 60 мс: целая выпечка карты дороже GESTURE_BAKE_MS.
+    let clock = 0;
+    vi.stubGlobal('performance', { now: () => (clock += 60) });
+    show(1000);
+    show(1000 + SETTLE_MS);
+    expect(ml.mapCostly).toBe(true);
+    painted();
+    blits();
+    camera.zoomAt(800, 450, 2);
+    expect(show(2000)).toBe(true);
+    expect(painted()).toEqual({ whole: 0, rects: 0 });
+    let [b] = blits();
+    let [, , , sw, , , , dw] = b!.args as number[];
+    expect(dw! / sw!).toBeCloseTo(2, 6);
+    // Дальше линии слоя толще настоящих: карта ещё растянута (черновик ей нужен только дальше
+    // MIN_GESTURE_DENSITY пикселя на точку, здесь — дальше ×4), а слой рисуется заново на
+    // текущей камере.
+    const geo = ml.provinceGeometry;
+    camera.zoomAt(800, 450, 1.25);
+    expect(show(2016)).toBe(true);
+    expect(ml.provinceGeometry).toBe(geo);
+    expect(painted().whole).toBe(1);
+    [b] = blits();
+    [, , , sw, , , , dw] = b!.args as number[];
+    expect(dw).toBe(sw);
+  });
+
   it('в кадре новой выпечки слой не рисуется, а ждёт следующего (правило 4)', async () => {
     const { ml, show, painted, blits, camera } = await boot();
     show(1000);
@@ -435,6 +512,22 @@ describe('REFM-232 — слой живых границ', () => {
     expect(painted()).toEqual({ whole: 0, rects: 0 });
   });
 
+  it('прорежение сменилось под стоящей камерой — в покое слой берёт его (правило 4)', async () => {
+    const { ml, show, painted, env } = await boot();
+    // Движение выключено: слой держит и прорежённые границы, как бы мало их ни осталось.
+    env.still = true;
+    show(1000);
+    show(1000 + SETTLE_MS);
+    painted();
+    // Как после прыжка камеры: слой нарисован по старой выпечке, а новая проредила границы.
+    env.segment = 2;
+    expect(ml.livingLevel(ml.provinceGeometry!)).toBeGreaterThan(0);
+    expect(show(1001 + SETTLE_MS)).toBe(true);
+    expect(painted().whole).toBe(1);
+    expect(show(1002 + SETTLE_MS)).toBe(true);
+    expect(painted()).toEqual({ whole: 0, rects: 0 });
+  });
+
   it('отдаление сжимает слой, а открывшиеся края стекла обводит кадр', async () => {
     const { show, painted, blits, camera, frame } = await boot();
     camera.zoomAt(800, 450, 2);
@@ -459,7 +552,7 @@ describe('REFM-232 — стык слоя живых границ с main.ts', ()
   const init = /initBorderLayer\(\{([\s\S]*?)\n\}\);/.exec(MAIN)?.[1] ?? '';
 
   it('хуки — кадр, экран и часы голограммы; сброс — дверью из слоя карты', () => {
-    for (const hook of ['ctx: () => cx,', 'vw: () => VW,', 'vh: () => VH,', 'dpr: () => DPR,', 'clock: () => hologramTime,'])
+    for (const hook of ['ctx: () => cx,', 'vw: () => VW,', 'vh: () => VH,', 'dpr: () => DPR,', 'clock: () => hologramTime,', 'still: hologramStill,'])
       expect(init, hook).toContain(hook);
     expect(MAIN).toContain('surfacesLost: forgetBorderLayer,');
     // Кадр кладёт слой из поверхности карты (`mapSurface.ts`, REFM-235).

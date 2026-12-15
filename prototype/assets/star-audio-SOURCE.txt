@@ -1,0 +1,34 @@
+Galactic War stellar ambience. Audio excerpts are mixed to mono, trimmed,
+crossfaded for looping and encoded as Opus. Gain follows camera position.
+Source credits (the release does not imply endorsement by the observatories):
+
+yellow_dwarf — Sun, SOHO/MDI Doppler observations; A. Kosovichev,
+Stanford Experimental Physics Lab. Raw sonification, without narration.
+https://www.nasa.gov/wp-content/uploads/2018/07/sun_sonification.wav
+https://www.nasa.gov/solar-system/sounds-of-the-sun/
+
+red_giant — iota Draconis (Edasich), TESS stellar oscillations.
+NASA/MIT/TESS, Ethan Kruse (USRA), M. Hon et al.
+https://svs.gsfc.nasa.gov/13897/
+https://svs.gsfc.nasa.gov/vis/a010000/a013800/a013897/Edasich_sonification.wav
+
+pulsar — Vela, Chandra X-ray image sonification. This is a scan of the
+pulsar and its surroundings, rather than a radio pulse train.
+https://www.chandra.harvard.edu/photo/2024/ar/ar_vela_xray.mp4
+
+binary_star — Eta Carinae system and nebula, Chandra sonification.
+https://www.chandra.harvard.edu/sound/sounds/etacar_sonification.mp4
+Vela and Eta Carinae sonifications: NASA/CXC/SAO/K. Arcand,
+SYSTEM Sounds (M. Russo, A. Santaguida).
+https://www.chandra.harvard.edu/photo/image_use.html
+
+blue_giant — original mix of sine tones using the measured pulsations
+of beta Canis Majoris (3.9793, 3.9995 and 4.1832 cycles/day mapped to
+32 Hz per cycle/day). Mazumdar, Briquet, Desmet and Aerts (2006).
+https://arxiv.org/abs/astro-ph/0607261
+
+white_dwarf — original mix of sine tones using the pulsation periods
+of G117-B15A (215.1974, 304.0585, 270.455 seconds, scaled by 60000).
+Kepler et al., Study of periodicities of the DAV white dwarf G 117-B15A
+with the Whole Earth Telescope (1995).
+https://doi.org/10.1515/astro-1995-0214

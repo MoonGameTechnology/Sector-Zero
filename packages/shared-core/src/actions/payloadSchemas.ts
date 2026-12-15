@@ -1,5 +1,8 @@
+import { treatySchema, embargoSchema } from '../state/treaties';
 import { z } from 'zod';
 import { TRADER_MAX_UNITS } from '../modules/trader';
+import { MAX_RESEARCH_QUEUE } from '../modules/technology';
+import { COALITION_DESC_MAX } from '../state/coalition';
 
 /**
  * SV-1.2 — per-action-type payload schemas, enforced at the action-layer gate BEFORE the
@@ -35,6 +38,16 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
   'fleet.deployRocketMine': z.object({ fleetId: id, mode: z.enum(['any', 'confirmed']) }),
   'rocketMine.mode': z.object({ mineId: id, mode: z.enum(['any', 'confirmed']) }),
   'rocketMine.disarm': z.object({ mineId: id }),
+  // Пуск ракет из ангара (missiles-roadmap): база и цель — ровно по одной, это гейт
+  // обработчика; залп — до 12 ракет одним приказом.
+  'missile.launch': z.object({
+    planetId: id.optional(),
+    fleetId: id.optional(),
+    squadronId: id,
+    targetFleetId: id.optional(),
+    targetPlanetId: id.optional(),
+    count: z.number().int().min(1).max(12).optional(),
+  }),
   // orbital.ts
   'fleet.orbit': z.object({ fleetId: id, orbit: z.literal('near') }), // a single orbit (GDD §7.4)
   'fleet.bombard': z.object({ fleetId: id, on: z.boolean() }),
@@ -46,22 +59,28 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
   'battle.attack': z.object({ battleId: id, side: id.optional() }),
   'battle.retreat': z.object({ battleId: id, to: id }),
   // minefield.ts (SM-3.4): поставить минное поле на узле, где стоит флот
+  'fleet.radarPulse': z.object({ fleetId: id }),
   'fleet.layMines': z.object({ fleetId: id }),
   // army.ts
-  'army.load': z.object({ fleetId: id, unit: id, count: count.optional() }),
-  'army.unload': z.object({ fleetId: id, unit: id, count: count.optional() }),
+  'army.prepare': z.object({ fleetId: id }),
+  'army.load': z.object({ fleetId: id, unit: id, count: count.optional(), group: id.max(128).optional(), first: z.enum(['wounded', 'healthy']).optional() }),
+  'army.unload': z.object({ fleetId: id, unit: id, count: count.optional(), group: id.max(128).optional() }),
   // hero.ts
   // AUD-18: `hero.move` и `planet.annihilate` сняты — у них нет схемы, значит шлюз их не
   // примет. Второй был живым обходом: аннигилировал миры героем без этой способности.
   'hero.ability': z.object({ heroId: id, abilityId: id, target: id.optional() }),
+  'hero.mobilization.cancel': z.object({ heroId: id }),
+  'hero.demobilize': z.object({ heroId: id }),
+  'hero.flagship': z.object({ heroId: id, unit: id, modules: z.array(id).max(32) }),
   'hero.spawn': z.object({ heroId: id, at: id }),
-  'hero.skill.unlock': z.object({ heroId: id, node: id }),
   'hero.equip': z.object({ heroId: id, abilityId: id }),
   'hero.unequip': z.object({ heroId: id, abilityId: id }),
   'hero.install': z.object({ heroId: id, moduleId: id }),
   'hero.uninstall': z.object({ heroId: id, moduleId: id }),
   // station.ts. `trail` — крепость на развилке этой тропы провинции `planetId` (FORT-6.1).
-  'station.deploy': z.object({ planetId: id, trail: z.number().int().nonnegative().optional() }),
+  'station.deploy': z.object({ planetId: id, trail: z.number().int().nonnegative().optional(), modules: z.array(id).max(16).optional() }),
+  'station.repair': z.object({ planetId: id }),
+  'building.repair': z.object({ planetId: id, building: id, uid: id.optional() }),
   // seatClaim.ts (ENTRY-3): схемы у `seat.claim` НЕТ намеренно, как у `seat.confirm`.
   // Заявку подаёт сервер во входе (`joinSeat.ts`), где дом сверяется со списком этого
   // матча и с ростером AvA; от клиента она прошла бы мимо обеих сверок.
@@ -80,24 +99,47 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
     troop: id.optional(),
   }),
   // construction.ts — cancel an ACTIVE order (refund the unbuilt share, pause it) by
-  // the `scheduled` event's `seq`; resume a paused one (pay the remainder, continue
+  // the `scheduled` event's `seq`; with `discard` the order is dropped instead of
+  // paused (PRD-CANCEL); resume a paused one (pay the remainder, continue
   // from the same progress) by its `PausedConstructionSite.id` (= the original `seq`).
-  'construction.cancel': z.object({ planetId: id, seq: z.number().int().nonnegative() }),
+  'construction.cancel': z.object({
+    planetId: id,
+    seq: z.number().int().nonnegative(),
+    discard: z.boolean().optional(),
+  }),
   'construction.resume': z.object({ planetId: id, id: z.number().int().nonnegative() }),
   // technology.ts
   'technology.research': z.object({ technology: id }),
   // SES-3: sink the premium resource into one ACTIVE research (diminishing returns)
   'technology.boost': z.object({ technology: id }),
-  // espionage.ts — steal a time-boxed intel window; `planetId` only with kind 'planet'
-  'espionage.spy': z
-    .object({
-      target: id,
-      kind: z.enum(['treasury', 'planet', 'fleets']),
-      planetId: id.optional(),
-    })
-    .refine((v) => v.kind !== 'planet' || v.planetId !== undefined, {
-      message: "kind 'planet' needs a planetId",
-    }),
+  // TEC-3: бесплатно закончить последние минуты своей очереди (стройка по номеру или
+  // идущее исследование). Платное `queue.speedup` — только хоста, схемы у него нет.
+  'queue.finish': z.union([
+    z.object({ kind: z.literal('construction'), seq: z.number().int().nonnegative() }),
+    z.object({ kind: z.literal('research'), technology: id }),
+  ]),
+  // RQ-1: research queue — append, remove (with dependants), move to index `to`
+  'technology.queue': z.object({ technology: id }),
+  'technology.dequeue': z.object({ technology: id }),
+  'technology.queue.move': z.object({
+    technology: id,
+    to: z.number().int().nonnegative().max(MAX_RESEARCH_QUEUE - 1),
+  }),
+  // espionage.ts — send an agent on an operation against one world (SPY-8)
+  'espionage.spy': z.object({
+    planetId: id,
+    fleetId: id.optional(),
+    op: z.enum(['relocate', 'recon', 'sabotage', 'delay', 'disrupt', 'theft', 'research', 'counter']),
+    spyId: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  }),
+  // SPY-23: call a named spy off its order and home to the capital
+  'espionage.cancel': z.object({ spyId: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }),
+  // a turned enemy agent asks to join (SPY-18): take it in, or turn it down and it flees
+  'espionage.defector.accept': z.object({ offerId: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }),
+  'espionage.defector.refuse': z.object({ offerId: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }),
+  // SPY-11: call a counter-intelligence agent off its post (or off its way there);
+  // SPY-13: `op: 'recon'` calls a posted recon agent off instead
+  'espionage.recall': z.object({ planetId: id, op: z.enum(['counter', 'recon']).optional() }),
   // market.ts — amounts are plain positive numbers (resources accrue continuously,
   // so fractional amounts are legal); price is a positive unit price (≥ 1) — the
   // anti-wash-trade guard (SEC-A06-5): a `price: 0` listing is a free resource
@@ -139,7 +181,20 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
   }),
   // MAPSHARE-1: договор об обмене картами — отдельное соглашение поверх лестницы
   // стоек (заключение по взаимному согласию, расторжение одностороннее).
+  'diplomacy.treaty': treatySchema,
+  'diplomacy.transfer': treatySchema,
+  'diplomacy.embargo': embargoSchema,
   'diplomacy.mapshare': z.object({ target: id, on: z.boolean() }),
+  // Coalition founding, declined offers, membership and public presentation.
+  'diplomacy.decline': z.object({ target: id }),
+  'diplomacy.withdraw': z.object({ target: id, stance: z.enum(['peace', 'pact', 'alliance']) }),
+  'coalition.create': z.object({}),
+  'coalition.leave': z.object({}),
+  'coalition.kick': z.object({ target: id }),
+  'coalition.edit': z.object({
+    emblem: id,
+    description: z.string().max(COALITION_DESC_MAX),
+  }),
   // --- prototype-host actions (the netserver runs the prototype's kernel) -----------
   // fleet.launch/merge/split/engage: canonical `fleetOpsModule` handles these too
   // (the missing garrison→mobile-fleet link) — not prototype-only anymore, the
@@ -184,6 +239,7 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
     squadronId: id,
     at: z.object({ x: z.number().finite(), y: z.number().finite() }),
     hold: z.boolean().optional(),
+    radar: z.boolean().optional(),
   }),
   // «Домой» эскадре в воздухе (SHU-6.2 — патруль, SHU-6.13 — любой вылет на пути туда) —
   // по id вылета: эскадры в ангаре нет, она в воздухе.
@@ -206,6 +262,8 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
     squadronId: id.optional(),
     on: z.boolean(),
   }),
+  // ПРАВИЛО ЦЕЛЕЙ патруля в воздухе (SHU-6.18): любая метка радара или только опознанная.
+  'shuttle.engage': z.object({ strikeId: id, radar: z.boolean() }),
   // ПЕРЕЛЁТ на другую свою базу (SHU-6.4). И откуда, и куда — ровно одна база из двух
   // (мир или корабль): «обе или ни одной» схема не выражает, это гейт обработчика, как и
   // дальность перелёта. Две формы: эскадра ангара (база + `squadronId`) или эскадра в
@@ -221,8 +279,8 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
     z.object({ strikeId: id, toPlanetId: id.optional(), toFleetId: id.optional() }),
   ]),
   // Перегрузка челноков между космопортом и стоящим там носителем (SHU-2.1).
-  'shuttle.load': z.object({ fleetId: id, squadronId: id }),
-  'shuttle.unload': z.object({ fleetId: id, squadronId: id }),
+  'shuttle.load': z.object({ fleetId: id, squadronId: id, planetId: id.optional() }),
+  'shuttle.unload': z.object({ fleetId: id, squadronId: id, planetId: id.optional() }),
   // Пересборка ангара (SHU-4.2). База — мир ИЛИ носитель, ровно одна из двух: как и у
   // вылета, «обе или ни одной» схема не выражает, это гейт обработчика. Эскадру в воздухе
   // (SHU-6.13) делят по `strikeId` вместо базы и эскадры ангара.
@@ -270,9 +328,6 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
   // Платный мгновенный ремонт корпуса (карточка флота): цена выводится из state
   // на сервере — клиент шлёт только намерение.
   'fleet.instantRepair': z.object({ fleetId: id }),
-  // ECON-3: экспресс-ремонт за metal у СВОЕГО дока (shipRepair > 0) — цена
-  // тоже серверная, клиент шлёт намерение.
-  'fleet.repair': z.object({ fleetId: id }),
   // CC-1 order chain — the client atomically sets/cancels ([]) a fleet's whole queued
   // plan; the module re-validates against live state (known worlds, ownership).
   // `chain.stamp` is deliberately ABSENT: it is the SERVER driver's runtime stamp
@@ -304,6 +359,8 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
  *  with no schema (an internal scheduled action, or an unknown type) returns false — the
  *  gate then rejects it, so a client can only submit the actions it is meant to. */
 export function isValidActionPayload(type: string, payload: unknown): boolean {
+  // Wire action names must be entries in the catalog, never Object.prototype members.
+  if (!Object.hasOwn(actionPayloadSchemas, type)) return false;
   const schema = actionPayloadSchemas[type];
   if (!schema) return false;
   return schema.safeParse(payload).success;

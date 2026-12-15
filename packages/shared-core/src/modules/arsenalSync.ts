@@ -1,10 +1,11 @@
+import { pinLegacyModuleSnapshots } from '../util/arsenalLoadout';
 import type { GameModule } from '../kernel/module';
 import type { PlayerArsenal } from '../state/gameState';
 
 /**
  * LARS-1 — the server-only driver that refreshes a seat's live build-catalog
  * ownership mid-match (LARS-0.2: only "what can be built" goes live; already-built
- * ships are untouched — no-refit doctrine intact). `unit.build`/`hero.fit` keep
+ * ships are untouched — no-refit doctrine intact). `unit.build`/`hero.install` keep
  * exactly the ARS-3 snapshot check (`construction.ts`/`hero.ts`) unchanged — this
  * module's only job is to REPLACE `Player.arsenal` with a freshly-read
  * `ArsenalStore` projection, so that unchanged check sees current ownership on
@@ -18,7 +19,7 @@ import type { PlayerArsenal } from '../state/gameState';
  */
 export const arsenalSyncModule: GameModule = {
   id: 'arsenal-sync',
-  version: '0.1.0',
+  version: '0.2.0',
   setup(api) {
     api.onAction('arsenal.sync', (action, h) => {
       const payload = action.payload as Partial<PlayerArsenal> | undefined;
@@ -35,9 +36,13 @@ export const arsenalSyncModule: GameModule = {
       // degradation) — syncing one in only makes sense for a seat that already
       // started arsenal-gated (the server only ever submits this for those).
       if (!player.arsenal) return h.reject('E_NO_SNAPSHOT');
+      pinLegacyModuleSnapshots(h.state, action.playerId, player.arsenal);
       player.arsenal = {
+        ...(player.arsenal.corporate ? { corporate: player.arsenal.corporate } : {}),
         hulls: [...new Set(payload.hulls)].sort(),
         modules: [...new Set(payload.modules)].sort(),
+        ...(payload.stars ? { stars: { ...payload.stars } } : {}),
+        ...(payload.rarity ? { rarity: { ...payload.rarity } } : {}),
       };
     });
   },

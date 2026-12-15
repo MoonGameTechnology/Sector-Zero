@@ -1,3 +1,4 @@
+import { rankedHeroAbility } from '../../packages/shared-core/src/util/heroCardSkills';
 /**
  * Прицелы и цели карты (REFM-233, часть 2): что кадр рисует, пока взведён приказ, — путь
  * к цели под указателем с часами хода, цели «Атаки» в уголках с прогнозом боя, миры под
@@ -14,12 +15,18 @@
  * циклом. Рисовалки зовёт кадр `renderMap()`; список целей «Атаки» и базы перелёта нужны и
  * нажатию, `main.ts` отдаёт их `mapInput.ts`.
  */
-import type { Fleet, GameState, ShuttleStrike, Squadron, StrikeBase } from '../../packages/shared-core/src/index';
+import { attackPathColor, strokeAttackPath } from './attackPath';
+import { fleetCombatOrdersEnabled } from './matchRulesCatalog';
+import type { ClosedSky, Fleet, GameState, ShuttleStrike, Squadron, StrikeBase } from '../../packages/shared-core/src/index';
 import {
   abilityRange,
+  closedSky,
+  crossesClosedSky,
   estimateTravelHours,
+  knownClosed,
   legEndT,
   planRoute,
+  fleetProvincePace,
   roadAhead,
   squadronPatrol,
   squadronReach,
@@ -43,17 +50,19 @@ import { engageRoster } from '../../decisions/engageRoster';
 import { nearestHit } from '../../decisions/pointerPick';
 import { relocateTargets, type RelocateTarget } from '../../decisions/relocateTargets';
 import { tapRadius } from '../../decisions/tapPriority';
+import { rallyRouteHops } from '../../decisions/rallyPoint';
 import { ringed, ringsShown } from './assaultRings';
 import { mobileDraftPoint } from './cmdActions';
 import { fleetAnchor, fleetOriginPx, laneAim, nearestLanePoint, selectedFleetIds, strikeBasePos, strikeWorldPos } from './fleetGeometry';
 import { fmtHrs } from './format';
 import { ctx, data, type MapNode } from './game';
 import { fxBlur } from './graphicsPrefs';
-import { aiming, assaultAim, engageAim, heroAim, merging, mobileDraft, strikeAim } from './interaction';
+import { aiming, assaultAim, engageAim, heroAim, heroSpawnAim, merging, mobileDraft, rallyAim, strikeAim } from './interaction';
+import { heroDeployHours, heroDeployWorlds } from './heroDeployTargets';
 import { unworld, world, worldDist } from './mapCamera';
 import { fleetNode, fleetSeen } from './mapFog';
-import { aimPointer, tapByTouch } from './mapInput';
-import { drawAbilityCircle, drawPatrolCircle, targetBrackets, type AimedSquadron } from './mapOverlays';
+import { aimPointer, rallyDrag, tapByTouch } from './mapInput';
+import { drawAbilityCircle, drawPatrolCircle, drawRallyFlag, RALLY_PIN_LIFT, targetBrackets, type AimedSquadron } from './mapOverlays';
 import { CAST_FAR, CAST_REACH, HOSTILE, LOCK, R_ARTY, R_WING, TAU } from './mapPalette';
 
 /** Что прицелам нужно от игры. */
@@ -93,6 +102,7 @@ export function engageCandidates(): Array<EngageCandidate & { fleet: Fleet }> {
   const out: Array<EngageCandidate & { fleet: Fleet }> = [];
   for (const g of Object.values(s.fleets)) {
     if (g.owner === ME || sumUnits(g.units) <= 0) continue;
+    if (heroAim?.abilityId === 'pursuit' && !battleHostility(s)(ME, g.owner)) continue;
     // Ракету корабли не бьют (решение владельца 2026-10-06): её сбивают ПРО и челноки.
     if (isMissileFleet(g, data)) continue;
     if (!fleetSeen(g)) continue;
@@ -106,7 +116,7 @@ export function engageCandidates(): Array<EngageCandidate & { fleet: Fleet }> {
 /** «Атака» взведена: каждая цель — в красных уголках, чтобы было видно, КОГО можно
  *  ударить (раньше прицел не рисовал ничего, и кнопка читалась как сломанная). */
 export function drawEngageTargets(now: number) {
-  if (!engageAim) return;
+  if (!engageAim && heroAim?.abilityId !== 'pursuit') return;
   for (const c of engageCandidates()) targetBrackets(c.x, c.y, 14, now, HOSTILE);
 }
 
@@ -127,7 +137,7 @@ function drawEngageForecast(foe: Fleet, x: number, y: number): void {
   });
   if (mine.length === 0 || sumUnits(foe.units) <= 0) return;
   const hostile = battleHostility(s);
-  const card = battleForecast(engageRoster(s, ME, mine, foe, data, hostile), data, hostile);
+  const card = battleForecast(engageRoster(s, ME, mine, foe, data, hostile, fleetCombatOrdersEnabled()), data, hostile);
   if (!card) return;
   const ink = card.tone === 'positive' ? LOCK : card.tone === 'negative' ? HOSTILE : R_ARTY;
   cx.save();
@@ -179,6 +189,53 @@ export function drawAssaultTargets() {
 }
 
 /**
+ * HPR-1.8.3 (заказ владельца 2026-12-09): «Мобилизовать» открывает карту, и каждый мир,
+ * куда герой может выйти, обведён кольцом с часами выхода над ним — тап по такому миру
+ * и есть приказ (`mapInput.ts`, тот же список `heroDeployWorlds`).
+ */
+export function drawHeroDeployTargets(): void {
+  if (!heroSpawnAim) return;
+  const s = game.world();
+  const hero = s.heroes?.[heroSpawnAim];
+  if (!hero) return;
+  const targets = new Set(heroDeployWorlds(s, game.me(), hero));
+  const hours = heroDeployHours(s, hero);
+  const label = hours === null ? '' : `◷ ${fmtHrs(hours)}`;
+  const cx = game.ctx();
+  cx.save();
+  cx.strokeStyle = rgba(LOCK, 0.9);
+  cx.lineWidth = 1.6;
+  cx.setLineDash([4, 4]);
+  cx.shadowColor = LOCK;
+  cx.shadowBlur = fxBlur(8);
+  cx.font = '700 12px ui-monospace,Menlo,monospace';
+  cx.textAlign = 'center';
+  for (const n of game.nodes()) {
+    if (!targets.has(n.id)) continue;
+    const c = world(n);
+    cx.beginPath();
+    cx.arc(c.x, c.y, 18, 0, TAU);
+    cx.stroke();
+    if (!label) continue;
+    // Часы — на тёмной плашке над кольцом: метка мира и флот не перебивают цифры.
+    const w = cx.measureText(label).width + 12;
+    cx.save();
+    cx.shadowBlur = 0;
+    cx.setLineDash([]);
+    cx.fillStyle = 'rgba(3,14,18,0.88)';
+    cx.beginPath();
+    cx.roundRect(c.x - w / 2, c.y - 50, w, 18, 9);
+    cx.fill();
+    cx.stroke();
+    cx.fillStyle = rgba(LOCK, 0.95);
+    cx.textBaseline = 'middle';
+    cx.fillText(label, c.x, c.y - 41);
+    cx.restore();
+  }
+  cx.restore();
+}
+
+/**
  * CAST-UX — что видно, пока целишься способностью героя: КРУГ ДАЛЬНОСТИ вокруг
  * кастующего (`def.range`, те же мировые единицы, что у ядра) и, если способность
  * площадная, КРУГ ОБЛАСТИ под прицелом (`params.radius`).
@@ -203,7 +260,7 @@ export function drawCastAim(): void {
   // придёт отказ (иначе прицел врёт на радиус орбитального кольца, и каждый кадр иначе).
   const origin = fleet ? fleetOriginPx(fleet) : null;
   if (!origin) return;
-  const reach = abilityRange(def);
+  const reach = abilityRange(rankedHeroAbility(heroAim.abilityId, def, hero.skillRanks));
   const aoe = Number(def.params?.radius ?? 0);
   const far = reach > 0 && Math.hypot(aimPointer.x - origin.x, aimPointer.y - origin.y) > worldDist(reach);
   cx.save();
@@ -219,12 +276,25 @@ export function drawCastAim(): void {
   cx.restore();
 }
 
+/** Закрытое небо карты (`closedSky.ts`): над звездой, чёрной дырой и их кольцом авиация не
+ *  летает. Мозаика за матч не меняется, а мир — новый объект на каждом тике, поэтому ответ
+ *  помнится на карту и число провинций, а не на кадр: сборка обходит все пары провинций. */
+let skyMemo: { key: string; sky: ClosedSky } | null = null;
+export function mapSky(s: GameState): ClosedSky {
+  const key = s.mapId === undefined ? '' : `${s.mapId}|${Object.keys(s.planets).length}`;
+  if (key && skyMemo?.key === key) return skyMemo.sky;
+  const sky = closedSky(s, data);
+  if (key) skyMemo = { key, sky };
+  return sky;
+}
+
 /**
  * ПРИЦЕЛ ПАТРУЛЯ (SHU-6.3): под указателем — круг, в котором эскадра будет бить, если
  * поставить точку здесь. Круг дальности вокруг базы рисует `drawCombatRanges` — тот же,
- * что у удара: дальность у обоих приказов одна (`squadronReach`). Точка за дальностью
- * красит круг отказом — подсказка, а не запрет, вердикт за ядром (`E_OUT_OF_RANGE`), как
- * у каста (`drawCastAim`).
+ * что у удара: дальность у обоих приказов одна (`squadronReach`). Точка за дальностью или
+ * над закрытым небом (звезда, чёрная дыра, их кольцо) красит круг отказом — подсказка, а
+ * не запрет, вердикт за ядром (`E_OUT_OF_RANGE`, `E_SKY_CLOSED`), как у каста
+ * (`drawCastAim`).
  */
 export function drawPatrolAim(): void {
   if (!strikeAim?.patrol || !aimPointer) return;
@@ -237,7 +307,15 @@ export function drawPatrolAim(): void {
   );
   if (!home) return;
   const at = unworld(aimPointer);
-  const far = Math.hypot(at.x - home.x, at.y - home.y) > squadronReach(found.sq, data);
+  const sky = mapSky(game.world());
+  // Из воздуха эскадра летит к новой точке оттуда, где она сейчас (SHU-6.13), а домой —
+  // всегда к базе: закрытым небом не должен лечь ни один из путей.
+  const via = found.aloft ? strikeWorldPos(found.aloft.id) : null;
+  const far =
+    Math.hypot(at.x - home.x, at.y - home.y) > squadronReach(found.sq, data) ||
+    crossesClosedSky(sky, at, at) ||
+    crossesClosedSky(sky, home, at) ||
+    (via !== null && crossesClosedSky(sky, via, at));
   // Перенесённый патруль держит круг, снятый на вылете (SHU-6.13) — его и рисуем.
   const rPx = worldDist(found.aloft?.patrol?.radius ?? squadronPatrol(found.sq, data).radius);
   drawPatrolCircle(aimPointer, rPx, 'aim', far ? CAST_FAR : R_WING);
@@ -285,6 +363,7 @@ export function squadronRelocateSpots(
     squadron: sq,
     data,
     pos: strikeBasePos,
+    sky: mapSky(s),
     ...(aloft && at ? { aloft: { at, returning: aloft.leg === 'back' } } : {}),
   });
 }
@@ -309,26 +388,25 @@ export function drawAimPreview(now: number) {
   const MOBILE = game.mobile();
   const pointer = MOBILE ? mobileDraftPoint() : aimPointer;
   if (!pointer) return;
+  const staged = mobileDraft?.target;
   if (MOBILE && mobileDraft && (engageAim || merging)) {
     targetBrackets(pointer.x, pointer.y, 22, now, engageAim ? HOSTILE : LOCK);
-    const staged = mobileDraft.target;
-    const foe = engageAim && staged.kind === 'fleet' ? s.fleets[staged.id] : undefined;
-    if (foe) drawEngageForecast(foe, pointer.x, pointer.y);
-    return;
+    if (merging) return;
   }
   if (!(aiming || assaultAim || engageAim)) return;
   const ids = selectedFleetIds();
   if (!ids.length) return;
   // «Атака»: путь — к флоту противника под указателем (или на мире под ним), красным
   // пунктиром; нет цели — пути нет, уголки на целях показывают, куда вести.
-  const foeAim = engageAim
-    ? engageFoeAt(
+  const foeAim = !engageAim ? null
+    : MOBILE && staged?.kind === 'fleet'
+      ? engageCandidates().find((c) => c.id === staged.id)
+      : engageFoeAt(
         engageCandidates(),
         pointer,
         tapRadius('fleet', tapByTouch),
         nearestHit(MAP, (n) => world(n), pointer.x, pointer.y, tapRadius('node', tapByTouch))?.id ?? null,
-      )
-    : null;
+      );
   if (engageAim && !foeAim) return;
   // Prefer a node target; if none is near, aim at the closest point ON a lane —
   // the army will route to that road and park there (Bytro continuous order).
@@ -337,7 +415,6 @@ export function drawAimPreview(now: number) {
   // стояла своя копия тех же чисел (30 пальцем, 24 мышью), и разъедься она с тапом —
   // превью рисовало бы путь, которого отпускание не отправит, причём молча.
   const rAim = tapRadius('node', tapByTouch);
-  const staged = mobileDraft?.target;
   const hit = foeAim
     ? (foeAim.location ? MAP.find((n) => n.id === foeAim.location) ?? null : null)
     : MOBILE
@@ -356,11 +433,12 @@ export function drawAimPreview(now: number) {
       : laneSought(targetId) ? nearestLanePoint(pointer.x, pointer.y) : null;
   if (laneTarget) target = { x: laneTarget.x, y: laneTarget.y };
   const tip = foeAim ? { x: foeAim.x, y: foeAim.y } : aimTip(target, pointer);
-  const ink = foeAim ? HOSTILE : LOCK;
+  const attack = !!foeAim || assaultAim;
+  const ink = attack ? HOSTILE : LOCK;
   cx.save();
-  cx.strokeStyle = rgba(ink, foeAim ? 0.85 : 0.6);
-  cx.lineWidth = foeAim ? 1.8 : 1.4;
-  cx.setLineDash(foeAim ? [6, 5] : [3, 5]);
+  cx.strokeStyle = attack ? attackPathColor(now) : rgba(ink, 0.6);
+  cx.lineWidth = attack ? 1.8 : 1.4;
+  if (!attack) cx.setLineDash([3, 5]);
   cx.shadowColor = ink;
   cx.shadowBlur = fxBlur(6);
   for (const id of ids) {
@@ -381,7 +459,8 @@ export function drawAimPreview(now: number) {
     // fork past a world where the fleet will go round it, and on a lane target the last
     // stretch along that lane's road to the point — not straight hops between centres.
     let route: string[] = [];
-    if (routeNeeded(from, routeEndId)) route = planRoute(s, from!, routeEndId!) ?? [];
+    const pace = fleetProvincePace(s, f.owner, ctx(s.time).config);
+    if (routeNeeded(from, routeEndId)) route = planRoute(s, from!, routeEndId!, undefined, undefined, pace) ?? [];
     const park =
       laneTarget && routeEndId
         ? routeEndId === laneTarget.from
@@ -406,12 +485,16 @@ export function drawAimPreview(now: number) {
             .map((p) => world(p))
         : [];
     const pts = aimPath(a, hops, null, tip);
+    if (attack) {
+      strokeAttackPath(cx, pts, now);
+      continue;
+    }
     cx.beginPath();
     cx.moveTo(pts[0]!.x, pts[0]!.y);
     for (let i = 1; i < pts.length; i++) cx.lineTo(pts[i]!.x, pts[i]!.y);
     cx.stroke();
   }
-  if (target) {
+  if (target && !(MOBILE && foeAim)) {
     cx.setLineDash([]);
     cx.beginPath();
     cx.arc(tip.x, tip.y, targetPipRadius(!!laneTarget), 0, TAU);
@@ -435,4 +518,53 @@ export function drawAimPreview(now: number) {
   cx.restore();
   // Поверх пути, чтобы пунктир не перечёркивал цифры прогноза.
   if (foeAim) drawEngageForecast(foeAim.fleet, foeAim.x, foeAim.y);
+}
+
+/**
+ * RALLY-2 (заказ владельца 2026-11-12): пока точка сбора взведена или её тянут, путь от
+ * мира-верфи к миру под указателем — тем же пунктиром по дорогам, что у приказа «Курс».
+ * Путь обрывается перед видимой закрытой границей (`rallyRouteHops`): там корабли встанут.
+ * Закрытый мир под указателем — красные уголки, как у цели, которую не примут.
+ */
+export function drawRallyAim(now: number): void {
+  if (!rallyAim || !aimPointer) return;
+  const s = game.world();
+  const me = game.me();
+  const source = s.planets[rallyAim];
+  const hit = nearestHit(game.nodes(), (n) => world(n), aimPointer.x, aimPointer.y, tapRadius('node', tapByTouch));
+  // Флажок, который несут, едет под пальцем, пока под ним нет мира.
+  if (!hit && rallyDrag) drawRallyFlag(aimPointer.x, aimPointer.y - RALLY_PIN_LIFT);
+  if (!source || !hit || hit.id === rallyAim) return;
+  const end = world(hit);
+  if (knownClosed(s, me, hit.id)) {
+    targetBrackets(end.x, end.y, 22, now, HOSTILE);
+    return;
+  }
+  const closed = (id: string) => knownClosed(s, me, id);
+  const pace = fleetProvincePace(s, me, ctx(s.time).config);
+  const route = planRoute(s, rallyAim, hit.id, undefined, undefined, pace) ?? [];
+  const hops = rallyRouteHops(route, planRoute(s, rallyAim, hit.id, closed, undefined, pace), closed);
+  if (!hops.length) return;
+  const road = roadAhead(
+    s,
+    { from: rallyAim, to: hops[0]!, path: hops.slice(1), endT: legEndT(s, rallyAim, hops[0]!, hops[1], 0, 1) },
+    0,
+  ).map((p) => world(p));
+  const cx = game.ctx();
+  cx.save();
+  cx.strokeStyle = rgba(LOCK, 0.6);
+  cx.lineWidth = 1.4;
+  cx.setLineDash([3, 5]);
+  cx.shadowColor = LOCK;
+  cx.shadowBlur = fxBlur(6);
+  cx.beginPath();
+  road.forEach((p, i) => (i ? cx.lineTo(p.x, p.y) : cx.moveTo(p.x, p.y)));
+  cx.stroke();
+  cx.setLineDash([]);
+  const stop = road[road.length - 1]!;
+  cx.beginPath();
+  cx.arc(stop.x, stop.y, targetPipRadius(false), 0, TAU);
+  cx.stroke();
+  cx.restore();
+  drawRallyFlag(end.x, end.y - RALLY_PIN_LIFT); // точка встанет на цель, даже если путь короче
 }

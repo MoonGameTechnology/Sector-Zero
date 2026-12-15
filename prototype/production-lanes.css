@@ -1,0 +1,114 @@
+/* Окно «Производство»: сначала линии мира, каталог только по нажатию на линию
+   (заказ владельца 2026-11-09). ПК: узкое окно со списком линий, открытая линия
+   выдвигает каталог справа. Телефон: каталог закрывает список, «←» возвращает. */
+html body #constructor.pw-production .cnbox:not(.pw-cat-open) { width:min(440px, calc(100vw - 24px)); }
+#constructor.pw-production .cnbox > .pw-context { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:0; }
+#constructor.pw-production .cnbox > .pw-context .pw-stock { flex:1 1 100%; }
+/* Шапка: название, выбор мира рядом с ним, ✕ справа. Запас ресурсов на ПК уже в верхней
+   панели игры — в окне он только на телефоне, где панели нет. */
+#constructor.pw-production .cnbox > .cn-head > b { flex:none; }
+#constructor.pw-production .cn-head .pw-world { display:flex; flex:0 1 auto; align-items:center; gap:6px; min-width:0; margin-right:auto; }
+#constructor.pw-production .cn-head .cn-plan { width:auto; min-width:0; max-width:190px; min-height:36px; margin:0; }
+#constructor.pw-production .cnbox > .cn-head > .cn-close { flex:none; }
+#constructor.pw-production .cn-head .pw-idle-dot { flex:none; width:8px; height:8px; border-radius:50%; background:#e2b45c; box-shadow:0 0 6px #e2b45c99; }
+body:not(.mobile-ui) #constructor.pw-production .cnbox > .pw-context .pw-stock { display:none; }
+/* Доход мира — одна строка: подпись, затем числа. */
+#constructor.pw-production .cnbox > .pw-context .pw-income { display:flex; flex:1 1 100%; align-items:center; gap:4px 12px; min-height:32px; min-width:0; padding:4px 8px; }
+#constructor.pw-production .cnbox > .pw-context .pw-income-label { flex:none; gap:4px; }
+#constructor.pw-production .cnbox > .pw-context .pw-income-values { display:flex; flex:1 1 auto; flex-wrap:wrap; justify-content:flex-start; gap:2px 12px; padding:0; }
+#constructor.pw-production .cnbox .pw-work { flex:1 1 auto; min-height:0; display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+#constructor.pw-production .cnbox.pw-cat-open .pw-work { grid-template-columns:270px minmax(0,1fr); }
+#constructor.pw-production .pw-lane-pane { display:flex; flex-direction:column; gap:8px; min-height:0; overflow:auto; overscroll-behavior:contain; }
+#constructor.pw-production .cnbox .pw-lane-list { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; border:0; }
+#constructor.pw-production .pw-lane-card { display:grid; grid-template-columns:48px minmax(0,1fr) auto; align-items:center; gap:10px; width:100%; min-height:58px; margin:0; padding:6px 10px 6px 6px; text-align:left; color:#e1f0f3; background:#0b202d; border:1px solid #24434f; border-radius:10px; cursor:pointer; }
+#constructor.pw-production .pw-lane-card:hover { border-color:#376270; }
+#constructor.pw-production .pw-lane-card.idle { border-style:dashed; border-color:#5d5132; }
+#constructor.pw-production .pw-lane-card.on { background:#0e2b38; border:1px solid #39d4df; box-shadow:inset 3px 0 0 #39d4df; }
+#constructor.pw-production .pw-lane-card.locked { opacity:1; cursor:not-allowed; border-color:#67454d; background-image:repeating-linear-gradient(135deg,transparent 0 7px,#67454d30 7px 8px); }
+#constructor.pw-production .pw-lane-card.locked small { color:#b6c4ca; }
+#constructor.pw-production .pw-lane-card.locked :is(b,.pw-lane-end) { color:#f0aaa9; }
+#constructor.pw-production .pw-lane-card.locked .pw-lane-end { font-size:22px; }
+#constructor.pw-production .pw-lane-art { display:grid; place-items:center; width:48px; height:40px; overflow:hidden; border-radius:7px; background:#06141f; color:#39d4df; }
+#constructor.pw-production .pw-lane-art.dim { opacity:.5; }
+#constructor.pw-production .pw-lane-art .ship-art { width:48px; height:40px; margin:0; border:0; }
+#constructor.pw-production .pw-lane-art .ship-art img { width:100%; height:100%; object-fit:cover; }
+#constructor.pw-production .pw-lane-art .holo-icon svg { width:22px; height:22px; }
+#constructor.pw-production .pw-lane-text { display:flex; flex-direction:column; gap:2px; min-width:0; }
+#constructor.pw-production .pw-lane-text > small { font-size:var(--fs-caption); font-weight:600; color:#39d4df; } /* без КАПСа и разрядки: канон текста (UIX-11.1), аудит ПК 2026-11-24 */
+#constructor.pw-production .pw-lane-text > b { display:-webkit-box; overflow:hidden; font-size:13px; line-height:1.25; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:break-word; }
+#constructor.pw-production .pw-lane-text > b.pw-lane-free { color:#e2b45c; }
+#constructor.pw-production .pw-lane-text > progress { width:100%; height:3px; margin-top:2px; appearance:none; border:0; border-radius:2px; background:#1e3e4a; color:#39d4df; }
+#constructor.pw-production .pw-lane-text > progress::-webkit-progress-bar { background:#1e3e4a; }
+#constructor.pw-production .pw-lane-text > progress::-webkit-progress-value { background:#39d4df; }
+#constructor.pw-production .pw-lane-end { display:flex; flex-direction:column; align-items:flex-end; gap:2px; font-size:12px; font-variant-numeric:tabular-nums; color:#94afb9; white-space:nowrap; }
+#constructor.pw-production .pw-lane-more { padding:1px 6px; border:1px solid #2f5462; border-radius:999px; font-size:var(--fs-caption); color:#e1f0f3; }
+#constructor.pw-production .pw-lane-end > .holo-icon { display:grid; place-items:center; width:30px; height:30px; border:1px solid #376270; border-radius:8px; color:#39d4df; }
+#constructor.pw-production .pw-lane-end > .holo-icon svg { width:18px; height:18px; }
+#constructor.pw-production .pw-lane-pane > .pw-orders { margin:0; }
+#constructor.pw-production .pw-catalog { display:flex; flex-direction:column; gap:6px; min-width:0; min-height:0; }
+#constructor.pw-production .pw-cat-head { display:flex; align-items:center; gap:8px; min-width:0; }
+#constructor.pw-production .pw-cat-head > b { flex:none; font-size:15px; }
+#constructor.pw-production .cnbox .pw-cat-head > .pw-subtabs { display:flex; flex:1 1 auto; flex-wrap:nowrap; gap:4px; min-width:0; margin:0; padding:0; overflow-x:auto; scrollbar-width:none; }
+#constructor.pw-production .cnbox .pw-cat-head > .pw-subtabs .cn-tab { flex:0 0 auto; min-height:36px; padding:4px 12px; white-space:nowrap; }
+#constructor.pw-production .pw-cat-head > .pw-cat-close { flex:none; margin-left:auto; }
+#constructor.pw-production .pw-cat-head > .pw-lane-back { display:none; flex:none; }
+/* Fleet destination shares the production controls and the game's select popup. */
+#constructor .pw-ground-rally { display:flex; flex-wrap:wrap; align-items:stretch; gap:6px; margin-bottom:10px; }
+#constructor .pw-ground-rally button,
+#constructor .pw-fleet-field .cn-plan { box-sizing:border-box; min-height:44px; margin:0; padding:8px 12px; border:1px solid var(--line-hi); border-radius:8px; background:#0b202d; color:var(--ink); font:600 var(--fs-body)/1.25 var(--sf-font); }
+#constructor .pw-ground-rally button[aria-pressed="true"] { background:#0e2b38; border-color:var(--cyan); color:var(--cyan); }
+#constructor .pw-fleet-field { position:relative; flex:1 1 11rem; min-width:0; max-width:100%; }
+#constructor .pw-fleet-field .cn-plan { width:100%; min-width:0; appearance:none; padding-right:32px; text-overflow:ellipsis; }
+#constructor .pw-fleet-field:has(select:enabled)::after { content:""; position:absolute; top:50%; right:14px; width:7px; height:7px; border:solid var(--cyan); border-width:0 2px 2px 0; transform:translateY(-70%) rotate(45deg); pointer-events:none; }
+#constructor .pw-ground-rally button:disabled,
+#constructor .pw-fleet-field .cn-plan:disabled { opacity:1; color:var(--dim); -webkit-text-fill-color:var(--dim); border-color:var(--line); background:#091923; cursor:default; }
+#constructor .pw-ground-rally :focus-visible { outline:2px solid var(--cyan); outline-offset:-2px; }
+/* Очередь линии — строки сверху вниз, а не лента вбок: на телефоне лента показывала
+   полтора заказа, а «Продолжить» уезжал за край. Строка: силуэт, имя, срок, отмена. */
+#constructor.pw-production .pw-lane-strip { display:flex; flex-direction:column; gap:4px; min-width:0; }
+#constructor.pw-production .pw-lane-strip:empty { display:none; }
+#constructor.pw-production .pw-strip-idle { flex:1; margin:0; padding:6px 10px; font-size:12px; color:#94afb9; border:1px dashed #24434f; border-radius:8px; }
+#constructor.pw-production .pw-lane-strip .pw-job { display:grid; grid-template-columns:32px minmax(0,1fr) auto 32px; grid-template-rows:auto; align-items:center; gap:0 8px; min-height:36px; margin:0; padding:2px 2px 2px 6px; white-space:nowrap; background:#0b202d; border:1px solid #24434f; border-radius:8px; }
+#constructor.pw-production .pw-lane-strip .pw-job[hidden] { display:none; }
+#constructor.pw-production .pw-lane-strip .pw-job.run > .pw-job-art, #constructor.pw-production .pw-lane-strip .pw-job.run > button { grid-row:1 / span 2; }
+#constructor.pw-production .pw-lane-strip .pw-job.waiting, #constructor.pw-production .pw-lane-strip .pw-job.paused { background:transparent; border-style:dashed; }
+#constructor.pw-production .pw-lane-strip .pw-job-art { grid-row:1; display:grid; place-items:center; width:32px; height:26px; overflow:hidden; border-radius:5px; }
+#constructor.pw-production .pw-lane-strip .pw-job-art .ship-art { width:32px; height:26px; margin:0; border:0; }
+#constructor.pw-production .pw-lane-strip .pw-job-art .ship-art img { width:100%; height:100%; object-fit:cover; }
+#constructor.pw-production .pw-lane-strip .pw-job > b { grid-column:2; overflow:hidden; text-overflow:ellipsis; font-size:12px; }
+#constructor.pw-production .pw-lane-strip .pw-job.waiting > b { font-weight:600; color:#c4d8de; }
+#constructor.pw-production .pw-lane-strip .pw-job > .pn-timer, #constructor.pw-production .pw-lane-strip .pw-job-pct { grid-column:3; font-size:12px; font-variant-numeric:tabular-nums; color:#94afb9; }
+#constructor.pw-production .pw-lane-strip .pw-job:not(.waiting) > .pn-timer { color:#e1f0f3; }
+#constructor.pw-production .pw-lane-strip .pw-job > button { grid-column:4; grid-row:1; display:grid; place-items:center; width:32px; height:32px; min-width:0; min-height:0; margin:0; padding:0; font-size:15px; }
+#constructor.pw-production .pw-lane-strip .pw-job > .pw-paused { border:1px solid #376270; border-radius:7px; background:#0d2630; color:#39d4df; }
+#constructor.pw-production .pw-lane-strip .pw-job > .pw-paused:disabled { opacity:.4; cursor:not-allowed; }
+#constructor.pw-production .pw-lane-strip .pw-job > progress { grid-column:2/4; grid-row:2; width:100%; height:3px; margin:0 0 3px; appearance:none; border:0; border-radius:2px; background:#1e3e4a; }
+#constructor.pw-production .pw-lane-strip .pw-job > progress::-webkit-progress-bar { background:#1e3e4a; }
+#constructor.pw-production .pw-lane-strip .pw-job > progress::-webkit-progress-value { background:#39d4df; }
+#constructor.pw-production .pw-strip-more { display:flex; align-items:center; gap:8px; min-height:32px; margin:0; padding:2px 10px; font-size:12px; color:#94afb9; text-align:left; background:transparent; border:1px dashed #24434f; border-radius:8px; cursor:pointer; }
+#constructor.pw-production .pw-strip-more > b { margin-right:auto; color:#e1f0f3; font-weight:600; }
+#constructor.pw-production .pw-strip-more > .pn-timer { font-variant-numeric:tabular-nums; }
+/* Телефон: палец — 44 px на отмену и «Продолжить», строка растёт под них. */
+body.mobile-ui #constructor.pw-production .pw-lane-strip .pw-job { grid-template-columns:32px minmax(0,1fr) auto 44px; min-height:44px; padding-right:0; }
+body.mobile-ui #constructor.pw-production .pw-lane-strip .pw-job > button { width:44px; height:44px; }
+body.mobile-ui #constructor.pw-production .pw-lane-strip .pw-job > .pw-paused { width:36px; height:36px; justify-self:center; }
+body.mobile-ui #constructor.pw-production .pw-strip-more { min-height:44px; }
+#constructor.pw-production .cnbox .pw-catalog #constructorbody { display:block; flex:1 1 auto; min-height:0; overflow:auto; }
+@media(max-width:700px) {
+  html body #constructor.pw-production .cnbox:not(.pw-cat-open) { width:100%; }
+  #constructor.pw-production .cnbox.pw-cat-open .pw-work { grid-template-columns:minmax(0,1fr); }
+  #constructor.pw-production .cnbox.pw-cat-open .pw-lane-pane { display:none; }
+  #constructor.pw-production .pw-cat-head > .pw-lane-back { display:inline-grid; place-items:center; }
+  #constructor.pw-production .pw-cat-head > .pw-cat-close { display:none; }
+  #constructor.pw-production [data-lane="mobilization"] > .pw-cat-head { flex-wrap:wrap; gap:2px 4px; }
+  #constructor.pw-production [data-lane="mobilization"] > .pw-cat-head > b { font-size:13px; }
+  #constructor.pw-production .cnbox [data-lane="mobilization"] .pw-cat-head > .pw-subtabs { flex:1 0 auto; flex-wrap:wrap; max-width:100%; gap:2px; overflow:visible; }
+  #constructor.pw-production .cnbox [data-lane="mobilization"] .pw-subtabs .cn-tab { flex:1 0 auto; min-height:44px; padding:4px; }
+}
+
+.pw-job.run:has(.pw-open-speed) { cursor:pointer; }
+#constructor .pw-job b .pw-open-speed { display:block; min-width:0; max-width:100%; min-height:0; height:auto; padding:0; color:inherit; font:inherit; text-align:start; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:0; background:none; cursor:pointer; }
+.pw-speed-options { display:grid; gap:8px; margin-top:12px; }
+.pw-speed-options button { min-height:44px; }
+
+body.holo-ui #constructor.pw-production .pw-lane-card.locked { background-image:repeating-linear-gradient(135deg,transparent 0 7px,#67454d30 7px 8px); }

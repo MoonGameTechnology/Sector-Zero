@@ -15,6 +15,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { readFileSync } from 'node:fs';
 
 import type { Fleet, GameState } from '../../packages/shared-core/src/index';
+import { MIN_SCALE } from '../../packages/client/src/camera';
 import { rgba } from '../../packages/client/src/holoDraw';
 import { countdownHMS } from './format';
 import { isEmplacementFleet } from '../../decisions/emplacement';
@@ -130,6 +131,7 @@ async function boot() {
     net: () => false,
     contacts: () => [],
     sight: () => sightCircles(env.world, 'p1', game.data),
+    planets: () => Object.values(env.world.planets),
   });
   fog.refreshVision();
   const geo = await import('./fleetGeometry');
@@ -137,7 +139,7 @@ async function boot() {
     world: () => env.world,
     me: () => 'p1',
     now: () => env.world.time,
-    lod: () => ({ scale: 1, art: 1, detail: 1, provinceDetail: 1, markerRadius: 3 }),
+    lod: () => ({ scale: 1, art: 1, detail: 1, provinceDetail: 1, showFleetCounts: true, markerRadius: 3 }),
     forkMarks: () => [],
     orbits: () => orbitSeats(Object.values(env.world.fleets), (g) => isEmplacementFleet(g, game.data)),
   });
@@ -157,6 +159,7 @@ async function boot() {
   });
   const marks = await import('./mapMarks');
   marks.initMapMarks({
+    now: () => env.world.time,
     world: () => env.world,
     me: () => 'p1',
     ctx: () => frame.ctx,
@@ -290,6 +293,31 @@ describe('REFM-234 — метки забега', () => {
     expect(frame.named('fillText')).toHaveLength(0);
   });
 
+  it('marks own active and queued heroes at the ordered world until deployment clears', async () => {
+    const { marks, camera, env, frame, home, at, patch, t } = await boot();
+    const order = { target: 'fleet', landingNode: home.id, readyAt: env.world.time + 3_600_000 };
+    patch({ heroes: {
+      active: { owner: 'p1', mobilization: order },
+      waiting: { owner: 'p1', mobilization: { target: home.id, queued: true } },
+      enemy: { owner: 'p2', mobilization: order },
+    } });
+    camera.setView({ scale: MIN_SCALE, x: 0, y: 0 });
+    marks.drawHeroMobilizations();
+    expect(frame.calls).toHaveLength(0);
+    camera.setView({ scale: MIN_SCALE + 0.01, x: 0, y: 0 });
+    marks.drawHeroMobilizations();
+    const labels = frame.named('fillText');
+    expect(labels).toHaveLength(2);
+    expect(labels[0]!.args[0]).toContain(countdownHMS(3_600_000));
+    expect(labels[1]!.args[0]).toContain(t('build.state.waiting'));
+    expect(frame.named('arc')[0]!.args.slice(1, 3)).toEqual([at(home.position).y - 40, 13]);
+    expect(labels[0]!.args[2]).not.toBe(labels[1]!.args[2]);
+    frame.calls.length = 0;
+    patch({ heroes: {} });
+    marks.drawHeroMobilizations();
+    expect(frame.named('fillText')).toHaveLength(0);
+  });
+
   it('осада «Поглощения»: дуга-часы тает к гибели мира, отсчёт на плашке; чужая осада — не моя метка', async () => {
     const { marks, palette, env, frame, home, at, patch } = await boot();
     const t0 = env.world.time;
@@ -308,38 +336,204 @@ describe('REFM-234 — метки забега', () => {
   });
 });
 
+describe('таймер бомбардировки', () => {
+  it('под обстреливаемым миром — плашка «⊗ Ч:ММ:СС» до следующего залпа: мой мир — цветом угрозы, мой обстрел — моим; не стороне — ничего', async () => {
+    const { marks, palette, env, frame, home, next, own, at, put, patch } = await boot();
+    const { bombardVolleyIn } = await import('./bombardClock');
+    expect(home.buildings.length).toBeGreaterThan(0);
+    // Враг обстреливает мой мир: обстрел идёт только в войне.
+    patch({ diplomacy: { 'p1|p2': 'war' } });
+    put({ ...own, id: 'raider', owner: 'p2', orbit: 'near', bombarding: true, battleId: null } as Fleet);
+    // Часы залпа: через 40 минут.
+    env.world.fleets.raider!.bombardNextAt = env.world.time + 40 * 60_000;
+    expect(bombardVolleyIn(env.world, home.id, 'p1')).toBe(40 * 60_000);
+    marks.drawBombardTimers();
+    const c = at(home.position);
+    const text = frame.named('fillText')[0]!;
+    expect(text.args).toEqual([`⊗ ${countdownHMS(40 * 60_000)}`, c.x, Math.round(c.y + 31 + 5) + 3]);
+    expect(text.fill).toBe(palette.HOSTILE);
+    // Над тем же миром и осада «Поглощения» — таймер обстрела уходит под её отсчёт.
+    frame.calls.length = 0;
+    patch({ heroes: { h: { archetype: 'devourer', alive: true, siege: { victim: 'p1', target: home.id, since: env.world.time, until: env.world.time + 3_600_000 } } } });
+    marks.drawBombardTimers();
+    expect(frame.named('fillText')[0]!.args[2]).toBe(Math.round(c.y + 31 + 5 + 20) + 3);
+    // Мой флот обстреливает чужой мир — плашка моим цветом.
+    frame.calls.length = 0;
+    patch({ heroes: {} });
+    const { raider: _gone, ...rest } = env.world.fleets;
+    env.world = {
+      ...env.world,
+      fleets: rest,
+      planets: { ...env.world.planets, [next.id]: { ...next, owner: 'p2', buildings: home.buildings } },
+    };
+    put({ ...own, id: 'mine-bomber', location: next.id, orbit: 'near', bombarding: true, bombardNextAt: env.world.time + 1, battleId: null } as Fleet);
+    marks.drawBombardTimers();
+    expect(frame.named('fillText')).toHaveLength(1);
+    expect(frame.named('fillText')[0]!.fill).toBe(palette.ownerColor('p1'));
+    // Чужая война: не мой мир и не мой флот — метки нет.
+    frame.calls.length = 0;
+    put({ ...env.world.fleets['mine-bomber']!, owner: 'p3' } as Fleet);
+    marks.drawBombardTimers();
+    expect(frame.calls).toHaveLength(0);
+  });
+});
+
+describe('плашки перевозки на карте', () => {
+  /** Подпись вида в плашке — строкой локали, заглавными. */
+  const title = (t: (key: string) => string, key: string) => t(key).toUpperCase();
+  /** Есть ли линия, которая кончается на окружности радиуса `r` вокруг `c`. */
+  const endsOn = (calls: Call[], c: XY, r: number) =>
+    calls.some(
+      (k) =>
+        k.name === 'lineTo' &&
+        Math.abs(Math.hypot((k.args[0] as number) - c.x, (k.args[1] as number) - c.y) - r) < 1e-6,
+    );
+
+  it('над миром без выбора флота — плашки погрузки и выгрузки с подписью и временем; время идёт по миру', async () => {
+    const { marks, camera, env, frame, home, own, at, put, t } = await boot();
+    const { TAG } = await import('../../decisions/transferTags');
+    camera.centerOn(home.position, 2.4);
+    const startAt = env.world.time;
+    put({ ...own, loading: [
+      { unit: 'militia', count: 2, from: home.id, startAt, doneAt: startAt + 3_600_000 },
+    ], unloading: [
+      { unit: 'militia', count: 1, to: home.id, startAt, doneAt: startAt + 1_800_000 },
+    ] });
+    marks.drawTroopTransferTimers(1);
+    const texts = frame.named('fillText');
+    expect(texts.map((k) => k.args[0])).toEqual([
+      title(t, 'map.transfer.load'),
+      countdownHMS(3_600_000),
+      title(t, 'map.transfer.unload'),
+      countdownHMS(1_800_000),
+    ]);
+    const c = at(home.position);
+    // При полной детализации — выше кольца орбиты и плашек флотов, как и прежде.
+    expect(texts.every((k) => (k.args[2] as number) < c.y - 76)).toBe(true);
+    expect((texts[2]!.args[2] as number) - (texts[0]!.args[2] as number)).toBe(TAG.fullH + TAG.gap);
+    // Выноска доходит до края мира; кольца-часов у погрузки нет.
+    expect(endsOn(frame.calls, c, 13 + 5)).toBe(true);
+    expect(arcAt(frame.calls, c, 13 + 7)).toBe(false);
+    frame.calls.length = 0;
+    env.world = { ...env.world, time: startAt + 60_000 };
+    marks.drawTroopTransferTimers(1);
+    expect(frame.named('fillText')[1]!.args[0]).toBe(countdownHMS(3_540_000));
+    frame.calls.length = 0;
+    put({ ...own, loading: undefined, unloading: undefined });
+    marks.drawTroopTransferTimers(1);
+    expect(frame.calls).toHaveLength(0);
+  });
+
+  it('штурмовая высадка: плашка цвета штурма и кольцо-часы вокруг цели растут к касанию; чужие заявки и пропавшая цель не рисуются', async () => {
+    const { marks, env, frame, next, own, at, put, t } = await boot();
+    const { ASSAULT_TONE } = await import('./mapPalette');
+    const startAt = env.world.time;
+    const claim = { planetId: next.id, startAt, doneAt: startAt + 5_400_000 };
+    put({ ...own, location: next.id, assaultLanding: claim });
+    marks.drawTroopTransferTimers(1);
+    const texts = frame.named('fillText');
+    expect(texts.map((k) => k.args[0])).toEqual([title(t, 'map.transfer.assault'), countdownHMS(5_400_000)]);
+    expect(texts[0]!.fill).toBe(ASSAULT_TONE);
+    const c = at(next.position);
+    // Кольцо целиком — бледное; дуги прогресса в начале высадки нет.
+    expect(arcAt(frame.calls, c, 13 + 7)).toBe(true);
+    expect(frame.named('arc').some((k) => k.args[3] === -Math.PI / 2)).toBe(false);
+    // Выноска кончается за кольцом-часами, а не на сфере.
+    expect(endsOn(frame.calls, c, 13 + 7 + 2)).toBe(true);
+    frame.calls.length = 0;
+    env.world = { ...env.world, time: startAt + 1_350_000 };
+    marks.drawTroopTransferTimers(1);
+    const grown = frame.named('arc').find((k) => k.args[3] === -Math.PI / 2)!;
+    expect(grown.args).toEqual([c.x, c.y, 20, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * 0.25]);
+    expect(grown.stroke).toBe(ASSAULT_TONE);
+    frame.calls.length = 0;
+    put({ ...own, owner: 'p2', location: next.id, assaultLanding: claim });
+    put({ ...own, id: 'missing-target', location: 'missing', assaultLanding: { ...claim, planetId: 'missing' } });
+    marks.drawTroopTransferTimers(1);
+    expect(frame.named('fillText')).toHaveLength(0);
+    expect(frame.named('arc')).toHaveLength(0);
+  });
+
+  it('на общем плане плашка без подписи и стоит у самого мира', async () => {
+    const { marks, env, frame, next, own, at, put, t } = await boot();
+    const claim = { planetId: next.id, startAt: env.world.time, doneAt: env.world.time + 5_400_000 };
+    put({ ...own, location: next.id, assaultLanding: claim });
+    marks.drawTroopTransferTimers(1);
+    const near = frame.named('fillText').find((k) => k.args[0] === countdownHMS(5_400_000))!;
+    frame.calls.length = 0;
+    marks.drawTroopTransferTimers(0);
+    const texts = frame.named('fillText');
+    expect(texts.map((k) => k.args[0])).toEqual([countdownHMS(5_400_000)]);
+    expect(texts.some((k) => k.args[0] === title(t, 'map.transfer.assault'))).toBe(false);
+    const c = at(next.position);
+    // Ближе к миру, чем при полной детализации (там стопка у верхнего края ушла под мир).
+    expect(Math.abs((texts[0]!.args[2] as number) - c.y)).toBeLessThan(
+      Math.abs((near.args[2] as number) - c.y),
+    );
+  });
+});
+
 describe('REFM-234 — ракеты и мины', () => {
-  it('летящая ракета: пунктир от неё к точке цели цветом владельца; чужая подписана, пока карта крупна; без полёта и в тумане — нет', async () => {
-    const { marks, palette, geo, camera, t, env, frame, home, next, at, put } = await boot();
+  it('летящая ракета: пунктир от неё к точке цели красным; чужая подписана, пока карта крупна; без полёта и в тумане — нет', async () => {
+    const { marks, geo, camera, t, env, frame, home, next, at, put } = await boot();
+    const { drawFlightTags } = await import('./flightTag');
     const flight = { from: { ...home.position }, to: { ...next.position }, departedAt: env.world.time, arrivesAt: env.world.time + 3_600_000 };
     const foe = put({ ...squad('m:p2', 'p2', home.id, 'missile'), flight } as Fleet);
     marks.drawMissiles();
+    drawFlightTags(frame.ctx);
     const from = at(geo.fleetPos(foe)!);
     expect(frame.named('moveTo')[0]!.args).toEqual([from.x, from.y]);
     expect(frame.named('lineTo')[0]!.args).toEqual([at(next.position).x, at(next.position).y]);
-    expect(frame.named('stroke')[0]!.stroke).toBe(palette.ownerColor('p2'));
-    expect(frame.named('fillText').map((k) => k.args[0])).toEqual([t('mine.incoming')]);
+    expect(frame.named('stroke')[0]!.stroke).toMatch(/^rgba\(255,90,77,/);
+    expect(frame.named('fillText').map((k) => k.args[0])).toEqual([t('mine.incoming'), '1:00:00']);
     // Мелкая карта — без подписи.
     frame.calls.length = 0;
     camera.setView({ scale: 0.7, x: 0, y: 0 });
     marks.drawMissiles();
+    drawFlightTags(frame.ctx);
     expect(frame.named('fillText')).toHaveLength(0);
     camera.setView({ scale: 1, x: 0, y: 0 });
-    // Своя — без подписи; стоящая на месте ракета — не летящая.
+    // Своя — с именем и временем; стоящая на месте ракета — не летящая.
     frame.calls.length = 0;
     put({ ...foe, owner: 'p1' });
     marks.drawMissiles();
-    expect(frame.named('stroke')[0]!.stroke).toBe(palette.ownerColor('p1'));
-    expect(frame.named('fillText')).toHaveLength(0);
+    drawFlightTags(frame.ctx);
+    expect(frame.named('stroke')[0]!.stroke).toMatch(/^rgba\(255,90,77,/);
+    expect(frame.named('fillText').at(-1)?.args[0]).toBe('1:00:00');
     frame.calls.length = 0;
     put({ ...foe, flight: undefined });
     marks.drawMissiles();
+    drawFlightTags(frame.ctx);
     expect(frame.calls).toHaveLength(0);
     // Чужая ракета вдали от моих глаз не видна.
     const far = Object.values(env.world.planets).find((p) => p.owner === 'p2')!;
     put({ ...foe, location: far.id, flight: { ...flight, from: { ...far.position }, to: { ...far.position } } });
     marks.drawMissiles();
+    drawFlightTags(frame.ctx);
     expect(frame.calls).toHaveLength(0);
+  });
+
+  it('groups coincident visible missiles and updates the formation when a missile leaves the salvo', async () => {
+    const { marks, env, frame, home, next, put } = await boot();
+    const { drawFlightTags } = await import('./flightTag');
+    const flight = { from: home.position, to: next.position, departedAt: env.world.time, arrivesAt: env.world.time + 48_000 };
+    const first = put({ ...squad('rocket1', 'p1', home.id, 'missile'), flight } as Fleet);
+    const second = put({ ...first, id: 'rocket2' });
+    put({ ...first, id: 'rocket3', flight: { ...flight, arrivesAt: flight.arrivesAt + 2000 } });
+    marks.drawMissiles();
+    drawFlightTags(frame.ctx);
+    const labels = () => frame.named('fillText').map(c => String(c.args[0]));
+    expect(labels()).toHaveLength(4);
+    expect(labels()).toContain('00:48');
+    expect(labels()).toContain('00:50');
+    expect(labels().some(name => name.endsWith(' ·2'))).toBe(true);
+    expect(frame.named('scale').filter(c => c.args[0] === 0.8)).toHaveLength(2);
+    frame.calls.length = 0;
+    put({ ...second, flight: undefined });
+    marks.drawMissiles();
+    drawFlightTags(frame.ctx);
+    expect(labels().some(name => name.endsWith(' ·2'))).toBe(false);
+    expect(frame.named('scale')).toHaveLength(0);
   });
 
   it('мины: сфера у отряда мин с числом зарядов — своя бирюзой, чужая янтарём; ракетная без числа; установка — пунктиром и «◷»', async () => {
@@ -503,7 +697,7 @@ describe('REFM-234 — стык меток с main.ts', () => {
 
   it('метки живут только в модуле; кадр зовёт их, тап ищет цель по их хитбоксам', () => {
     expect(MAIN).not.toMatch(
-      /\bfunction (drawMissionTargets|drawAllyMarks|drawMissiles|drawMinefields|drawDevourSieges|drawPings|drawChainPath|drawChainOverlay)\(/,
+      /\bfunction (drawMissionTargets|drawAllyMarks|drawMissiles|drawMinefields|drawDevourSieges|drawBombardTimers|drawPings|drawChainPath|drawChainOverlay)\(/,
     );
     expect(MAIN).not.toMatch(/\blet (pingHits|chainHits)\b/);
     for (const call of [
@@ -512,6 +706,8 @@ describe('REFM-234 — стык меток с main.ts', () => {
       'drawMissiles();',
       'drawMinefields();',
       'drawDevourSieges();',
+      'drawBombardTimers();',
+      'drawTroopTransferTimers(detail);',
     ])
       expect(MAIN, call).toContain(call);
     expect(MAIN).toMatch(/drawMissionTargets\(\);\s*drawAllyMarks\(\);/);

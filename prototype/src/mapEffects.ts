@@ -2,7 +2,7 @@
  * Вспышки и залпы карты (REFM-234): то, что живёт на карте доли секунды и гаснет само, —
  * трассы огня ПКО, перехвата, корабельного ПВО и удара шаттлов, волна над перекрашенной
  * провинцией, вспышка сработавших мин, кольцо над миром, куда игрок перешёл ссылкой плана,
- * и малая вспышка «своя постройка готова, свой флот дошёл».
+ * малая вспышка «своя постройка готова, свой флот дошёл» и вспышка «свой десант на земле».
  *
  * Очереди вспышек — состояние модуля, и пишут их только двери ниже: события партии
  * (`handleEvents`) ставят залпы, захваты и мины, камера ставит кольцо перехода, смена
@@ -14,13 +14,17 @@
 import type { GameState } from '../../packages/shared-core/src/index';
 import { rgba } from '../../packages/client/src/holoDraw';
 import { toBake } from '../../decisions/mapLayerView';
+import { LANDING_FLASH_MS, landingBurst } from '../../decisions/troopTransferEffects';
 import { AA_SHOTS_MAX, capShots } from './fireEffects';
-import { FLAK_LIFE_MS, flakBurstRadius, flakDashOffset, flakLook, type FlakTier } from './flakTiers';
+import type { DefenseSound } from './sound';
+import { clearMapOutcomes } from './mapOutcomes';
+import { drawFlakShot } from './drawFlakShot';
+import { FLAK_LIFE_MS, INTERCEPT_ARRIVAL, type FlakTier } from './flakTiers';
 import { fadeOf, flashDone, flashProgress, growRadius, noticeRing, waveRadius } from './flashFx';
 import { fxBlur, motionOn } from './graphicsPrefs';
 import { visible, world } from './mapCamera';
 import { mapView, provincePolygon } from './mapLayer';
-import { LOCK, TAU, ownerColor } from './mapPalette';
+import { ASSAULT_TONE, LOCK, TAU, ownerColor } from './mapPalette';
 
 /** Что вспышкам нужно от игры. */
 export interface MapEffectsHost {
@@ -28,6 +32,7 @@ export interface MapEffectsHost {
   world(): GameState;
   /** Контекст канваса карты. */
   ctx(): CanvasRenderingContext2D;
+  sound(id: DefenseSound): void;
 }
 
 let game: MapEffectsHost;
@@ -47,6 +52,8 @@ export interface FlakShot {
   // «ближний/орбитальный» у них нет вовсе. Очередь и кадр отрисовки у всех тиров один —
   // расходится только вид (`flakTiers.ts`), поэтому второй копии этого блока не заводим.
   tier: FlakTier;
+  destroyed?: boolean;
+  audioPhase?: 'launch' | 'impact';
 }
 
 // Orbital-AA volleys to visualize (H2): map-space endpoints captured at event time
@@ -70,6 +77,7 @@ export function addFlak(shot: FlakShot): void {
 /** Очистить залпы: они принадлежат прежней партии. */
 export function clearFlak(): void {
   aaShots.length = 0;
+  clearMapOutcomes();
 }
 
 /** Зажечь перекрашенную провинцию цветом нового хозяина; повторный захват начинает волну
@@ -101,26 +109,16 @@ export function drawFlak(): void {
       const b = world(shot.to);
       if (!visible(a, 160) && !visible(b, 160)) continue;
       const k = flashProgress(nowMs, shot.at, FLAK_LIFE_MS);
-      const fade = fadeOf(k);
-      // Тир — весь вид разом, таблицей в `flakTiers.ts` (REFM-112): часовой ОРБИТАЛЬНЫЙ
-      // залп тяжелее и заметнее 15-минутной БЛИЖНЕЙ зенитки по всем осям сразу, а
-      // ВСТРЕЧНЫЙ ПЕРЕХВАТ отличается от обоих — это не выстрел с земли.
-      const look = flakLook(shot.tier);
-      cx.strokeStyle = rgba(look.color, look.alpha * fade);
-      cx.lineWidth = look.width;
-      cx.setLineDash([...look.dash]);
-      cx.lineDashOffset = flakDashOffset(nowMs - shot.at); // трасса ползёт от поверхности
-      cx.shadowColor = look.color;
-      cx.shadowBlur = fxBlur(look.blur);
-      cx.beginPath();
-      cx.moveTo(a.x, a.y);
-      cx.lineTo(b.x, b.y);
-      cx.stroke();
-      cx.setLineDash([]);
-      cx.fillStyle = rgba(look.burstColor, 0.8 * fade);
-      cx.beginPath();
-      cx.arc(b.x, b.y, flakBurstRadius(look, k), 0, TAU);
-      cx.fill();
+      if (!shot.audioPhase && (shot.tier === 'pointDefense' || shot.tier === 'missileDefense')) {
+        shot.audioPhase = 'launch';
+        if (k < INTERCEPT_ARRIVAL) game.sound(shot.tier === 'pointDefense' ? 'flakBurst' : 'interceptorLaunch');
+      }
+      if (shot.tier === 'missileDefense' && shot.destroyed && k >= INTERCEPT_ARRIVAL && shot.audioPhase !== 'impact') {
+        shot.audioPhase = 'impact';
+        game.sound('interceptorHit');
+      }
+      drawFlakShot(cx, shot.tier, a, b, k, fxBlur, shot.destroyed);
+
     }
     cx.restore();
   }
@@ -181,32 +179,55 @@ export function drawGoFlash(now: number): void {
   cx.restore();
 }
 /** Малая вспышка (UIX-4.1, скилл `mobile-game-feel`): своя постройка готова, свой флот
- *  дошёл. Одно кольцо на 200 мс — малый тир; размер и затухание — `noticeRing`. */
+ *  дошёл. Одно кольцо на 200 мс — малый тир; размер и затухание — `noticeRing`. В той же
+ *  очереди — вспышка высадки, средний тир: её вид — `landingBurst`. */
 const NOTICE_FLASH_MS = 200;
 const NOTICE_FLASHES_MAX = 16;
-export const noticeFlashes: { at: { x: number; y: number }; t: number }[] = [];
+export const noticeFlashes: { at: { x: number; y: number }; t: number; landing?: true }[] = [];
 export function noticeFlash(at: { x: number; y: number } | null | undefined): void {
   if (!at) return;
   noticeFlashes.push({ at: { x: at.x, y: at.y }, t: performance.now() });
+  capShots(noticeFlashes, NOTICE_FLASHES_MAX);
+}
+/** Свой десант ступил на мир (`assault.ashore`): дуга штурма кончается касанием. */
+export function flashLanding(at: { x: number; y: number } | null | undefined): void {
+  if (!at) return;
+  noticeFlashes.push({ at: { x: at.x, y: at.y }, t: performance.now(), landing: true });
   capShots(noticeFlashes, NOTICE_FLASHES_MAX);
 }
 export function drawNoticeFlashes(now: number): void {
   const cx = game.ctx();
   for (let i = noticeFlashes.length - 1; i >= 0; i--) {
     const f = noticeFlashes[i]!;
-    if (flashDone(now, f.t, NOTICE_FLASH_MS)) {
+    const life = f.landing ? LANDING_FLASH_MS : NOTICE_FLASH_MS;
+    if (flashDone(now, f.t, life)) {
       noticeFlashes.splice(i, 1);
       continue;
     }
     const c = world(f.at);
-    if (!visible(c, 30)) continue;
-    const ring = noticeRing(flashProgress(now, f.t, NOTICE_FLASH_MS), motionOn(), 12, 10);
+    if (!visible(c, f.landing ? 48 : 30)) continue;
+    const k = flashProgress(now, f.t, life);
     cx.save();
-    cx.strokeStyle = rgba(LOCK, 0.9 * ring.alpha);
-    cx.lineWidth = 2;
-    cx.beginPath();
-    cx.arc(c.x, c.y, ring.r, 0, TAU);
-    cx.stroke();
+    if (f.landing) {
+      // Поверхность вспыхивает, кольцо уходит от края мира наружу.
+      const burst = landingBurst(k, motionOn());
+      cx.fillStyle = rgba(ASSAULT_TONE, 0.3 * burst.alpha);
+      cx.beginPath();
+      cx.arc(c.x, c.y, burst.glow, 0, TAU);
+      cx.fill();
+      cx.strokeStyle = rgba(ASSAULT_TONE, 0.9 * burst.alpha);
+      cx.lineWidth = 2.5;
+      cx.beginPath();
+      cx.arc(c.x, c.y, burst.ring, 0, TAU);
+      cx.stroke();
+    } else {
+      const ring = noticeRing(k, motionOn(), 12, 10);
+      cx.strokeStyle = rgba(LOCK, 0.9 * ring.alpha);
+      cx.lineWidth = 2;
+      cx.beginPath();
+      cx.arc(c.x, c.y, ring.r, 0, TAU);
+      cx.stroke();
+    }
     cx.restore();
   }
 }

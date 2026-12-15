@@ -1,3 +1,4 @@
+import { comparisonHtml, resourceComparisonHtml } from './productionComparison';
 /**
  * Object dossiers + the build/unit codex (REFM-4).
  *
@@ -19,22 +20,44 @@
  */
 import {
   BASE_BUILDING_DEFENSE,
+  DEVELOPMENT_COST_PER_POINT,
+  INTEGRATION_HOURS,
+  INTEGRATION_START_OUTPUT,
   MITIGATION_CAP,
   buildingLevel,
   buildingMaxLevel,
+  matchCost,
+  matchUnitCost,
+  matchBuildingHours,
+  matchUnitHours,
   thresholdRamp,
   signatureSize,
+  UNCONTROLLED_OUTPUT,
   unitTier,
   type GameState,
 } from '../../packages/shared-core/src/index';
 // Straight from the source modules, not through the `game.ts` barrel — same as
 // `game.ts` itself sources them, and it keeps this module off the façade.
 import { data } from './gameData';
+import { controlLimitOf } from './economy';
 import { HOUR } from './time';
 import { t, tData } from '../../localization/runtime';
 import { GLOSSARY } from './codexIndex';
 import { termBody, termPlain, termTextHtml } from './termTip';
-import { esc, hl, round1, cost, displayUnit, fmtEta, fmtHrs, resChip, resLine } from './format';
+import {
+  esc,
+  hl,
+  round1,
+  cost,
+  displayUnit,
+  flowPer,
+  flowRate,
+  flowWord,
+  fmtEta,
+  fmtHrs,
+  resChip,
+  resLine,
+} from './format';
 import { BUILD_ICON, unitIcon, unitIconHtml } from './icons';
 import { catalogPortraitHtml } from './shipArt';
 import { unitDamageHtml } from './unitDamageView';
@@ -91,19 +114,22 @@ export function buildingDossier(id: string, level: number): Dossier | null {
   if (!def) return null;
   const lv = buildingLevel(def, Math.max(1, level));
   const pct = (n: number) => `+${Math.round(n * 100)}%`;
-  const metal = lv.produces.metal ?? 0;
-  const credits = lv.produces.credits ?? 0;
+  // Выработка в прозе — в единице игрока («в час» / «в сутки»), как в баре и таблице.
+  const out = (n: number | undefined) => hl(round1(flowRate(n ?? 0)));
+  const per = flowWord();
+  const metal = lv.produces.metal;
+  const credits = lv.produces.credits;
   const name = tData(def.name);
   switch (id) {
     case 'mine':
       return {
         name,
-        body: t('dossier.building.mine', { m: hl(metal) }),
+        body: t('dossier.building.mine', { m: out(metal), per }),
       };
     case 'refinery':
       return {
         name,
-        body: t('dossier.building.refinery', { c: hl(credits) }),
+        body: t('dossier.building.refinery', { c: out(credits), per }),
       };
     case 'barracks':
       return {
@@ -148,8 +174,10 @@ export function buildingDossier(id: string, level: number): Dossier | null {
     case 'metal_station':
       return {
         name,
-        body: t('dossier.building.metal-station', { m: hl(metal) }),
+        body: t('dossier.building.metal-station', { m: out(metal), per }),
       };
+    case 'capitol':
+      return { name, body: t('dossier.building.capitol') };
     case 'tax_office':
       return {
         name,
@@ -157,20 +185,41 @@ export function buildingDossier(id: string, level: number): Dossier | null {
         // экономика — правило и его описание игроку больше не могут разойтись.
         body: t('dossier.building.tax-office', { b: hl(pct(lv.creditsBonus)) }),
       };
+    case 'counterintel':
+      return {
+        name,
+        // SPY-7: прибавка к шансу раскрыть шпиона — то же поле, что исполняет ядро.
+        body:
+          t('dossier.building.counterintel', { b: hl(pct(lv.spyDetectBonus)), k: hl(pct(lv.spyKillBonus)) }) +
+          // SPY-18: the third level turns the spy it would kill.
+          (lv.spyTurnChance > 0
+            ? ` ${t('dossier.building.counterintel.turn', { c: hl(pct(lv.spyTurnChance)) })}`
+            : ''),
+      };
     case 'farm':
       return {
         name,
-        body: t('dossier.building.farm', { f: hl(lv.produces.food ?? 0) }),
+        body: t('dossier.building.farm', { f: out(lv.produces.food), per }),
       };
     case 'power_plant':
       return {
         name,
-        body: t('dossier.building.power-plant', { e: hl(lv.produces.energy ?? 0) }),
+        body: t('dossier.building.power-plant', { e: out(lv.produces.energy), per }),
       };
     case 'fabricator':
       return {
         name,
-        body: t('dossier.building.fabricator', { m: hl(lv.produces.microelectronics ?? 0) }),
+        body: t('dossier.building.fabricator', { m: out(lv.produces.microelectronics), per }),
+      };
+    case 'star_forge':
+      return {
+        name,
+        // TT-5.2: очки — тем же делителем, которым их считает ядро (`provinceBuildingScore`).
+        body: t('dossier.building.star-forge', {
+          m: out(lv.produces.microelectronics),
+          per,
+          s: hl(Math.floor(def.scoreValue / data.scoring.buildingDivisor)),
+        }),
       };
     default:
       return { name, body: t('dossier.building.default') };
@@ -183,6 +232,13 @@ export function unitDossier(id: string, pcUi: boolean): Dossier | null {
   const def = data.units[id];
   if (!def) return null;
   const st = def.stats;
+  if (def.warhead) {
+    const { damage, blastRadius, structureMultiplier = 1 } = def.warhead;
+    return { name: displayUnit(id), body: t('dossier.unit.missile.desc', {
+      damage: hl(damage), structures: hl(damage * structureMultiplier),
+      radius: hl(blastRadius), range: hl(st.strikeRange ?? 0),
+    }) };
+  }
   switch (id) {
     case 'pirate_skiff':
       return {
@@ -399,8 +455,9 @@ export function taskDossier(
         // Ресурс — чипом (иконка+цвет), как везде: строка «что даёт сейчас → по
         // готовности» стоит рядом с ценником и обязана читаться так же.
         r: resChip(res, ''),
-        now: hl(round1(now)),
-        final: hl(round1(f)),
+        now: hl(round1(flowRate(now))),
+        final: hl(round1(flowRate(f))),
+        per: flowPer(),
       }),
     );
   }
@@ -427,8 +484,40 @@ export function abilityDossier(id: string): Dossier | null {
   return { name: tData(def.name), body: `${desc}<div class="cx-stats">${rows.join('')}</div>` };
 }
 
+/** Досье фишки шапки мира по её виду (`decisions/worldFacts.ts`); пустое тело — у фишки
+ *  нет своего правила сверх подписи. `controlLimit` — лимит управления смотрящего, с его
+ *  технологиями. */
+function factDossier(kind: string, controlLimit: number): Dossier | null {
+  const FACT_DOSSIER: Record<string, [string, string]> = {
+    capital: [t('side.world.capital'), t('side.world.capital.note')],
+    vp: [t('side.world.vp'), ''],
+    dev: [t('side.world.dev'), t('side.world.dev.desc', { n: DEVELOPMENT_COST_PER_POINT })],
+    uncontrolled: [
+      t('side.world.uncontrolled'),
+      t('side.world.uncontrolled.note', {
+        n: controlLimit,
+        p: Math.round(UNCONTROLLED_OUTPUT * 100),
+      }),
+    ],
+    integrating: [
+      t('side.world.integrating.name'),
+      t('side.world.integrating.note', {
+        n: INTEGRATION_HOURS / 24,
+        p: Math.round(INTEGRATION_START_OUTPUT * 100),
+      }),
+    ],
+    reclaim: [t('side.world.reclaim'), t('side.world.reclaim.note')],
+    output: [t('side.world.output'), ''],
+  };
+  const d = FACT_DOSSIER[kind];
+  return d ? { name: d[0], body: d[1] } : null;
+}
+
 /** Wire the live-state renderers to the match screen. The pure exports above need no
  *  host and are imported directly. */
+const buildingScorePerLevel = (value: number, divisor: number): number =>
+  Math.round((value / divisor) * 100) / 100;
+
 export function createDossiers(host: DossierHost): {
   constructionDossier: (key: string) => Dossier | null;
   objDossier: (key: string) => Dossier | null;
@@ -504,44 +593,13 @@ export function createDossiers(host: DossierHost): {
         body: t('dossier.fleet.desc'),
       };
     }
-    if (key === 'tab:ground') {
-      // The ЗЕМЛЯ tab's hover dossier — carries what used to be the tab's bottom hint.
-      return {
-        name: t('dossier.tab.ground.name'),
-        body: t('dossier.tab.ground.desc'),
-      };
-    }
-    if (key === 'tab:ships') {
-      return {
-        name: t('dossier.tab.ships.name'),
-        body: t('dossier.tab.ships.desc'),
-      };
-    }
-    if (key === 'tab:shuttle') {
-      return {
-        name: t('dossier.tab.shuttle.name'),
-        body: t('dossier.tab.shuttle.desc'),
-      };
-    }
-    if (key === 'tab:buildings') {
-      return {
-        name: t('dossier.tab.buildings.name'),
-        body: t('dossier.tab.buildings.desc'),
-      };
-    }
     if (key.startsWith('fact:')) {
       // Фишки шапки мира (UIX-14.1): на ПК досье приходит наведением, на телефоне — тапом.
       // Защита построек в шапке — иконка с числом (заказ владельца 2026-09-29: «оставить
       // только иконку, и когда топаешь на него, выводит более подробную информацию»), а её
       // правило — то же досье, что у характеристики `stat:mitigation`.
       if (key === 'fact:cover') return objDossier('stat:mitigation');
-      const FACT_DOSSIER: Record<string, [string, string]> = {
-        capital: [t('side.world.capital'), t('side.world.capital.note')],
-        vp: [t('side.world.vp'), ''],
-        output: [t('side.world.output'), ''],
-      };
-      const d = FACT_DOSSIER[key.slice(5)];
-      return d ? { name: d[0], body: d[1] } : null;
+      return factDossier(key.slice(5), controlLimitOf(host.state(), host.me()));
     }
     if (key.startsWith('stat:')) {
       // TXT-3: тело есть только у характеристики, которая несёт СВОЁ правило (атака и
@@ -595,7 +653,7 @@ export function createDossiers(host: DossierHost): {
    *  ('u'). BUILD-1: карточка здания принимает УРОВЕНЬ — цифры и цена считаются для
    *  него, а листалка уровней (когда их больше одного) даёт посмотреть, что даст
    *  прокачка, ДО того как за неё заплачено. */
-  function codexHtml(kind: string, id: string, level = 1): string {
+  function codexHtml(kind: string, id: string, level = 1, referenceLevel = level): string {
     if (kind === 'm') {
       // ONB-4 glossary article — a short mechanic/term explainer. Terms named in its
       // text are live words with their own tooltip (UIX-9.4).
@@ -612,39 +670,36 @@ export function createDossiers(host: DossierHost): {
       const maxLvl = 1 + (def.upgrades?.length ?? 0);
       const shown = Math.min(Math.max(1, level), maxLvl);
       const lv = buildingLevel(def, shown);
+      const ref = buildingLevel(def, Math.min(maxLvl, Math.max(1, referenceLevel)));
       // Цена и срок — ЭТОГО уровня: вход для L1, апгрейд для L2+ (то же поле, из
       // которого платит ядро, — buildingLevel сводит их одинаково).
       const rows = [
-        cxRow(t('codex.row.cost'), cost(lv.cost, treasury())),
-        cxRow(t('codex.row.build-time'), t('codex.value.hours', { n: lv.buildTimeHours ?? 0 })),
-        cxRow(t('codex.row.hp'), String(lv.hp ?? 0)),
+        cxRow(t('codex.row.cost'), resourceComparisonHtml(matchCost(host.state(), lv.cost, 'building'), matchCost(host.state(), ref.cost, 'building'), undefined, true)),
+        cxRow(t('codex.row.build-time'), comparisonHtml(matchBuildingHours(host.state(), lv.buildTimeHours ?? 0), matchBuildingHours(host.state(), ref.buildTimeHours ?? 0), t('codex.value.hours', { n: matchBuildingHours(host.state(), lv.buildTimeHours ?? 0) }), true)),
+        cxRow(t('codex.row.hp'), comparisonHtml(lv.hp ?? 0, ref.hp ?? 0)),
       ];
       // Ресурс — иконкой и цветом (UI-RES2): карточка читается так же, как ценник
       // над ней и капсулы бара, а не переводом слова обратно в ресурс.
-      const prod = resLine(lv.produces ?? {}, { per: 'h' });
+      const prod = resourceComparisonHtml(lv.produces ?? {}, ref.produces ?? {}, 'h');
       if (prod) rows.push(cxRow(t('codex.row.produces'), prod));
-      const keep = resLine(lv.upkeep ?? {}, { per: 'h' });
+      // Содержание здания лежит в данных за сутки, выработка — за час.
+      const keep = resourceComparisonHtml(lv.upkeep ?? {}, ref.upkeep ?? {}, 'd', true);
       if (keep) rows.push(cxRow(t('codex.row.upkeep'), keep));
       if ((lv.defenseBonus ?? 0) > BASE_BUILDING_DEFENSE)
         rows.push(
-          cxRow(t('codex.row.world-mitigation'), `−${Math.round((lv.defenseBonus ?? 0) * 100)}%`),
+          cxRow(t('codex.row.world-mitigation'), comparisonHtml(lv.defenseBonus ?? 0, ref.defenseBonus ?? 0, `−${Math.round((lv.defenseBonus ?? 0) * 100)}%`)),
         );
-      if ((lv.aaDamage ?? 0) > 0) rows.push(cxRow(t('codex.row.aa'), String(lv.aaDamage)));
+      if ((lv.aaDamage ?? 0) > 0) rows.push(cxRow(t('codex.row.aa'), comparisonHtml(lv.aaDamage!, ref.aaDamage ?? 0)));
       if ((lv.radarRange ?? 0) > 0) {
-        rows.push(cxRow(t('codex.row.radar'), String(lv.radarRange)));
-        rows.push(cxRow(t('codex.row.radar-level'), String(lv.radarLevel)));
+        rows.push(cxRow(t('codex.row.radar'), comparisonHtml(lv.radarRange!, ref.radarRange ?? 0)));
+        rows.push(cxRow(t('codex.row.radar-level'), comparisonHtml(lv.radarLevel!, ref.radarLevel ?? 0)));
         rows.push(cxRow(t('codex.row.radar-detects'), radarDetects(lv.radarLevel)));
       }
       if ((def.scoreValue ?? 0) > 0 && host.victoryPoints())
         rows.push(
-          cxRow(t('codex.row.score'), t('codex.value.per-level', { n: def.scoreValue ?? 0 })),
+          cxRow(t('codex.row.score'), t('codex.value.per-level', { n: buildingScorePerLevel(def.scoreValue ?? 0, host.state().match.buildingScoreDivisor ?? 1) })),
         );
-      rows.push(
-        cxRow(
-          t('codex.row.levels'),
-          maxLvl > 1 ? t('codex.value.levels-upgradable', { n: maxLvl }) : '1',
-        ),
-      );
+
       const dos = buildingDossier(id, shown);
       // Листалка уровней: кнопка на каждый уровень, открытый подсвечен. Появляется
       // только у зданий с прокачкой — «I» в одиночестве ничего не листает.
@@ -659,7 +714,7 @@ export function createDossiers(host: DossierHost): {
         `<div class="cx-head"><span class="cx-ic">${BUILD_ICON[id] ?? '▣'}</span><b>${esc(tData(def.name))}</b><span class="cx-tag">${t('codex.tag.building')}</span></div>` +
         catalogPortraitHtml('b', id, data) +
         pager +
-        `<div class="cx-stats">${rows.join('')}</div><div class="cx-desc">${dos?.body ?? ''}</div>`
+        `<details class="pw-section" open><summary>${t('yard.stats')}</summary><div class="cx-stats">${rows.join('')}</div></details><details class="pw-section"><summary>${t('production.features')}</summary><div class="cx-desc">${dos?.body ?? ''}</div></details>`
       );
     }
     // ARS-5: module/hero-fitting cards deep-link here too — the arsenal witryna is the
@@ -669,8 +724,10 @@ export function createDossiers(host: DossierHost): {
       if (!def) return '';
       const rows = [
         cxRow(t('codex.row.slot'), tData(def.slot)),
-        cxRow(t('codex.row.cost'), cost(def.cost, treasury())),
+        cxRow(t('codex.row.cost'), cost(matchCost(host.state(), def.cost), treasury())),
       ];
+      if (def.allowed?.units.length)
+        rows.push(cxRow(t('arsenal.fits'), def.allowed.units.map((hull) => esc(displayUnit(hull))).join(', ')));
       for (const [k, v] of Object.entries(def.effects?.stats ?? {}))
         rows.push(cxRow(tData(k), String(v)));
       return (
@@ -683,12 +740,12 @@ export function createDossiers(host: DossierHost): {
     if (!def) return '';
     const st = def.stats;
     const rows = [
-      cxRow(t('codex.row.cost'), cost(def.cost, treasury())),
-      cxRow(t('codex.row.build-time'), t('codex.value.hours', { n: def.buildTimeHours ?? 0 })),
+      cxRow(t('codex.row.cost'), cost(matchUnitCost(host.state(), def), treasury())),
+      cxRow(t('codex.row.build-time'), t('codex.value.hours', { n: matchUnitHours(host.state(), def.buildTimeHours ?? 0) })),
       cxRow(t('codex.row.atk-def'), `${st.attack ?? 0} / ${st.defense ?? 0}`),
       cxRow(t('codex.row.hull'), String(st.hp ?? 0)),
     ];
-    if ((st.speed ?? 0) > 0) rows.push(cxRow(t('codex.row.speed'), String(st.speed)));
+    if (def.domain !== 'ground' && (st.speed ?? 0) > 0) rows.push(cxRow(t('codex.row.speed'), String(st.speed)));
     if ((st.range ?? 0) > 0) rows.push(cxRow(t('codex.row.range'), String(st.range)));
     if ((st.cargoCapacity ?? 0) > 0)
       rows.push(cxRow(t('codex.row.cargo'), String(st.cargoCapacity)));
@@ -721,9 +778,9 @@ export function createDossiers(host: DossierHost): {
     return (
       `<div class="cx-head"><span class="cx-ic">${unitIconHtml(id, data, host.youColor(), 24)}</span><b>${esc(dos?.name ?? displayUnit(id))}</b><span class="cx-tag">${def.domain === 'ground' ? t('codex.tag.ground-unit') : t('codex.tag.ship')}</span></div>` +
       catalogPortraitHtml('u', id, data) +
-      `<div class="cx-stats">${rows.join('')}</div>` +
+      `<details class="pw-section" open><summary>${t('yard.stats')}</summary><div class="cx-stats">${rows.join('')}</div></details>` +
       unitDamageHtml(unitDamageProfile(def, st)) +
-      `<div class="cx-desc">${dos?.body ?? ''}</div>`
+      `<details class="pw-section"><summary>${t('production.features')}</summary><div class="cx-desc">${dos?.body ?? ''}</div></details>`
     );
   }
 

@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { loadGameData } from '../data/loadGameData';
+import { activeHeroCardIds, type ActiveHeroCardId } from '../util/heroCardSkills';
 import { describe, it, expect } from 'vitest';
 import { createKernel } from '../kernel/kernel';
 import type { GameModule } from '../kernel/module';
+import { movementModule } from './movement';
 import { heroModule } from './hero';
 import { heroEffectsModule } from './heroEffects';
 import { combatModule } from './combat';
@@ -30,6 +34,7 @@ const data: GameData = parseGameData({
   sectorKinds: { planet: { scoreValue: 50, capturable: true, buildable: true, orbit: true } },
   planetTypes: { terran: { productionBonus: 0, defenseBonus: 0 } },
   heroAbilities: {
+    pursuit: { name: 'Interception Course', type: 'pursuit', cooldownHours: 24, range: 0 },
     // recall: range-0, untargeted; the 24h cooldown is the whole cost.
     recall: { name: 'Отзыв', type: 'recall', cooldownHours: 24, range: 0 },
     // rally: a time-boxed self-aura — +10% combat.damage to own fleets within 300 for 2h.
@@ -40,30 +45,42 @@ const data: GameData = parseGameData({
       range: 0,
       params: { combatBonus: 0.1, durationHours: 2, radius: 300 },
     },
+    bulwark: {
+      name: 'Бастион', type: 'aura', cooldownHours: 20, range: 0,
+      params: { defenseBonus: 0.15, durationHours: 2, radius: 42 },
+    },
     // a malformed aura (no bonus / no duration) — the provider must reject it.
     dud: { name: 'Dud', type: 'aura', cooldownHours: 5, range: 0, params: {} },
     // scan: a ranged (400) fog reveal — full-identify within radius 250 of the target for 3h.
-    // scan: a ranged (400) fog reveal — plus the PSI ladder, whose two steps turn the
-    // lit zone into a combat zone (`psi_weak_points` / `psi_evasion` in the skill tree).
     scan: {
       name: 'Разведка',
       type: 'reveal',
       cooldownHours: 10,
       range: 400,
       params: { radius: 250, durationHours: 3 },
-      tiers: [
-        { skill: 'psi_weak_points', params: { weakPointBonus: 0.05 } },
-        { skill: 'psi_evasion', params: { evasionBonus: 0.05 } },
-      ],
     },
-    // a step with a NEGATIVE knob — a "bonus" must never be able to help the wrong side.
+    // the PSI knobs are plain catalogue params: they turn the lit zone into a combat zone.
+    psiscan: {
+      name: 'PsiScan',
+      type: 'reveal',
+      cooldownHours: 10,
+      range: 400,
+      params: { radius: 250, durationHours: 3, weakPointBonus: 0.05 },
+    },
+    psiscan2: {
+      name: 'PsiScan2',
+      type: 'reveal',
+      cooldownHours: 10,
+      range: 400,
+      params: { radius: 250, durationHours: 3, weakPointBonus: 0.05, evasionBonus: 0.05 },
+    },
+    // a NEGATIVE knob — a "bonus" must never be able to help the wrong side.
     badscan: {
       name: 'BadScan',
       type: 'reveal',
       cooldownHours: 5,
       range: 400,
-      params: { radius: 250, durationHours: 3 },
-      tiers: [{ skill: 'broken', params: { weakPointBonus: -0.5, evasionBonus: -0.5 } }],
+      params: { radius: 250, durationHours: 3, weakPointBonus: -0.5, evasionBonus: -0.5 },
     },
     // a malformed reveal (ranged so a target is supplied, but no radius/duration) — reject.
     dudscan: { name: 'DudScan', type: 'reveal', cooldownHours: 5, range: 400, params: {} },
@@ -167,6 +184,104 @@ describe('heroEffects — recall (the first hero.effect.<type> capability provid
       ...(over?.battles ? { battles: over.battles } : {}),
     };
   }
+  describe('Galactic War card ranks at the cast dispatcher', () => {
+    const catalogue = loadGameData(name => JSON.parse(readFileSync(new URL('../../../../data/' + name, import.meta.url), 'utf8')));
+    const context: Context = { now: 0, data: catalogue };
+    function cast(id: ActiveHeroCardId, rank: number, distance = 50) {
+      const state = world({ hero: {
+        abilities: [id], equipped: [id], skillRanks: { [id]: rank },
+      } });
+      state.planets.FAR!.position.x = distance;
+      return kernel.applyAction(state, act('hero.ability', 'p1', {
+        heroId: 'hero:p1:1', abilityId: id, target: 'HOME',
+      }), context);
+    }
+
+    it.each([undefined, 1, 2, 3, 4])('feeds native beacon and lab ranks %s into damage and salvage', rank => {
+      const probe: GameModule = { id: 'test-hooks', version: '1', setup(api) {
+        api.onAction('probe', (_action, h) => {
+          h.emit('measured', {
+            damage: h.hook('combat.damage', 1, { attacker: 'p1', attackerFleet: 'escort', location: 'FAR' }),
+            share: h.hook('salvage.share', 0.05, { playerId: 'p1', location: 'FAR' }),
+          });
+        });
+      } };
+      const state = world({ hero: { archetype: 'commander', passives: ['rally_beacon'],
+        ...(rank ? { skillRanks: { rally_beacon: rank } } : {}) } });
+      state.fleets.escort = { ...state.fleets.f1!, id: 'escort', units: [{ unit: 'warship', count: 1 }] };
+      state.heroes!.scientist = { ...state.heroes!['hero:p1:1']!, id: 'scientist', archetype: 'scientist',
+        passives: ['field_lab'], skillRanks: rank ? { field_lab: rank } : {} };
+      const result = okApply(createKernel([heroModule, probe]).applyAction(state, act('probe', 'p1', {}), context));
+      const measured = result.events.find(e => e.type === 'measured')!.payload as { damage: number; share: number };
+      const gain = Math.max(0, (rank ?? 1) - 1) * 0.01;
+      expect(measured.damage).toBeCloseTo(1.08 + gain);
+      expect(measured.share).toBeCloseTo(0.15 + gain);
+    });
+
+    it('covers every non-service cast of normal heroes, and every card is a real cast', () => {
+      const castable = Object.values(catalogue.heroes).filter(hero => !hero.boss)
+        .flatMap(hero => hero.startAbilities).filter(id => !catalogue.heroAbilities[id]!.type.startsWith('spawn_'));
+      const cards: readonly string[] = activeHeroCardIds;
+      expect(castable.filter(id => !cards.includes(id))).toEqual([]);
+      for (const id of activeHeroCardIds) {
+        expect(catalogue.heroAbilities[id]!.type.startsWith('spawn_'), id).toBe(false);
+      }
+    });
+
+    it.each([1, 2, 3, 4])('applies rank %i to the catalogue cast and keeps the original cooldown keys', rank => {
+      const step = rank - 1;
+      const resultHero = (id: ActiveHeroCardId) => okApply(cast(id, rank)).state.heroes!['hero:p1:1']!;
+      const rally = resultHero('rally');
+      expect(rally.activeAuras![0]!.bonus).toBeCloseTo(0.1 + step * 0.01);
+      expect(rally.activeAuras![0]!.radius).toBe(42);
+      expect(rally.cooldowns!['fx:aura']).toBe(18 * HOUR);
+      const bulwark = resultHero('bulwark').activeAuras![0]!;
+      expect(bulwark.bonus).toBeCloseTo(0.15 + step * 0.01);
+      expect(bulwark).toMatchObject({ defensive: true, radius: 42 });
+      expect(resultHero('scan').activeReveals![0]).toEqual({
+        center: 'HOME', radius: 250, until: (3 + step * 0.5) * HOUR,
+      });
+      const lane = okApply(cast('corridor', rank)).state.tempLanes![0]!;
+      expect(lane.speedBonus).toBeCloseTo(0.5 + step * 0.05);
+      expect(lane.tier).toBe(1);
+      expect(resultHero('recall').cooldowns!['fx:recall']).toBe((24 - step) * HOUR);
+      expect(resultHero('decoy_signal').activeDecoys![0]!.until).toBe((4 + step * 0.5) * HOUR);
+      for (const [id, reach] of [['warp_jump', 350 + step * 25], ['annihilate', 500 + step * 10]] as const) {
+        expect(cast(id, rank, reach).ok).toBe(true);
+        expect(errCode(cast(id, rank, reach + 1))).toBe('E_OUT_OF_RANGE');
+      }
+    });
+  });
+  it('updates the visible target position, preserves the last course on contact loss and accepts a manual stop', () => {
+    const k = createKernel([heroModule, heroEffectsModule, movementModule]);
+    const state = world({ hero: { abilities: ['pursuit'], pursuitRank: 4 } });
+    state.planets.HOME!.links = ['FAR'];
+    state.planets.FAR!.links = ['HOME'];
+    state.players.p2 = player('p2');
+    state.fleets.foe = { id: 'foe', owner: 'p2', location: 'HOME', movement: null, units: [{ unit: 'warship', count: 1 }], traits: [] };
+    const order = act('hero.ability', 'p1', { heroId: 'hero:p1:1', abilityId: 'pursuit', target: 'foe' });
+    const withoutCard = structuredClone(state);
+    delete withoutCard.heroes!['hero:p1:1']!.pursuitRank;
+    expect(errCode(k.applyAction(withoutCard, order, ctx(0)))).toBe('E_NO_ABILITY');
+    const normal = okApply(k.applyAction(state, act('fleet.move', 'p1', { fleetId: 'f1', to: 'HOME' }), ctx(0))).state;
+    const cast = okApply(k.applyAction(state, order, ctx(0))).state;
+    const plainTime = normal.fleets.f1!.movement!.arrivesAt;
+    expect(cast.fleets.f1!.movement!.arrivesAt).toBeCloseTo(plainTime / 1.2, -1);
+    expect(cast.heroes!['hero:p1:1']!.pursuit).toMatchObject({ goal: { to: 'HOME' }, until: 24 * HOUR });
+    const stop = okApply(k.applyAction(cast, act('fleet.stop', 'p1', { fleetId: 'f1' }, 2), ctx(1000))).state;
+    expect(stop.heroes!['hero:p1:1']!.pursuit).toBeUndefined();
+    const moving = structuredClone(cast);
+    moving.fleets.foe!.location = null;
+    moving.fleets.foe!.movement = { from: 'FAR', to: 'HOME', departedAt: 0, arrivesAt: HOUR };
+    const tracked = okAdvance(k.advanceTo(moving, ctx(HOUR / 12))).state;
+    expect(tracked.heroes!['hero:p1:1']!.pursuit?.goal).toEqual({ toEdge: { from: 'FAR', to: 'HOME', t: 1 / 12 } });
+    const lost = structuredClone(tracked);
+    delete lost.fleets.foe;
+    const final = okAdvance(k.advanceTo(lost, ctx(HOUR / 6))).state;
+    expect(final.heroes!['hero:p1:1']!.pursuit).toBeUndefined();
+    expect(final.fleets.f1!.movement?.parkT).toBeCloseTo(1 / 12);
+  });
+
   const cast = (seq = 1) => act('hero.ability', 'p1', { heroId: 'hero:p1:1', abilityId: 'recall' }, seq);
 
   it('warps the hero ship home to its capital and follows the node memory', () => {
@@ -300,10 +415,37 @@ describe('heroEffects — aura (rally/bulwark → time-boxed combat.damage)', ()
   it('a live aura near the hero buffs its fleet damage (×1.1); a distant battle does not', () => {
     const near = round(battleBase(200, LIVE)); // 200 ≤ radius 300
     expect(near.dmgToDefender).toBe(22); // 20 × 1.1 — p1 attacks harder
-    expect(near.dmgToAttacker).toBe(20); // p2's return fire unbuffed
+    expect(near.dmgToAttacker).toBeCloseTo(20 * (1 - near.dmgToDefender / 200), 10); // p2's return fire unbuffed
     const far = round(battleBase(700, LIVE)); // 700 > 300
     expect(far.dmgToDefender).toBe(20);
-    expect(far.dmgToAttacker).toBe(20);
+    expect(far.dmgToAttacker).toBeCloseTo(20 * (1 - far.dmgToDefender / 200), 10);
+  });
+
+  it('Bulwark at the radius boundary mitigates incoming fleet damage without raising the first shot', () => {
+    function castAt(heroAt: number): GameState {
+      const state = battleBase(heroAt, undefined);
+      state.heroes!['hero:p1:1']!.abilities = ['bulwark', 'rally'];
+      return okApply(battleKernel.applyAction(state,
+        act('hero.ability', 'p1', { heroId: 'hero:p1:1', abilityId: 'bulwark' }), ctx(0))).state;
+    }
+    const base = round(battleBase(42, undefined));
+    const covered = castAt(42);
+    const hit = round(covered);
+    expect(hit.dmgToDefender).toBe(base.dmgToDefender);
+    expect(hit.dmgToAttacker).toBeCloseTo(base.dmgToAttacker / 1.15, 10);
+    expect(round(castAt(43))).toEqual(base);
+    expect(errCode(battleKernel.applyAction(covered, rally, ctx(HOUR)))).toBe('E_COOLDOWN');
+
+    const missile = { phase: 'missile', location: 'P', attacker: 'p2', defender: 'p1' };
+    const incoming = { ...missile, defenderFleet: 'A' };
+    const checks = [
+      { name: 'combat.mitigation', base: 0.2, args: incoming },
+      { name: 'combat.mitigation', base: 0, args: missile },
+    ];
+    const pools = (now: number) => battleKernel.traceHooks(covered, checks, ctx(now))!.map(t => t.value);
+    expect(pools(HOUR)[0]).toBeCloseTo(0.35, 10);
+    expect(pools(HOUR)[1]).toBe(0);
+    expect(pools(2 * HOUR)).toEqual([0.2, 0]);
   });
 
   it('an EXPIRED aura contributes nothing (filtered by `until` at read time)', () => {
@@ -385,12 +527,11 @@ describe('heroEffects — reveal (scan → time-boxed fog lift, owner-only)', ()
   });
 });
 
-describe('heroEffects — the PSI ladder (scan steps 2–3 → combat inside the lit zone)', () => {
+describe('heroEffects — the PSI knobs (scan params → combat inside the lit zone)', () => {
   const kernel = createKernel([heroModule, heroEffectsModule]);
-  const scan = act('hero.ability', 'p1', { heroId: 'hero:p1:1', abilityId: 'scan', target: 'T' });
 
-  /** p1's hero at H(0,0), scanning T(300,0). `skills` = the tree nodes it has unlocked. */
-  function castWorld(skills: string[], abilities = ['scan']): GameState {
+  /** p1's hero at H(0,0), scanning T(300,0) with the reveal `ability`. */
+  function castWorld(ability: string): GameState {
     const s = createInitialState({ seed: 'psi', version: { data: '0.1.0', manifest: '1' } });
     return {
       ...s,
@@ -400,39 +541,30 @@ describe('heroEffects — the PSI ladder (scan steps 2–3 → combat inside the
         f1: { id: 'f1', owner: 'p1', location: 'H', movement: null, traits: [], units: [{ unit: 'hero', count: 1 }] },
       },
       heroes: {
-        'hero:p1:1': { id: 'hero:p1:1', owner: 'p1', location: 'H', home: 'H', cooldowns: {}, alive: true, fleetId: 'f1', abilities, skills },
+        'hero:p1:1': { id: 'hero:p1:1', owner: 'p1', location: 'H', home: 'H', cooldowns: {}, alive: true, fleetId: 'f1', abilities: [ability] },
       },
     };
   }
-  const cast = (skills: string[]): GameState['heroes'] =>
-    okApply(kernel.applyAction(castWorld(skills), scan, ctx(0))).state.heroes;
+  const cast = (ability: string): Hero['activeReveals'] =>
+    okApply(kernel.applyAction(castWorld(ability), act('hero.ability', 'p1', {
+      heroId: 'hero:p1:1', abilityId: ability, target: 'T',
+    }), ctx(0))).state.heroes!['hero:p1:1']?.activeReveals;
 
-  // --- what the cast stamps on the reveal (the ladder reaching a CAPABILITY effect) ---
+  // --- what the cast stamps on the reveal (catalogue params reaching a CAPABILITY effect) ---
 
-  it('an unladdered hero stamps a plain reveal — no combat numbers at all', () => {
-    expect(cast([])!['hero:p1:1']?.activeReveals).toEqual([{ center: 'T', radius: 250, until: 3 * HOUR }]);
+  it('a plain reveal stamps no combat numbers at all', () => {
+    expect(cast('scan')).toEqual([{ center: 'T', radius: 250, until: 3 * HOUR }]);
   });
 
-  it('step 2 stamps weakPoints; step 3 adds evasion — both from the hero`s own skills', () => {
-    expect(cast(['psi_weak_points'])!['hero:p1:1']?.activeReveals).toEqual([
-      { center: 'T', radius: 250, until: 3 * HOUR, weakPoints: 0.05 },
-    ]);
-    expect(cast(['psi_weak_points', 'psi_evasion'])!['hero:p1:1']?.activeReveals).toEqual([
+  it('the PSI knobs in the catalogue stamp weakPoints, then evasion', () => {
+    expect(cast('psiscan')).toEqual([{ center: 'T', radius: 250, until: 3 * HOUR, weakPoints: 0.05 }]);
+    expect(cast('psiscan2')).toEqual([
       { center: 'T', radius: 250, until: 3 * HOUR, weakPoints: 0.05, evasion: 0.05 },
     ]);
   });
 
-  it('the numbers are stamped AT CAST: a later unlock does not upgrade a live scan', () => {
-    const after = cast(['psi_weak_points'])!['hero:p1:1']!;
-    after.skills = ['psi_weak_points', 'psi_evasion']; // unlocked while the scan is still up
-    expect(after.activeReveals).toEqual([{ center: 'T', radius: 250, until: 3 * HOUR, weakPoints: 0.05 }]);
-  });
-
   it('a NEGATIVE knob is dropped, not inverted (a bonus never helps the wrong side)', () => {
-    const st = castWorld(['broken'], ['badscan']);
-    const bad = act('hero.ability', 'p1', { heroId: 'hero:p1:1', abilityId: 'badscan', target: 'T' });
-    const r = okApply(kernel.applyAction(st, bad, ctx(0)));
-    expect(r.state.heroes!['hero:p1:1']?.activeReveals).toEqual([{ center: 'T', radius: 250, until: 3 * HOUR }]);
+    expect(cast('badscan')).toEqual([{ center: 'T', radius: 250, until: 3 * HOUR }]);
   });
 
   // --- what a lit zone does to a battle fought inside it -----------------------
@@ -476,39 +608,39 @@ describe('heroEffects — the PSI ladder (scan steps 2–3 → combat inside the
   it('the scan`s owner: the enemy in the zone takes MORE, the owner`s own fleet takes LESS', () => {
     const r = round(zoneWorld()); // p1 owns the scan; p2 is hostile by the FFA default
     expect(r.dmgToDefender).toBeCloseTo(20 * 1.05, 6); // p2 takes 20 → 21
-    expect(r.dmgToAttacker).toBeCloseTo(20 / 1.05, 6); // p1 takes 20 → 19.05
+    expect(r.dmgToAttacker).toBeCloseTo(20 * (1 - r.dmgToDefender / 200) / 1.05, 6); // p1 takes 20 → 19.05
   });
 
   it('step 2 alone touches only the enemy — the owner`s own fleet is not yet protected', () => {
     const r = round(zoneWorld({ reveals: [{ center: 'P', radius: 250, until: 10 * HOUR, weakPoints: 0.05 }] }));
     expect(r.dmgToDefender).toBeCloseTo(20 * 1.05, 6);
-    expect(r.dmgToAttacker).toBe(20);
+    expect(r.dmgToAttacker).toBeCloseTo(20 * (1 - r.dmgToDefender / 200), 10);
   });
 
   it('an ALLY of the scan`s owner is covered too, and the ally`s enemy is exposed', () => {
     // The scan belongs to p3, who is nowhere near the battle: p1 is its ally, p2 its enemy.
     const r = round(zoneWorld({ owner: 'p3', diplomacy: { 'p1|p3': 'alliance' } }));
     expect(r.dmgToDefender).toBeCloseTo(20 * 1.05, 6); // p2 — hostile to p3 (FFA default)
-    expect(r.dmgToAttacker).toBeCloseTo(20 / 1.05, 6); // p1 — p3's ally
+    expect(r.dmgToAttacker).toBeCloseTo(20 * (1 - r.dmgToDefender / 200) / 1.05, 6); // p1 — p3's ally
   });
 
   it('a NEUTRAL is untouched by either step — a scan is not an area attack', () => {
     // p3 owns the scan and is at peace with BOTH sides: nothing applies to anyone.
     const r = round(zoneWorld({ owner: 'p3', diplomacy: { 'p1|p3': 'peace', 'p2|p3': 'peace' } }));
     expect(r.dmgToDefender).toBe(20);
-    expect(r.dmgToAttacker).toBe(20);
+    expect(r.dmgToAttacker).toBeCloseTo(20 * (1 - r.dmgToDefender / 200), 10);
   });
 
   it('a battle OUTSIDE the lit zone is ordinary combat', () => {
     const r = round(zoneWorld({ reveals: [{ center: 'H', radius: 250, until: 10 * HOUR, weakPoints: 0.05, evasion: 0.05 }] })); // H is 900 away
     expect(r.dmgToDefender).toBe(20);
-    expect(r.dmgToAttacker).toBe(20);
+    expect(r.dmgToAttacker).toBeCloseTo(20 * (1 - r.dmgToDefender / 200), 10);
   });
 
   it('an EXPIRED scan stops fighting, exactly as it stops lifting fog', () => {
     const r = round(zoneWorld({ reveals: [{ center: 'P', radius: 250, until: 0, weakPoints: 0.05, evasion: 0.05 }] }));
     expect(r.dmgToDefender).toBe(20);
-    expect(r.dmgToAttacker).toBe(20);
+    expect(r.dmgToAttacker).toBeCloseTo(20 * (1 - r.dmgToDefender / 200), 10);
   });
 
   it('a DEAD hero`s zone goes dark — the radar picture dies with its hero (BF-24)', () => {
@@ -516,7 +648,7 @@ describe('heroEffects — the PSI ladder (scan steps 2–3 → combat inside the
     delete st.heroes!['hero:x:1']!.alive;
     const r = round(st);
     expect(r.dmgToDefender).toBe(20);
-    expect(r.dmgToAttacker).toBe(20);
+    expect(r.dmgToAttacker).toBeCloseTo(20 * (1 - r.dmgToDefender / 200), 10);
   });
 
   it('composes with the aura hook instead of replacing it (both registrants fire)', () => {
@@ -524,7 +656,7 @@ describe('heroEffects — the PSI ladder (scan steps 2–3 → combat inside the
     st.heroes!['hero:x:1']!.activeAuras = [{ bonus: 0.1, radius: 1000, until: 10 * HOUR }]; // p1's own aura, reaching P
     const r = round(st);
     expect(r.dmgToDefender).toBeCloseTo(20 * 1.1 * 1.05, 6); // aura (dealing side) × weak points (taking side)
-    expect(r.dmgToAttacker).toBeCloseTo(20 / 1.05, 6); // p2 deals: no aura, but p1 evades
+    expect(r.dmgToAttacker).toBeCloseTo(20 * (1 - r.dmgToDefender / 200) / 1.05, 6); // p2 deals: no aura, but p1 evades
   });
 });
 

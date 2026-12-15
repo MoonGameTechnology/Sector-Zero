@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { stewardGuardOrders, aiOrders, order, advance, HOUR } from './game';
+import { data } from './gameData';
 import {
   createInitialState,
   type Fleet,
@@ -7,6 +8,30 @@ import {
   type Planet,
   type UnitStack,
 } from '../../packages/shared-core/src/index';
+
+it('keeps defensive orders for a bot without writing a non-delegated Steward report', () => {
+  const s = guardState({
+    fleets: [raider(inboundToH(10)), fl('F1', 'p1', { location: 'H', units: stacks([['cruiser', 1]]) })],
+    hGarrison: stacks([['militia', 4]]),
+  });
+  delete s.players.p1!.steward;
+  const orders = stewardGuardOrders(s, 'p1');
+  expect(orders.some((a) => a.type === 'army.load')).toBe(true);
+  expect(orders.some((a) => a.type === 'steward.report')).toBe(false);
+});
+
+it('does not evacuate ground troops into a shuttle-filled hold', () => {
+  const capacity = 2 * data.units.cruiser!.stats.cargoCapacity;
+  const size = data.units.landing_shuttle!.stats.cargoSize;
+  const s = guardState({
+    fleets: [raider(inboundToH(10)), fl('F1', 'p1', {
+      location: 'H', units: stacks([['cruiser', 2]]),
+      hangar: [{ id: 'sq', units: stacks([['landing_shuttle', capacity / size]]) }],
+    })],
+    hGarrison: stacks([['militia', 4]]),
+  });
+  expect(stewardGuardOrders(s, 'p1').some((a) => a.type === 'army.load')).toBe(false);
+});
 
 // Hand-built geometry (the threat.test.ts pattern): chain E—H—S, 100 units per
 // lane. p1 owns H (home) and S (the safe rear); p2 is the hostile. p1's owned
@@ -174,7 +199,7 @@ describe('stewardGuardOrders — эвакуация под угрозой (ST-3.
     });
     const orders = stewardGuardOrders(s, 'p1');
     expect(orders.map((a) => a.type)).toEqual(['steward.report']);
-    expect(reportEntries(orders)).toMatchObject([{ kind: 'hold', node: 'H', fraction: 0.5 }]);
+    expect(reportEntries(orders)).toMatchObject([{ kind: 'hold', node: 'H', fraction: 0.676 }]);
   });
 
   it('never poaches the ferry off ANOTHER threatened node — that node lifts its own garrison in place', () => {
@@ -206,17 +231,16 @@ describe('stewardGuardOrders — эвакуация под угрозой (ST-3.
     ]);
   });
 
-  it('battle-worn troops cannot embark: no load is planned for them (it would bounce off E_NO_ARMY)', () => {
-    // army.load resolves via findHealthyStack — a damaged stack never loads.
-    // Planning it anyway would fire a doomed order AND mark the garrison as
-    // handled; the fleet still saves itself.
+  it('battle-worn troops embark too: the wounded garrison is lifted, not stranded', () => {
+    // army.load lifts every stack of the type, wounded included (2026-11-02), so
+    // the guard plans the lift exactly as for a healthy garrison.
     const s = guardState({
       fleets: [raider(inboundToH(10)), fl('F1', 'p1', { location: 'H', units: stacks([['cruiser', 1]]) })],
       hGarrison: [{ unit: 'militia', count: 4, hp: 40 }],
     });
     const orders = stewardGuardOrders(s, 'p1');
-    expect(orders.map((a) => a.type)).toEqual(['fleet.move', 'steward.report']);
-    expect(orders[0]!.payload).toMatchObject({ fleetId: 'F1', to: 'S' });
+    expect(orders.map((a) => a.type)).toEqual(['army.load', 'steward.report']);
+    expect(orders[0]!.payload).toMatchObject({ fleetId: 'F1', unit: 'militia' });
   });
 
   it('анти-шаттл: недавняя эвакуация H→S блокирует обратный рейс — крыло стоит и дерётся у S', () => {
@@ -311,7 +335,7 @@ describe('stewardGuardOrders — эвакуация под угрозой (ST-3.
     const tick2 = stewardGuardOrders(s, 'p1');
     expect(tick2.map((a) => a.type)).toEqual(['army.load', 'steward.report']);
     apply(tick2);
-    expect(s.planets.H!.garrison).toEqual([{ unit: 'militia', count: 4 }]); // ещё на земле
+    expect(s.planets.H!.garrison).toEqual([{ unit: 'militia', count: 4, armyGroup: expect.any(String) }]); // ещё на земле
     expect(s.fleets.F2!.loading).toMatchObject([{ unit: 'militia', count: 4, from: 'H' }]);
     expect(s.fleets.F2!.movement).toBeNull();
     // Tick 2а: пока час идёт, драйвер молчит — второй раз ту же роту он не заказывает
@@ -385,7 +409,10 @@ describe('stewardGuardOrders — эвакуация под угрозой (ST-3.
     const cases: Array<[string, Partial<Planet>]> = [
       ['нет порта', { buildings: [] }],
       ['порт подбит', { buildings: [{ type: 'spaceport', level: 1, hp: 10 }] }],
-      ['перезарядка', { sortie: { fuel: 0, rearming: 2 } }],
+      [
+        'эскадра заправляется',
+        { hangar: [{ id: 'sq:p1:1', units: [{ unit: 'interceptor', count: 2 }], readyAt: 1e15 }] },
+      ],
       [
         'десантный челнок не висит',
         { hangar: [{ id: 'sq:p1:1', units: [{ unit: 'landing_shuttle', count: 1 }] }] },

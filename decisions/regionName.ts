@@ -44,13 +44,13 @@ export interface RegionLabel {
 /** Подписи областей карты на языке игрока (правила 1, 2, 4). */
 export function regionLabels(
   mapId: string | undefined,
-  regions: readonly { id: string; sectors: readonly string[] }[],
+  regions: readonly { id: string; sectors: readonly string[]; labelKey?: string }[],
   positionOf: (sectorId: string) => { x: number; y: number } | undefined,
 ): RegionLabel[] {
   if (mapId === undefined) return [];
   const out: RegionLabel[] = [];
   for (const region of regions) {
-    const key = regionKey(mapId, region.id);
+    const key = region.labelKey ?? regionKey(mapId, region.id);
     if (!hasKey(key)) continue;
     const points = region.sectors.flatMap((id) => {
       const p = positionOf(id);
@@ -99,8 +99,10 @@ export function layoutRegionLabels(
   view: { width: number },
   lineHeight: number,
   margin = 6,
+  occupied: readonly { left: number; right: number; top: number; bottom: number }[] = [],
 ): PlacedRegionLabel[] {
-  const taken: { left: number; right: number; top: number; bottom: number }[] = [];
+  // `occupied` — уже занятое крупными именами игроков (`empireName.ts`): их подпись обходит.
+  const taken: { left: number; right: number; top: number; bottom: number }[] = [...occupied];
   const out: PlacedRegionLabel[] = [];
   const gapX = 6;
   const gapY = 2;

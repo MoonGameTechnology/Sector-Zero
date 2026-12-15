@@ -171,34 +171,14 @@ describe('sectorZeroShop — покупка доходит до профиля �
 });
 
 describe('sectorZeroShop — «площадка не умеет» и «тебе нельзя» это разные факты', () => {
-  it('у закрытого героем навыка способ без площадки всё равно помечен недоступным', () => {
-    // Смешай их в одно поле — и закрытый навык покажет кнопку за валюту, которой на
-    // площадке не существует: витрина пообещала бы механику, которой у игрока нет.
+  it('способ без площадки помечен недоступным, даже когда средств хватает', () => {
+    // Смешай их в одно поле — и лот покажет кнопку за валюту, которой на площадке не
+    // существует: витрина пообещала бы механику, которой у игрока нет.
     const p = profile({ warrants: 9999, sovereigns: 9999 });
-    const price = priceOf(p, NONE, 'void_attunement', 'sovereigns');
+    const price = priceOf(p, NONE, 'shield_booster', 'sovereigns');
     expect([price.available, price.reason]).toEqual([false, 'E_SHOP_UNAVAILABLE']);
     // А Варранты площадка умеет всегда — там видна настоящая причина отказа.
-    expect(priceOf(p, NONE, 'void_attunement', 'warrants').available).toBe(true);
-  });
-
-  it('«уже есть» у навыка — про ВЫБРАННОГО героя: знание другого героя покупку не закрывает', () => {
-    // Ревью Sector Zero: раньше хватало навыка у любого героя, и лот гас с «уже есть»,
-    // хотя покупка идёт выбранному (`buy` → selectedHero) и была бы законной.
-    const base = profile({ warrants: 9999 });
-    const other = Object.keys(data.heroes).find((id) => id !== base.selectedHero)!;
-    const p = {
-      ...base,
-      heroes: { ...base.heroes, [other]: { level: 1, skills: ['neural_lace'], equipped: [] } },
-    };
-    expect(row(p, ALL, 'neural_lace').owned).toBe(false);
-    const mine = {
-      ...base,
-      heroes: {
-        ...base.heroes,
-        [base.selectedHero]: { ...base.heroes[base.selectedHero]!, skills: ['neural_lace'] },
-      },
-    };
-    expect(priceOf(mine, ALL, 'neural_lace', 'warrants').reason).toBe('E_SHOP_OWNED');
+    expect(priceOf(p, NONE, 'shield_booster', 'warrants').available).toBe(true);
   });
 
   it('доступность способа не зависит от товара', () => {

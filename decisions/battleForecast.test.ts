@@ -68,7 +68,7 @@ describe('прогноз в окне боя (UIX-6.2)', () => {
     const defends = battleForecast([side(true, 'attacker', 4), side(false, 'defender', 5)], data);
     const attacks = battleForecast([side(true, 'attacker', 4), side(false, 'attacker', 5)], data);
     expect(defends).toMatchObject({ verdict: 'win', hours: 6 });
-    expect(attacks).toMatchObject({ verdict: 'loss', hours: 3 });
+    expect(attacks).toMatchObject({ verdict: 'loss', hours: 6 });
   });
 
   it('считает от текущего состава: израненный флот проигрывает бой, который выиграл бы целым', () => {
@@ -76,6 +76,15 @@ describe('прогноз в окне боя (UIX-6.2)', () => {
     const worn = battleForecast([side(true, 'attacker', 5, 5), side(false, 'defender', 4)], data);
     expect(fresh).toMatchObject({ verdict: 'win', hours: 3 });
     expect(worn).toMatchObject({ verdict: 'loss', hours: 1, ownLossPct: 100 });
+  });
+
+  it.each([1, 24])('оставшееся время учитывает личный срок залпа при ×%s', scale => {
+    const intervalMs = 3_600_000 / scale;
+    const now = 10 * intervalMs;
+    const sides = [{ ...side(true, 'attacker', 20), nextAttackAt: now + intervalMs / 2 },
+      side(false, 'defender', 1)];
+    const card = battleForecast(sides, data, undefined, { now, intervalMs });
+    expect(card).toMatchObject({ verdict: 'win', hours: .5, foeLossPct: 100 });
   });
 
   it('ТРИ СТОРОНЫ: вердикт — по всей цепочке, а не по первой гибели (UIX-6.3)', () => {
@@ -120,7 +129,7 @@ describe('прогноз в окне боя (UIX-6.2)', () => {
   it('моя сторона пала, а союзник победил — это победа, потери моих 100%', () => {
     const f = battleForecast(
       [
-        side(true, 'attacker', 1),
+        side(true, 'attacker', 1, 5),
         { ...side(false, 'attacker', 30, undefined, 'ally'), ally: true },
         side(false, 'defender', 4),
       ],
@@ -133,7 +142,7 @@ describe('прогноз в окне боя (UIX-6.2)', () => {
   it('устоял сосед — не союзник и не враг: его победа не моя, ничья', () => {
     const f = battleForecast(
       [
-        side(true, 'attacker', 1),
+        side(true, 'attacker', 1, 5),
         side(false, 'attacker', 30, undefined, 'neutral'),
         side(false, 'defender', 4),
       ],

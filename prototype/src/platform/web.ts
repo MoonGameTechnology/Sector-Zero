@@ -6,7 +6,7 @@
  *
  * Две причины, и обе практические.
  *
- * **Первая — игра обязана работать без площадки.** Прототип открывают с диска, из
+ * **Первая — игра обязана работать без площадки.** Игру открывают с диска, из
  * `file://`, из тестов. Если бы код звал SDK напрямую, каждый такой запуск падал бы или
  * требовал заглушку на месте вызова. Здесь заглушка ОДНА и живёт за контрактом.
  *
@@ -32,10 +32,13 @@ import type {
   PlatformOutcome,
   PlatformPurchase,
 } from './types';
+import { readLocal, writeLocal } from '../localStore';
 
 export interface WebPlatformOptions {
   /** Поднять управляемые реклама/покупки для разработки и тестов. В сборке игрока — `false`. */
   simulate?: boolean;
+  /** Turn off optional product events, including the in-memory event history. */
+  analyticsEnabled?: boolean;
   /** Очередь исходов для симуляции: берётся по одному на вызов, кончилась → `'ok'`.
    *  Так тест задаёт сценарий, не подменяя сам адаптер. */
   outcomes?: PlatformOutcome[];
@@ -52,23 +55,6 @@ export interface WebPlatform extends GamePlatform {
 
 const GUEST_ID = 'web:guest';
 
-/** Хранилище может быть недоступно (приватное окно, запрет сайту) — это НЕ повод падать:
- *  сейв просто не переживёт вкладку, а игра идёт. */
-function readLocal(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function writeLocal(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* хранилище недоступно — молча продолжаем, см. комментарий выше */
-  }
-}
-
 export function createWebPlatform(options: WebPlatformOptions = {}): WebPlatform {
   const simulate = options.simulate === true;
   const queue = [...(options.outcomes ?? [])];
@@ -83,7 +69,7 @@ export function createWebPlatform(options: WebPlatformOptions = {}): WebPlatform
     rewardedAds: simulate,
     interstitialAds: simulate,
     iap: simulate,
-    analytics: true, // собрать события мы умеем всегда, вопрос только куда их слать
+    analytics: options.analyticsEnabled !== false,
   };
 
   return {
@@ -126,6 +112,7 @@ export function createWebPlatform(options: WebPlatformOptions = {}): WebPlatform
     },
     analytics: {
       emit: (event, props) => {
+        if (!capabilities.analytics) return;
         events.push(props === undefined ? { event } : { event, props });
         options.sink?.(event, props);
       },

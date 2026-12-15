@@ -1,21 +1,20 @@
 // SND-1: «ненавязчивость» — не вкус, а инварианты патчей. Тесты держат именно их:
 // короткие жесты, потолок громкости, мягкие атаки, рабочие настройки без WebAudio.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   initSound,
   patchDuration,
   patchPeakBudget,
   SOUND_MIN_GAP,
   SOUND_PATCHES,
-  type SoundId,
 } from './sound';
 
-const IDS = Object.keys(SOUND_PATCHES) as SoundId[];
+const IDS = Object.keys(SOUND_PATCHES) as (keyof typeof SOUND_PATCHES)[];
 
 describe('патчи — инварианты ненавязчивости', () => {
-  it('каталог покрывает все шесть жестов, и у каждого есть анти-трель зазор', () => {
-    expect(IDS.sort()).toEqual(['close', 'error', 'radar', 'send', 'start', 'tap']);
-    for (const id of IDS) expect(SOUND_MIN_GAP[id]).toBeGreaterThan(0);
+  it('каталог покрывает интерфейс и оборонительные залпы, и у каждого есть анти-трель зазор', () => {
+    expect(Object.keys(SOUND_MIN_GAP).sort()).toEqual([...IDS, 'flakBurst', 'interceptorHit', 'interceptorLaunch'].sort());
+    for (const gap of Object.values(SOUND_MIN_GAP)) expect(gap).toBeGreaterThan(0);
   });
 
   it('жесты короткие: тап/закрытие/пинг < 0.35с, отказ < 0.6с, флориш < 1.6с, фанфара < 2.2с', () => {
@@ -28,7 +27,7 @@ describe('патчи — инварианты ненавязчивости', () 
   });
 
   it('пинг развёртки — самый тихий в каталоге: игрок его не вызывал', () => {
-    // Единственный звук, который звучит САМ, без жеста игрока. Поэтому его пик обязан
+    // Развёртка работает постоянно. Поэтому пик радара обязан
     // быть ниже любого звука-ответа, а зазор — длиннее: иначе рабочий радар с полудюжиной
     // контактов превращает фон приборной панели в трель.
     const radar = patchPeakBudget(SOUND_PATCHES.radar);
@@ -100,10 +99,38 @@ describe('initSound — настройки живут и без WebAudio (Node)'
     api.setEnabled(false);
     api.setVolume(0.25);
     expect(st.m.get('void.snd')).toBe('0');
-    expect(st.m.get('void.sndVol')).toBe('0.25');
+    expect(st.m.get('void.sfxVol')).toBe('0.25');
     const again = initSound(st);
     expect(again.enabled()).toBe(false);
     expect(again.volume()).toBe(0.25);
+    expect(again.musicVolume()).toBe(0.7);
+  });
+
+  it('persists channel switches independently and keeps the selected levels', () => {
+    const store = fakeStore();
+    const sound = initSound(store);
+    sound.setMusicVolume(0.3);
+    sound.setVolume(0.8);
+    sound.setMusicEnabled(false);
+    expect(initSound(store).effectsEnabled()).toBe(true);
+    sound.setEffectsEnabled(false);
+    sound.setMusicEnabled(true);
+    const restored = initSound(store);
+    expect([restored.musicEnabled(), restored.effectsEnabled()]).toEqual([true, false]);
+    expect([restored.musicVolume(), restored.volume()]).toEqual([0.3, 0.8]);
+  });
+
+  it('inherits both levels from the old preference and then persists them independently', () => {
+    const st = fakeStore();
+    st.m.set('void.sndVol', '0.35');
+    const first = initSound(st);
+    expect([first.volume(), first.musicVolume()]).toEqual([0.35, 0.35]);
+    first.setVolume(0);
+    const next = initSound(st);
+    expect([next.volume(), next.musicVolume()]).toEqual([0, 0.35]);
+    next.setMusicVolume(0.8);
+    const last = initSound(st);
+    expect([last.volume(), last.musicVolume()]).toEqual([0, 0.8]);
   });
 
   it('ЧИСТЫЙ профиль (getItem → null): громкость 0.7, не 0 — Number(null) это 0', () => {
@@ -186,7 +213,7 @@ describe('setPaused — на паузе площадки синт молчит �
     stop(): void {}
   }
   const makeCtx = () => {
-    const calls = { suspend: 0, resume: 0 };
+    const calls = { suspend: 0, resume: 0, samples: [] as Float32Array[], sources: [] as FakeNode[] };
     const node = (): FakeNode => new FakeNode();
     const ctx = {
       calls,
@@ -198,8 +225,16 @@ describe('setPaused — на паузе площадки синт молчит �
       createDelay: node,
       createBiquadFilter: node,
       createOscillator: node,
-      createBufferSource: node,
-      createBuffer: () => ({ getChannelData: () => new Float32Array(8) }),
+      createBufferSource: () => {
+        const source = node();
+        calls.sources.push(source);
+        return source;
+      },
+      createBuffer: (_channels: number, frames: number) => {
+        const data = new Float32Array(frames);
+        calls.samples.push(data);
+        return { getChannelData: () => data };
+      },
       suspend(): Promise<void> {
         calls.suspend++;
         ctx.state = 'suspended';
@@ -213,6 +248,41 @@ describe('setPaused — на паузе площадки синт молчит �
     };
     return ctx;
   };
+
+  it('decodes distinct recordings once and plays through the shared settings', () => {
+    const ctx = makeCtx();
+    vi.stubGlobal('AudioContext', function () { return ctx; });
+    try {
+      const api = initSound(null);
+      api.play('flakBurst');
+      expect(ctx.calls.samples).toHaveLength(0);
+      api.play('tap');
+      const offset = ctx.calls.sources.length;
+      for (const id of ['flakBurst', 'interceptorLaunch', 'interceptorHit'] as const) {
+        api.play(id);
+        api.play(id); // same-frame repeats are coalesced
+      }
+      const clips = ctx.calls.samples.slice(1); // first buffer is UI noise
+      expect(clips).toHaveLength(3);
+      expect(new Set(clips.map(clip => clip.length)).size).toBe(3);
+      for (const clip of clips) {
+        expect(clip.length).toBeGreaterThan(12000);
+        expect(clip.some(value => value > 0.25)).toBe(true);
+        expect(clip.some(value => value < -0.25)).toBe(true);
+      }
+      expect(ctx.calls.sources.length - offset).toBe(3);
+      ctx.currentTime = 2;
+      api.play('flakBurst');
+      expect(ctx.calls.sources.at(-1)?.buffer).toBe(ctx.calls.sources[offset]?.buffer);
+      expect(ctx.calls.samples).toHaveLength(4);
+      api.setEnabled(false);
+      ctx.currentTime = 4;
+      api.play('interceptorHit');
+      expect(ctx.calls.sources.length - offset).toBe(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('пауза приостанавливает контекст, а play() его НЕ возвращает к жизни', () => {
     const ctx = makeCtx();

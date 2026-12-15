@@ -64,7 +64,9 @@ function midgame(seed: string): GameState {
   return {
     ...s,
     time: 3 * 24 * 3_600_000,
-    planets: { ...planets, [home.id]: home },
+    planets: { ...planets, [home.id]: { ...home, garrison: [] } },
+    fleets: Object.fromEntries(Object.entries(s.fleets).map(([id, fleet]) =>
+      [id, fleet.owner === 'p2' ? { ...fleet, landing: [{ unit: 'militia', count: 1 }] } : fleet])),
     players: {
       ...s.players,
       p2: {
@@ -153,7 +155,7 @@ describe('AI-BAL-5 — детерминизм цел (инвариант #1)', (
   });
 
   it('слабый профиль разброс тоже получил — его решения зависят от сида (2026-09-28)', () => {
-    // Слабый бот — тот же репертуар с гандикапом (`WEAK_HANDICAP` в `ai.ts`), а не
+    // Слабый бот — тот же репертуар с гандикапом (`WEAK_HANDICAP` в `aiTurn/rules.ts`), а не
     // прежний предсказуемый соперник: разные сиды разводят и его.
     expect(new Set(SEEDS.map((seed) => moveTarget(midgame(seed), 'weak'))).size).toBeGreaterThan(1);
   });

@@ -85,6 +85,7 @@ const lod = (detail: number): MapLod => ({
   art: 1,
   detail,
   provinceDetail: 1,
+  showFleetCounts: true,
   markerRadius: 3,
 });
 
@@ -110,6 +111,7 @@ async function boot(w: GameState = base()) {
     net: () => false,
     contacts: () => [],
     sight: () => [],
+    planets: () => Object.values(env.world.planets),
   });
   const geo = await import('./fleetGeometry');
   geo.initFleetGeometry({
@@ -343,7 +345,7 @@ describe('REFM-238 — стык с main.ts', () => {
   it('фазу орбит крутит кадр дверью, а робот прокрутки обнуляет её той же дверью', () => {
     expect(MAIN).not.toMatch(/\borbitPhase\s*[-+]?=[^=]/);
     expect(MAIN).toContain(
-      'if (saneGap(dt) && spinRuns(NET, speed, !!banner || comicQueue.isBusy())) spinOrbits(dt);',
+      'if (saneGap(dt) && spinRuns(netWorld, speed, !!banner || comicQueue.isBusy())) spinOrbits(dt);',
     );
   });
 

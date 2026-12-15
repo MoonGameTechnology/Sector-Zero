@@ -1,6 +1,6 @@
 /**
  * Радар на карте (REFM-239): развёртка, контакты, которые она красит, и обе картины
- * дальности. Лучи своих радаров и их угол (`drawScanSweep`, `ownRadarSources`, яркость
+ * дальности. Лучи своих радаров и их угол (`drawScanSweep`, `radarSweepSources`, яркость
  * засветки `sweepGlow`), контакты (`updateRadarContacts`, `drawRadarContacts`, метка
  * сигнатуры `drawSignatureAt`), дальность флота и мира (`fleetRadar`, `planetRadar`),
  * сводная граница обзора (`drawRadarCoverage`) и дальномер выбранного мира
@@ -17,6 +17,7 @@
  */
 import {
   fleetRadarReach,
+  sharedRadarSources,
   sightRulesOf,
   worldRadarReach,
   type Fleet,
@@ -25,6 +26,7 @@ import {
   type SightCircle,
   type SignatureContact,
 } from '../../packages/shared-core/src/index';
+import { recordValues } from '../../packages/shared-core/src/util/records';
 import { rgba } from '../../packages/client/src/holoDraw';
 import { t } from '../../localization/runtime';
 import { contactAlpha, contactLost, paintedThisFrame } from './alerts';
@@ -32,7 +34,7 @@ import { drawSightFrontier } from './drawSightFrontier';
 import { fleetPos, selectedFleetIds } from './fleetGeometry';
 import { data } from './gameData';
 import { fxBlur, fxBreath } from './graphicsPrefs';
-import { selPlanet } from './interaction';
+import { selFleet, selPlanet } from './interaction';
 import { visible, world, worldDist } from './mapCamera';
 import { known, seesDetails, vision } from './mapFog';
 import { LOCK, TAU } from './mapPalette';
@@ -55,10 +57,13 @@ export interface MapRadarHost {
   vw(): number;
   /** Высота экрана в CSS-пикселях. */
   vh(): number;
-  /** Свои источники развёртки с дальностью — из кэша кадра (`perWorld`), раз на мир. */
+  /** Источники развёртки с общими радарами — из кэша кадра (`perWorld`), раз на мир. */
   sources(): RadarSources;
   /** Круги обзора блока зрения — из кэша кадра, те же, по которым ядро считает туман. */
   sight(): SightCircle[];
+  /** Миры этого мира (`world().planets`) в порядке записи — из кэша кадра, тот же список,
+   *  что у тумана. */
+  planets(): readonly Planet[];
   /** Строка в ленту: развёртка впервые засекла контакт. */
   note(text: string, at?: string): void;
   /** Имя места для игрока. */
@@ -77,11 +82,11 @@ export function initMapRadar(host: MapRadarHost): void {
 // The backdrop (deep-space + nebulae + radar grid + star ticks) is part of the cached
 // static layer (see paintSky / blitStaticLayer). This is the only live backdrop bit:
 // a slow radar sweep across the plotting table — console chrome that follows the
-// HARDWARE: one rotating arm per OWN radar source (planet array / radar ship),
+// HARDWARE: one rotating arm per shared radar source (planet array / radar ship),
 // pivoted on the source and clipped to ITS reach; co-located sources collapse into
 // one arm showing only the farthest radius. All arms share one rotation phase; map
-// blips light up as an arm crosses them (radar "ping" afterglow). sweepOn guards
-// engines without conic gradients (no visible sweep → no ping).
+// blips light up as an arm crosses them (radar "ping" afterglow). Contact detection also runs on renderers
+// without conic gradients; only the sweep artwork needs that canvas feature.
 type SweepArm = { x: number; y: number; r: number }; // screen-space pivot + reach
 export let sweepArms: SweepArm[] = [];
 let sweepAng = 0;
@@ -105,6 +110,7 @@ interface RadarMark {
   size: 'S' | 'M' | 'L';
   at: number;
   position?: { x: number; y: number };
+  air?: true;
 }
 /** Radar contacts as PAINTED BY THE SWEEP: a signature is refreshed only as the arm
  *  crosses it, then lingers at that last-swept spot (a dim ghost) until the next
@@ -134,35 +140,37 @@ export function sweepGlow(c: { x: number; y: number }): number {
   return sweepOn ? armsGlow(sweepArms, c, sweepAng, TAU) : 0;
 }
 
-/** Свои источники радарной развёртки с дальностью: миры и флоты, у которых радар есть. */
+/** Источники развёртки: свои миры и флоты, плюс готовые отпечатки радаров союзников. */
 export interface RadarSources {
   worlds: Array<{ at: { x: number; y: number }; reach: number }>;
   fleets: Array<{ fleet: Fleet; reach: number }>;
+  shared?: Array<{ x: number; y: number; range: number }>;
 }
-export function ownRadarSources(): RadarSources {
+export function radarSweepSources(): RadarSources {
   const s = game.world();
   const ME = game.me();
   const worlds: RadarSources['worlds'] = [];
-  for (const p of Object.values(s.planets)) {
+  // Миры — списком из кэша кадра: запись в 1675 миров — словарь движка, и обход её по
+  // ключам стоит слабому телефону ~0,7 мс, а список один на всех читателей.
+  for (const p of game.planets()) {
     if (p.owner !== ME) continue;
     const reach = planetRadar(p);
     if (reach > 0) worlds.push({ at: p.position, reach });
   }
   const fleets: RadarSources['fleets'] = [];
-  for (const f of Object.values(s.fleets)) {
+  for (const f of recordValues(s.fleets)) {
     if (f.owner !== ME) continue;
     const reach = fleetRadar(f);
     if (reach > 0) fleets.push({ fleet: f, reach });
   }
-  return { worlds, fleets };
+  return { worlds, fleets, shared: sharedRadarSources(s, ME, data, game.planets()) };
 }
 
 export function drawScanSweep(now: number) {
   const cx = game.ctx();
   sweepArms = [];
   sweepOn = false;
-  if (!cx.createConicGradient) return; // graceful: skip on engines without it
-  // One arm per OWN radar source, pivoted on the array / the ship itself (a moving
+  // One arm per shared radar source, pivoted on the array / the ship itself (a moving
   // ship carries its arm along). Sources sharing a pivot (a radar world with a
   // radar ship docked) merge — only the farthest radius is shown.
   const raw: SweepArm[] = [];
@@ -174,6 +182,7 @@ export function drawScanSweep(now: number) {
   // Дальности — из памяти по миру (шаг 9 плавности), а положение флота — каждым кадром.
   const radar = game.sources();
   for (const w of radar.worlds) add(w.at, w.reach);
+  for (const source of radar.shared ?? []) add(source, source.range);
   for (const { fleet, reach } of radar.fleets) {
     const pos = fleetPos(fleet);
     if (pos) add(pos, reach);
@@ -190,7 +199,7 @@ export function drawScanSweep(now: number) {
   // Механика (лучи, угол, `sweepOn`) уже посчитана выше и от настройки не зависит —
   // прозрачность гасит только ХРОМ (`radarSources.ts`, правило 10).
   const op = sweepOpacity;
-  if (!sweepChromeShown(op)) return;
+  if (!sweepChromeShown(op) || !cx.createConicGradient) return;
   cx.save();
   cx.globalCompositeOperation = 'lighter';
   for (const a of sweepArms) {
@@ -240,12 +249,16 @@ export function updateRadarContacts(now: number): void {
       if (paintedThisFrame(sweepArms, pos, sweepPrevAng, sweepAng)) {
         hit = true;
         if (!radarMemory.has(c.key))
-          game.note(t('threat.contact', { size: c.size, at: game.placeName(c.node) }), c.node);
+          game.note(
+            t(c.air ? 'threat.contact-air' : 'threat.contact', { size: c.size, at: game.placeName(c.node) }),
+            c.node,
+          );
         radarMemory.set(c.key, {
           node: c.node,
           size: c.size,
           at: now,
           ...(c.position ? { position: { ...c.position } } : {}),
+          ...(c.air ? { air: true as const } : {}),
         });
       }
     }
@@ -278,8 +291,23 @@ export function drawRadarContacts(now: number): void {
     }
     const pos = world(m.position ?? node.position);
     if (!visible(pos, 120)) continue;
-    drawSignatureAt(pos, m.size, contactAlpha(age), now);
+    drawSignatureAt(pos, m.size, contactAlpha(age), now, m.air === true);
   }
+  // A pulse is one observation: keep its markers fixed until the next scan is available.
+  const selected = selFleet ? s.fleets[selFleet] : undefined;
+  if (selected?.owner !== game.me() || !selected.radarPulse || (selected.radarPulseReadyAt ?? 0) <= s.time) return;
+  const cx = game.ctx();
+  cx.save();
+  cx.fillStyle = '#ffd98a';
+  cx.font = '600 11px system-ui';
+  cx.textAlign = 'center';
+  for (const contact of selected.radarPulse.contacts) {
+    const at = world(contact);
+    if (!visible(at, 80)) continue;
+    const label = t(contact.kind === 'missile' ? 'module-cycle.rocket' : 'module-cycle.flight');
+    cx.fillText('⌖ ' + label, at.x, at.y - 12);
+  }
+  cx.restore();
 }
 
 // --- radar / signatures ------------------------------------------------------
@@ -291,7 +319,7 @@ export function drawRadarContacts(now: number): void {
 // of worlds to yield any signature) are tuned in the content, next to the data.
 // A radar projects two concentric ranges: signatures out to its full reach, and
 // full identification within the inner half (mirrors shared-core visibility).
-const IDENTIFY_REACH_FRACTION = 0.5;
+export const IDENTIFY_REACH_FRACTION = 0.5;
 
 /** Radar reach (distance) a fleet projects, from its loudest radar-ship (0 = none).
  *  Тонкая обёртка над ЯДРОВЫМ `fleetRadarReach` — не своя копия правила: когда копия
@@ -313,12 +341,14 @@ export function planetRadar(p: Planet): number {
 
 /** Draw a coarse amber signature blip (size bucket S/M/L) at a screen point, no
  *  identity. `fade` (0..1) dims it — radar contacts are painted by the sweep and
- *  fade between passes (see drawRadarContacts). */
+ *  fade between passes (see drawRadarContacts). `air` — эскадра челноков: треугольник
+ *  вместо ромба, тот же янтарь «не опознан». */
 function drawSignatureAt(
   pos: { x: number; y: number },
   cls: 'S' | 'M' | 'L',
   fade: number,
   now: number,
+  air = false,
 ): void {
   const cx = game.ctx();
   const r = cls === 'L' ? 9 : cls === 'M' ? 7 : 5;
@@ -330,18 +360,26 @@ function drawSignatureAt(
   cx.strokeStyle = rgba('#ffb43a', (0.5 + 0.3 * pulse) * fade); // amber = unidentified contact
   cx.fillStyle = rgba('#ffb43a', (0.1 + 0.08 * pulse) * fade);
   cx.lineWidth = 1.3;
-  cx.beginPath(); // diamond
-  cx.moveTo(0, -r);
-  cx.lineTo(r, 0);
-  cx.lineTo(0, r);
-  cx.lineTo(-r, 0);
+  cx.beginPath();
+  if (air) {
+    // triangle: aviation
+    cx.moveTo(0, -r);
+    cx.lineTo(r, r * 0.8);
+    cx.lineTo(-r, r * 0.8);
+  } else {
+    // diamond: ship
+    cx.moveTo(0, -r);
+    cx.lineTo(r, 0);
+    cx.lineTo(0, r);
+    cx.lineTo(-r, 0);
+  }
   cx.closePath();
   cx.fill();
   cx.stroke();
   cx.fillStyle = rgba('#ffd98a', 0.92 * fade);
   cx.font = '700 9px ui-monospace,Menlo,monospace';
   cx.textAlign = 'center';
-  cx.fillText('◆' + cls, 0, r + 12);
+  cx.fillText((air ? '▲' : '◆') + cls, 0, r + 12);
   cx.restore();
 }
 
@@ -437,9 +475,13 @@ export function drawRadarRange(now: number): void {
   // Радиус — ОДНО число, а не пара полуосей: проекция равномерна по осям, это обещание
   // камеры (`mapRadius.ts`, правило 2). Эллипс здесь обещал неравномерность, которой нет.
   const radiusPx = (rr: number): number => worldDist(rr);
+  // Подписи колец — над кольцом, по центру: справа от мира, в строке его имени, они
+  // наезжали на имя. На мелком масштабе кольцо меньше подписи — тогда подписи нет: оба
+  // числа и так стоят в досье выделенного мира (аудит интерфейса 2026-11-20).
+  const MIN_LABEL_RING = 48;
   cx.save();
   cx.shadowColor = '#5ff0c0';
-  cx.textAlign = 'left';
+  cx.textAlign = 'center';
   cx.font = '700 10px ui-monospace,Menlo,monospace';
 
   // outer — signature reach (coarse blips in fog): «засечка», как в досье радара
@@ -455,7 +497,7 @@ export function drawRadarRange(now: number): void {
   cx.shadowBlur = fxBlur(2);
   cx.stroke();
   cx.fillStyle = rgba('#aef6e6', 0.85);
-  cx.fillText(t('map.radar.detect', { n: reach }), c.x + o + 7, c.y + 3);
+  if (o >= MIN_LABEL_RING) cx.fillText(t('map.radar.detect', { n: Math.round(reach) }), c.x, c.y - o - 6);
 
   // inner — full-reveal reach (contacts fully identified): «опознание»
   const inner = rings.reveal; // та же доля, что у сводного покрытия (REFM-63, правило 4)
@@ -470,6 +512,7 @@ export function drawRadarRange(now: number): void {
   cx.shadowBlur = fxBlur(3);
   cx.stroke();
   cx.fillStyle = rgba('#aef6e6', 0.9);
-  cx.fillText(t('map.radar.identify', { n: Math.round(inner) }), c.x + i + 7, c.y - 7);
+  if (i >= MIN_LABEL_RING && o - i >= 16)
+    cx.fillText(t('map.radar.identify', { n: Math.round(inner) }), c.x, c.y - i - 6);
   cx.restore();
 }

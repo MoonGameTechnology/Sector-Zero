@@ -108,18 +108,18 @@ export interface TroopRow {
 export function troopTableHtml(rows: readonly TroopRow[], atPlanet: boolean): string {
   if (rows.length === 0) return '';
   const head =
-    `<th>${esc(t('fleet.console.unit'))}</th>` +
+    `<th aria-label="${esc(t('fleet.console.unit'))}"></th>` +
     (atPlanet ? `<th>${esc(t('fleet.console.at-planet'))}</th>` : '') +
     `<th>${esc(t('fleet.console.aboard'))}</th>`;
   const body = rows
     .map(
       (r) =>
-        `<tr><td><span class="bicon">${r.icon}</span>${esc(r.name)}</td>` +
+        `<tr><td>${r.icon ? `<span class="bicon">${r.icon}</span>` : ''}${esc(r.name)}</td>` +
         (atPlanet ? `<td>${r.planet ?? 0}</td>` : '') +
         `<td>${r.aboard}</td></tr>`,
     )
     .join('');
-  return `<table class="fc-troops"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  return `<table class="fc-troops ${atPlanet ? 'docked' : 'aboard'}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
 /** Строка всплывашки: подпись уже локализована, `pct` — знаковые проценты. */

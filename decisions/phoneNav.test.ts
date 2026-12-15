@@ -47,13 +47,13 @@ const RUN = missing(
 );
 
 describe('нижняя панель телефона (UIX-3.1)', () => {
-  it('по умолчанию пять разделов: Карта, Производство, Наука, События, Ещё (правило 1)', () => {
+  it('по умолчанию пять разделов: Карта, Производство, Технологии, События, Ещё (правило 1)', () => {
     const tabs = phoneTabs(DEFAULT_PHONE_BAR, () => true);
     expect(tabs).toEqual(['map', 'production', 'science', 'events', 'more']);
     expect(tabs.map((tab) => ru[phoneSectionLabel(tab)])).toEqual([
       'Карта',
       'Производство',
-      'Наука',
+      'Технологии',
       'События',
       'Ещё',
     ]);
@@ -68,9 +68,10 @@ describe('нижняя панель телефона (UIX-3.1)', () => {
     expect(ids).toEqual([
       'diplomacy',
       'mail',
+      'espionage',
+      'coalitions',
       'pings',
       'market',
-      'corporation',
       'steward',
       'codex',
       'settings',
@@ -79,10 +80,9 @@ describe('нижняя панель телефона (UIX-3.1)', () => {
   });
 
   it('подписи «Ещё» — полными словами, без «Дипло», «Корп» и «Сон» (правило 3)', () => {
-    const label = (id: 'diplomacy' | 'corporation' | 'steward') => ru[phoneItem(id).label];
-    expect([label('diplomacy'), label('corporation'), label('steward')]).toEqual([
+    const label = (id: 'diplomacy' | 'steward') => ru[phoneItem(id).label];
+    expect([label('diplomacy'), label('steward')]).toEqual([
       'Дипломатия',
-      'Корпорация',
       'Хранитель',
     ]);
     for (const item of PHONE_ITEMS)
@@ -132,7 +132,7 @@ describe('своя раскладка панели (UIX-3.3)', () => {
   it('снятое с панели окно уходит в «Ещё» на своё место в порядке, ничего не теряется (правило 7)', () => {
     const bar = ['diplomacy', 'mail', 'events'] as const;
     const more = phoneMoreItems(bar, () => true).map((item) => item.id);
-    expect(more.slice(0, 3)).toEqual(['production', 'science', 'pings']);
+    expect(more.slice(0, 3)).toEqual(['production', 'science', 'espionage']);
     expect(new Set([...bar, ...more])).toEqual(new Set(PHONE_ITEMS.map((item) => item.id)));
   });
 
@@ -166,7 +166,7 @@ describe('своя раскладка панели (UIX-3.3)', () => {
 
   it('незнакомое, повторное и лишнее отбрасывается, пустое занимает раскладка по умолчанию (правило 9)', () => {
     expect(parsePhoneBar('')).toEqual(DEFAULT_PHONE_BAR);
-    expect(parsePhoneBar('mail,mail,exit,nonsense')).toEqual(['mail', 'production', 'science']);
+    expect(parsePhoneBar('mail,mail,exit,corporation,nonsense')).toEqual(['mail', 'production', 'science']);
     expect(parsePhoneBar(' science , mail ,codex,steward')).toEqual(['science', 'mail', 'codex']);
     expect(parsePhoneBar('events')).toEqual(['events', 'production', 'science']);
   });

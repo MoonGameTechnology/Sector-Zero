@@ -22,6 +22,7 @@
  *   - re-query the selector every `refresh()` so a panel that re-renders its
  *     nodes (and moves/recreates the target) keeps the highlight glued to it.
  */
+import type { DomainEvent } from '../../packages/shared-core/src/index';
 import type { MapGesture } from '../../decisions/mapGestures';
 
 /** A screen-space rectangle, as produced by `Element.getBoundingClientRect()`. */
@@ -44,8 +45,35 @@ export type Placement = 'top' | 'bottom' | 'left' | 'right' | 'auto';
 /** One guide step, described by data. */
 export interface SpotlightStep {
   id: string;
+  /** Training simulation pauses while the player reads or finds this control. */
+  holdClock?: boolean;
+  onEvents?(events: readonly DomainEvent[]): void;
+  /** Keep travel and incoming attacks visible at the act’s normal simulation speed. */
+  watch?: boolean;
+  /** Show the target ring first; the player can request the full instruction. */
+  subtle?: boolean;
+  instruction?: () => string;
   /** CSS selector of the element to highlight, or `null` for a centred bubble. */
   target: string | null;
+  /** Live canvas target, in screen coordinates. Recomputed after camera movement. */
+  anchor?: () => Rect | null;
+  markerLabel?: () => string;
+  /** Selector whose identity is created during play (for example a newly built fleet). */
+  selector?: () => string | null;
+  /** Bring the target back into view without issuing a game order. */
+  reveal?: () => void;
+  /** Bring the target into view on its own as the step starts, before it is looked for: a
+   *  map point the player is not looking at yet (a star to read about) is shown, not hunted
+   *  for. Camera only, never an order. */
+  focus?: () => void;
+  /** Live values of the copy's `{name}` slots (a duration taken from the game data). */
+  vars?: () => Record<string, string | number>;
+  /** Keep the instruction visible inside the build dossier. */
+  inDialog?: boolean;
+  /** Label for a new objective. Announce it on entry and keep the named objective accessible when folded. */
+  objectiveLabel?: string;
+  /** Allow hiding the hint while keeping progress tracking active. */
+  collapsible?: boolean;
   /** Locale key (msgid) of the bubble copy — resolved through `t()` at paint. */
   copy: string;
   advance: StepAdvance;
@@ -64,6 +92,8 @@ export interface SpotlightStep {
    *  один этап §14.4. «Пропустить этап» уводит к первому шагу следующего этапа. Нет поля —
    *  обычное обучение без этапов. */
   stage?: string;
+  /** Ключ локали названия этапа; без него — `training.stage.<stage>` учебного полигона. */
+  stageTitle?: string;
   /** Запереть экран на цели этого шага: нажать можно ТОЛЬКО подсвеченное место.
    *  Ставится там, где цель и есть то, что просят нажать; шаги, где до места ещё надо
    *  добраться (выбрать флот, открыть панель), оставляют HUD свободным. Правила и
@@ -102,6 +132,11 @@ export interface TourResult {
 
 export type TourEnd = (result: TourResult) => void;
 
+export interface TourObserver {
+  enter(step: SpotlightStep, index: number): void;
+  skipStage(): void;
+}
+
 /**
  * The step machine. Construct with a chain + a host; `start()` it, then feed it
  * `tap()`, `notifyAction(type)` and `refresh()` (the last one also polls `state`
@@ -119,6 +154,7 @@ export class SpotlightTour {
     private readonly steps: readonly SpotlightStep[],
     private readonly host: SpotlightHost,
     private readonly onEnd?: TourEnd,
+    private readonly observer?: TourObserver,
   ) {
     for (const step of steps) if (step.stage !== undefined && !this.stages.includes(step.stage)) this.stages.push(step.stage);
   }
@@ -127,20 +163,30 @@ export class SpotlightTour {
     return this.running;
   }
 
+  get holdsClock(): boolean {
+    return this.running && !this.folded && this.current.holdClock === true;
+  }
+
   /** Current step index (0-based), or -1 before `start()` / after the end. */
   get index(): number {
     return this.running ? this.i : -1;
   }
 
-  /** Begin at the first step. An empty chain finishes immediately. */
-  start(): void {
+  /** Этап текущего шага; нет — тур не идёт или шаг без этапа (сценарий полигона, TRN-3). */
+  get stage(): string | undefined {
+    return this.running ? this.current.stage : undefined;
+  }
+
+
+  /** Begin at step `from` (the first by default). An empty chain finishes immediately. */
+  start(from = 0): void {
     if (this.running) return;
     if (this.steps.length === 0) {
       this.end({ completed: true, skipped: false, stopped: false, reachedStep: -1 });
       return;
     }
     this.running = true;
-    this.enter(0);
+    this.enter(Math.min(Math.max(0, Math.trunc(from) || 0), this.steps.length - 1));
   }
 
   /** «Далее/Понятно» — advances a `tap` step; ignored otherwise. Свёрнутая подсказка
@@ -153,6 +199,7 @@ export class SpotlightTour {
    *  как пройденного (игрок дошёл до конца цепочки). У шага без этапа — как «Далее». */
   skipStage(): void {
     if (!this.running) return;
+    try { this.observer?.skipStage(); } catch { /* Observation never blocks the guide. */ }
     const stage = this.current.stage;
     let j = this.i + 1;
     while (stage !== undefined && j < this.steps.length && this.steps[j]!.stage === stage) j++;
@@ -216,6 +263,9 @@ export class SpotlightTour {
     this.i = i;
     if (i > this.reached) this.reached = i;
     const step = this.current;
+    try { this.observer?.enter(step, i); } catch { /* Observation never blocks the guide. */ }
+    if (step.objectiveLabel || step.holdClock) this.folded = false;
+    step.focus?.();
     // A step whose selector isn't in the DOM right now can't be highlighted. For a
     // `tap` step there's nothing to wait for BUT the (missing) target, so `optional`
     // slides past it and a required one safe-stops (never a hole over nothing, never
@@ -224,8 +274,8 @@ export class SpotlightTour {
     // each refresh (a panel that renders its node a frame later is picked up then).
     if (
       step.advance.on === 'tap' &&
-      step.target !== null &&
-      this.host.locate(step.target) === null
+      (step.target !== null || step.selector !== undefined || step.anchor !== undefined) &&
+      this.targetRect(step) === null
     ) {
       if (step.optional) {
         this.next();
@@ -251,9 +301,14 @@ export class SpotlightTour {
     this.enter(this.i + 1);
   }
 
+  private targetRect(step: SpotlightStep): Rect | null {
+    const selector = step.selector?.() ?? step.target;
+    return step.anchor?.() ?? (selector === null ? null : this.host.locate(selector));
+  }
+
   private paint(): void {
     const step = this.current;
-    const target = step.target === null ? null : this.host.locate(step.target);
+    const target = this.targetRect(step);
     const stage =
       step.stage === undefined
         ? undefined
@@ -365,4 +420,28 @@ export function placeBubble(
     default:
       return { left: clampX(cx - bubble.width / 2), top: clampY(below + gap), arrow: 'up' };
   }
+}
+
+/**
+ * Where the «Подсказка» button moves when it covers the step's target: the top edge of
+ * its new place, above the target if it fits there, else below it. `null` — it covers
+ * nothing and stays where the stylesheet puts it. Only the top edge is ever set: the
+ * phone pins the button by `top`, and a `bottom` set beside it stretched the button over
+ * half the screen (owner's report 2026-12-03).
+ */
+export function chipShift(
+  chip: Rect,
+  target: Rect,
+  viewportHeight: number,
+  gap = 8,
+): number | null {
+  const covers =
+    chip.left < target.left + target.width &&
+    chip.left + chip.width > target.left &&
+    chip.top < target.top + target.height &&
+    chip.top + chip.height > target.top;
+  if (!covers) return null;
+  const above = target.top - gap - chip.height;
+  if (above >= 0) return above;
+  return Math.min(target.top + target.height + gap, Math.max(0, viewportHeight - chip.height));
 }

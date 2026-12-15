@@ -134,25 +134,4 @@ describe('ИИ Роя ведёт осаду Левиафана (PVR-4.7)', () =>
     );
     expect(naming(aiOrders(besieged(s, heroId), ai, 'expand', 'strong'), fleetId)).toEqual([]);
   });
-
-  it('навыкам ростера бот Левиафана не учит — набор у босса свой', () => {
-    const { s, heroId, ai } = bossOverHome();
-    s.players[ai]!.resources = {
-      ...s.players[ai]!.resources,
-      microelectronics: 5000,
-      credits: 5000,
-      energy: 5000,
-      metal: 5000,
-    };
-    const learns = (st: GameState): Action[] =>
-      naming(aiOrders(st, ai, 'expand', 'strong'), heroId).filter(
-        (a) => a.type === 'hero.skill.unlock',
-      );
-    expect(learns(s)).toEqual([]);
-    // Сторож проверки: тот же герой, будь он не боссом, учит общий узел дерева — ядро такой
-    // приказ примет, поэтому держит его только правило бота.
-    const plain = structuredClone(s);
-    plain.heroes![heroId]!.archetype = 'commander';
-    expect(learns(plain)).toHaveLength(1);
-  });
 });

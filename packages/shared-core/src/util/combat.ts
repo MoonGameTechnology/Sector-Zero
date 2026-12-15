@@ -1,13 +1,27 @@
+import { grantsLanding } from '../state/treaties';
+import { announceCasualty } from './casualties';
+import { captureCasualtyCost, partitionCasualtyCost } from './casualtyCost';
 import type { HandlerContext } from '../kernel/module';
-import type { CombatantRef, Fleet, GameState, PlanetId, PlayerId, UnitStack } from '../state/gameState';
-import type { GameData, UnitDef } from '../data/schemas';
+import type {
+  CombatantRef,
+  Fleet,
+  GameState,
+  PlanetId,
+  PlayerId,
+  UnitStack,
+} from '../state/gameState';
+import type { GameData } from '../data/schemas';
 import { cappedUnitBreakdown, type StackContribution } from './stacks';
-import { TARGET_CLASSES, targetClassOf, type ClassPools } from './groundTargets';
+import { classShares, poolsTotal, targetClassOf, type ClassPools } from './groundTargets';
+import { formationShares } from './formation';
 import { effectiveStats } from './loadout';
 import { getStance, type DiplomacyCapability } from '../state/diplomacy';
 import { MISSILE_TRAIT } from '../state/minefields';
 import { unitHasTrait } from '../data/traits';
 import { laneTrunks, T_EPS, type TrunkSpan } from '../state/roads';
+import { fortressSiteOf, refreshFortressBody } from '../state/fortress';
+import { divertFortressDamage } from './fortressDamage';
+import { legTimeAt } from '../state/fleetPosition';
 
 /**
  * Shared combat primitives — the damage model, combatant-side accessors,
@@ -23,76 +37,7 @@ import { laneTrunks, T_EPS, type TrunkSpan } from '../state/roads';
  *  forecast so the two can never drift apart. */
 export const MAX_COMBAT_ROUNDS = 240;
 
-export type Tier = 'front' | 'mid' | 'rear';
-/** The lines bow to stern (GDD §7.2). Not a damage ORDER any more — every line
- *  present in the fight is hit in the same volley; the order decides only which
- *  line rounds UP when an absent line's share is split (see {@link lineShares}).
- *
- *  ROS-2.1 dropped a fourth line that a since-removed trait carried; every hull
- *  now states its own line and there is no exception to it. */
-export const TIER_ORDER: readonly Tier[] = ['front', 'mid', 'rear'];
-
-/** Share of an incoming volley each line takes, in whole percent (sums to 100).
- *  A line with no live ship takes nothing and its share is split across the lines
- *  that ARE present. Balance constants (like COMBAT_UNIT_CAP) — data after shakeout.
- *
- *  50/30/20 since ROS-2.1: the old 40/30/20/10 only summed to 100 together with a
- *  fourth line, so dropping that line had to redistribute its ten percent. */
-export const LINE_SHARE: Readonly<Record<Tier, number>> = {
-  front: 50,
-  mid: 30,
-  rear: 20,
-};
-
-/**
- * Which line a unit takes its damage in.
- *
- * Lines are a SHIP formation: a ground assault is one body of troops, so every
- * ground unit shares the front line and the whole volley lands on it — the split
- * below can never carve up an army.
- *
- * No hull overrides its line: `def.line` is the whole rule.
- */
-export function unitTier(def: UnitDef): Tier {
-  if (def.domain === 'ground') {
-    return 'front';
-  }
-  return def.line;
-}
-
-/**
- * How a volley splits across the lines that are actually in the fight, in whole
- * percent summing to exactly 100 (GDD §7.2).
- *
- * Base split is {@link LINE_SHARE}; an ABSENT line takes nothing and its percent
- * is divided EVENLY among the present ones. When that division is not whole, the
- * odd percent goes to the more forward lines (bow rounds up, stern rounds down) —
- * so an even split of a missing line's 20% is 60/40, never 61/39.
- * One line alone therefore always takes 100%.
- *
- * `present` need not be sorted: the result is read off {@link TIER_ORDER}, so the
- * split is a pure function of WHICH lines are in the fight, never of stack order.
- */
-export function lineShares(present: readonly Tier[]): Record<Tier, number> {
-  const out: Record<Tier, number> = { front: 0, mid: 0, rear: 0 };
-  const lines = TIER_ORDER.filter((tier) => present.includes(tier));
-  if (lines.length === 0) {
-    return out;
-  }
-  let orphaned = 100;
-  for (const tier of lines) {
-    orphaned -= LINE_SHARE[tier];
-  }
-  const each = Math.floor(orphaned / lines.length);
-  let odd = orphaned - each * lines.length;
-  for (const tier of lines) {
-    out[tier] = LINE_SHARE[tier] + each + (odd > 0 ? 1 : 0);
-    if (odd > 0) {
-      odd -= 1;
-    }
-  }
-  return out;
-}
+export { TIER_ORDER, LINE_SHARE, unitTier, lineShares, type Tier } from './formation';
 
 // --- combatant side access (ships / landing troops / planet garrison) --------
 
@@ -154,19 +99,8 @@ export function sideAlive(state: GameState, ref: CombatantRef): boolean {
   return !!units && units.some((s) => s.count > 0);
 }
 
-/**
- * Damage a side deals in one round = Σ count × stat over at most COMBAT_UNIT_CAP
- * units — the strongest guns form the firing line, everyone behind them only
- * soaks (Bytro line cap; the receiving hull pools stay whole-stack). The
- * aggressor uses its `attack` stat; a standing fleet that is attacked (the
- * defender) answers with its `defense` stat only — the return-fire mechanic.
- *
- * Возвращает залп ВМЕСТЕ с разбивкой по стекам (VET-1): то же число, что и раньше, плюс
- * вклад каждого стека, который до этого кирпича вычислялся и выбрасывался. Прежний
- * `sideDamage`, отдававший одну сумму, снят: после VET-2 у него не осталось ни одного
- * читателя, а держать две двери в одно правило — это ровно тот способ, которым две копии
- * правила потом расходятся.
- */
+/** All living units fire with linear hull health and soft 20/10 efficiency.
+ * The breakdown also feeds veteran credit, using exactly the same contributions. */
 export function sideDamageBreakdown(
   state: GameState,
   ref: CombatantRef,
@@ -207,7 +141,8 @@ export function creditVolley(
     if (row.damage <= 0) continue;
     const stack = units[row.index];
     if (!stack || stack.count <= 0) continue;
-    stack.damageDealt = (stack.damageDealt ?? 0) + (row.damage / shot.total) * dealt / stack.count;
+    stack.damageDealt =
+      (stack.damageDealt ?? 0) + ((row.damage / shot.total) * dealt) / stack.count;
   }
 }
 
@@ -215,7 +150,11 @@ export function creditVolley(
  *  (`FactionDef.veterans: false` — Рой). Игрок без фракции или с неизвестной — растут,
  *  как и было до флага. Проверяют ВСЕ места начисления заслуги, иначе у запрещённой
  *  фракции копилась бы одна из двух линий медалей. */
-export function earnsMerit(state: GameState, owner: string | null | undefined, data: Pick<GameData, 'factions'>): boolean {
+export function earnsMerit(
+  state: GameState,
+  owner: string | null | undefined,
+  data: Pick<GameData, 'factions'>,
+): boolean {
   const faction = owner ? state.players[owner]?.faction : undefined;
   return faction === undefined || data.factions[faction]?.veterans !== false;
 }
@@ -253,6 +192,10 @@ export function isAllied(h: HandlerContext, a: string, b: string): boolean {
   return getStance(h.state, a, b) === 'alliance';
 }
 
+export function mayLand(h: HandlerContext, guest: string, owner: string | null, province: string): boolean {
+  return grantsLanding(h.state, owner, guest, province, owner !== null && isAllied(h, guest, owner));
+}
+
 export function isHostile(h: HandlerContext, a: string, b: string): boolean {
   if (a === b) {
     return false;
@@ -285,70 +228,56 @@ export function stackHull(
 }
 
 /**
- * Damage ONE line: spends `amount` on the line's stacks (sorted by unit id, so
- * the order is data-driven and not stack order) and RETURNS what the line could
- * not absorb. Each stack's remaining HP pool is tracked so partial damage
- * persists across rounds; whole ships/troops are lost as the pool drops.
+ * Damage ONE stack: spends `amount` on its shield, then its hull pool, and RETURNS
+ * what the stack could not absorb. Whole ships/troops are lost as the pool drops;
+ * the residual pool persists on the stack (`hp`).
  */
-function damageLine(
-  units: UnitStack[],
-  tier: Tier,
+function damageStack(
+  stack: UnitStack,
   amount: number,
   data: GameData,
   deaths: { unit: string; count: number }[],
 ): number {
+  const def = data.units[stack.unit];
+  if (!def) {
+    return amount;
+  }
   let remaining = amount;
-  const stacks = units
-    .filter((s) => {
-      if (!isTargetable(s, data)) {
-        return false;
-      }
-      const def = data.units[s.unit];
-      return def ? unitTier(def) === tier : false;
-    })
-    .sort((a, b) => (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : 0));
+  const eff = effectiveStats(def, stack, data);
+  const { perShip, pool: startPool } = stackHull(stack, eff.hp);
 
-  for (const stack of stacks) {
+  // Ablative shield absorbs first (shields-roadmap SH-0.2); only the overflow
+  // reaches the hull. A shield never kills — a ship dies only when its hull hits 0.
+  const shieldPerShip = eff.shield ?? 0;
+  if (shieldPerShip > 0) {
+    let shield = stack.shieldHp ?? stack.count * shieldPerShip;
+    const shieldAbsorbed = Math.min(remaining, shield);
+    shield -= shieldAbsorbed;
+    remaining -= shieldAbsorbed;
+    stack.shieldHp = shield;
     if (remaining <= 0) {
-      break;
+      return remaining; // shield soaked it all — hull untouched
     }
-    const def = data.units[stack.unit];
-    if (!def) {
-      continue;
-    }
-    const eff = effectiveStats(def, stack, data);
-    const { perShip, pool: startPool } = stackHull(stack, eff.hp);
+  }
 
-    // Ablative shield absorbs first (shields-roadmap SH-0.2); only the overflow
-    // reaches the hull. A shield never kills — a ship dies only when its hull hits 0.
-    const shieldPerShip = eff.shield ?? 0;
-    if (shieldPerShip > 0) {
-      let shield = stack.shieldHp ?? stack.count * shieldPerShip;
-      const shieldAbsorbed = Math.min(remaining, shield);
-      shield -= shieldAbsorbed;
-      remaining -= shieldAbsorbed;
-      stack.shieldHp = shield;
-      if (remaining <= 0) {
-        continue; // shield soaked it all — hull untouched
-      }
-    }
+  let pool = startPool;
+  const absorbed = Math.min(remaining, pool);
+  pool -= absorbed;
+  remaining -= absorbed;
 
-    let pool = startPool;
-    const absorbed = Math.min(remaining, pool);
-    pool -= absorbed;
-    remaining -= absorbed;
-
-    const newCount = pool <= 0 ? 0 : Math.ceil(pool / perShip);
-    const lost = stack.count - newCount;
-    if (lost > 0) {
-      deaths.push({ unit: stack.unit, count: lost });
-    }
-    stack.count = newCount;
-    stack.hp = newCount > 0 ? pool : 0;
-    // Dead ships take their shields with them: cap the pool at surviving capacity.
-    if (shieldPerShip > 0) {
-      stack.shieldHp = newCount > 0 ? Math.min(stack.shieldHp ?? 0, newCount * shieldPerShip) : 0;
-    }
+  // Round-off must not leave an immortal fraction of a hull or an extra unit.
+  const epsilon = 1e-10 * Math.max(1, startPool, perShip);
+  if (pool <= epsilon) pool = 0;
+  const newCount = Math.min(stack.count, pool <= 0 ? 0 : Math.ceil((pool - epsilon) / perShip));
+  const lost = stack.count - newCount;
+  if (lost > 0) {
+    deaths.push({ unit: stack.unit, count: lost });
+  }
+  stack.count = newCount;
+  stack.hp = newCount > 0 ? pool : 0;
+  // Dead ships take their shields with them: cap the pool at surviving capacity.
+  if (shieldPerShip > 0) {
+    stack.shieldHp = newCount > 0 ? Math.min(stack.shieldHp ?? 0, newCount * shieldPerShip) : 0;
   }
   return remaining;
 }
@@ -359,83 +288,115 @@ function isTargetable(stack: UnitStack, data: GameData): boolean {
   return stack.count > 0 && !!data.units[stack.unit];
 }
 
-/** The lines that have at least one live, TARGETABLE ship, in {@link TIER_ORDER}.
- *  A stack whose unit is missing from `data` belongs to no line — it neither fires
- *  nor is hit, and its line's share is redistributed by the «absent line» rule. */
-function presentLines(units: readonly UnitStack[], data: GameData): Tier[] {
-  return TIER_ORDER.filter((tier) =>
-    units.some((s) => {
-      if (!isTargetable(s, data)) {
-        return false;
-      }
-      const def = data.units[s.unit];
-      return def ? unitTier(def) === tier : false;
-    }),
-  );
-}
-
 /**
- * The PURE damage model (GDD §7.2): EVERY line in the fight takes a slice of
- * `totalDamage` in the same volley — {@link lineShares} says how big a slice,
- * given which lines are present.
+ * Split a volley 50/30/20, then equally per living unit within each line.
+ * Optional class potency converts an equal volley share to class-specific HP loss.
+ * Overkill is redistributed with the same class potency and echelon proportions.
+ * Each pass conserves actual damage, including the garrison damage floor.
  *
- * Overkill is never wasted: a line handed more than it can absorb dies and its
- * leftover is re-split over the lines still standing by the SAME rule — the
- * split is simply recomputed and the pass repeats. There is one rule in the
- * game, not a split rule plus a spill rule. That terminates in at most four
- * passes: a pass either spends everything or empties a line.
- *
- * No bus access — losses are RETURNED (`deaths`, in processing order) so the math
- * is unit-testable in isolation; the `applyDamage` wrapper turns each loss into a
- * `unit.died` event.
+ * `unspent` — урон, которому не нашлось живого юнита: сторона погибла раньше, чем он
+ * кончился (или выжил только род войск, которому этот урон не вредит). Раньше он молча
+ * терялся; теперь бой отдаёт его другим целям (`util/overflow.ts`).
  */
 export function damageUnits(
   units: UnitStack[],
   totalDamage: number,
   data: GameData,
-): { survivors: UnitStack[]; deaths: { unit: string; count: number }[] } {
+  weights?: ClassPools,
+): { survivors: UnitStack[]; deaths: { unit: string; count: number }[]; unspent: number } {
   const deaths: { unit: string; count: number }[] = [];
-  let remaining = totalDamage;
+  const potency = units.map(s => weights ? Math.max(0, weights[targetClassOf(data.units[s.unit])]) : 1);
+  let remaining = Math.max(0, totalDamage);
   while (remaining > 0) {
-    const lines = presentLines(units, data);
-    if (lines.length === 0) {
-      break; // nothing left that can be hit
-    }
-    const shares = lineShares(lines);
-    let allocated = 0;
+    const shares = formationShares(units, data);
+    const average = shares.reduce((sum, share, i) => sum + share * potency[i]!, 0);
+    if (!(average > 0)) break;
     let leftover = 0;
-    for (const [i, tier] of lines.entries()) {
-      // The last line takes the exact remainder, so splitting by percent can
-      // neither lose nor mint damage to floating-point rounding.
-      const slice =
-        i === lines.length - 1 ? remaining - allocated : (remaining * shares[tier]) / 100;
-      allocated += slice;
-      leftover += damageLine(units, tier, slice, data, deaths);
+    for (const [i, stack] of units.entries()) {
+      if (!(shares[i]! > 0) || !(potency[i]! > 0)) continue;
+      const slice = remaining * shares[i]! * potency[i]! / average;
+      leftover += damageStack(stack, slice, data, deaths);
     }
-    if (leftover >= remaining) {
-      break; // absorbed nothing — cannot happen with live lines, but never spin
-    }
+    if (leftover >= remaining) break;
     remaining = leftover;
   }
-  return { survivors: units.filter((s) => s.count > 0), deaths };
+  return { survivors: units.filter(s => s.count > 0), deaths, unspent: Math.max(0, remaining) };
 }
 
-/** Урон, разложенный по роду войск (`util/groundTargets.ts`), ложится каждый на свой род:
- *  урон по пехоте — только на пехоту, по технике — только на технику. Внутри рода — тем же
- *  {@link damageUnits}. Мутирует стеки так же; выжившие — в исходном порядке. */
+/** Recover class potency from the original formation's allocations. */
 export function damageByClass(
   units: UnitStack[],
   pools: ClassPools,
   data: GameData,
+): { survivors: UnitStack[]; deaths: { unit: string; count: number }[]; unspent: number } {
+  const shares = classShares(units, data);
+  const power = (cls: keyof ClassPools): number => shares[cls] > 0 ? pools[cls] / shares[cls] : 0;
+  return damageUnits(units, poolsTotal(pools), data, {
+    infantry: power('infantry'), vehicle: power('vehicle'), other: power('other'),
+  });
+}
+
+/**
+ * Урон ПОРОВНУ на каждого живого юнита стороны, без линий и без очереди по id (ROS-1.6a,
+ * заказ владельца 2026-10-24: огонь сверху «равномерно распределяет урон тика по всем
+ * наземным юнитам, а не по фокусу»).
+ *
+ * Формула: на каждого из N живых юнитов приходится `totalDamage / N`, поэтому стек из
+ * `count` юнитов получает `totalDamage × count / N` и тратит его на свой щит и запас
+ * корпуса так же, как в {@link damageUnits}.
+ *
+ * `weights` — вес рода войск цели (ROS-1.6b: стрелки бьют пехоту и технику разным уроном).
+ * Тогда N считается взвешенно, `Σ count × вес`, и юнит рода с весом `w` получает
+ * `totalDamage × w / Σ count × вес`. Род с весом 0 урона не получает. Не передан — у всех
+ * вес 1.
+ *
+ * Стек, которому досталось больше, чем он держит, гибнет, а его остаток делится между
+ * выжившими по той же формуле: урон не пропадает. Каждый проход либо тратит всё, либо
+ * опустошает хотя бы один стек, поэтому проходов не больше, чем стеков. Мутирует стеки
+ * так же; выжившие — в исходном порядке.
+ */
+export function damageEvenly(
+  units: UnitStack[],
+  totalDamage: number,
+  data: GameData,
+  weights?: ClassPools,
 ): { survivors: UnitStack[]; deaths: { unit: string; count: number }[] } {
+  const weightOf = (s: UnitStack): number =>
+    weights ? Math.max(0, weights[targetClassOf(data.units[s.unit])]) : 1;
   const deaths: { unit: string; count: number }[] = [];
-  for (const cls of TARGET_CLASSES) {
-    if (!(pools[cls] > 0)) continue;
-    const subset = units.filter((s) => targetClassOf(data.units[s.unit]) === cls);
-    if (subset.length === 0) continue;
-    deaths.push(...damageUnits(subset, pools[cls], data).deaths);
+  let remaining = totalDamage;
+  while (remaining > 0) {
+    // `> 0` отсекает и вес NaN: такой род не бьётся вовсе, а не ломает деление.
+    const live = units.filter((s) => isTargetable(s, data) && weightOf(s) > 0);
+    const alive = live.reduce((n, s) => n + s.count * weightOf(s), 0);
+    if (!(alive > 0)) {
+      break; // nothing left that can be hit
+    }
+    let allocated = 0;
+    let leftover = 0;
+    for (const [i, stack] of live.entries()) {
+      // Последний стек берёт точный остаток, как последняя линия в `damageUnits`:
+      // деление на доли не теряет и не чеканит урон на округлении.
+      const slice =
+        i === live.length - 1
+          ? remaining - allocated
+          : (remaining * stack.count * weightOf(stack)) / alive;
+      allocated += slice;
+      leftover += damageStack(stack, slice, data, deaths);
+    }
+    if (leftover >= remaining) {
+      break; // absorbed nothing — cannot happen with live stacks, but never spin
+    }
+    remaining = leftover;
   }
-  return { survivors: units.filter((s) => s.count > 0), deaths };
+  // Стек, задетый в двух проходах, теряет юнитов дважды; наружу — одна строка на юнит,
+  // в порядке первой потери.
+  const lost = new Map<string, number>();
+  for (const d of deaths) lost.set(d.unit, (lost.get(d.unit) ?? 0) + d.count);
+  return {
+    survivors: units.filter((s) => s.count > 0),
+    deaths: [...lost].map(([unit, count]) => ({ unit, count })),
+  };
 }
 
 /** The bus-facing wrapper over {@link damageUnits}: each loss is announced via
@@ -445,17 +406,30 @@ export function applyDamage(
   units: UnitStack[],
   totalDamage: number,
   data: GameData,
-  source: Record<string, string>,
+  source: Record<string, unknown>,
 ): UnitStack[] {
-  const { survivors, deaths } = damageUnits(units, totalDamage, data);
-  for (const d of deaths) {
+  return applyDamageCounted(h, units, totalDamage, data, source).survivors;
+}
+
+/** {@link applyDamage}, который ещё и сообщает урон без цели (`unspent` у {@link damageUnits}). */
+function applyDamageCounted(
+  h: HandlerContext,
+  units: UnitStack[],
+  totalDamage: number,
+  data: GameData,
+  source: Record<string, unknown>,
+): { survivors: UnitStack[]; unspent: number } {
+  const value = captureCasualtyCost(h.state, units, data);
+  const { survivors, deaths, unspent } = damageUnits(units, totalDamage, data);
+  const costs = partitionCasualtyCost(deaths, value());
+  for (const [index,d] of deaths.entries()) {
     // A missile (SM-3.7b) does not die as a unit: shot down by shuttles it leaves spent,
     // exactly like a point-defense kill — otherwise the expedition tally, loot drops and
     // hero XP would score an interception as a kill.
     if (unitHasTrait(data, d.unit, MISSILE_TRAIT)) continue;
-    h.emit('unit.died', { unit: d.unit, count: d.count, ...source });
+    announceCasualty(h, { unit: d.unit, count: d.count, ...source, lossCost: costs[index] ?? {} });
   }
-  return survivors;
+  return { survivors, unspent };
 }
 
 /**
@@ -595,6 +569,8 @@ export function capHooked(d: HookedDamage, max: number): HookedDamage {
   return Math.min(d, Math.max(0, max)) as HookedDamage;
 }
 
+/** Положить уже прошедший хук урон на сторону боя. Возвращает урон, которому на стороне
+ *  не нашлось живой цели (0 — лёг весь): залп отдаёт его другим целям (`util/overflow.ts`). */
 export function applyDamageToSide(
   h: HandlerContext,
   ref: CombatantRef,
@@ -616,17 +592,37 @@ export function applyDamageToSide(
    *  burst names the world's owner; a shuttle strike names the strike's owner. Omitted
    *  when nobody owns the fire (a neutral garrison). */
   killedBy?: PlayerId | null,
-): void {
+  /** Class potency for orbital/air fire, applied through the same echelons. */
+  evenly?: ClassPools,
+  damageShares?: Record<string, number>,
+): number {
   const units = sideUnits(h.state, ref);
   if (!units) {
-    return;
+    return dmg;
+  }
+  const site = ref.kind === 'fleet' ? fortressSiteOf(h.state, ref.fleetId) : undefined;
+  if (ref.kind === 'fleet') {
+    if (site) {
+      const routed = divertFortressDamage(site, units, dmg, data);
+      dmg = capHooked(dmg, routed.hullInput);
+      // A fortress body is one space-domain target, never a ground-class split.
+      byClass = undefined;
+      evenly = undefined;
+      for (const building of routed.destroyed) {
+        h.emit('building.destroyed', { planetId: site.id, building: building.type, uid: building.uid, owner: site.owner });
+      }
+      if (routed.internalDamage > 0) h.emit('station.internal.damaged', {
+        planetId: site.id, fleetId: ref.fleetId, damage: routed.internalDamage,
+      });
+    }
   }
   // Плацдарм адресуется миром, как и гарнизон: флота у него нет (ROS-1.5).
   const onPlanet = ref.kind === 'garrison' || ref.kind === 'beachhead';
-  const source: Record<string, string> = onPlanet
+  const source: Record<string, unknown> = onPlanet
     ? { at: location, planetId: ref.planetId }
     : { at: location, fleetId: ref.fleetId };
   if (battleId !== undefined) source.battleId = battleId;
+  if (damageShares) source.damageShares = damageShares;
   if (killedBy != null) source.killedBy = killedBy;
   // Tag the casualty's owner NOW: a wiped fleet is deleted before the `unit.died`
   // event drains, so listeners (heroes / score) can't re-find it. У плацдарма
@@ -648,13 +644,29 @@ export function applyDamageToSide(
       f.lastDamagedAt = h.ctx.now;
     }
   }
-  if (!byClass) {
-    setSideUnits(h.state, ref, applyDamage(h, units, dmg, data, source));
-    return;
+  const value = captureCasualtyCost(h.state, units, data);
+  const laid = evenly
+    ? damageUnits(units, dmg, data, evenly)
+    : byClass
+      ? damageByClass(units, byClass, data)
+      : null;
+  if (!laid) {
+    const { survivors, unspent } = applyDamageCounted(h, units, dmg, data, source);
+    setSideUnits(h.state, ref, survivors);
+    if (site) for (const body of survivors) refreshFortressBody(site, body, data);
+    return unspent;
   }
-  const { survivors, deaths } = damageByClass(units, byClass, data);
-  for (const d of deaths) h.emit('unit.died', { unit: d.unit, count: d.count, ...source });
-  setSideUnits(h.state, ref, survivors);
+  const costs = partitionCasualtyCost(laid.deaths, value());
+  for (const [index,d] of laid.deaths.entries()) {
+    announceCasualty(h, {
+      unit: d.unit,
+      count: d.count,
+      ...source,
+      ...(!unitHasTrait(data, d.unit, MISSILE_TRAIT) ? { lossCost: costs[index] ?? {} } : {}),
+    });
+  }
+  setSideUnits(h.state, ref, laid.survivors);
+  return laid.unspent;
 }
 
 /** Delete a fleet whose LAST ship just died outside a battle (orbital AA or
@@ -696,6 +708,7 @@ export interface LaneOcc {
   t0: number;
   t1: number;
   moving: boolean;
+  border?: { at: number; t: number };
 }
 
 /** Where a fleet sits on a lane as a time-parametrized segment — or null if it is
@@ -717,6 +730,7 @@ export function laneOccupancy(fleet: Fleet): LaneOcc | null {
       t0: mv.departedAt,
       t1: mv.arrivesAt,
       moving: true,
+      ...(mv.border ? { border: { at: mv.border.at, t: reversed ? 1 - mv.border.t : mv.border.t } } : {}),
     };
   }
   const e = fleet.edge;
@@ -740,6 +754,12 @@ export function laneOccupancy(fleet: Fleet): LaneOcc | null {
 export function posAt(occ: LaneOcc, t: number): number {
   if (!occ.moving) {
     return occ.s0;
+  }
+  const { border } = occ;
+  if (border) {
+    return t < border.at
+      ? occ.s0 + ((border.t - occ.s0) * (t - occ.t0)) / (border.at - occ.t0)
+      : border.t + ((occ.s1 - border.t) * (t - border.at)) / (occ.t1 - border.at);
   }
   return occ.s0 + ((occ.s1 - occ.s0) * (t - occ.t0)) / (occ.t1 - occ.t0);
 }
@@ -774,8 +794,7 @@ export function trunkOccupancies(state: GameState, fleet: Fleet): TrunkOcc[] {
     const a = mv.startT ?? 0;
     const b = mv.endT ?? 1;
     if (!(b > a) || !(mv.arrivesAt >= mv.departedAt)) return out;
-    const timeAt = (f: number): number =>
-      mv.departedAt + ((f - a) / (b - a)) * (mv.arrivesAt - mv.departedAt);
+    const timeAt = (f: number): number => legTimeAt(mv, f);
     for (const span of laneTrunks(state, mv.from, mv.to)) {
       const lo = Math.max(a, span.t0);
       const hi = Math.min(b, span.t1);

@@ -63,6 +63,7 @@ export interface PlatformHostOptions {
   onSdkError?: (where: string, error: unknown) => void;
   /** Сток аналитики веб-адаптера (PTM-1.1). Адаптер площадки шлёт события ей самой. */
   sink?: WebPlatformOptions['sink'];
+  analyticsEnabled?: boolean;
 }
 
 /**
@@ -77,7 +78,7 @@ export const SDK_INIT_TIMEOUT_MS = 10_000;
  */
 export async function createPlatform(options: PlatformHostOptions): Promise<GamePlatform> {
   const fallback = (): GamePlatform =>
-    createWebPlatform({ simulate: options.simulate, ...(options.sink ? { sink: options.sink } : {}) });
+    createWebPlatform({ simulate: options.simulate, analyticsEnabled: options.analyticsEnabled, ...(options.sink ? { sink: options.sink } : {}) });
   const loader = options.yaGames;
   // Нет тега, старый лоадер без `init`, чужая страница — всё это не ошибка, а просто
   // «мы не на площадке». Сообщать хозяину не о чем, поэтому и не сообщаем.

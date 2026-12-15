@@ -63,22 +63,14 @@ describe('SHU-3.1 — ангар МИРА виден игроку', () => {
     expect(v.free).toBe(v.bay);
   });
 
-  it('ТРИ ПРИЧИНЫ «НЕЛЬЗЯ ЛЕТЕТЬ» НАЗЫВАЮТСЯ РАЗНЫМИ СЛОВАМИ', () => {
+  it('ПРИЧИНЫ «НЕЛЬЗЯ ЛЕТЕТЬ» У МЕСТА — только пусто; запаса вылетов у базы нет', () => {
     const full = { hangar: [{ id: 'sq:1', units: [{ unit: 'interceptor', count: 1 }] }] };
     expect(planetHangar(port(full), data)!.blocked).toBeNull();
-    expect(planetHangar(port({ ...full, sortie: { fuel: 2, rearming: 3 } }), data)!.blocked).toBe(
-      'rearming',
-    );
-    expect(planetHangar(port({ ...full, sortie: { fuel: 0, rearming: 0 } }), data)!.blocked).toBe(
-      'no-fuel',
-    );
+    // Старый счётчик из сейва ничего не запирает (решение владельца 2026-11-17).
+    expect(
+      planetHangar(port({ ...full, sortie: { fuel: 0, rearming: 3 } }), data)!.blocked,
+    ).toBeNull();
     expect(planetHangar(port(), data)!.blocked).toBe('empty');
-  });
-
-  it('топливо — счётчик МЕСТА, и у пустого порта его не показывают', () => {
-    expect(planetHangar(port(), data)!.sortie).toBeUndefined();
-    const v = planetHangar(port({ hangar: [{ id: 'sq:1', units: [{ unit: 'interceptor', count: 1 }] }] }), data)!;
-    expect(v.sortie?.maxFuel).toBe(data.units.interceptor!.stats.fuel);
   });
 });
 
@@ -197,27 +189,35 @@ describe('перегрузка предлагается и со стороны �
   });
 });
 
-// Само ПОДКЛЮЧЕНИЕ вкладки живёт в `main.ts`, у которого юнит-обвязки нет, — поэтому
-// сканом исходника, как в `rankScreen.test.ts`. Именно подключения и не хватало:
+// Само ПОДКЛЮЧЕНИЕ блока «Эскадра» живёт в карточке мира (`worldCard.ts`, REFM-223) — сканом
+// исходника, как в `rankScreen.test.ts`. Именно подключения и не хватало:
 // решение (`transferOffer`) было верным и покрытым, а звать его со стороны мира было
 // некому, и для игрока механики не существовало.
-describe('вкладка мира «Эскадра» подключена к перегрузке', () => {
-  const src = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
-  const tab = src.slice(src.indexOf("planetTab === 'shuttle'"), src.indexOf("planetTab === 'shuttle'") + 2000);
+// Перегрузка между портом и носителем у причала живёт в карточке самой эскадры (UIX-10.14):
+// «i» мира и карточка носителя только называют эскадры. Сторож проводки — по исходнику.
+describe('перегрузка с носителем — в карточке эскадры (UIX-10.14)', () => {
+  const src = readFileSync(new URL('./squadronCardView.ts', import.meta.url), 'utf8');
+  const at = src.indexOf('function transferOrder(');
+  const body = src.slice(at, at + 2000);
 
-  it('вкладка спрашивает, есть ли у мира носитель', () => {
-    expect(tab).toContain('dockedCarrier(');
+  it('тело кнопки найдено: пустой срез прошёл бы любые проверки ниже', () => {
+    expect(at).toBeGreaterThan(0);
   });
 
-  it('и рисует те же две кнопки, что панель флота', () => {
-    expect(tab).toContain("btn('wingload'");
-    expect(tab).toContain("btn('wingunload'");
+  it('кнопка спрашивает, стоит ли у мира свой носитель', () => {
+    expect(body).toContain('dockedCarrier(');
   });
 
-  it('кнопка адресует ФЛОТ — обработчик `wingload` ждёт id носителя, а не мира', () => {
-    // Адресуй она мир, приказ ушёл бы в никуда: `wingload` резолвит флот по `arg`.
-    expect(tab).toMatch(/btn\('wingload', ship\.id/);
-    expect(tab).toMatch(/btn\('wingunload', ship\.id/);
+  it('кнопки адресуют ЭСКАДРУ: обработчик сам находит носитель и порт', () => {
+    // Через ворота (`decisions/orderGate.ts`): помеченная кнопка адресует ту же эскадру.
+    expect(body).toContain("gatedOrder('load', 'sqload', card.id, gate)");
+    expect(body).toContain("gatedOrder('unload', 'squnload', card.id, gate)");
+  });
+
+  it('в «i» мира перегрузки больше нет', () => {
+    const card = readFileSync(new URL('./worldCard.ts', import.meta.url), 'utf8');
+    expect(card).not.toContain("'wingload'");
+    expect(card).not.toContain("'wingunload'");
   });
 });
 
@@ -231,16 +231,14 @@ describe('трюм носителя читается как порт и знае
   const squad = [{ id: 'sq:1', units: [{ unit: 'interceptor', count: 2 }] }];
   const moving = { from: 'A', to: 'B', departedAt: 0, arrivesAt: 1 };
 
-  it('ПОЛНЫЙ ТРЮМ НЕ СУХОЙ: топливо берётся у машины в ангаре, а не у корпуса', () => {
+  it('ПОЛНЫЙ ТРЮМ ГОТОВ К ВЫЛЕТУ', () => {
     const v = fleetHangar(carrier({ hangar: squad }), data)!;
     expect(v.blocked).toBeNull();
-    expect(v.sortie?.maxFuel).toBeGreaterThan(0);
   });
 
   it('И СОВПАДАЕТ С ПОРТОМ ПРИ ТОМ ЖЕ АНГАРЕ — одно правило, одно чтение', () => {
     const hold = fleetHangar(carrier({ hangar: squad }), data)!;
     const port = planetHangar({ ...portOf(), hangar: squad }, data)!;
-    expect(hold.sortie).toEqual(port.sortie);
     expect(hold.blocked).toBe(port.blocked);
   });
 

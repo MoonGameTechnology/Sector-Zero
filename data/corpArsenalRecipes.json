@@ -1,0 +1,14 @@
+[
+  {"defId": "corp_barrier", "warehouseLevel": 1, "materials": {"construction_blocks": 12, "engineering_kits": 5, "command_cores": 1}},
+  {"defId": "corp_impulse", "warehouseLevel": 1, "materials": {"construction_blocks": 8, "engineering_kits": 3}},
+  {"defId": "corp_prism", "warehouseLevel": 2, "materials": {"construction_blocks": 18, "engineering_kits": 8, "command_cores": 2}},
+  {"defId": "corp_vector", "warehouseLevel": 1, "materials": {"construction_blocks": 12, "engineering_kits": 5, "command_cores": 1}},
+  {"defId": "corp_beacon", "warehouseLevel": 1, "materials": {"construction_blocks": 8, "engineering_kits": 3}},
+  {"defId": "corp_cascade", "warehouseLevel": 2, "materials": {"construction_blocks": 18, "engineering_kits": 8, "command_cores": 2}},
+  {"defId": "corp_carapace", "warehouseLevel": 1, "materials": {"construction_blocks": 12, "engineering_kits": 5, "command_cores": 1}},
+  {"defId": "corp_orion", "warehouseLevel": 3, "materials": {"construction_blocks": 24, "engineering_kits": 12, "command_cores": 3}},
+  {"defId": "corp_flux", "warehouseLevel": 1, "materials": {"construction_blocks": 12, "engineering_kits": 5, "command_cores": 1}},
+  {"defId": "corp_echo", "warehouseLevel": 1, "materials": {"construction_blocks": 8, "engineering_kits": 3}},
+  {"defId": "corp_sphere", "warehouseLevel": 2, "materials": {"construction_blocks": 18, "engineering_kits": 8, "command_cores": 2}},
+  {"defId": "corp_zenith", "warehouseLevel": 3, "materials": {"construction_blocks": 24, "engineering_kits": 12, "command_cores": 3}}
+]

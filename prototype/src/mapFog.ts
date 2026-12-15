@@ -10,26 +10,31 @@
  * сохранения писали в память разведки. Теперь они зовут двери модуля
  * ({@link refreshVision}, {@link forgetVision}, {@link resetFogMemory}, {@link rememberScan},
  * {@link restoreFogMemory}), а снаружи зрение — живая привязка только для чтения, и память
- * разведки отдаёт только чтение (`get`/`has`/`ownerOf`/`dump`).
+ * разведки отдаёт только чтение (`get`/`has`/`ownerOf`/`dump`/`version`).
  *
- * Мир на экране, своё место, режим сети, контакты радара с сервера и круги обзора (они
- * считаются раз на мир в кэше кадра) живут в `main.ts`; модуль получает их хуками
+ * Мир на экране, своё место, режим сети, контакты радара с сервера, круги обзора и список
+ * миров (они считаются в кэше кадра) живут в `main.ts`; модуль получает их хуками
  * {@link initMapFog} — импорт оттуда был бы циклом.
  */
+import { trackingFleet } from '../../packages/shared-core/src/state/spyKnowledge';
 import {
   engagementOf,
   fleetNodeAt,
   fleetsSeenByPosition,
+  seenAtNode,
   patrolsSeenBy,
+  sortiesSeenBy,
   radarSignatures,
-  sensorCoverage,
+  viewCoverage,
   type Battle,
   type Engagement,
   type Fleet,
   type GameState,
   type IntelGrant,
   type Planet,
+  type ProvinceSurvey,
   type SeenPatrol,
+  type SeenSortie,
   type SightCircle,
   type SignatureContact,
 } from '../../packages/shared-core/src/index';
@@ -41,6 +46,7 @@ import { fleetVisible, seesDetails as fogSeesDetails } from './fogView';
 import { data } from './gameData';
 import { grantVision, liveGrants, targetsOf } from './intel';
 import { recapAdmits } from './recapGate';
+import { revealSoloMap } from './soloModerator';
 import { sandboxConfig } from './sandbox';
 import { createScanMemory, type ScanMemory } from './scanMemory';
 
@@ -58,6 +64,10 @@ export interface MapFogHost {
   contacts(): SignatureContact[];
   /** Круги обзора этого мира — из кэша кадра (`perWorld`): ракете нужна позиция в круге. */
   sight(): SightCircle[];
+  /** Миры этого мира (`world().planets`) в порядке записи — из кэша кадра: запись обходится
+   *  раз, а не каждым читателем. Тот же мир — тот же список, поэтому в проверку
+   *  `visionMemo` он не входит. */
+  planets(): readonly Planet[];
 }
 
 let game: MapFogHost;
@@ -81,12 +91,15 @@ export interface Vision {
   signatures: SignatureContact[];
   /** Мои бои и флоты в них — видны, даже где узел не опознан (`engagementOf`). */
   engaged: Engagement;
-  /** Чужие флоты в круге моей мины или висящего патруля — опознаны по позиции, даже на
+  /** Чужие флоты в любом круге зрения блока — опознаны по позиции, даже на
    *  линии вдали от миров (`fleetsSeenByPosition`, SHU-6.7). */
   seenAt: Set<string>;
   /** Чужие висящие патрули в моём обзоре — круг и состав (SHU-6.10). В сети их считает
    *  проекция сервера, в соло — то же правило ядра (`patrolsSeenBy`) по полному миру. */
   seenPatrols: SeenPatrol[];
+  /** Чужие эскадры в полёте в моём обзоре — точка, скорость и состав. Источник тот же, что
+   *  у `seenPatrols`: проекция сервера в сети, правило ядра (`sortiesSeenBy`) в соло. */
+  seenSorties: SeenSortie[];
 }
 
 /** The map node a fleet occupies / is travelling over / is parked nearest to. */
@@ -100,11 +113,10 @@ export function fleetNode(f: Fleet): string | null {
   return fleetNodeAt(s, f, s.time);
 }
 
-// --- espionage (SPY-1 in the prototype) ---------------------------------------
+// --- espionage (SPY-1) ---------------------------------------
 // The core `espionageModule` grants time-boxed intel windows (`state.intel[ME]`);
-// here the client fog honours them: a `planet` grant identifies that node, a
-// `fleets` grant shows the target's fleets through the fog, a `treasury` grant is
-// read by the diplomacy roster. Mirrors what `visibleState` does server-side.
+// here the client fog honours them: a `planet` grant identifies that node (SPY-8:
+// the only kind left). Mirrors what `visibleState` does server-side.
 // Окна краденой разведки и журнал шпионажа живут в `intel.ts` (REFM-28) — там же
 // правила «истёкшее окно не видно» и «опознание влечёт радар».
 /** Мои ЖИВЫЕ окна разведки на текущий час мира. */
@@ -112,9 +124,6 @@ export function myIntel(): IntelGrant[] {
   const s = game.world();
   return liveGrants(s.intel?.[game.me()], s.time);
 }
-// Владельцы, чьи флоты этот кадр показаны живым окном `fleets` — набор пересобирается
-// вместе с `vision`, чтобы отрисовка проверяла Set, а не список грантов.
-let intelFleetOwners = new Set<string>();
 
 /** Variant-B visibility: an identify range (full detail, feeds memory) plus a
  *  wider radar range (enemy fleets seen only as coarse signatures). The radar
@@ -146,21 +155,20 @@ function computeVision(): Vision {
   const ME = game.me();
   const NET = game.net();
   const netSignatures = game.contacts();
-  const { identify, radar } = sensorCoverage(s, ME, data);
+  const planets = game.planets();
+  const { identify, radar } = viewCoverage(s, ME, data, planets);
   // Stolen `planet` windows identify their node (feeds memory too, so the scan
-  // is remembered after the window closes); `fleets` windows fill the owner set
-  // that fleet rendering consults.
-  const grants = myIntel();
-  grantVision({ identify, radar }, targetsOf(grants, 'planet'), (id) => !!s.planets[id]);
-  intelFleetOwners = targetsOf(grants, 'fleets');
+  // is remembered after the window closes).
+  grantVision({ identify, radar }, targetsOf(myIntel(), 'planet'), (id) => !!s.planets[id]);
   const seenAt = fleetsSeenByPosition(s, ME, data);
   return {
     identify,
     radar,
-    signatures: NET ? netSignatures : radarSignatures(s, ME, data, identify, seenAt),
+    signatures: NET ? netSignatures : radarSignatures(s, ME, data, identify, seenAt, planets),
     engaged: engagementOf(s, ME),
     seenAt,
     seenPatrols: NET ? (s.seenPatrols ?? []) : patrolsSeenBy(s, ME, data),
+    seenSorties: NET ? (s.seenSorties ?? []) : sortiesSeenBy(s, ME, data),
   };
 }
 
@@ -214,7 +222,7 @@ function currentVision(): Vision {
 function fogVision(): Vision | null {
   // SANDBOX — fenced hook. The "fog of war" toggle defaults ON; turning it OFF drops the
   // fog projection (null vision ⇒ everything is `known`, mirroring the dev reveal).
-  return !__PLAYER_BUILD__ && !game.net() && sandboxConfig.enabled && !sandboxConfig.fog
+  return !game.net() && (revealSoloMap || (!__PLAYER_BUILD__ && sandboxConfig.enabled && !sandboxConfig.fog))
     ? null
     : currentVision();
 }
@@ -226,14 +234,16 @@ export function refreshVision(): void {
 }
 
 /** Забыть запомненное зрение: мир правили на месте (песочница), тот же объект — уже
- *  другой мир. */
+ *  другой мир. По той же причине память разведки переснимет опознанные миры, а не
+ *  поверит снимку, снятому с того же объекта. */
 export function forgetVision(): void {
   visionMemo = null;
+  scans.retake();
 }
 
 /** Записать в память разведки миры, увиденные не радаром: захват, который игрок видел. */
 export function rememberScan(ids: Iterable<string>): void {
-  scans.remember(ids, game.world().planets);
+  scans.remember(ids, game.world().planets, game.world().time);
 }
 
 /** Смена матча: память разведки принадлежит старому, и зрение в неё уже записано. */
@@ -247,32 +257,30 @@ export function restoreFogMemory(entries: Parameters<ScanMemory['restore']>[0]):
   scans.restore(entries);
 }
 
-/** Is this fleet visible? Own always; enemy — when its node is identified OR a
- *  live `fleets` intel window covers its owner. */
+/** Is this fleet visible? Own always; enemy — by actual position or combat.
+ * A recon window on a world identifies fleets stationed there (SPY-8). */
 export function fleetSeen(f: Fleet): boolean {
   const s = game.world();
+  if (s.match.status === 'ended') return true;
   const ME = game.me();
   // Мина (SM-3.6) — только вблизи: ни опознанный узел, ни окно шпионажа её не раскрывают.
   if (isMineFleet(f, data)) return mineFleetVisible(s, f, ME, data);
-  // Ракета (SM-3.7b) — по обычному туману, но по своей ПОЗИЦИИ: узла у неё нет. Окно
-  // шпионажа открывает её здесь, остальное решает `missileOnMap`: в сети — присутствие в
+  // Ракета (SM-3.7b) — по обычному туману, но по своей ПОЗИЦИИ: узла у неё нет. Решает
+  // `missileOnMap`: в сети — присутствие в
   // проекции сервера, в соло — правило ядра (своя или глаза блока зрения); туман,
   // выключенный в песочнице (`vision` пуст), открывает её, как и любой флот.
   if (isMissileFleet(f, data))
-    return (
-      intelFleetOwners.has(f.owner) ||
-      missileOnMap(s, f, ME, data, {
-        net: game.net(),
-        fogOff: !vision,
-        circles: () => game.sight(),
-      })
-    );
+    return missileOnMap(s, f, ME, data, {
+      net: game.net(),
+      fogOff: !vision,
+      circles: () => game.sight(),
+    });
   // Правила 5–7 «видимости под туманом» — `fogView.ts` (REFM-103), там же, где мир.
-  return fleetVisible(f.owner === ME, fleetKnown(f), intelFleetOwners.has(f.owner));
+  return fleetVisible(f.owner === ME, fleetKnown(f), false);
 }
 
-/** Опознан ли флот: стоит у опознанного узла, дерётся в моём бою ИЛИ идёт в круге моей
- *  мины или висящего патруля. Перехват на полпути идёт вдали от миров — без второго
+/** Опознан ли флот: стоит у опознанного узла, дерётся в моём бою ИЛИ идёт в круге общего
+ *  источника зрения. Перехват на полпути идёт вдали от миров — без второго
  *  условия флот вставал перед невидимым врагом (владелец 2026-09-29); патруль висит над
  *  дорогой — без третьего он не видел бы того, по кому бьёт (SHU-6.7). Правила те же, что
  *  у ядра, — `engagementOf` и `fleetsSeenByPosition`. В сети флот без окна шпионажа опознан
@@ -281,14 +289,18 @@ export function fleetSeen(f: Fleet): boolean {
 export function fleetKnown(f: Fleet): boolean {
   return fleetIdentified({
     net: game.net(),
-    spied: intelFleetOwners.has(f.owner),
+    spied: trackingFleet(game.world(), game.me(), f.id),
     local: () => fleetSeenHere(f),
   });
 }
 /** Опознание по зрению, посчитанному клиентом, — единственное место, где узел флота
  *  спрашивается напрямую (сторож `engagedFog.test.ts`). */
 function fleetSeenHere(f: Fleet): boolean {
-  return known(fleetNode(f)) || !!vision?.engaged.fleets.has(f.id) || !!vision?.seenAt.has(f.id);
+  if (game.world().match.status === 'ended') return true;
+  // Флот под маскировочным полем (SM-4.3) опознанный мир не выдаёт, кроме шпиона на нём, —
+  // то же правило ядра (`seenAtNode`); глаза по позиции уже сжаты полем в `seenAt`.
+  const atNode = !vision || seenAtNode(game.world(), game.me(), f, vision.identify, data);
+  return atNode || !!vision?.engaged.fleets.has(f.id) || !!vision?.seenAt.has(f.id);
 }
 
 /** Виден ли бой: его узел опознан ИЛИ в нём дерусь я (или мой блок зрения). */
@@ -303,7 +315,7 @@ export function battleKnown(b: Battle): boolean {
 // мир, и память принадлежит матчу.
 const scans = createScanMemory();
 /** Память разведки для чтения: писать в неё можно только дверями модуля. */
-export const memory: Pick<ScanMemory, 'get' | 'has' | 'ownerOf' | 'dump'> = scans;
+export const memory: Pick<ScanMemory, 'get' | 'has' | 'ownerOf' | 'dump' | 'version'> = scans;
 /**
  * Записать в память разведки то, что видно СЕЙЧАС, и то, что помнит СЕРВЕР (FOG-10).
  *
@@ -320,9 +332,16 @@ export const memory: Pick<ScanMemory, 'get' | 'has' | 'ownerOf' | 'dump'> = scan
  */
 function updateMemory(identify: Set<string>): void {
   const s = game.world();
-  scans.remember(identify, s.planets);
+  scans.remember(identify, s.planets, s.time);
   const remembered = (s as { remembered?: string[] }).remembered;
   if (remembered?.length) scans.remember(remembered, s.planets);
+}
+
+/** Тип провинции, который корабль игрока узнал, пересекая её границу (`state.surveyed`,
+ *  пишет `visibilityModule`): вид и местность, без хозяина и гарнизона. В соло мир полный и
+ *  берётся своя запись, в сети проекция и так отдаёт только её. */
+export function surveyed(id: string): ProvinceSurvey | undefined {
+  return game.world().surveyed?.[game.me()]?.[id];
 }
 
 /** True if node `id` is identified (full detail); fog off ⇒ always true. */

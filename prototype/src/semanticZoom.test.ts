@@ -64,6 +64,12 @@ describe('семантический зум — подписи', () => {
     expect(calloutAlpha(1, false)).toBe(1);
   });
 
+  it('на общем плане, где проступают имена игроков, уходят подписи и своих миров', () => {
+    expect(calloutAlpha(0, true, 0)).toBe(0);
+    expect(calloutAlpha(1, true, 0)).toBe(0);
+    expect(calloutAlpha(0, true, 1)).toBe(0.9);
+  });
+
   it('свой мир никогда не бледнее чужого', () => {
     for (const d of [0, 0.25, 0.5, 0.75, 1]) {
       expect(calloutAlpha(d, true)).toBeGreaterThanOrEqual(calloutAlpha(d, false));

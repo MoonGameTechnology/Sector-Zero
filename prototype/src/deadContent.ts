@@ -3,8 +3,8 @@
  *
  * Ноль построек за прогон — это симптом, а не диагноз, и лечится он по-разному:
  *
- *   • **вне репертуара бота** — сущности нет в исходнике `ai.ts`, бот её не заказывает
- *     никогда. Это сигнал про ПРИБОР: `radar` обслуживает туман, который
+ *   • **вне репертуара бота** — сущности нет в исходнике бота (`ai.ts` и `aiTurn/`), бот её
+ *     не заказывает никогда. Это сигнал про ПРИБОР: `radar` обслуживает туман, который
  *     тест-бот не читает (он видит состояние целиком), `starfort` без гарнизона ничего не
  *     держит. Балансной правкой такое «чинить» — значит крутить числа у того, что в
  *     измерении даже не участвует.
@@ -26,11 +26,26 @@
  * бандл, и `node:fs` здесь означал бы сломанную сборку клиента. Файл читает вызывающий —
  * харнес (`selfplay.mjs`) и тест.
  */
+import type { GameData } from '../../packages/shared-core/src/index';
+
 export interface DeadContentSplit {
   /** Бот не заказывает это никогда — прибор не покрывает механику. */
   offRepertoire: string[];
   /** Бот умеет, но условие не наступило ни разу — это про баланс. */
   unbuilt: string[];
+}
+
+/** Entries eligible for the harness's construction-usage diagnosis. Retired
+ * buildings remain in saved worlds, but new orders are forbidden by design and
+ * zero usage must not be reported as a balance or bot-coverage failure. Unit ids
+ * stay eligible even if a retired building happens to share their identifier. */
+export function deadContentCandidates(data: Pick<GameData, 'units' | 'buildings'>): string[] {
+  return [
+    ...new Set([
+      ...Object.keys(data.units),
+      ...Object.keys(data.buildings).filter((id) => !data.buildings[id]?.retired),
+    ]),
+  ];
 }
 
 /** Экранирование id для регулярного выражения: id приходят из данных, а не из кода. */

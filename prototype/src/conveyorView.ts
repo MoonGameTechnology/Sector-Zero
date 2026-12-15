@@ -13,12 +13,20 @@
  * поломка.** Такой конвейер обязан назвать цену, иначе игрок видит «простаивает» и
  * считает, что заказ потерялся.
  */
+import { currencyHtml, currencyText } from './currencyIcons';
 import { esc } from './format';
 
 /** Что показывать в конвейере — снимок, уже собранный хозяином. */
 export interface ConveyorView {
-  /** Идущая стройка: подпись, момент завершения, длительность и id для отмены. */
-  active: { label: string; at: number; durationMs: number; seq: number } | null;
+  /** Идущая стройка: подпись, момент завершения, длительность и id для отмены. `offer` —
+   *  кнопка ускорения (TEC-3.2), уже подписанная хозяином: «Закончить» или «за ◆». */
+  active: {
+    label: string;
+    at: number;
+    durationMs: number;
+    seq: number;
+    offer?: { act: string; arg: string; label: string; title: string; gated?: true };
+  } | null;
   /** Очередь после активной, в порядке исполнения. */
   /** Ждущие заказы. `id` — номер, которым заказ отменяют: с BLD-1 очередь живёт
    *  в ЯДРЕ, и снятие ждущего идёт тем же `construction.cancel`, что и снятие
@@ -28,8 +36,6 @@ export interface ConveyorView {
   paused: Array<{ id: string | number; label: string; progress: number }>;
   /** Голова очереди ждёт денег — тогда это её цена (уже размеченная строка). */
   waitingCost: string | null;
-  /** Компактная подача (ПК с включённой настройкой): лишние строки убираются. */
-  compact: boolean;
 }
 
 /** Подписи конвейера — все тексты приходят готовыми, модуль их не сочиняет. */
@@ -38,10 +44,7 @@ export interface ConveyorLabels {
   cancel: string;
   waiting: (cost: string) => string;
   idle: string;
-  idleTag: string;
-  idleSub: string;
   dequeue: string;
-  queueEmpty: string;
   paused: (pct: number) => string;
   resume: string;
 }
@@ -67,17 +70,21 @@ export function conveyorHtml(
       `<em class="conv-time" data-at="${a.at}">—</em>` +
       `<button class="conv-cancel btn-x" data-act="cancelbuild" data-arg="${a.seq}" title="${esc(labels.cancel)}">✕</button>` +
       `</div>`;
+    if (a.offer) {
+      const o = a.offer;
+      const gated = o.gated ? ' aria-disabled="true" data-why="speedup.spent.why"' : '';
+      html += `<button class="conv-speed btn-second${o.gated ? ' gated' : ''}" data-act="${esc(o.act)}" data-arg="${esc(o.arg)}" title="${esc(currencyText(o.title))}"${gated}>${currencyHtml(o.label)}</button>`;
+    }
     html += bar(` class="conv-fill" data-at="${a.at}" data-dur="${a.durationMs}"`);
   } else if (view.waitingCost !== null) {
     // Очередь НЕ застряла — её голову просто пока не на что оплатить. Говорим это
     // ценой, а не строкой «простаивает», которая читается как сломанный конвейер.
     html += `<div class="current idle"><b>⏳ ${labels.waiting(view.waitingCost)}</b></div>`;
     html += bar();
-  } else if (view.compact) {
-    html += `<div class="current idle"><b>${labels.idle}</b></div>`;
-    html += bar();
   } else {
-    html += `<div class="current idle"><span>${labels.idleTag}</span><b>${labels.idleSub}</b><em>—</em></div>`;
+    // Простой — одной строкой на любой раскладке (UIX-10.6): «Простой · готов к следующему
+    // заказу · —» и «очередь пуста» под ним говорили одно и то же трижды.
+    html += `<div class="current idle"><b>${labels.idle}</b></div>`;
     html += bar();
   }
 
@@ -92,8 +99,6 @@ export function conveyorHtml(
         )
         .join('') +
       `</div>`;
-  } else if (!view.compact) {
-    html += `<div class="queue empty">${labels.queueEmpty}</div>`;
   }
 
   if (view.paused.length) {

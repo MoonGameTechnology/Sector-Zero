@@ -91,16 +91,45 @@ describe('SHU-4.3 — делёж одной кнопкой', () => {
   });
 });
 
+describe('ракетная эскадра (missiles-roadmap)', () => {
+  it('не вылетает: ни удара, ни патруля, ни перелёта; сводится только с ракетами', () => {
+    const v = view([sq('m', [['cruise_missile', 3]]), sq('a', [['interceptor', 1]]), sq('n', [['cruise_missile', 1]])]);
+    const card = squadronCards(v, { mine: true, data, relocate: () => true })[0]!;
+    expect(card).toMatchObject({ missiles: true, canStrike: false, canPatrol: false, canRelocate: false, canMerge: true });
+    expect(mergeTargets(v, 'm', data)).toEqual(['n']);
+    expect(mergeTargets(v, 'a', data)).toEqual([]);
+  });
+});
+
 describe('SHU-4.3 — слияние двумя тапами', () => {
   it('ПРИЁМНИКИ — ВСЕ ОСТАЛЬНЫЕ ЗВЕНЬЯ этой базы, кроме самого источника', () => {
     const v = view([sq('a', [['interceptor', 1]]), sq('b', [['bomber', 1]]), sq('c', [['bomber', 1]])]);
-    expect(mergeTargets(v, 'a')).toEqual(['b', 'c']);
+    expect(mergeTargets(v, 'a', data)).toEqual(['b', 'c']);
   });
 
   it('ОДНО ЗВЕНО — СЛИВАТЬ НЕ С ЧЕМ: кнопки нет', () => {
     const v = view([sq('a', [['interceptor', 2]])]);
-    expect(mergeTargets(v, 'a')).toEqual([]);
+    expect(mergeTargets(v, 'a', data)).toEqual([]);
     expect(squadronCards(v, { mine: true, data })[0]?.canMerge).toBe(false);
+  });
+
+  it('СВОДЯТСЯ ТОЛЬКО ГОТОВЫЕ: заправляется эта эскадра или её пара — плитки «Слить» нет', () => {
+    const a = sq('a', [['interceptor', 1]]);
+    const b = sq('b', [['bomber', 1]]);
+    const fueling = (q: Squadron): Squadron => ({ ...q, readyAt: 100 });
+    const can = (pair: Squadron[], blocked: HangarView['blocked'] = null) =>
+      squadronCards(view(pair, { blocked }), { mine: true, data, now: 50 })[0]?.canMerge;
+    expect(can([a, b])).toBe(true);
+    expect(can([fueling(a), b])).toBe(false); // сама ещё заправляется
+    expect(can([a, fueling(b)])).toBe(false); // сливать не с кем: пара заправляется
+    expect(can([a, b], 'busy')).toBe(false);
+    expect(mergeTargets(view([a, fueling(b)]), 'a', data, 50)).toEqual([]);
+    expect(mergeTargets(view([a, fueling(b)]), 'a', data, 100)).toEqual(['b']); // срок вышел
+    // Ракеты не заправляются: им мешает только бой у базы.
+    const rockets = [sq('m', [['cruise_missile', 1]]), sq('n', [['cruise_missile', 1]])];
+    const canRockets = (blocked: HangarView['blocked']) =>
+      squadronCards(view(rockets, { blocked }), { mine: true, data })[0]?.canMerge;
+    expect([canRockets(null), canRockets('busy')]).toEqual([true, false]);
   });
 });
 
@@ -170,13 +199,23 @@ describe('SHU-6.3 — кнопка «Патруль»', () => {
     expect(card?.canPatrol).toBe(false);
   });
 
-  it('ГОТОВНОСТЬ БАЗЫ У ПАТРУЛЯ ТА ЖЕ, ЧТО У УДАРА: перезарядка гасит обе кнопки разом', () => {
-    const [card] = squadronCards(view([sq('a', [['interceptor', 2]])], { blocked: 'rearming' }), {
+  it('ГОТОВНОСТЬ У ПАТРУЛЯ ТА ЖЕ, ЧТО У УДАРА: заправка гасит обе кнопки разом', () => {
+    const [card] = squadronCards(view([{ ...sq('a', [['interceptor', 2]]), readyAt: 100 }]), {
       mine: true,
       data,
+      now: 50,
     });
     expect(card?.canPatrol).toBe(true); // умеет
-    expect(card?.canStrike).toBe(false); // но база не готова — кнопка серая
+    expect(card?.canStrike).toBe(false); // но заправляется — плитки нет
+    expect(card?.refuelAt).toBe(100);
+  });
+
+  it('ЗАПРАВКА КОНЧИЛАСЬ — ГОТОВА; без времени мира заправку не видно', () => {
+    const fueled = { ...sq('a', [['interceptor', 2]]), readyAt: 100 };
+    const [done] = squadronCards(view([fueled]), { mine: true, data, now: 100 });
+    expect([done?.canStrike, done?.refuelAt]).toEqual([true, null]);
+    const [blind] = squadronCards(view([fueled]), { mine: true, data });
+    expect(blind?.refuelAt).toBeNull();
   });
 });
 
@@ -219,11 +258,12 @@ describe('SHU-6.5 — кнопка «Перебазировать»', () => {
     expect(card?.canPatrol).toBe(false);
   });
 
-  it('ГОТОВНОСТЬ БАЗЫ ТА ЖЕ, ЧТО У УДАРА: на перезарядке кнопка есть, но серая', () => {
-    const [card] = squadronCards(view([sq('a', [['interceptor', 2]])], { blocked: 'rearming' }), {
+  it('ГОТОВНОСТЬ ТА ЖЕ, ЧТО У УДАРА: на заправке перелёт умеет, но плитки нет', () => {
+    const [card] = squadronCards(view([{ ...sq('a', [['interceptor', 2]]), readyAt: 100 }]), {
       mine: true,
       data,
       relocate: () => true,
+      now: 50,
     });
     expect(card?.canRelocate).toBe(true);
     expect(card?.canStrike).toBe(false);
@@ -231,11 +271,15 @@ describe('SHU-6.5 — кнопка «Перебазировать»', () => {
 });
 
 describe('SHU-6.6 — «Держать патруль» на карточке дома', () => {
-  it('ЭСКАДРА С УДЕРЖАНИЕМ ПОМЕЧЕНА, и снять его можно на перезарядке базы', () => {
-    const held: Squadron = { ...sq('a', [['interceptor', 2]]), hold: { at: { x: 1, y: 2 } } };
-    const [card] = squadronCards(view([held], { blocked: 'rearming' }), { mine: true, data });
+  it('ЭСКАДРА С УДЕРЖАНИЕМ ПОМЕЧЕНА, и снять его можно на заправке', () => {
+    const held: Squadron = {
+      ...sq('a', [['interceptor', 2]]),
+      hold: { at: { x: 1, y: 2 } },
+      readyAt: 100,
+    };
+    const [card] = squadronCards(view([held]), { mine: true, data, now: 50 });
     expect(card?.hold).toBe(true);
-    expect(card?.canStrike).toBe(false); // база ждёт — а снять удержание можно уже сейчас
+    expect(card?.canStrike).toBe(false); // заправляется — а снять удержание можно уже сейчас
   });
 
   it('БЕЗ УДЕРЖАНИЯ И У ЧУЖОЙ ЭСКАДРЫ ОТМЕТКИ НЕТ', () => {

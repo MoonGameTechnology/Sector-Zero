@@ -1,3 +1,18 @@
+import { productionLaneLocked } from './productionQueueView';
+import { shortageOffers } from './matchResourceCards';
+import { saveNamedTemplate } from './productionTemplateDialog';
+import { holoIcon } from './holographicIcons';
+import { unitOrderQuote, productionCatalogHeading, productionCatalogTile } from './productionCatalog';
+import { closeProductionOverlay, fittingSheet, presentProduction, rememberProductionDetails, productionOrderHtml } from './productionPresentation';
+import { initProductionRefresh } from './productionRefresh';
+import { completedUnitSpend } from './economy';
+import { productionIncomeHtml, productionStockHtml } from './productionIncome';
+import { worldOrdersHtml } from './worldOrdersPane';
+import { productionClick } from './productionInteraction';
+import { YARD_TABS, yardBoxHtml, repeatOrderHtml, type LastOrder } from './productionFrame';
+export { yardBoxHtml, repeatOrderHtml, type LastOrder } from './productionFrame';
+import { equipModule, unequipModule } from './productionFitting';
+import { laneOfSection, sectionForLane, type ProductionLane, type ProductionSection } from '../../decisions/productionSections';
 /**
  * «ПРОИЗВОДСТВО» — the unified in-match order screen (CON-1, LARS-4, REFM-13, ROS-3.1).
  *
@@ -22,84 +37,75 @@
  * here decides what a build costs or whether it is legal.
  *
  * Same REFM shape as the other screens: the markup is pure (`yardBoxHtml`,
- * `loadoutPaneHtml`, `orderBarHtml`, `slotLayerHtml`, `statBarHtml`, `bagText`) and the draft is a plain value
+ * `loadoutPaneHtml`, `orderBarHtml`, `slotLayerHtml`, `statBarHtml`) and the draft is a plain value
  * (`YardDraft`) normalised by a pure `normalizeDraft`; only `initShipyard(host)`
  * touches the DOM, through explicit hooks instead of `main.ts`'s module-level state.
  */
+import { buildScreenHtml, type BuildCategory } from './buildScreen';
 import { splitSupport } from '../../decisions/supportShips';
 import { moduleGroups } from '../../decisions/moduleGroups';
 import { slotCallouts, type SlotCallout } from '../../decisions/slotCallouts';
-import { moduleIcon, SLOT_ICON, SLOT_KEY } from './moduleIcons';
-import { isPercentStat, isPerHourShare, perHourPercent } from '../../decisions/perHourShare';
+import { moduleCardArt, moduleIcon, SLOT_ICON, SLOT_KEY } from './moduleIcons';
+import { roundedModuleStat } from '../../decisions/perHourShare';
+import { effectChip, STAT_KEY } from './moduleEffect';
+import { fitStripHtml, groundProfileHtml, swapChipsHtml } from './productionFitStats';
 import {
   effectiveStats,
+  matchUnitCost,
+  matchUnitHours,
   moduleAllowed,
   unitBuildSiteBlocker,
+  unitLane,
   type Action,
   type ArsenalItem,
   type GameState,
 } from '../../packages/shared-core/src/index';
 import { t, tData } from '../../localization/runtime';
+import { shipyardData, shipyardModules } from '../../packages/shared-core/src/util/corporateFitting';
 import { data } from './gameData';
 import { esc, displayUnit, cost as priceHtml, fmtDur, fmtEta } from './format';
-import { activeConstruction, hoursLeft } from './buildProgress';
+import { hoursLeft, unitLaneOrders } from './buildProgress';
 import { HOUR } from './time';
 import { motionOn } from './graphicsPrefs';
 import { unitIconHtml } from './icons';
 import { catalogPortraitHtml, portraitArt } from './shipArt';
 import { SECTOR_TYPES } from './map';
 import { worldName } from './planetName';
+import { productionWorldSelect } from './productionWorldPicker';
 import { originOf } from './arsenal';
 import { originLabel } from './arsenalScreen';
+import { groundRallyHtml, updateGroundRally } from './productionGroundRally';
+import { supportsMatchAction } from './matchRulesCatalog';
 import { buildShip } from '../../decisions/actions';
 import {
+  fitTemplate,
+  parseTemplates,
+  removeTemplate,
+  sameTemplate,
+  MAX_TEMPLATES,
+  type BuildTemplate,
+} from '../../decisions/buildTemplates';
+import { readRaw, writeRaw } from './prefs';
+import {
   isLander,
-  landerTroopCandidates,
-  orderableTroops,
+  orderableTroop,
   orderHours,
 } from '../../decisions/landerTroops';
+import { landerPayloads, payloadSelect, type LanderPayload } from './landerPayloads';
 import { unitDamageProfile } from '../../decisions/unitDamage';
 import { unitDamageHtml } from './unitDamageView';
 import { termHtml } from './termTip';
 import {
   createLoadoutEditor,
-  applyLoadoutAction,
   type LoadoutModel,
   type LoadoutStatLine,
   type LoadoutEditorResult,
 } from '../../packages/client/src/loadoutEditor';
 
-export type YardTab = 'ships' | 'support' | 'squads' | 'infantry' | 'vehicles' | 'heroes';
+export type YardTab = ProductionSection;
 
-/** Порядок вкладок — заказ владельца дословно: Корабли · Челноки · Пехота · Техника ·
- *  Герои. Наземные посередине, а не в конце: они дешевле и заказываются чаще. */
-const YARD_TABS: [YardTab, string][] = [
-  ['ships', 'yard.tab.ships'],
-  // ROS-SUP-1: корабли не для линии боя — своя вкладка; признак в данных (`support`).
-  ['support', 'yard.tab.support'],
-  ['squads', 'yard.tab.squads'],
-  ['infantry', 'yard.tab.infantry'],
-  ['vehicles', 'yard.tab.vehicles'],
-  ['heroes', 'yard.tab.heroes'],
-];
-
-/** Buildable space hulls the «Корабли» pane fits; shuttle/carrier hulls → «Челноки». */
-export const YARD_HULLS = [
-  'cruiser',
-  'heavy_cruiser',
-  'scout',
-  'frigate',
-  'picket_frigate',
-  // ROS-3.2: «Шаттл» — КОРАБЛЬ, который возит челноки, а не челнок. Он заказывается
-  // среди кораблей, как и всякий корпус со своей линией боя.
-  'shuttle_carrier',
-];
-export const YARD_SQUAD_HULLS = ['interceptor', 'bomber', 'heavy_striker', 'landing_shuttle'];
-
-/** Наземный ростер экрана — тот же набор, что предлагает панель мира. РАЗДЕЛЯЕТ его по
- *  вкладкам не второй список, а ДАННЫЕ (`UnitDef.kind`, ROS-1.1): новый род войск или
- *  переезд корпуса из пехоты в технику решается юнитом, а не правкой интерфейса. */
-export const YARD_GROUND_HULLS = ['militia', 'heavy_infantry', 'special_forces', 'tank'];
+import { YARD_HULLS, YARD_SQUAD_HULLS, YARD_GROUND_HULLS } from './productionRoster';
+export { YARD_HULLS, YARD_SQUAD_HULLS, YARD_GROUND_HULLS } from './productionRoster';
 
 export function groundHullsOf(kind: 'infantry' | 'vehicle'): string[] {
   return YARD_GROUND_HULLS.filter((id) => data.units[id]?.kind === kind);
@@ -110,7 +116,8 @@ export function groundHullsOf(kind: 'infantry' | 'vehicle'): string[] {
 export function hullsOfTab(tab: YardTab): string[] {
   switch (tab) {
     case 'squads':
-      return YARD_SQUAD_HULLS;
+    case 'missiles':
+      return YARD_SQUAD_HULLS.filter((id) => data.units[id] && Boolean(data.units[id].warhead) === (tab === 'missiles'));
     case 'infantry':
       return groundHullsOf('infantry');
     case 'vehicles':
@@ -122,49 +129,10 @@ export function hullsOfTab(tab: YardTab): string[] {
   }
 }
 
-/** How many hulls one order may queue at once (the ± stepper's range). */
-const MAX_COUNT = 20;
-
-// Подписи ресурса в ценнике и статов в чипе. Ключа нет — `t()` отдаёт его как есть
-// («+8 pointDefense», «25 biomass»), поэтому сторож в `shipyard.test.ts` сверяет оба
-// словаря со всеми статами модулей и ресурсами из `data/` (UIX-5.1).
-export const RES_KEY: Record<string, string> = {
-  biomass: 'res.of.biomass',
-  metal: 'res.of.metal',
-  credits: 'res.of.credits',
-  energy: 'res.of.energy',
-  food: 'res.of.food',
-  microelectronics: 'res.of.microelectronics',
-};
-// Short stat labels for module-effect chips («+4 атака», «+15 щит»).
-export const STAT_KEY: Record<string, string> = {
-  attack: 'div.stat.attack',
-  defense: 'div.stat.defense',
-  hp: 'stat.hp',
-  shield: 'stat.shield',
-  speed: 'stat.speed',
-  cargoCapacity: 'stat.cargo',
-  radarRange: 'stat.radar',
-  pointDefense: 'stat.point-defense',
-  siegeDamage: 'loadout.stat.siege',
-  // Доли за игровой час (`perHourShare.ts`): без подписи чип читался бы «+0.05 hullRepair».
-  shieldRegen: 'loadout.stat.shield-regen',
-  hullRepair: 'loadout.stat.hull-repair',
-  retreatPull: 'loadout.stat.retreat-pull',
-  salvageBonus: 'loadout.stat.salvage',
-  fleetHullRepair: 'loadout.stat.fleet-repair',
-  mineCharge: 'loadout.stat.mine-charge',
-  mineHit: 'loadout.stat.mine-hit',
-};
-/** Чип эффекта модуля: доля в час — процентом («+5%/ч»), прочее — как есть. */
-const effectChip = (k: string, v: number): string =>
-  `+${
-    isPerHourShare(k)
-      ? t('loadout.stat.share-per-hour', { n: perHourPercent(v) })
-      : isPercentStat(k)
-        ? t('loadout.stat.percent', { n: perHourPercent(v) })
-        : Math.round(v * 10) / 10
-  } ${t(STAT_KEY[k] ?? k)}`;
+// Подписи статов и чип эффекта модуля — у арсенала и верфи общие (`moduleEffect.ts`). Ключа
+// нет — `t()` отдаёт его как есть («+8 pointDefense»), поэтому сторож в `shipyard.test.ts`
+// сверяет словарь со всеми статами модулей из `data/` (UIX-5.1).
+export { STAT_KEY };
 
 /**
  * Редкость и звёзды модуля — языком карточек Сектора Зеро: слово ступени её цветом и горящие
@@ -202,14 +170,6 @@ export function selectedBay(slots: readonly { moduleId?: string }[], wanted?: nu
   return free < 0 ? 0 : free;
 }
 
-/** A price as text: «120 металл · 40 кредиты», or «бесплатно» when nothing is due. */
-export function bagText(bag: Record<string, number>): string {
-  const parts = Object.entries(bag)
-    .filter(([, n]) => n)
-    .map(([r, n]) => `${Math.round(n)} ${t(RES_KEY[r] ?? r)}`);
-  return parts.length ? parts.join(' · ') : t('yard.free');
-}
-
 /** Статья словаря у строки характеристики (UIX-9.4): подпись строки — слово-термин. «Урон в
  *  атаке» и «Урон в защите» — те же атака и защита, что в окне флота, и объяснение у них одно. */
 const STAT_TERM: Record<string, string> = {
@@ -224,12 +184,10 @@ const STAT_TERM: Record<string, string> = {
 export function statBarHtml(line: LoadoutStatLine, max: number): string {
   const basePct = max > 0 ? Math.min(100, (line.base / max) * 100) : 0;
   const deltaPct = max > 0 ? Math.min(100 - basePct, (Math.max(0, line.delta) / max) * 100) : 0;
-  // Звёзды модулей дают дробный вклад (×1.1): число — до десятых, иначе «+5.3999999999».
-  const r = (v: number): number => Math.round(v * 10) / 10;
   const val =
     line.delta !== 0
-      ? `${r(line.base)} <span class="dim">→</span> <b>${r(line.effective)}</b> <span class="cn-up">${line.delta > 0 ? '+' : ''}${r(line.delta)}</span>`
-      : `<b>${r(line.effective)}</b>`;
+      ? `${roundedModuleStat(line.base)} <span class="dim">→</span> <b>${roundedModuleStat(line.effective)}</b> <span class="cn-up">${line.delta > 0 ? '+' : ''}${roundedModuleStat(line.delta)}</span>`
+      : `<b>${roundedModuleStat(line.effective)}</b>`;
   return (
     `<div class="cn-stat"><div class="cn-srow"><span class="cn-snm">${STAT_TERM[line.stat] ? termHtml(STAT_TERM[line.stat]!, line.label) : esc(line.label)}</span><span class="cn-sval">${val}</span></div>` +
     `<div class="cn-strack"><span class="cn-sbar" style="width:${basePct}%"></span><span class="cn-sdelta" style="width:${deltaPct}%"></span></div></div>`
@@ -253,7 +211,7 @@ export function originTagHtml(items: readonly ArsenalItem[], defId: string): str
  *  unrestricted, mirroring the core's own degradation. */
 export function ownedHullsOf(state: GameState, me: string, hullList: string[]): string[] {
   const snap = state.players[me]?.arsenal;
-  return snap ? hullList.filter((h) => snap.hulls.includes(h)) : hullList;
+  return snap ? hullList.filter((h) => data.units[h]?.domain === 'ground' || snap.hulls.includes(h)) : hullList;
 }
 
 /**
@@ -284,15 +242,19 @@ export function normalizeDraft(
   draft: YardDraft,
   hullList: string[],
 ): YardDraft {
-  const owned = ownedHullsOf(state, me, hullList);
-  const next = { ...draft, modules: [...draft.modules] };
+  const owned = hullList;
+  // Another fighter may have ordered the last shared copy since the dialog opened.
+  const copies = state.players[me]?.arsenal?.corporate;
+  const modules = draft.modules.filter(id => !data.corporateModules?.[id] || copies?.some(c => c.defId === id));
+  const next = { ...draft, modules };
   if (owned.length && !owned.includes(next.hull)) {
     next.hull = owned[0]!;
+    next.count = 1;
     next.modules = [];
   }
   // Мир проверяется ПОД ВЫБРАННЫЙ КОРПУС: переключение вкладки меняет и требование к
   // зданию, и годный мир вместе с ним (казармы вместо верфи — уже другой список).
-  const worlds = buildSites(state, me, next.hull);
+  const worlds = productionWorlds(state, me);
   if (!next.planet || !worlds.some((p) => p.id === next.planet)) next.planet = worlds[0]?.id ?? '';
   return next;
 }
@@ -301,8 +263,12 @@ export function normalizeDraft(
 export interface YardView {
   youColor: string;
   arsenalItems: readonly ArsenalItem[];
-  /** Кого ядро примет бойцом десантного челнока на мире черновика (SHU-5.2). */
-  troops?: readonly string[];
+  /** Груз десантного челнока и условия его заказа на выбранном мире. */
+  payloads?: readonly LanderPayload[];
+  reason?: (code: string) => string;
+  block?: string | null;
+  blockText?: string;
+  section?: YardTab;
 }
 
 /** The loadout constructor pane for a family of hulls (ships or shuttles) — same
@@ -316,48 +282,45 @@ export function loadoutPaneHtml(
   view: YardView,
 ): string {
   const snap = state.players[me]?.arsenal;
-  const ownedHulls = ownedHullsOf(state, me, hullList);
-  const ownedModules = snap ? new Set(snap.modules) : undefined;
+  const ownedHulls = hullList;
+  const fittingData = shipyardData(data, snap);
+  const ownedModules = snap ? shipyardModules(snap) : undefined;
   if (!ownedHulls.length) return `<div class="cn-soon">${t('yard.hull.none')}</div>`;
+  const hulls = [...ownedHulls].sort((a,b) => data.units[a]!.buildTimeHours - data.units[b]!.buildTimeHours || a.localeCompare(b)).map(h => productionCatalogTile(state, me, draft.planet, h, draft.hull, draft.count)).join('');
+  if (data.units[draft.hull]?.warhead)
+    return `<div class="cn-grid"><div class="cn-hulls">${productionCatalogHeading(view.section)}${hulls}</div></div>`;
   const res = state.players[me]?.resources ?? {};
   // Звёзды и поднятая редкость места (снимок арсенала забега Сектора Зеро): с ними числа
   // карточек и характеристик — те, что получит построенный корабль. Слоты, купленные звёздами
   // корабля, — тоже отсеки: без них модуль под купленный слот было не поставить.
   const boosts = { moduleStars: snap?.stars, moduleRarity: snap?.rarity, bonusSlots: snap?.slots?.[draft.hull] };
-  const ed: LoadoutEditorResult = createLoadoutEditor(draft.hull, data, res, {
+  const ed: LoadoutEditorResult = createLoadoutEditor(draft.hull, fittingData, res, {
     modules: draft.modules,
     count: draft.count,
     ownedModules,
+    pricing: state.pricing,
     ...boosts,
   });
   if (!ed.ok) return `<div class="cn-soon">${t('yard.hull.unavailable')}</div>`;
   const m: LoadoutModel = ed;
-  const hulls = ownedHulls
-    .map((h) => {
-      const art = catalogPortraitHtml('u', h, data, 'thumb');
-      return `<button class="cn-hbtn${art ? ' with-art' : ''}${h === draft.hull ? ' on' : ''}" data-cnhull="${h}">${art || unitIconHtml(h, data, view.youColor, 18)} <span>${esc(displayUnit(h))}</span></button>`;
-    })
-    .join('');
-  // Открытый отсек (шаг 3 переделки окна): справа — его модули, а не весь каталог.
+  // Открытый отсек — его модули рядом. Отсеки — квадраты на выносках к точкам корпуса (макет
+  // владельца 2026-11-17); нет точек у арта — плитками под ним.
   const sel = selectedBay(m.slots, draft.slot);
   const portrait = catalogPortraitHtml('u', draft.hull, data);
-  // Слоты-выноски (шаг 2 переделки окна): точка на корпусе, плитка рядом, линия между ними.
-  // Нет точек у этого арта — отсеки остаются только списком под карточкой.
   const callouts = portrait ? slotCallouts(portraitArt('u', draft.hull, data)?.key, m.slots) : null;
-  const art = callouts
-    ? `<div class="cn-art">${portrait}${slotLayerHtml(m.slots, callouts, sel)}</div>`
-    : portrait;
+  const art = portrait ? `<div class="cn-art">${portrait}${callouts ? slotLayerHtml(m.slots, callouts, sel, undefined, (sl) => `data-cnrm="${sl.moduleId}"`) : ''}</div>` : '';
+  const slotsLine = slotCountText(m.slots);
   const hullCard =
     `<div class="cn-hull${portrait ? ' with-art' : ''}">${art}<div class="cn-hull-info"><div class="cn-hic">${unitIconHtml(draft.hull, data, view.youColor, 40)}</div><div><div class="cn-hn">${esc(displayUnit(draft.hull))}</div>` +
-    `<div class="cn-hm">${slotCountText(m.slots)}</div></div></div></div>`;
-  // Строка отсека открывает его, как плитка на арте; снять модуль — кнопкой над его модулями.
+    `${slotsLine ? `<div class="cn-hm">${slotsLine}</div>` : ''}</div></div></div>`;
+  // Отсеки плитками (арт без точек): плитка открывает отсек, крестик снимает модуль.
   const bays = m.slots
     .map((sl, i) => {
       const on = i === sel ? ' sel' : '';
       // Слот, купленный звездой корабля, помечен той же золотой звездой, что плитка на арте.
       const bought = sl.bonus ? ` <span class="cn-bbuy" title="${esc(t('yard.slot.bonus'))}">★</span>` : '';
       if (sl.moduleId) {
-        const md = data.modules[sl.moduleId];
+        const md = fittingData.modules[sl.moduleId];
         const own = m.palette.find((o) => o.id === sl.moduleId)?.effect ?? md?.effects.stats ?? {};
         const eff = md
           ? Object.entries(own)
@@ -365,24 +328,25 @@ export function loadoutPaneHtml(
               .join(' ') + (md.description ? `<p>${esc(t(md.description))}</p>` : '')
           : '';
         return (
-          `<div class="cn-bay filled${on}" data-cnsel="${i}"><div class="cn-bic">${moduleIcon(sl.moduleId)}</div>` +
-          `<div><div class="cn-bt">${t(SLOT_KEY[sl.type] ?? sl.type)}${bought}</div><div class="cn-bn">${esc(tData(sl.moduleName ?? sl.moduleId))}${originTagHtml(view.arsenalItems, sl.moduleId)}</div>${moduleGradeHtml(sl.rarity ?? 'simple', sl.star ?? 0)}</div><div class="cn-bd">${eff}</div></div>`
+          `<div class="cn-bay filled${on} r-${sl.rarity ?? 'simple'}" data-cnsel="${i}" role="button" tabindex="0"><div class="cn-bic">${moduleIcon(sl.moduleId)}</div>` +
+          `<div><div class="cn-bt">${t(SLOT_KEY[sl.type] ?? sl.type)}${bought}</div><div class="cn-bn">${esc(tData(sl.moduleName ?? sl.moduleId))}${originTagHtml(view.arsenalItems, sl.moduleId)}</div>${moduleGradeHtml(sl.rarity ?? 'simple', sl.star ?? 0)}</div><div class="cn-bd">${eff}</div><button class="cn-tx btn-x" data-cnrm="${sl.moduleId}" aria-label="${t('yard.module.take-off')}">✕</button></div>`
         );
       }
       return (
-        `<div class="cn-bay empty${on}" data-cnsel="${i}"><div class="cn-bic">${SLOT_ICON[sl.type] ?? '＋'}</div>` +
+        `<div class="cn-bay empty${on}" data-cnsel="${i}" role="button" tabindex="0"><div class="cn-bic">${holoIcon('plus-circle')}</div>` +
         `<div><div class="cn-bt">${t(SLOT_KEY[sl.type] ?? sl.type)}${bought}</div><div class="cn-bn">${t('yard.slot.empty')}</div></div></div>`
       );
     })
     .join('');
+  // Плитка показывает, что станет с ЭТИМ кораблём (замена в занятом отсеке — с минусами).
+  const swap = (id: string) => swapChipsHtml(data.units[m.unit]!, m.modules, m.slots[sel]?.moduleId, id, boosts, fittingData);
   const paletteCard = (o: LoadoutModel['palette'][number]): string => {
-    const eff = Object.entries(o.effect)
-      .map(([k, v]) => effectChip(k, v))
-      .join(' ');
     if (o.installable) {
+      const copy = snap?.corporate?.find(c => c.defId === o.id);
+      const price = copy ? esc(t(copy.shared ? 'corp.fit.pool' : 'corp.fit.issued', { n: copy.battles })) : priceHtml(o.cost);
       return (
-        `<button class="cn-mod r-${o.rarity}" data-cnmod="${o.id}"><span class="cn-mic">${moduleIcon(o.id)}</span>` +
-        `<span class="cn-mn">${esc(tData(o.name))}${originTagHtml(view.arsenalItems, o.id)}</span>${moduleGradeHtml(o.rarity, o.star)}<span class="cn-me">${eff}</span><span class="cn-mc">${bagText(o.cost)}</span></button>`
+        `<button class="cn-mod r-${o.rarity}${o.id === m.slots[sel]?.moduleId ? ' on' : ''}" data-cnmod="${o.id}" aria-pressed="${o.id === m.slots[sel]?.moduleId}"><span class="cn-mic">${moduleCardArt(o.id)}</span>` +
+        `<span class="cn-mn">${esc(tData(o.name))}${originTagHtml(view.arsenalItems, o.id)}</span>${moduleGradeHtml(o.rarity, o.star)}<span class="cn-me">${swap(o.id)}</span><span class="cn-mc">${price}</span></button>`
       );
     }
     // Причина берётся из КОДА отказа ядра, а не гадается: «нет слота» и «не для
@@ -393,14 +357,14 @@ export function loadoutPaneHtml(
         ? t('yard.module.not-allowed')
         : t('yard.slot.named', { s: t(SLOT_KEY[o.slot] ?? o.slot) });
     return (
-      `<div class="cn-mod locked r-${o.rarity}"><span class="cn-mic">${moduleIcon(o.id)}</span>` +
-      `<span class="cn-mn">${esc(tData(o.name))}</span>${moduleGradeHtml(o.rarity, o.star)}<span class="cn-me">${why}</span><span class="cn-mc">${bagText(o.cost)}</span></div>`
+      `<div class="cn-mod locked r-${o.rarity}"><span class="cn-mic">${moduleCardArt(o.id)}</span>` +
+      `<span class="cn-mn">${esc(tData(o.name))}</span>${moduleGradeHtml(o.rarity, o.star)}<span class="cn-me">${why}</span><span class="cn-mc">${priceHtml(o.cost)}</span></div>`
     );
   };
   // LARS-4: the palette already reads the LIVE arsenal snapshot (a module bought
-  // mid-match shows up here without a new match) — this note is the only thing that
-  // needed adding: make the timing honest (built, not instant).
-  const liveNote = snap ? `<div class="cn-note">${t('yard.arsenal.note')}</div>` : '';
+  // mid-match shows up here without a new match) and the note says so. That it works on
+  // a new build only is the lock note's line under the stats (UIX-10.8: said once).
+  const liveNote = snap ? `<div class="cn-note">${t(snap.corporate ? 'corp.fit.note' : 'yard.arsenal.note')}</div>` : '';
   // Модули открытого отсека. Надетый в нём модуль на время выбора снят: так его замена
   // предлагается как годная и встаёт в тот же отсек.
   const bay = m.slots[sel];
@@ -408,10 +372,11 @@ export function loadoutPaneHtml(
   if (bay) {
     const cur = bay.moduleId;
     const pick = cur
-      ? createLoadoutEditor(draft.hull, data, res, {
+      ? createLoadoutEditor(draft.hull, fittingData, res, {
           modules: m.modules.filter((id) => id !== cur),
           count: draft.count,
           ownedModules,
+          pricing: state.pricing,
           ...boosts,
         })
       : ed;
@@ -419,13 +384,17 @@ export function loadoutPaneHtml(
     // списке отсеков, здесь он не выбор.
     const option = new Map(
       (pick.ok ? pick.palette : [])
-        .filter((o) => o.id !== cur && o.code !== 'E_DUP_MODULE')
+        .filter((o) => o.code !== 'E_DUP_MODULE')
         .map((o) => [o.id, o] as const),
     );
     const fitDef = data.units[m.unit];
     // Порядок — группы по типу отсека, внутри по редкости (заказ владельца 2026-09-26,
     // `moduleGroups.ts`); типизированному отсеку — одна его группа, универсальному — все.
-    const groups = moduleGroups([...option.keys()], data, {
+    const stock = [...option.values()].filter(o => o.installable && fittingData.corporateModules?.[o.id] &&
+      (bay.type === 'universal' || bay.type === fittingData.modules[o.id]?.slot));
+    const borrowed = stock.length ? `<div class="cn-pg cw-fitting">${esc(t('corp.fit.title'))}</div>` +
+      stock.map(paletteCard).join('') : '';
+    const groups = moduleGroups([...option.keys()].filter(id => !fittingData.corporateModules?.[id]), data, {
       fits: (id) => fitDef !== undefined && moduleAllowed(m.unit, fitDef, data.modules[id]!),
     }).filter((g) => bay.type === 'universal' || g.slot === bay.type);
     const fitting = groups
@@ -448,8 +417,7 @@ export function loadoutPaneHtml(
       : '';
     panel =
       `<div class="cn-sh"><div class="cn-ph"><span aria-hidden="true">${SLOT_ICON[bay.type] ?? '＋'}</span> ${t('yard.modules.for-slot', { s: t(SLOT_KEY[bay.type] ?? bay.type) })}</div>` +
-      (cur ? `<button class="cn-rm btn-second" data-cnrm="${cur}">${t('yard.module.take-off')}</button>` : '') +
-      `</div><div class="cn-pal">${fitting || `<div class="cn-none">${t('yard.modules.none')}</div>`}</div>${fold}${liveNote}`;
+      `</div><div class="cn-pal">${borrowed}${borrowed && fitting ? `<div class="cn-pg">${esc(t('corp.fit.personal'))}</div>` : ''}${fitting || (borrowed ? '' : `<div class="cn-none">${t('yard.modules.none')}</div>`)}</div>${fold}${liveNote}`;
   }
   // stats: live preview of the fitted hull
   const maxStat = Math.max(1, ...m.preview.map((p) => p.effective));
@@ -457,68 +425,47 @@ export function loadoutPaneHtml(
   // Урон по целям — с тем же оснащением, что и полосы над ним: надел осадный модуль —
   // выросла ячейка «по зданиям».
   const hullDef = data.units[m.unit];
-  const damage = hullDef
-    ? unitDamageHtml(
-        unitDamageProfile(
-          hullDef,
-          effectiveStats(
-            hullDef,
-            {
-              modules: m.modules,
-              ...(snap?.stars ? { moduleStars: snap.stars } : {}),
-              ...(snap?.rarity ? { moduleRarity: snap.rarity } : {}),
-            },
-            data,
-          ),
-        ),
-      )
+  const fitted = { modules: m.modules, moduleStars: snap?.stars, moduleRarity: snap?.rarity };
+  const damage = hullDef ? unitDamageHtml(unitDamageProfile(hullDef, effectiveStats(hullDef, fitted, data))) : '';
+  const troopRow = isLander(hullDef)
+    ? payloadSelect(view.payloads ?? [], draft.troop, m.count, view.reason ?? (() => ''))
     : '';
-  // ДЕСАНТНЫЙ ЧЕЛНОК (SHU-5.2) строится с бойцом внутри: выбор бойца — здесь, его цена и
-  // срок — в полосе заказа. Список бойцов считает хозяин пробой ядра (`orderableTroops`).
-  const troopRow = !isLander(hullDef)
-    ? ''
-    : (view.troops ?? []).length
-      ? `<div class="cn-trow"><span class="cn-cl">${t('yard.cost.troop', { n: String(m.count) })}</span>` +
-        `<select class="cn-plan" id="cn-troop">${(view.troops ?? [])
-          .map(
-            (g) =>
-              `<option value="${esc(g)}"${g === draft.troop ? ' selected' : ''}>${esc(displayUnit(g))}</option>`,
-          )
-          .join('')}</select></div>`
-      : `<div class="cn-noplace">${t('yard.troop.none')}</div>`;
   const stats =
-    `<div class="cn-side"><div class="cn-ph">${m.hasSlots ? `${t('yard.cost.with-modules')} — <em>${t('yard.cost.live')}</em>` : t('yard.stats')}</div>${bars}${damage}${troopRow}` +
+    `<details class="cn-side pw-fit-stats"><summary>${t('yard.stats')}</summary>${bars}${damage}` +
     (m.hasSlots ? `<div class="cn-lock">🔒 <span>${t('yard.loadout.note')}</span></div>` : '') +
-    `</div>`;
-  // Раскладка (шаг 3): на ПК три колонки — корпуса, корабль с характеристиками, модули
-  // отсека; на телефоне одна колонка в том же порядке, модули сразу под артом. Корпус без
-  // отсеков — без колонки модулей.
-  const card = `<div class="cn-card${callouts ? ' with-tiles' : ''}">${hullCard}${bays}</div>`;
-  const slotCol = panel ? `<div class="cn-slot">${panel}</div>` : '';
-  return `<div class="cn-grid ${slotCol ? 'cn-g3' : 'cn-g2'}"><div class="cn-hulls">${hulls}</div>${card}${slotCol}${stats}</div>`;
+    `</details>${troopRow}`;
+  // Окно оснащения: широкое — корабль слева, характеристики и модули отсека справа; телефон —
+  // колонкой, характеристики прямо над модулями. Корпус без отсеков — без колонки модулей.
+  const card = `<div class="cn-card${m.hasSlots ? ' with-tiles' : ''}">${hullCard}<div class="pw-bays">${callouts ? '' : bays}</div></div>`;
+  const ground = hullDef?.domain === 'ground';
+  const slotCol = panel ? `<div class="pw-fit-side">${ground ? '' : fitStripHtml(m.preview)}<div class="cn-slot">${panel}</div></div>` : '';
+  const overview = ground ? groundProfileHtml(m.preview, portrait || unitIconHtml(m.unit, data, view.youColor, 40)) + damage : '';
+  const content = ground ? overview + (m.hasSlots ? card + slotCol : '') + troopRow : card + slotCol + stats;
+  return `<div class="cn-grid ${ground ? 'pw-ground' : ''} ${slotCol ? 'cn-g3' : 'cn-g2'}"><div class="cn-hulls">${productionCatalogHeading(view.section)}${hulls}</div>${fittingSheet(content, displayUnit(draft.hull), ground)}</div>`;
 }
 
 /**
- * Что ждёт заказ юнитов на этом мире (BLD-1): мир строит один заказ юнитов за раз, остальные
- * стоят в очереди ядра (`Planet.buildQueue`). `null` — полоса свободна, заказ начнётся сразу.
+ * Что ждёт заказ этого юнита на мире (BLD-1): полоса его постройки (BLD-2.1) строит один заказ
+ * за раз, остальные стоят в очереди ядра (`Planet.buildQueue`). `null` — полоса свободна.
  * `nextInHours` — когда закончится идущая стройка; ноль — идущей нет, голова очереди ждёт денег.
  */
 export function unitLaneAhead(
   state: GameState,
   planetId: string,
+  unit: string,
 ): { count: number; nextInHours: number } | null {
-  const active = activeConstruction(state, planetId, 'units');
-  // Полоса юнитов — заказы рода `unit`: то же правило полос, что у ядра и `laneOf`.
-  const queued = (state.planets[planetId]?.buildQueue ?? []).filter((q) => q.kind === 'unit');
+  const { active, queued } = unitLaneOrders(state, planetId, unit, data);
   const count = (active ? 1 : 0) + queued.length;
   if (count === 0) return null;
-  return { count, nextInHours: active ? hoursLeft(active.at, state.time, HOUR) : 0 };
+  const nextAt = active?.at;
+  return { count, nextInHours: nextAt === undefined ? 0 : hoursLeft(nextAt, state.time, HOUR) };
 }
 
-/** Подпись под корпусом: сколько у него слотов и сколько из них куплено звёздами корабля —
- *  «по размеру корпуса» про купленные было бы неправдой. */
+/** Подпись под корпусом: сколько у него слотов и сколько из них куплено звёздами корабля. Корпус
+ *  без слотов подписи не получает: ноль не пишется (UIX-10.8), а что модулей нет, видно и так —
+ *  на арте нет выносок, в окне нет отсеков. */
 function slotCountText(slots: LoadoutModel['slots']): string {
-  if (slots.length === 0) return t('yard.slots.none');
+  if (slots.length === 0) return '';
   const bought = slots.filter((sl) => sl.bonus).length;
   return bought > 0
     ? t('yard.slots.count-bonus', { n: String(slots.length), b: String(bought) })
@@ -540,10 +487,13 @@ export function slotLayerHtml(
   // Чем плитка сообщает о себе по клику: верфь ловит `data-cnsel`, подготовка Сектора Зеро —
   // свои `data-prep`.
   attr: (i: number, sl: LoadoutModel['slots'][number]) => string = (i) => `data-cnsel="${i}"`,
+  // Крестик «снять» в углу открытой занятой плитки (заказ владельца 2026-11-01): атрибуты,
+  // по которым хозяин ловит клик. Не задан — крестика нет.
+  remove?: (sl: LoadoutModel['slots'][number]) => string,
 ): string {
-  // Плитка не вылезает за картинку: центр не ближе половины плитки к краю.
+  // Плитка не вылезает за картинку, а крестик в её углу — за верх: центр не ближе 34px к верху.
   const at = ([x, y]: readonly [number, number]): string =>
-    `left:clamp(22px,${x}%,calc(100% - 22px));top:clamp(22px,${y}%,calc(100% - 22px))`;
+    `left:clamp(22px,${x}%,calc(100% - 22px));top:clamp(34px,${y}%,calc(100% - 22px))`;
   const lines = callouts
     .map((c) => `<line x1="${c.a[0]}%" y1="${c.a[1]}%" x2="${c.t[0]}%" y2="${c.t[1]}%"/>`)
     .join('');
@@ -566,9 +516,16 @@ export function slotLayerHtml(
         const grade = [t(`rarity.${rar}`), ...(star > 0 ? [t('shipcard.stars', { n: star })] : [])].join(', ');
         const label = `${kind}: ${tData(sl.moduleName ?? sl.moduleId)} (${grade})`;
         const badge = star > 0 ? `<span class="cn-tst" aria-hidden="true">★${star}</span>` : '';
+        // Крестик — соседний узел, а не часть плитки: кнопка внутри кнопки недопустима.
+        const off = `${t('yard.module.take-off')}: ${tData(sl.moduleName ?? sl.moduleId)}`;
+        const x =
+          on && remove
+            ? `<button class="cn-tx btn-x" ${remove(sl)} style="${at(c.t)}" aria-label="${esc(off)}" title="${esc(off)}">✕</button>`
+            : '';
         return (
           `<span class="cn-dot full" style="${dot}"></span>` +
-          `<button class="cn-tile filled${on ? ' sel' : ''}${mark}" ${attr(i, sl)}${pressed} style="${at(c.t)};--rar:var(--rar-${rar})" aria-label="${esc(label)}" title="${esc(label)}">${moduleIcon(sl.moduleId)}${badge}${bought}</button>`
+          `<button class="cn-tile filled${on ? ' sel' : ''}${mark}" ${attr(i, sl)}${pressed} style="${at(c.t)};--rar:var(--rar-${rar})" aria-label="${esc(label)}" title="${esc(label)}">${moduleIcon(sl.moduleId)}${badge}${bought}</button>` +
+          x
         );
       }
       const label = `${kind}: ${t('yard.slot.empty')}`;
@@ -595,29 +552,33 @@ export function orderBarHtml(
   hullList: string[],
   view: YardView,
 ): string {
-  if (!ownedHullsOf(state, me, hullList).length) return '';
+  if (!hullList.length) return '';
   const snap = state.players[me]?.arsenal;
   const res = state.players[me]?.resources ?? {};
-  const ed = createLoadoutEditor(draft.hull, data, res, {
+  const ed = createLoadoutEditor(draft.hull, shipyardData(data, snap), res, {
     modules: draft.modules,
     count: draft.count,
-    ownedModules: snap ? new Set(snap.modules) : undefined,
+    ownedModules: snap ? shipyardModules(snap) : undefined,
     bonusSlots: snap?.slots?.[draft.hull],
+    pricing: state.pricing,
   });
   if (!ed.ok) return '';
   // Цена десантного челнока — челнок с модулями ПЛЮС бойцы, срок — дольший из двух (SHU-5.2).
   const lander = isLander(data.units[draft.hull]);
   const troop =
-    lander && draft.troop && (view.troops ?? []).includes(draft.troop) ? draft.troop : undefined;
+    lander && draft.troop && view.payloads?.some(c => c.id === draft.troop && orderableTroop(c.code)) ? draft.troop : undefined;
   const total: Record<string, number> = { ...ed.totalCost };
-  for (const [r, n] of Object.entries((troop && data.units[troop]?.cost) || {}))
+  for (const [r, n] of Object.entries((troop && matchUnitCost(state, data.units[troop])) || {}))
     total[r] = (total[r] ?? 0) + n * ed.count;
-  const affordable = Object.entries(total).every(([r, n]) => (res[r] ?? 0) >= n);
-  const canBuild = affordable && draft.planet !== '' && (!lander || troop !== undefined);
-  const worlds = buildSites(state, me, draft.hull);
-  const ahead = draft.planet ? unitLaneAhead(state, draft.planet) : null;
+  const quote = unitOrderQuote(state, draft.planet, draft.hull, ed.count);
+  const affordable = Object.entries(total).every(([r, n]) => (res[r] ?? 0) >= n * quote.payNow / ed.count);
+  const site = state.planets[draft.planet];
+  const siteBlocked = !site || !!unitBuildSiteBlocker(site, data.units[draft.hull]!, data);
+  const canBuild = !siteBlocked && draft.count <= quote.max && !view.block && affordable && draft.planet !== '' && (!lander || troop !== undefined);
+  const worlds = productionWorlds(state, me);
+  const ahead = draft.planet ? unitLaneAhead(state, draft.planet, draft.hull) : null;
   const queue = !ahead
-    ? t('yard.queue.now')
+    ? ''
     : ahead.nextInHours > 0
       ? t('yard.queue.ahead', { n: ahead.count, eta: fmtEta(ahead.nextInHours) })
       : t('yard.queue.waiting', { n: ahead.count });
@@ -630,58 +591,71 @@ export function orderBarHtml(
             // Мир по имени, как на карте (UIX-5.2); значение опции — id.
             `<option value="${p.id}"${p.id === draft.planet ? ' selected' : ''}>${esc(worldName(state, p.id))}</option>`,
         )
-        .join('')}</select><span class="cn-oq">${queue}</span>`
+        .join('')}</select>${queue ? `<span class="cn-oq">${queue}</span>` : ''}`
     : `<div class="cn-noplace">${t('yard.no-place')}</div>`;
-  return (
-    `<div class="cn-order">` +
-    `<div class="cn-oprice">${priceHtml(total, res)}<span class="cn-otime" title="${t('yard.build-time')}">⏱ ${fmtDur(orderHours(data, draft.hull, troop))}</span></div>` +
-    `<div class="cn-oworld">${where}</div>` +
-    `<div class="cn-ogo"><div class="cn-step"><button data-cncount="-" ${draft.count <= 1 ? 'disabled' : ''}>−</button><span class="cn-sv">${draft.count}</span><button data-cncount="+" ${draft.count >= MAX_COUNT ? 'disabled' : ''}>+</button></div>` +
-    `<button class="cn-build btn-main" data-cnbuild ${canBuild ? '' : 'disabled'}>${t('yard.build', { n: String(draft.count) })}</button></div>` +
-    `</div>`
-  );
+  return productionOrderHtml({
+    cardOffers: !affordable && !siteBlocked && (!view.block || view.block === 'E_INSUFFICIENT') && (!lander || troop) ? shortageOffers(state, me, total, quote.payNow / ed.count) : '',
+    count: draft.count, max: quote.max, world: draft.planet,
+    worldName: draft.planet ? worldName(state, draft.planet) : t('yard.no-place'),
+    price: priceHtml(total, res), time: fmtDur(quote.periods * matchUnitHours(state, orderHours(data, draft.hull, troop))),
+    queue, where: worlds.length ? '' : where, affordable, canBuild,
+    block: view.blockText || (lander && !troop ? t('yard.troop.none') : ''),
+  });
 }
 
-/** The window chrome: title, close, the tabs, whichever pane is open and, under it, the
- *  order bar — outside the scrolling body, so it never leaves the screen. */
-export function yardBoxHtml(tab: YardTab, body: string, order = '', again = ''): string {
-  const tabBtn = (k: YardTab, label: string): string =>
-    `<button class="cn-tab${tab === k ? ' on' : ''}" data-ctab="${k}">${t(label)}</button>`;
-  return (
-    `<div class="cnbox"><div class="cn-head"><b>${t('yard.title')}</b>${again}<button class="cn-close btn-x">✕</button></div>` +
-    `<div class="cn-tabs">${YARD_TABS.map(([k, l]) => tabBtn(k, l)).join('')}</div>` +
-    `<div id="constructorbody">${body}</div>${order}</div>`
-  );
-}
+/** Вкладки, на которых собирается заказ, — у них и бывают шаблоны. */
+const TEMPLATE_TABS = YARD_TABS.map(([k]) => k).filter((k) => k !== 'buildings');
+/** Ключ хранилища шаблонов: они общие для всех партий на этом устройстве. */
+export const TEMPLATES_KEY = 'vd.yard.templates.v1';
 
-/** Последний отправленный заказ окна: вкладка и черновик, каким он ушёл в ядро. */
-export interface LastOrder {
-  tab: YardTab;
-  draft: YardDraft;
+
+/** Шаблон заказа из черновика окна. */
+export function templateOf(tab: YardTab, draft: YardDraft): BuildTemplate {
+  return {
+    tab,
+    hull: draft.hull,
+    modules: [...draft.modules],
+    count: draft.count,
+    ...(draft.troop && isLander(data.units[draft.hull]) ? { troop: draft.troop } : {}),
+  };
 }
 
 /**
- * Кнопка «Как в прошлый раз» в шапке окна (UIX-7.3): собирает последний заказ заново —
- * вкладку, корпус, модули, число и мир. Пока окно и так стоит на этом заказе, кнопки нет:
- * повторить его можно самой «Построить».
+ * Панель шаблонов под шапкой: строка на шаблон (корпус, число, значки модулей), крестик
+ * удаления и «Сохранить текущий». Шаблон, корпуса которого в этой партии нет, стоит
+ * погашенным: удалять его незачем, в другой партии он пригодится.
  */
-export function repeatOrderHtml(last: LastOrder | null, tab: YardTab, draft: YardDraft): string {
-  if (!last) return '';
-  const d = last.draft;
-  const same =
-    last.tab === tab &&
-    d.hull === draft.hull &&
-    d.count === draft.count &&
-    d.planet === draft.planet &&
-    d.troop === draft.troop &&
-    d.modules.length === draft.modules.length &&
-    d.modules.every((id, i) => id === draft.modules[i]);
-  if (same) return '';
-  const what = `${esc(displayUnit(d.hull))} ×${d.count}`;
-  const label = `${t('yard.again')}: ${what}`;
+export function templatesPaneHtml(
+  state: GameState,
+  me: string,
+  list: readonly BuildTemplate[],
+  current: BuildTemplate | null,
+  _color: string,
+  lane?: YardTab,
+): string {
+  const snap = state.players[me]?.arsenal;
+  const rows = list
+    .map((tpl, i) => {
+      if (lane && unitLane(data.units[tpl.hull]) !== unitLane(data.units[hullsOfTab(lane)[0]!])) return '';
+      const ok = fitTemplate(tpl, hullsOfTab(tpl.tab as YardTab), data, snap) !== null;
+      const mods = tpl.modules.filter((m) => !data.corporateModules?.[m] ||
+        snap?.corporate?.some((copy) => copy.defId === m && copy.battles > 0)).map((m) => `<span class="cn-tpm" title="${esc(tData((data.modules[m] ?? data.corporateModules?.[m])?.name ?? m))}">${moduleIcon(m)}</span>`).join('');
+      const hull = `${esc(displayUnit(tpl.hull))} ×${tpl.count}`;
+      const name = tpl.name ? `<b>${esc(tpl.name)}</b><small>${hull}</small>` : hull;
+      const price = priceHtml(completedUnitSpend(state, { unit: tpl.hull, count: tpl.count, modules: tpl.modules, troop: tpl.troop }), state.players[me]?.resources);
+      const on = current !== null && sameTemplate(tpl, current);
+      return (
+        `<div class="cn-tplrow${on ? ' on' : ''}"><button class="cn-tpluse" data-cntpluse="${i}"${data.units[tpl.hull]?.warhead ? ' data-direct-order' : ''} ${ok ? '' : `disabled title="${t('yard.tpl.unavailable')}"`}>` +
+        `${catalogPortraitHtml('u', tpl.hull, data, 'thumb')}<span class="cn-tpn">${name}${price}</span><span class="cn-tpms">${mods}</span></button>` +
+        `<button class="cn-tpldel btn-x" data-cntpldel="${i}" aria-label="${t('yard.tpl.delete')}" title="${t('yard.tpl.delete')}">✕</button></div>`
+      );
+    })
+    .join('');
+  const saved = current !== null && list.some((tpl) => sameTemplate(tpl, current));
+  const canSave = current !== null && !saved && list.length < MAX_TEMPLATES;
   return (
-    `<button class="cn-again btn-quiet" data-cnagain aria-label="${label}" title="${label}">` +
-    `<span aria-hidden="true">↻</span> <span class="cn-ag-k">${t('yard.again')}:</span> ${what}</button>`
+    `<div class="cn-tpl">${rows || `<div class="cn-tplnone">${t('yard.tpl.empty')}</div>`}` +
+    `<button class="cn-tplsave btn-quiet" data-cntplsave ${canSave ? '' : 'disabled'}>＋ ${t(saved ? 'yard.tpl.saved' : 'yard.tpl.save')}</button></div>`
   );
 }
 
@@ -695,8 +669,9 @@ export interface YardHost {
   me(): string;
   /** Your side tint, for the hull silhouettes. */
   youColor(): string;
-  /** Submit a player order through the host's usual path (gate, net, replay). */
-  order(action: Action): void;
+  /** Submit a player order through the host's usual path (gate, net, replay). `false` —
+   *  the order was refused on the spot (solo); the host has already said why. */
+  order(action: Action): boolean | void;
   /** Проба ядра (`canOrder`): кого можно посадить в десантный челнок (SHU-5.2). Без
    *  неё список бойцов — все кандидаты, и отказ, если он будет, скажет ядро. */
   probe?(action: Action): string | null;
@@ -710,176 +685,213 @@ export interface YardHost {
   preparedModules?(hull: string): string[] | undefined;
   /** Fired when the window opens — the host shows its just-in-time intro card here. */
   onOpen(): void;
-  /** The «Герои» pane, still owned by the host (its own brick). */
-  heroPaneHtml(): string;
-  /** Fired when the «Герои» tab is picked — the host's hero intro card. */
-  onHeroTab(): void;
-  /** A click inside the «Герои» pane: the host handles it and says what should follow
-   *  — repaint the window, close it (a cast that needs a map target), or neither. */
-  heroClick(target: HTMLElement): 'repaint' | 'close' | null;
+  openTech?(id: string): void;
+  openInfo?(key: string, world: string): void;
 }
 
 /** Wire the window up: tabs, hull picking, fitting modules, the order. Call once at
  *  boot (it attaches the window's delegates); `open()` is what the rail button calls. */
-export function initShipyard(host: YardHost): {
-  open: (nextTab?: YardTab) => void;
-  refreshHeroes: () => void;
-  render: () => void;
-  close: () => void;
-} {
+
+function orderView(host: YardHost, draft: YardDraft, hulls: string[], troopsFor: (d: YardDraft) => LanderPayload[] | undefined, section: YardTab): { draft: YardDraft; body: string; order: string } {
+  draft = normalizeDraft(host.state(), host.me(), draft, hulls);
+  const payloads = troopsFor(draft);
+  const troops = payloads?.filter(c => orderableTroop(c.code)).map(c => c.id);
+  // Боец, которого на этом мире больше нельзя посадить, сменяется первым годным —
+  // тем же правилом, каким `normalizeDraft` возвращает на землю мир и корпус.
+  if (troops && !(draft.troop && troops.includes(draft.troop)))
+    draft = { ...draft, troop: troops[0] };
+  const view = {
+    youColor: host.youColor(),
+    arsenalItems: host.arsenalItems(),
+    block: payloads && !draft.troop
+      ? (payloads.some(candidate => candidate.code === 'E_NOT_CONTROLLED') ? 'E_NOT_CONTROLLED' : null)
+      : host.probe?.(buildShip(host.me(), draft.planet, draft.hull, draft.count, draft.modules, draft.troop)),
+    payloads, reason: host.errText,
+  };
+  const presentation = { ...view, section, blockText: view.block ? host.errText(view.block) : '' };
+  const body = loadoutPaneHtml(host.state(), host.me(), draft, hulls, presentation);
+  const order = data.units[draft.hull]?.warhead ? '' : orderBarHtml(host.state(), host.me(), draft, hulls, presentation);
+  return { draft, body, order };
+}
+
+export function initShipyard(host: YardHost) {
   let tab: YardTab = 'ships';
-  let renderedHeroBody = '';
-  let heroScrolling = false;
-  let heroScrollTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Открытая линия; `null` — окно стоит на списке линий, каталога нет. */
+  let lane: ProductionLane | null = null;
+  let category: BuildCategory | null = null;
+  let paintedKey = '';
   let draft: YardDraft = { hull: YARD_HULLS[0]!, modules: [], count: 1, planet: '' };
   /** Вкладка последней отрисовки: прокрутка переживает перерисовку только внутри вкладки. */
-  let paintedTab: YardTab | null = null;
+  let paintedTab: string | null = null;
   /** Последний заказ за эту партию — для «Как в прошлый раз». */
   let last: LastOrder | null = null;
+  let tplOpen = false;
+  let templates: BuildTemplate[] = parseTemplates(readRaw(TEMPLATES_KEY), data, TEMPLATE_TABS);
+  const saveTemplates = (): void => writeRaw(TEMPLATES_KEY, JSON.stringify(templates));
+  const refresh = initProductionRefresh({
+    ...host, tab: () => (lane ? tab : ''), lane: () => lane, planet: () => draft.planet,
+    paint: () => paint(true),
+  });
 
   const hullsOf = (): string[] => hullsOfTab(tab);
   /** Бойцы десантного челнока для черновика (SHU-5.2); `undefined` — корпус не десантный. */
-  const troopsFor = (d: YardDraft): string[] | undefined => {
-    if (!isLander(data.units[d.hull])) return undefined;
-    const candidates = landerTroopCandidates(data);
-    if (!host.probe || !d.planet) return d.planet ? candidates : [];
-    return orderableTroops(candidates, (g) =>
-      host.probe!(buildShip(host.me(), d.planet, d.hull, 1, d.modules, g)),
-    );
-  };
-  const close = (): void => host.root().classList.remove('show');
+  const troopsFor = (d: YardDraft): LanderPayload[] | undefined =>
+    isLander(data.units[d.hull]) ? landerPayloads(host.state(), host.me(), d.planet, d.hull, g =>
+      host.probe?.(buildShip(host.me(), d.planet, d.hull, 1, d.modules, g)) ?? null) : undefined;
+  const close = (): void => host.root().classList.remove('show', 'pw-fitting-open');
 
-  function paint(): void {
-    let body: string;
+  /** `passive` — ежесекундное обновление: та же разметка (запас, очередь и таймеры правят на месте) не пересобирается. */
+  function paint(passive = false): boolean {
+    const state = host.state(), me = host.me();
+    const worlds = productionWorlds(state, me);
+    let body = '';
     let order = '';
-    if (tab === 'heroes') {
-      body = host.heroPaneHtml();
-      renderedHeroBody = body;
+    if (lane && productionLaneLocked(state, draft.planet, lane)) lane = null;
+    if (!lane || tab === 'buildings') {
+      if (!worlds.some(p => p.id === draft.planet)) draft.planet = worlds[0]?.id ?? '';
+      if (lane) body = buildScreenHtml(state, me, draft.planet, a => host.probe ? host.probe(a) : 'E_FORBIDDEN', () => false, host.errText, undefined, category, true);
     } else {
-      draft = normalizeDraft(host.state(), host.me(), draft, hullsOf());
-      const troops = troopsFor(draft);
-      // Боец, которого на этом мире больше нельзя посадить, сменяется первым годным —
-      // тем же правилом, каким `normalizeDraft` возвращает на землю мир и корпус.
-      if (troops && !(draft.troop && troops.includes(draft.troop)))
-        draft = { ...draft, troop: troops[0] };
-      const view = {
-        youColor: host.youColor(),
-        arsenalItems: host.arsenalItems(),
-        ...(troops ? { troops } : {}),
-      };
-      body = loadoutPaneHtml(host.state(), host.me(), draft, hullsOf(), view);
-      order = orderBarHtml(host.state(), host.me(), draft, hullsOf(), view);
+      ({ draft, body, order } = orderView(host, draft, hullsOf(), troopsFor, tab));
     }
     // Перерисовка не сбрасывает прокрутку: поставил модуль внизу списка — там и остался.
-    const keep =
-      paintedTab === tab ? (host.root().querySelector('#constructorbody')?.scrollTop ?? 0) : 0;
-    host.root().innerHTML = yardBoxHtml(tab, body, order, repeatOrderHtml(last, tab, draft));
+    if ((tab === 'infantry' || tab === 'vehicles') && lane && supportsMatchAction('army.rally'))
+      body = groundRallyHtml(state, me, draft.planet) + body;
+    const painting = `${lane}/${tab}`;
+    const keep = paintedTab === painting ? (host.root().querySelector('#constructorbody')?.scrollTop ?? 0) : 0;
+    const tplPane =
+      lane && tplOpen && tab !== 'buildings'
+        ? templatesPaneHtml(state, me, templates, templateOf(tab, draft), host.youColor(), tab)
+        : '';
+    const income = draft.planet ? productionIncomeHtml(state, me, draft.planet) : '', repeat = lane ? repeatOrderHtml(last, tab, draft) : '';
+    const world = productionWorldSelect(state, draft.planet, worlds), orders = draft.planet ? worldOrdersHtml(state, me, draft.planet) : '';
+    const key = [painting, body, order, repeat, tplPane, income, world, orders].join('\n');
+    if (passive && key === paintedKey) return false;
+    paintedKey = key; refresh.painted();
+    const restoreDetails = rememberProductionDetails(host.root());
+    const context = `<div class="pw-context">${productionStockHtml(state, me)}${income}</div>`;
+    host.root().innerHTML = yardBoxHtml(tab, body, order, repeat, refresh.queueHtml(), tplPane, { lane, context, strip: refresh.stripHtml(), world, orders });
+    if (paintedTab === painting) restoreDetails();
     const scroller = host.root().querySelector('#constructorbody');
+    paintedTab = painting;
+    presentProduction(host.root()); refresh.liveValues();
     if (scroller && keep) scroller.scrollTop = keep;
-    paintedTab = tab;
+    return true;
   }
 
-  /** The loadout editor for the current order over `modules` — the core-validated model. */
-  function editorFor(modules: readonly string[]): LoadoutEditorResult {
-    const p = host.state().players[host.me()];
-    return createLoadoutEditor(draft.hull, data, p?.resources ?? {}, {
-      modules: [...modules],
-      count: draft.count,
-      ownedModules: p?.arsenal ? new Set(p.arsenal.modules) : undefined,
-      bonusSlots: p?.arsenal?.slots?.[draft.hull],
-    });
+  /** Открыть линию (или подвкладку внутри неё); `null` — вернуться к списку линий. */
+  function showLane(next: ProductionLane | null, section?: YardTab): void {
+    lane = next;
+    if (next) tab = section ?? sectionForLane(next, tab);
+    draft = { ...draft, slot: undefined, unfit: false }; // у корпуса другой вкладки свои отсеки
+    category = null;
+    tplOpen = false;
+    paint();
   }
 
-  /** Модуль из колонки открытого отсека. В занятом отсеке он меняет надетый и встаёт на его
-   *  место; потом открывается следующий пустой отсек, а когда пустых нет — отсек с ним. */
-  function pick(moduleId: string): void {
-    const res = host.state().players[host.me()]?.resources ?? {};
-    const ed = editorFor(draft.modules);
-    if (!ed.ok) return;
-    const bay = ed.slots[selectedBay(ed.slots, draft.slot)];
-    const cur = bay?.moduleId;
-    const swap =
-      cur !== undefined && (bay!.type === 'universal' || data.modules[moduleId]?.slot === bay!.type);
-    const base = swap ? editorFor(draft.modules.filter((id) => id !== cur)) : ed;
-    if (!base.ok) return;
-    const r = applyLoadoutAction({ kind: 'equip', moduleId }, base, data, res);
-    if (!r.ok) {
-      host.note('✖ ' + host.errText(r.code));
-      return;
+  function submitDraft(): void {
+    if (!draft.planet) return;
+    const troop = isLander(data.units[draft.hull]) ? draft.troop : undefined;
+    if (isLander(data.units[draft.hull])) {
+      const choice = troopsFor(draft)?.find(candidate => candidate.id === troop);
+      if (!choice || !orderableTroop(choice.code)) return;
     }
-    // Замена встаёт на место снятого: отсеки одного типа заполняются в порядке обвеса
-    // (`loadoutBays`), а добавленный в конец модуль ушёл бы в последний отсек.
-    const modules = swap ? draft.modules.map((id) => (id === cur ? moduleId : id)) : r.modules;
-    const after = editorFor(modules);
-    const slots = after.ok ? after.slots : [];
-    const full = slots.every((sl) => sl.moduleId);
-    const at = slots.findIndex((sl) => sl.moduleId === moduleId);
-    draft = { ...draft, modules, slot: full && at >= 0 ? at : undefined, unfit: false };
+    const action = buildShip(host.me(), draft.planet, draft.hull, draft.count, draft.modules, troop);
+    const planet = host.state().planets[draft.planet];
+    const block = host.probe?.(action) ?? (planet ? unitBuildSiteBlocker(planet, data.units[draft.hull]!, data) : 'E_NO_PLANET');
+    if (block) { host.note(host.errText(block)); return; }
+    const sent = host.order(action);
+    // Отказ ядра хозяин уже назвал; «заказано» рядом с ним читалось бы как успех.
+    if (sent === false) return;
+    host.note(t('yard.ordered', { n: String(draft.count), hull: displayUnit(draft.hull) }));
+    last = { tab, draft: { ...draft, slot: undefined, unfit: false } };
+    host.root().classList.remove('pw-fitting-open'); paint(); // заказ принят — вернуться в каталог
   }
-
-  /** Снять модуль: открытым остаётся освободившийся отсек. Отсеки одного типа сдвигаются
-   *  (`loadoutBays`), поэтому пустеет последний отсек этого типа, а не тот, где модуль стоял. */
-  function takeOff(moduleId: string): void {
-    const res = host.state().players[host.me()]?.resources ?? {};
-    const ed = editorFor(draft.modules);
-    if (!ed.ok) return;
-    const type = ed.slots.find((sl) => sl.moduleId === moduleId)?.type;
-    const r = applyLoadoutAction({ kind: 'unequip', moduleId }, ed, data, res);
-    if (!r.ok) {
-      host.note('✖ ' + host.errText(r.code));
-      return;
-    }
-    const freed = r.slots.findIndex((sl) => !sl.moduleId && sl.type === type);
-    draft = { ...draft, modules: r.modules, slot: freed < 0 ? undefined : freed };
-  }
-
-  // Mobile dossier scrolling must stay compositor-cheap. The periodic hero refresh
-  // rebuilds the whole pane when cooldown/time-derived markup changes; doing that while
-  // a finger is actively scrolling causes visible jank and can stall slower phones.
-  // Scroll does not bubble, so listen in capture on the stable window root.
-  host.root().addEventListener(
-    'scroll',
-    () => {
-      if (tab !== 'heroes' || !host.root().classList.contains('show')) return;
-      heroScrolling = true;
-      if (heroScrollTimer !== null) clearTimeout(heroScrollTimer);
-      heroScrollTimer = setTimeout(() => {
-        heroScrolling = false;
-        heroScrollTimer = null;
-      }, 180);
-    },
-    true,
-  );
 
   host.root().addEventListener('click', (e) => {
     const tg = e.target as HTMLElement;
+    if (tg.closest('[data-ground-auto]')) return updateGroundRally(host, draft.planet, true, paint);
     if (tg === host.root() || tg.closest('.cn-close')) {
       close();
       return;
     }
+    const laneHit = (tg.closest('[data-pw-lane]') as HTMLElement | null)?.dataset.pwLane as ProductionLane | undefined;
+    // Повторное нажатие на открытую линию прячет её каталог (на ПК список стоит рядом).
+    if (laneHit) return showLane(laneHit === lane ? null : laneHit);
+    if (tg.closest('[data-pw-back]')) return showLane(null);
     if (last && tg.closest('[data-cnagain]')) {
       tab = last.tab;
+      lane = laneOfSection(tab);
       draft = { ...last.draft };
       paint();
       return;
     }
-    const nextTab = (tg.closest('.cn-tab') as HTMLElement | null)?.dataset.ctab;
-    if (nextTab) {
-      tab = nextTab as YardTab;
-      draft = { ...draft, slot: undefined, unfit: false }; // у корпуса другой вкладки свои отсеки
+    if (tg.closest('[data-cntpl]')) {
+      tplOpen = !tplOpen;
       paint();
-      if (tab === 'heroes') host.onHeroTab(); // ONB-3 remainder
+      return;
+    }
+    const use = (tg.closest('[data-cntpluse]') as HTMLElement | null)?.dataset.cntpluse;
+    if (use !== undefined) {
+      const tpl = templates[Number(use)];
+      const fit = tpl && fitTemplate(tpl, hullsOfTab(tpl.tab as YardTab), data, host.state().players[host.me()]?.arsenal);
+      if (!fit) {
+        host.note('✖ ' + t('yard.tpl.unavailable'));
+        return;
+      }
+      if (fit.modules.length < tpl!.modules.length) host.note(t('yard.tpl.trimmed'));
+      tab = fit.tab as YardTab;
+      lane = laneOfSection(tab);
+      draft = {
+        ...draft,
+        hull: fit.hull,
+        modules: fit.modules,
+        count: fit.count,
+        troop: fit.troop,
+        slot: undefined,
+        unfit: false,
+      };
+      tplOpen = false;
+      paint();
+      return;
+    }
+    const del = (tg.closest('[data-cntpldel]') as HTMLElement | null)?.dataset.cntpldel;
+    if (del !== undefined) {
+      templates = removeTemplate(templates, Number(del));
+      saveTemplates();
+      paint();
+      return;
+    }
+    if (tg.closest('[data-cntplsave]')) {
+      const r = saveNamedTemplate(host.root(), templates, templateOf(tab, draft));
+      if (r.ok) {
+        templates = r.list;
+        saveTemplates();
+        paint();
+      }
+      return;
+    }
+    if (productionClick(tg, host, {
+      planet: draft.planet, repaint: paint,
+      open: (next, building) => { showLane(laneOfSection(next), next); if (building) anchorBuilding(host.root(), building); },
+      category: value => { category = value; },
+    })) return;
+    const nextTab = (tg.closest('.cn-tab') as HTMLElement | null)?.dataset.ctab as YardTab | undefined;
+    if (nextTab) return showLane(laneOfSection(nextTab), nextTab);
+    const missile = tg.closest<HTMLElement>('[data-missile-order]')?.dataset.missileOrder;
+    if (missile && data.units[missile]?.warhead) {
+      draft = { planet: draft.planet, hull: missile, count: draft.hull === missile ? draft.count : 1, modules: [] };
+      submitDraft();
       return;
     }
     const hull = (tg.closest('.cn-hbtn') as HTMLElement | null)?.dataset.cnhull;
     if (hull) {
-      draft = { ...draft, hull, modules: host.preparedModules?.(hull) ?? [], slot: undefined, unfit: false };
+      draft = { ...draft, hull, count: hull === draft.hull ? draft.count : 1, modules: host.preparedModules?.(hull) ?? [], slot: undefined, unfit: false };
       paint();
       return;
     }
     const mod = (tg.closest('.cn-mod') as HTMLElement | null)?.dataset.cnmod;
     if (mod) {
-      pick(mod);
+      draft = equipModule(host, draft, mod);
       paint();
       // Модуль выбран из глубины списка — вернуть на экран корабль: на нём видно, куда модуль
       // встал, а под ним (на ПК — рядом) уже модули следующего отсека.
@@ -889,16 +901,16 @@ export function initShipyard(host: YardHost): {
         ?.scrollIntoView({ block: 'nearest', behavior: motionOn() ? 'smooth' : 'auto' });
       return;
     }
+    const rm = (tg.closest('[data-cnrm]') as HTMLElement | null)?.dataset.cnrm;
+    if (rm) {
+      draft = unequipModule(host, draft, rm);
+      paint();
+      return;
+    }
     // Плитка на арте или строка отсека открывает отсек: рядом встают его модули.
     const sel = (tg.closest('[data-cnsel]') as HTMLElement | null)?.dataset.cnsel;
     if (sel !== undefined) {
       draft = { ...draft, slot: Number(sel), unfit: false };
-      paint();
-      return;
-    }
-    const rm = (tg.closest('[data-cnrm]') as HTMLElement | null)?.dataset.cnrm;
-    if (rm) {
-      takeOff(rm);
       paint();
       return;
     }
@@ -907,38 +919,24 @@ export function initShipyard(host: YardHost): {
       paint();
       return;
     }
-    const step = (tg.closest('[data-cncount]') as HTMLElement | null)?.dataset.cncount;
+    const missileStep = tg.closest<HTMLElement>('[data-missile-step]')?.dataset;
+    const step = missileStep?.missileStep ?? tg.closest<HTMLElement>('[data-cncount]')?.dataset.cncount;
     if (step) {
-      const count = Math.max(1, Math.min(MAX_COUNT, draft.count + (step === '+' ? 1 : -1)));
+      const missile = missileStep?.missileCount;
+      if (missile && draft.hull !== missile)
+        draft = { planet: draft.planet, hull: missile, count: 1, modules: [] };
+      const { max } = unitOrderQuote(host.state(), draft.planet, draft.hull, draft.count);
+      const count = step === '+' ? Math.max(1, Math.min(max, draft.count + 1)) : Math.max(1, draft.count - 1);
       draft = { ...draft, count };
       paint();
       return;
     }
-    // The «Герои» pane still lives in the host — hand its clicks over untouched.
-    const hero = host.heroClick(tg);
-    if (hero === 'repaint') {
-      paint();
-      return;
-    }
-    if (hero === 'close') {
-      close();
-      return;
-    }
-    if (tg.closest('[data-cnbuild]')) {
-      if (draft.planet) {
-        const troop = isLander(data.units[draft.hull]) ? draft.troop : undefined;
-        host.order(
-          buildShip(host.me(), draft.planet, draft.hull, draft.count, draft.modules, troop),
-        );
-        host.note(t('yard.ordered', { n: String(draft.count), hull: displayUnit(draft.hull) }));
-        last = { tab, draft: { ...draft, slot: undefined, unfit: false } };
-        paint(); // очередь мира и нехватка в полосе — уже с этим заказом
-      }
-    }
+    if (tg.closest('[data-cnbuild]')) submitDraft();
   });
 
   host.root().addEventListener('change', (e) => {
     const sel = e.target as HTMLSelectElement;
+    if (sel.id === 'cn-ground-fleet') return updateGroundRally(host, draft.planet, false, paint);
     if (sel.id === 'cn-planet') {
       draft = { ...draft, planet: sel.value };
       // От мира зависят его очередь в полосе заказа и, у десантного челнока, список бойцов.
@@ -952,34 +950,33 @@ export function initShipyard(host: YardHost): {
   });
 
   return {
-    open: (nextTab) => {
+    /** Без раздела окно открывается списком линий мира; с разделом — сразу его линией. */
+    open: (nextTab?: YardTab, world?: string, building?: string) => {
+      if (world) draft.planet = world;
+      lane = nextTab ? laneOfSection(nextTab) : null;
       if (nextTab) tab = nextTab;
+      category = null;
+      tplOpen = false;
       const prepared = host.preparedModules?.(draft.hull);
       if (prepared) draft = { ...draft, modules: [...prepared] };
       host.root().classList.add('show');
       paint();
       host.onOpen();
+      if (building) anchorBuilding(host.root(), building);
     },
-    refreshHeroes: () => {
-      if (tab !== 'heroes' || !host.root().classList.contains('show')) return;
-      // Do not even build the expensive hero HTML while touch/inertial scrolling is active.
-      // The next 1s host tick catches up after the 180ms idle guard expires.
-      if (heroScrolling) return;
-      if (host.heroPaneHtml() === renderedHeroBody) return;
-      const scroll = host.root().querySelector('#constructorbody')?.scrollTop ?? 0;
-      const focused = document.activeElement as HTMLElement | null;
-      const focusAttrs = focused && host.root().contains(focused)
-        ? Array.from(focused.attributes).filter((a) => a.name.startsWith('data-h'))
-          .map((a) => [a.name, a.value] as const) : [];
-      paint();
-      const box = host.root().querySelector('#constructorbody');
-      if (box) box.scrollTop = scroll;
-      if (focusAttrs.length) {
-        Array.from(host.root().querySelectorAll<HTMLElement>('button')).find((el) =>
-          focusAttrs.every(([name, value]) => el.getAttribute(name) === value))?.focus({ preventScroll: true });
-      }
-    },
+    refreshQueue: refresh.refreshQueue,
+    back: () => { if (!closeProductionOverlay(host.root())) close(); },
     render: paint,
     close,
   };
+}
+
+/** Include owned worlds with unmet requirements so the player can resolve them here. */
+function productionWorlds(state: GameState, me: string) {
+  return Object.values(state.planets).filter(p => p.owner === me && SECTOR_TYPES[p.kind ?? '']?.buildable);
+}
+function anchorBuilding(root: HTMLElement, id: string): void {
+  const target = Array.from(root.querySelectorAll<HTMLElement>('[data-bw]')).find(el => el.dataset.bw === id);
+  target?.classList.add('pw-anchor');
+  target?.scrollIntoView({ block: 'center' });
 }

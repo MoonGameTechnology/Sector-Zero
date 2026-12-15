@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { newGame, capitalOf, data } from './game';
+import { newGame, capitalOf, data, order } from './game';
+import { DEFAULT_SETUP } from './matchSetup';
+import { unequipHeroAbility } from '../../decisions/actions';
 import { DEFAULT_HEROES, heroSlots } from './heroes';
 
 describe('hero state seed — the roster rides in as core hero instances (HERO-9 model)', () => {
@@ -63,4 +65,26 @@ describe('hero state seed — the roster rides in as core hero instances (HERO-9
       expect(markers.sort()).toEqual([...expected].sort());
     }
   });
+});
+
+it('snapshots only equipped picks on creation', () => {
+  const preset = { commander: ['scan', null] };
+  const game = newGame({ ...DEFAULT_SETUP, heroSkillPresets: preset });
+  const commander = Object.values(game.heroes!).find(h => h.owner === 'p1' && h.grade === 'main')!;
+  expect(commander.equipped).toEqual(['rally_beacon', 'scan']);
+  expect(commander.abilities).toContain('rally');
+  preset.commander[0] = 'bulwark';
+  expect(commander.equipped).toEqual(['rally_beacon', 'scan']);
+
+});
+
+it('locks exactly the signature in the existing grade budget for every starter', () => {
+  const state = newGame();
+  for (const hero of Object.values(state.heroes!).filter(h => h.owner === 'p1')) {
+    const [fixed, ordinary] = hero.equipped!;
+    expect(fixed).toBe(({ commander: 'rally_beacon', ravager: 'annihilate', vanguard: 'vanguard_impulse', warden: 'bulwark' } as Record<string,string>)[hero.archetype!]);
+    expect(hero.equipped!.length).toBeLessThanOrEqual(data.heroGrades[hero.grade!]!.skillSlots);
+    expect(order(state, unequipHeroAbility('p1', hero.id, fixed!), state.time).error).toBe('E_NO_ABILITY');
+    if (ordinary) expect(order(state, unequipHeroAbility('p1', hero.id, ordinary), state.time).error).toBeUndefined();
+  }
 });

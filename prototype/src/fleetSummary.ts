@@ -5,10 +5,8 @@
  * в шаблоне нельзя: три числа в сводке НЕ такие, какими их считает глаз игрока, и
  * каждое из них уже вызывало вопрос «почему цифра другая».
  *
- * 1. **Огонь ограничен линией боя.** В залпе участвуют только `COMBAT_UNIT_CAP`
- *    сильнейших кораблей, остальные лишь принимают урон корпусом. Поэтому сводка
- *    показывает ДВА числа — сколько стреляет и сколько стволов всего: игрок должен
- *    видеть, что двадцать первый крейсер прибавил живучести, но не залпа.
+ * 1. **Все живые корабли стреляют.** Сила учитывает долю корпуса каждого стека и
+ *    эффективность состава min(1, 10/N). Сводка показывает базовую и текущую силу.
  * 2. **Радар — МАКСИМУМ, а не сумма.** Два разведчика не видят вдвое дальше.
  * 3. **Трюм считается объёмом груза, а не головами.** Танк занимает больше места,
  *    чем пехотинец, — суммировать `count` было бы враньём про вместимость.
@@ -23,6 +21,7 @@ import {
   fleetBaseSpeed,
   fleetRadarRange,
   sumUnitStat,
+  unitFormation,
   type Fleet,
   type GameData,
   type UnitStack,
@@ -44,9 +43,11 @@ export interface FleetSummary {
   /** Залп: `capped` стреляет, `total` — сколько было бы без линии боя. */
   attack: { capped: number; total: number };
   defense: number;
+  defenseTotal: number;
+  formation: ReturnType<typeof unitFormation>;
   hull: Pool;
   shield: Pool;
-  /** Базовая скорость флота (по самому медленному корпусу), без множителей. */
+  /** Ход самого медленного живого корпуса после штрафа строя, до модификаторов маршрута. */
   speed: number;
   /** Спешный отход ещё действует на момент `now`. */
   retreatHaste: boolean;
@@ -97,7 +98,7 @@ export function hullPct(pool: Pool): number {
 }
 
 /** Вся арифметика карточки за один проход. Чистая: ни DOM, ни состояния, ни текста. */
-export function fleetSummary(f: Fleet, data: GameData, now: number): FleetSummary {
+export function fleetSummary(f: Fleet, data: GameData, now: number, formationSpeed = true): FleetSummary {
   const ships = alive(f.units);
   const landing = alive(f.landing ?? []);
 
@@ -140,13 +141,15 @@ export function fleetSummary(f: Fleet, data: GameData, now: number): FleetSummar
     composition: [...byArch.entries()].map(([archetype, count]) => ({ archetype, count })),
     troops: landing.reduce((n, st) => n + st.count, 0),
     attack: {
-      capped: Math.round(cappedUnitStat(ships, data, 'attack')),
-      total: Math.round(sumUnitStat(ships, data, 'attack')),
+      capped: cappedUnitStat(ships, data, 'attack'),
+      total: sumUnitStat(ships, data, 'attack'),
     },
-    defense: Math.round(cappedUnitStat(ships, data, 'defense')),
+    defense: cappedUnitStat(ships, data, 'defense'),
+    defenseTotal: sumUnitStat(ships, data, 'defense'),
+    formation: unitFormation(ships, data),
     hull: { cur: Math.round(hull.cur), max: Math.round(hull.max) },
     shield: { cur: Math.round(shield.cur), max: Math.round(shield.max) },
-    speed: fleetBaseSpeed(f, data),
+    speed: fleetBaseSpeed(f, data, formationSpeed),
     retreatHaste: hasteUntil != null && now < hasteUntil,
     cargo: cargoCap > 0 ? { used: cargoUsed, cap: Math.round(cargoCap) } : null,
     // ЯДРОВЫЙ расчёт, не свой: радиус — это антенна корпуса ПЛЮС установленные

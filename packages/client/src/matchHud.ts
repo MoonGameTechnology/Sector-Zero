@@ -23,12 +23,12 @@
 import {
   attacks,
   combatantKey,
+  fortressSiteOf,
   getStance,
   attackerOf,
   defenderOf,
   effectiveStats,
   isForkSite,
-  isInhabited,
   MAX_STEWARD_HOLD_POINTS,
   MS_PER_DAY,
   previewBattle,
@@ -49,14 +49,16 @@ import type {
   GameData,
   GameState,
   MatchConfig,
+  Planet,
   PlanetId,
   PlayerId,
   ResourceId,
   UnitStack,
 } from '@void/shared-core';
 import { assaultSteps } from '../../../decisions/assaultOrder';
-import { capitalOffer, holdOffer, type CapitalOffer, type HoldOffer } from '../../../decisions/worldOrders';
+import { worldCapitalOffer, holdOffer, type CapitalOffer, type HoldOffer } from '../../../decisions/worldOrders';
 import { mergePlan } from '../../../decisions/mergeOrders';
+import { fleetMachinePlaces } from '../../../decisions/fleetHolds';
 import {
   canConfirmSplit,
   cargoSplit,
@@ -569,6 +571,7 @@ export function createSplitModel(
       );
     },
     (unit) => data.units[unit]?.stats.cargoSize ?? 1,
+    fleetMachinePlaces(state, fleet, data), // шаттлы остаются в исходном (SHU-5.1)
   );
   const { takeTotal, total } = shipTotals(slots, normalized);
   return {
@@ -661,9 +664,8 @@ export interface WorldModel {
    *  drawing a remembered world as a live one lies about a garrison the player never
    *  saw (`panelSelect.ts`, rule 3). */
   remembered: boolean;
-  /** What the panel may offer about the capital / the Steward's hold point —
-   *  decided by `decisions/worldOrders.ts`, shared with the prototype. */
   capital: CapitalOffer;
+  buildCapitol?: boolean;
   hold: HoldOffer;
 }
 
@@ -702,11 +704,8 @@ export function createWorldModel(
     // «Обитаемость» и техгейт Хранителя спрашиваются у ЯДРА (`isInhabited`,
     // `stewardUnlocked`), а не переписываются: обе зависят от игровых ДАННЫХ и молча
     // разъехались бы на первом новом типе мира или новой технологии.
-    capital: capitalOffer(
-      mine,
-      state.capital?.[viewerId] === planet.id,
-      !!data && isInhabited(data, planet),
-    ),
+    capital: worldCapitalOffer(state, viewerId, planet, data),
+    ...(data?.buildings?.capitol ? { buildCapitol: true } : {}),
     // Крепость на развилке — не мир: точкой удержания её ядро не принимает (`steward` 1.1.0),
     // но старую точку на ней снять можно.
     hold: holdOffer(
@@ -761,6 +760,7 @@ export function resolveWorldAction(action: WorldAction, model: WorldModel): Flee
 
 /** One side of a battle (attacker or defender) as the panel shows it. */
 export interface BattleSideView {
+  fortress?: Planet;
   key?: string;
   ref?: CombatantRef;
   relation?: 'own' | 'ally' | 'enemy' | 'neutral';
@@ -788,6 +788,8 @@ export interface BattleSideView {
    *  `defense`. Роль принадлежит СТОРОНЕ (MSB-1), поэтому её нельзя вывести из места в
    *  списке: атакующих может быть сразу несколько. */
   role: 'attacker' | 'defender';
+  /** Explicit attack order survives the next battle link. */
+  attackOrdered?: boolean;
   /** PERK-3.3: во сколько раз эта сторона бьёт сильнее за пережитые бои (PERK-3.1).
    *  Отсутствует, когда надбавки нет — у необстрелянных сил или когда механика выключена
    *  данными. Панель тогда не рисует строки вовсе: «×1.00» это шум, а не сведения.
@@ -862,11 +864,14 @@ function sideView(
     mine: owner != null && owner === viewerId,
     key: combatantKey(ref),
     ref: { ...ref },
+    ...(ref.kind === 'fleet' && fortressSiteOf(state, ref.fleetId)
+      ? { fortress: fortressSiteOf(state, ref.fleetId) } : {}),
     relation: owner === viewerId ? 'own' : owner === null ? 'enemy'
       : ['alliance', 'pact'].includes(getStance(state, viewerId, owner)) ? 'ally'
       : getStance(state, viewerId, owner) === 'war' ? 'enemy' : 'neutral',
     stacks: stacks.map((s) => ({ ...s, ...(s.modules ? { modules: [...s.modules] } : {}) })),
     role: attacks(side) ? 'attacker' : 'defender',
+    ...(side.stance ? { attackOrdered: side.stance === 'attack' } : {}),
     ...(attacks(side) && (side.nextAttackAt ?? battle.nextRoundAt) !== undefined
       ? { attackStartedAt: side.attackStartedAt, nextAttackAt: side.nextAttackAt ?? battle.nextRoundAt } : {}),
   };

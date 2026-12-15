@@ -1,3 +1,4 @@
+import { askRoomPassword } from './roomPassword';
 /**
  * Сессия аккаунта — у одного владельца (REFM-215): проба режима сервера, запись и токен
  * сессии, вход-или-регистрация, билет на место, просьба войти и чистка адреса после захвата.
@@ -19,12 +20,12 @@
  * (a revocable, expiring credential) lands in localStorage, keyed per server.
  */
 import { t } from '../../localization/runtime';
-import { mintedToken, passwordFrom, registerExtra } from '../../decisions/authRequest';
+import { passwordFrom, registerExtra } from '../../decisions/authRequest';
 import {
   authOutcome,
-  shouldRegister,
+  registrationOutcome,
   validLogin,
-  validPassword,
+  validLoginPassword,
   type AuthOutcome,
 } from '../../decisions/authRules';
 import {
@@ -44,6 +45,7 @@ import {
   tokenFor,
   type SessionRec,
 } from '../../decisions/sessionStore';
+import { resumeOutcome, type ResumeOutcome } from '../../decisions/sessionResume';
 import { authStatusUrl, identityMode, type IdentityMode } from './identityProbe';
 import { createPendingJoin } from './pendingJoin';
 import { getPlatform } from './platform/host';
@@ -58,6 +60,8 @@ function reportLogin(result: LoginResult): void {
 /** Что сессии нужно от игры: строка статуса и лента из `main.ts`, карточка входа — со
  *  страниц входа (`signInPages.ts`). */
 export interface AccountSessionHost {
+  /** Notify optional foreground observation after a session changes. */
+  sessionChanged?(): void;
   /** Строка статуса экрана подключения: почему не пустили. */
   status(text: string): void;
   note(text: string): void;
@@ -68,25 +72,42 @@ export interface AccountSessionHost {
 }
 
 let game: AccountSessionHost;
+export function notifySessionChanged(): void { game?.sessionChanged?.(); }
 
 /** Причина отказа во входе в матч → ключ подписи. Текст живёт в /localization. */
 const JOIN_REASON: Record<Exclude<JoinOutcome, 'ok'>, string> = {
   'session-expired': 'acc.session-expired',
   'entry-closed': 'acc.join-closed',
+  'not-rostered': 'corp.combat.not-rostered',
   'seats-full': 'acc.seats-full',
+  'house-unavailable': 'acc.house-unavailable',
   failed: 'acc.join-failed',
 };
 
 /** Причина отказа → ключ подписи в статусной строке. Текст живёт в /localization. */
 const AUTH_REASON: Record<AuthOutcome, string> = {
+  'age-required': 'welcome.age-required',
   ok: 'acc.created',
   created: 'acc.created',
   'wrong-password': 'acc.bad-pass',
   'mail-taken': 'acc.mail-taken',
+  'password-rule': 'acc.pass.rule',
+  'nickname-blocked': 'acc.nick.blocked',
   'rate-limited': 'acc.rate-limited',
   'register-refused': 'acc.register-refused',
   'login-refused': 'acc.login-refused',
 };
+
+export type SessionFailure = Exclude<AuthOutcome, 'ok' | 'created'> | 'nick-rule' | 'pass-rule' | 'server-down';
+
+/** A form owns its errors and ignores replies for values it has already changed. */
+export interface SessionFeedback {
+  /** The original screen is still active; field edits alone do not cancel it. */
+  isActive(): boolean;
+  /** Error feedback still refers to the values currently shown. */
+  isCurrent(): boolean;
+  reject(reason: SessionFailure, key: string): void;
+}
 
 // Что сервер сказал про аккаунты. НЕ булево: «не знаю» (проба ещё не спрошена или не
 // дошла) обязано отличаться от «аккаунтов нет» — иначе незнание читается как разрешение
@@ -118,7 +139,55 @@ export function sessionToken(base: string): string | null {
   return anyToken(localStorage, base);
 }
 
-/** Probe the server's identity mode and show/hide the password field. */
+/**
+ * «Запомнить вход» (AC-0.2): продлить сохранённую сессию ЭТОГО позывного. Что значит ответ —
+ * `sessionResume.ts`: живая заменяется продлённой, мёртвая стирается, при «не знаю» запись
+ * остаётся как была. `null` — у позывного сохранённой сессии нет, спрашивать нечего.
+ *
+ * Пока запрос летел, игрок мог войти под другим именем или выйти: запись трогаем, только
+ * если в ней всё ещё тот токен, который продлевали, — иначе это уже чужое решение, и
+ * отвечаем «не знаю».
+ */
+export async function resumeSession(base: string, login: string): Promise<ResumeOutcome['kind'] | null> {
+  const token = tokenFor(localStorage, base, login);
+  if (!token) return null;
+  let reply: { status: number; body: unknown } | null = null;
+  try {
+    const res = await fetch(`${httpBase(base)}/auth/refresh`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    reply = { status: res.status, body: await res.json().catch(() => null) };
+  } catch { /* до сервера не дошли — «не знаю» */ }
+  const outcome = resumeOutcome(reply);
+  const rec = readSession(localStorage, base);
+  if (rec?.token !== token) return 'unknown';
+  if (outcome.kind === 'live') saveSession(localStorage, base, { login: rec.login, token: outcome.token });
+  if (outcome.kind === 'gone') clearSession(localStorage, base);
+  if (outcome.kind !== 'unknown') notifySessionChanged();
+  return outcome.kind;
+}
+
+/** Acknowledged server logout; null means a newer session superseded this request. */
+export async function signOutEverywhere(base: string): Promise<boolean | null> {
+  const token = sessionToken(base);
+  if (token) {
+    try {
+      const response = await fetch(`${httpBase(base)}/auth/logout`, {
+        method: 'POST', headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (sessionToken(base) !== token) return null;
+      if (response.status !== 204 && response.status !== 401) return false;
+    } catch { return sessionToken(base) === token ? false : null; }
+  }
+  clearSession(localStorage, base);
+  notifySessionChanged();
+  pendingJoinToken = null;
+  return true;
+}
+
+/** Probe the server's identity mode. */
 export async function probeAuthMode(base: string): Promise<IdentityMode> {
   // Что означает ответ пробы — `identityProbe.ts` (REFM-154): ответ «не 2xx» это не
   // беда, а «аккаунтов тут нет» (игру часто открывают с обычной раздачи файлов); тело
@@ -126,8 +195,6 @@ export async function probeAuthMode(base: string): Promise<IdentityMode> {
   // консоль); не дошли до сервера — считаем режим позывных, вход и так выдаст
   // настоящую ошибку. Режим аккаунтов включает ровно живое «да».
   authMode = await identityMode(() => fetch(authStatusUrl(base)));
-  const passRow = document.getElementById('cpassrow');
-  if (passRow) passRow.style.display = authMode === 'accounts' ? '' : 'none';
   // Возвращаем то же самое, что положили: после `await` компилятор не видит присвоения
   // модульной переменной и сужает её до начального «не знаю», а читать её сразу после
   // пробы нужно именно здесь.
@@ -135,40 +202,51 @@ export async function probeAuthMode(base: string): Promise<IdentityMode> {
 }
 
 /** A valid session JWT for this server, or null (with the status line explaining).
- *  Zero-friction identity: try LOGIN first; unknown-or-wrong is a uniform 401, so
- *  then try REGISTER — a fresh login creates the account (registration IS the first
- *  login), while a taken one (409) means the password was simply wrong. */
+ *  Only the registration form supplies the edition the player accepted. Login and
+ *  automatic session recovery must never create an account. */
 export async function ensureSession(
   base: string,
   login: string,
   passwordArg?: string,
-  emailArg?: string,
+  registration?: { terms: string; ageConfirmed: true; email?: string; portrait?: number; vkTicket?: string; emailTicket?: string; emailCode?: string },
+  feedback?: SessionFeedback,
 ): Promise<string | null> {
-  // Only OUR OWN cached session counts — a token minted for a different callsign
-  // (or a legacy unbound one) is ignored and replaced by a fresh login below.
+  const reject = (reason: SessionFailure, key: string): void => {
+    if (feedback) {
+      if (feedback.isCurrent()) feedback.reject(reason, key);
+    } else game.status(t(key));
+  };
+  // Automatic resume can reuse only OUR OWN cached session. An explicit password
+  // (including an empty one) means a submitted form and must be checked below.
   const mine = tokenFor(localStorage, base, login);
-  if (mine) return mine;
+  if (passwordArg === undefined && mine) return mine;
+  const startingSession = readSession(localStorage, base);
+  const canComplete = (): boolean => {
+    if (!feedback) return true;
+    const currentSession = readSession(localStorage, base);
+    return feedback.isActive()
+      && currentSession?.login === startingSession?.login
+      && currentSession?.token === startingSession?.token;
+  };
   // Правила логина и пароля — в `authRules.ts` (REFM-47): зеркало серверных, чтобы
   // игрок увидел ПРИЧИНУ, а не сухой одинаковый отказ.
   if (!validLogin(login)) {
     reportLogin('nick-rule');
-    game.status(t('acc.nick.rule'));
+    reject('nick-rule', 'acc.nick.rule');
     return null;
   }
-  // Откуда берётся пароль — `authRequest.ts` (REFM-156, правила 1–2): полей ДВА
-  // (приветственная карточка и строка браузера матчей), и оба в разметке сразу —
-  // берём заполненное. Явно переданный пароль не перебивается полями даже пустой:
-  // он обязан дойти до проверки и получить внятную причину.
-  const passInput = document.getElementById('cpass') as HTMLInputElement | null;
-  const password = passwordFrom(passwordArg, game.welcomePassword(), passInput?.value ?? '');
-  if (!validPassword(password)) {
+  // Откуда берётся пароль — `authRequest.ts` (REFM-156, правила 1–2): с приветственной
+  // карточки, а явно переданный не перебивается ею даже пустой — он обязан дойти до
+  // проверки и получить внятную причину.
+  const password = passwordFrom(passwordArg, game.welcomePassword());
+  if (!validLoginPassword(password)) {
     reportLogin('pass-rule');
-    game.status(t('acc.pass.rule'));
+    reject('pass-rule', 'acc.login-pass.rule');
     return null;
   }
   const call = async (
     path: string,
-    extra: Record<string, string> = {},
+    extra: Record<string, string | number | boolean | undefined> = {},
   ): Promise<{ status: number; token?: string; error?: string }> => {
     const res = await fetch(`${httpBase(base)}${path}`, {
       method: 'POST',
@@ -179,28 +257,43 @@ export async function ensureSession(
     return { status: res.status, token: body.token, error: body.error };
   };
   try {
-    const login1 = await call('/auth/login');
-    // Registration carries the optional recovery email (login never needs it).
-    // Почта уходит только в регистрацию и только если её ввели (`authRequest.ts`,
-    // правило 3): `email: ''` записал бы на учётку пустой адрес.
-    const extra = registerExtra(emailArg);
-    const reg = shouldRegister(login1) ? await call('/auth/register', extra) : undefined;
-    // Причину называет `authRules.ts` — там же правило «401 на входе + 409 на
-    // регистрации = неверный пароль», которое иначе свелось бы к «отказу регистрации».
-    const outcome = authOutcome(login1, reg);
-    // Пропуск — у входа, регистрация вторая (`authRequest.ts`, правило 4).
-    const token = mintedToken(login1, reg);
+    const reply = registration
+      ? await call('/auth/register', { ...registerExtra(registration.email), emailTicket: registration.emailTicket, emailCode: registration.emailCode, ...(registration.vkTicket ? { vkTicket: registration.vkTicket } : {}), acceptedTerms: registration.terms, ageConfirmed: registration.ageConfirmed, ...(registration.portrait === undefined ? {} : { portrait: registration.portrait }) })
+      : await call('/auth/login');
+    if (!canComplete()) return null;
+    // Keep a successfully created account if a field was edited while the POST was in flight.
+    if (feedback && !(registration && reply.token) && !feedback.isCurrent()) return null;
+    if (registration && reply.error === 'E_REGISTRATION_CODE') {
+      reject('register-refused', 'registration.need-code');
+      return null;
+    }
+    if (registration?.vkTicket && reply.error === 'E_VK_AUTH') {
+      reject('register-refused', 'auth.vk.failed');
+      return null;
+    }
+    if (registration && reply.error === 'E_AGE_REQUIRED') {
+      reject('register-refused', 'welcome.age-required');
+      return null;
+    }
+    if (registration && reply.error === 'E_TERMS_VERSION') {
+      reject('register-refused', 'welcome.terms-outdated');
+      return null;
+    }
+    const outcome = registration ? registrationOutcome(reply)
+      : reply.status === 401 ? 'wrong-password' : authOutcome(reply);
+    const token = reply.token;
     reportLogin(token ? (outcome === 'created' ? 'created' : 'ok') : outcome);
     if (token) {
       saveSession(localStorage, base, { login, token });
+      notifySessionChanged();
       if (outcome === 'created') game.note('✔ ' + t('acc.created'));
       return token;
     }
-    game.status(t(AUTH_REASON[outcome]));
+    reject(outcome as SessionFailure, AUTH_REASON[outcome]);
     return null;
   } catch {
     reportLogin('server-down');
-    game.status(t('acc.server-down'));
+    reject('server-down', 'acc.server-down');
     return null;
   }
 }
@@ -216,27 +309,46 @@ export async function fetchJoinToken(
   faction?: string,
   scientists?: readonly string[],
 ): Promise<{ token: string; playerId: string } | null> {
+  const startingToken = sessionToken(base);
+  if (startingToken !== null && startingToken !== session) return null;
+  const current = (): boolean => sessionToken(base) === startingToken;
   try {
     // REL-7: pass ?slot= to request a specific seat; ?faction= to override the
     // seat's default faction (BF-30: faction decoupled from start point).
     // Сборку запроса и разбор ответа держит `joinRules.ts` (REFM-48) — там же
     // правило «401 стирает сессию», без которого клиент вечно стучится в дверь
     // просроченным пропуском.
-    const res = await fetch(
+    let res = await fetch(
       `${httpBase(base)}/matches/${encodeURIComponent(matchId)}/join${joinQuery(slot, faction, scientists)}`,
       {
         headers: { authorization: `Bearer ${session}` },
       },
     );
-    const outcome = joinOutcome(res.status);
+    if (!current()) return null;
+    let body = await res.json().catch(() => null) as { error?: unknown } | null;
+    if (res.status === 403 && body?.error === 'E_ROOM_PASSWORD') {
+      const password = await askRoomPassword();
+      if (!current() || !password) return null;
+      res = await fetch(`${httpBase(base)}/matches/${encodeURIComponent(matchId)}/join${joinQuery(slot, faction, scientists)}`, {
+        method: 'POST', headers: { authorization: `Bearer ${session}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      body = await res.json().catch(() => null);
+    }
+    if (!current()) return null;
+    if (res.status === 403 && body?.error === 'E_ROOM_PASSWORD') { game.status(t('err.room-password')); return null; }
+    const outcome = joinOutcome(res.status, body?.error);
     if (outcome !== 'ok') {
-      if (dropsSession(outcome)) clearSession(localStorage, base);
+      if (dropsSession(outcome)) {
+        clearSession(localStorage, base);
+        notifySessionChanged();
+      }
       game.status(t(JOIN_REASON[outcome]));
       return null;
     }
-    return parseJoinPass(await res.json().catch(() => null));
+    return current() ? parseJoinPass(body) : null;
   } catch {
-    game.status(t('acc.server-down'));
+    if (current()) game.status(t('acc.server-down'));
     return null;
   }
 }
@@ -293,4 +405,66 @@ export function askSignIn(
 ): void {
   pendingJoinAfterAuth.remember(id, slot, faction, scientists);
   game.showSignIn(srv);
+}
+
+/** A 202 means queued, never that all backups have already been erased. */
+export async function requestAccountDeletion(base: string, password: string): Promise<'pending' | 'failed' | 'password' | 'unavailable' | 'superseded'> {
+  const token = sessionToken(base);
+  if (!token || !validLoginPassword(password)) return 'password';
+  try {
+    const key = `vd.deletion.${httpBase(base)}`;
+    const session = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))), n => n.toString(16).padStart(2, '0')).join('');
+    if (sessionToken(base) !== token) return 'superseded';
+    let old: { session?: unknown; requestId?: unknown } | null = null;
+    try { old = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { /* A damaged retry record is not a deletion gate. */ }
+    const requestId = old?.session === session && typeof old.requestId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(old.requestId) ? old.requestId : crypto.randomUUID();
+    localStorage.setItem(key, JSON.stringify({ session, requestId }));
+    const response = await fetch(`${httpBase(base)}/auth/delete-account`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ password, confirm: 'DELETE', requestId }), signal: AbortSignal.timeout(15_000),
+    });
+    if (sessionToken(base) !== token) return 'superseded';
+    if (response.status === 401) return 'password';
+    if (response.status === 503) return 'unavailable';
+    if (response.status !== 202) return 'failed';
+    const body = await response.json() as { status?: unknown; requestId?: unknown };
+    if (sessionToken(base) !== token) return 'superseded';
+    if (body.status !== 'pending' || body.requestId !== requestId) return 'failed';
+    clearSession(localStorage, base);
+    localStorage.removeItem(key);
+    pendingJoinToken = null;
+    notifySessionChanged();
+    return 'pending';
+  } catch { return sessionToken(base) === token ? 'failed' : 'superseded'; }
+}
+
+/** Replace only the session that authorized this password change. */
+export async function requestPasswordChange(base: string, currentPassword: string, newPassword: string):
+  Promise<'changed' | 'password' | 'policy' | 'unchanged' | 'limited' | 'superseded' | 'failed'> {
+  const session = sessionRecord(base);
+  if (!session || !validLoginPassword(currentPassword)) return 'password';
+  try {
+    const response = await fetch(`${httpBase(base)}/auth/change-password`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const payload = await response.json().catch(() => null) as {
+      login?: unknown; token?: unknown; error?: unknown;
+    } | null;
+    if (sessionToken(base) !== session.token) return 'superseded';
+    if (response.status === 401 || response.status === 409) return 'password';
+    if (response.status === 429) return 'limited';
+    if (response.status === 400 && payload?.error === 'E_PASSWORD_POLICY') return 'policy';
+    if (response.status === 400 && payload?.error === 'E_PASSWORD_UNCHANGED') return 'unchanged';
+    if (response.status !== 200 || payload?.login !== session.login ||
+        typeof payload.token !== 'string' || !payload.token) return 'failed';
+    saveSession(localStorage, base, { login: session.login, token: payload.token });
+    pendingJoinToken = null;
+    notifySessionChanged();
+    return 'changed';
+  } catch {
+    return sessionToken(base) === session.token ? 'failed' : 'superseded';
+  }
 }

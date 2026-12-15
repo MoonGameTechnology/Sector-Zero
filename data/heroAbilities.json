@@ -1,4 +1,12 @@
 {
+  "pursuit": {
+    "name": "Interception Course",
+    "description": "hero.ability.pursuit.desc",
+    "type": "pursuit",
+    "cooldownHours": 24,
+    "range": 0,
+    "params": {}
+  },
   "corridor": {
     "name": "Corridor",
     "description": "hero.ability.corridor.desc",
@@ -7,21 +15,7 @@
     "range": 300,
     "params": {
       "tier": 1
-    },
-    "tiers": [
-      {
-        "skill": "corridor_sustained",
-        "params": {
-          "tier": 2
-        }
-      },
-      {
-        "skill": "corridor_open",
-        "params": {
-          "tier": 3
-        }
-      }
-    ]
+    }
   },
   "annihilate": {
     "name": "Annihilate",
@@ -41,11 +35,7 @@
       "combatBonus": 0.1,
       "durationHours": 2,
       "radius": 42
-    },
-    "tiers": [
-      { "skill": "command_relay", "params": { "radius": 220 } },
-      { "skill": "command_grid", "params": { "radius": 334 } }
-    ]
+    }
   },
   "scan": {
     "name": "Scan",
@@ -56,21 +46,7 @@
     "params": {
       "radius": 250,
       "durationHours": 3
-    },
-    "tiers": [
-      {
-        "skill": "psi_weak_points",
-        "params": {
-          "weakPointBonus": 0.05
-        }
-      },
-      {
-        "skill": "psi_evasion",
-        "params": {
-          "evasionBonus": 0.05
-        }
-      }
-    ]
+    }
   },
   "recall": {
     "name": "Recall",
@@ -90,11 +66,7 @@
       "defenseBonus": 0.15,
       "durationHours": 2,
       "radius": 42
-    },
-    "tiers": [
-      { "skill": "command_relay", "params": { "radius": 220 } },
-      { "skill": "command_grid", "params": { "radius": 334 } }
-    ]
+    }
   },
   "boarding_translocation": {
     "name": "Boarding Translocation",

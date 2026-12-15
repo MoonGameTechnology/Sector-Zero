@@ -3,6 +3,7 @@ import {
   buildStateFromMap,
   getStance,
   laneRoadLength,
+  mosaicBorderSegments,
   validateMatchMap,
 } from '../../packages/shared-core/src/index';
 import { dataKey } from '../../localization/index';
@@ -20,34 +21,40 @@ import { aiOrders } from './ai';
 import { advance, order } from './protoKernel';
 import { HOUR } from './time';
 import { regionKey } from '../../decisions/regionName';
+import { isCelestialRing, ringKindOf } from '../../decisions/celestialRing';
 import { ru } from '../../localization/ru';
 import { en } from '../../localization/en';
 
-/** The big free-for-all maps (`scripts/generate-ffa.mjs`): same contracts, their own scale. */
+/** The big free-for-all maps (`scripts/generate-ffa.mjs`): same contracts, their own scale.
+ *  `provinces` counts places: the ring round each body (owner 2026-11-10, 2026-11-18/19) is
+ *  a wall of provinces on top. `openSpace` — a map of star systems (`scripts/ffa-systems.mjs`,
+ *  owner 2026-11-19: «И на 20»), whose plain dead worlds and outskirts are open space. */
 const FFA_MAPS = [
   {
     title: 'Twenty Lights — 20-player FFA',
     id: 'ffa-20',
-    provinces: 320,
+    provinces: 390,
     seats: 20,
     pirates: 3,
     hives: 2,
     neutrals: 4,
+    openSpace: true,
   },
   {
     title: 'Fifty Suns — 50-player FFA',
     id: 'ffa-50',
-    provinces: 800,
+    provinces: 790,
     seats: 50,
     pirates: 6,
     hives: 4,
     neutrals: 8,
+    openSpace: false,
   },
 ] as const;
 
 describe.each(FFA_MAPS)(
   '$title',
-  ({ id, provinces, seats: capacity, pirates, hives, neutrals }) => {
+  ({ id, provinces, seats: capacity, pirates, hives, neutrals, openSpace }) => {
     const preset = mapPreset(id);
     const seats = networkSeats('ffa', id as MapId);
     const nodes = new Map(preset.nodes.map((n) => [n.id, n]));
@@ -73,7 +80,7 @@ describe.each(FFA_MAPS)(
     it('is offered for new matches and loads through the core with every inhabitant', () => {
       expect(MAP_IDS).toContain(id);
       expect(validateMatchMap(preset.map!, data)).toEqual([]);
-      expect(preset.nodes).toHaveLength(provinces);
+      expect(preset.nodes.filter((n) => !isCelestialRing(n.sector))).toHaveLength(provinces);
       expect(preset.map!.paths).toBeUndefined(); // lanes come from the real mosaic
       expect(seats).toHaveLength(capacity);
       expect(new Set(seats.map((s) => s.start)).size).toBe(capacity);
@@ -100,7 +107,7 @@ describe.each(FFA_MAPS)(
           expect(networkStartsOf(state, 'ffa')[p.id]).toBeNull();
         }
       }
-      expect(mapNodesFromState(JSON.parse(JSON.stringify(state)))).toHaveLength(provinces);
+      expect(mapNodesFromState(JSON.parse(JSON.stringify(state)))).toHaveLength(preset.nodes.length);
       expect(scoreLimitFor(state)).toBeGreaterThan(scoreLimitFor({ mapId: 'ffa-4' }));
     });
 
@@ -117,7 +124,7 @@ describe.each(FFA_MAPS)(
       expect(barriers.filter((n) => n.sector === 'black_hole')).toHaveLength(1);
       expect(barriers.some((n) => n.sector === 'rift')).toBe(true);
       for (const n of barriers) expect(n.links).toEqual([]);
-      expect(distances(preset.starts[0]!).size).toBe(provinces - barriers.length);
+      expect(distances(preset.starts[0]!).size).toBe(preset.nodes.length - barriers.length);
       const inhabited = new Set(
         Object.keys(preset.map!.sectors).filter((s) =>
           preset.map!.sectors[s]!.owner?.startsWith('npc-'),
@@ -199,10 +206,20 @@ describe.each(FFA_MAPS)(
       const has = (pick: (s: (typeof sectors)[number]) => string | undefined): string[] =>
         [...new Set(sectors.map(pick).filter((v): v is string => v !== undefined))].sort();
       const kinds = Object.keys(data.sectorKinds)
-        .filter((k) => k !== 'fork_station' && k !== 'empty')
+        // Fortresses (`void_station`, `fork_station`) are only raised by a player, see
+        // data/seededFortress.test.ts; `empty` stays off combat maps but a map of star systems.
+        .filter((k) => k !== 'station_site' && k !== 'fork_station' && k !== 'void_station')
+        .filter((k) => k !== 'empty' || openSpace)
+        // A ring is its body's kind: the map shows the rings of the bodies on it.
+        .filter((k) => !isCelestialRing(k) || sectors.some((s) => ringKindOf(s) === k))
         .sort();
       expect(has((s) => s.kind)).toEqual(kinds);
-      expect(has((s) => s.terrain)).toEqual(Object.keys(data.sectors).sort());
+      // Star classes are one family (`data/sectors.json`): a map shows some, never all six.
+      const star = (t: string) => data.sectors[t]!.family === 'star';
+      expect(has((s) => s.terrain).filter((t) => !star(t))).toEqual(
+        Object.keys(data.sectors).filter((t) => !star(t)).sort(),
+      );
+      expect(has((s) => s.terrain).filter(star).length).toBeGreaterThan(0);
       expect(has((s) => s.planetType)).toEqual(Object.keys(data.planetTypes).sort());
       expect(sectors.filter((s) => s.kind === 'graveyard')).toHaveLength(1);
       expect(sectors.filter((s) => s.kind === 'debris_field')).toHaveLength(1);
@@ -224,6 +241,43 @@ describe.each(FFA_MAPS)(
     });
   },
 );
+
+describe('Fifty Suns — the Abyss and its accretion disk (owner 2026-11-10)', () => {
+  const map = mapPreset('ffa-50').map!;
+  const ids = Object.keys(map.sectors).sort();
+  const borders = mosaicBorderSegments(
+    ids.map((id) => {
+      const s = map.sectors[id]!;
+      return { id, x: s.position.x, y: s.position.y, size: s.size ?? 1 };
+    }),
+    map.edge,
+  );
+  const around = (id: string): string[] =>
+    borders.filter((b) => b.a === id || b.b === id).map((b) => (b.a === id ? b.b : b.a));
+  /** A cell's area: the triangles from its centre to every border it has. */
+  const area = (id: string): number => {
+    const { x, y } = map.sectors[id]!.position;
+    return borders
+      .filter((b) => b.a === id || b.b === id)
+      .reduce((sum, { p, q }) => sum + Math.abs((p[0] - x) * (q[1] - y) - (q[0] - x) * (p[1] - y)) / 2, 0);
+  };
+  const disk = ids.filter((id) => map.sectors[id]!.kind === 'accretion_disk');
+  const hole = ids.find((id) => map.sectors[id]!.kind === 'black_hole')!;
+
+  it('closes the black hole on every side with a solid ring of disk', () => {
+    expect(disk.length).toBeGreaterThanOrEqual(8);
+    expect(around(hole).sort()).toEqual([...disk].sort());
+    for (const id of disk) expect(around(id).filter((n) => disk.includes(n)), id).toHaveLength(2);
+    expect(data.sectorKinds.accretion_disk!.traversable).toBe(false);
+  });
+
+  it('makes the black hole twice an average province', () => {
+    const free = ids.filter((id) => id.startsWith('suns_')).map(area).sort((a, b) => a - b);
+    const median = free[free.length >> 1]!;
+    expect(area(hole) / median).toBeGreaterThan(1.8);
+    expect(area(hole) / median).toBeLessThan(2.2);
+  });
+});
 
 describe('Twenty Lights — inhabitants', () => {
   it('runs every inhabitant: pirates, hives and neutrals all give orders', () => {

@@ -7,6 +7,7 @@
  * `initMissionPanel(host)` takes its host dependencies explicitly. The rows themselves are
  * decided in `decisions/missionView.ts`; the map rings for targets stay with the renderer.
  */
+import { currencyIcon } from './currencyIcons';
 import { t } from '../../localization/runtime';
 import { missionLabelN, type MissionReward, type MissionRow } from '../../decisions/missionView';
 import { runClockText } from '../../decisions/runClock';
@@ -38,7 +39,7 @@ export interface MissionPanelHost {
 
 /** Mission reward in both currencies — the same glyphs as the header wallet. */
 export const missionRewardHtml = (r: MissionReward): string =>
-  `<span class="mp-reward"><i class="tw-data">◇ +${r.research}</i><i class="tw-warrants">⌖ +${r.warrants}</i></span>`;
+  `<span class="mp-reward"><i class="tw-data">◇ +${r.research}</i><i class="tw-warrants">${currencyIcon('warrants')} +${r.warrants}</i></span>`;
 
 /**
  * Главная цепочка главы (IV — PVR-7.5, VI — PVR-8.5, V — PVR-9.7) — над задачами пула: она

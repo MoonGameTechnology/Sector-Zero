@@ -15,7 +15,8 @@ describe('навигация над картой — только кнопки',
   it('каждый пункт навигации — кнопка, метки-«вкладки» нет', () => {
     const at = BUILD.indexOf('<nav class="holo-nav"');
     expect(at).toBeGreaterThan(0);
-    const nav = BUILD.slice(at, BUILD.indexOf('</nav>', at));
+    // Что лежит внутри кнопки (кольца героев на «Героях»), пунктом навигации не считается.
+    const nav = BUILD.slice(at, BUILD.indexOf('</nav>', at)).replace(/(<button[^>]*>)[\s\S]*?(<\/button>)/g, '$1$2');
     const items = [...nav.matchAll(/<(\w+)[\s>]/g)].map((m) => m[1]).slice(1); // без самого <nav>
     expect(items.length).toBeGreaterThan(0);
     expect(items.every((tag) => tag === 'button')).toBe(true);

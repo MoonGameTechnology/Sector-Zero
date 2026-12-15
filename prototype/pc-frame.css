@@ -1,0 +1,81 @@
+/* Один каркас окна на ПК (аудит владельца 2026-11-24: «разный подход к логике построения
+   интерфейса»). У каждого окна партии одна шапка: захват ⠿, название слева одним шрифтом,
+   за ним инструменты шапки, крестик одного размера в правом углу. Раньше было пять стилей
+   названия (серое мелкое, бирюзовое слева, бирюзовое по центру, белое крупное, крестик
+   вплотную к названию у «Шпионов») и пять размеров крестика (28, 33, 36, 40, 46 px).
+
+   Лист стоит последним в `allCss()` (`build.mjs`): каркас перекрывает правила окон, в том
+   числе листы производства, которые идут после `holographic.css`. Телефон не трогается —
+   всё под `body.holo-ui`. */
+body.holo-ui{--win-x:32px;}
+
+/* Шапка: название слева, крестик в правом углу. `space-between` ставил название по центру,
+   когда в шапке были только захват и крестик (Технологии, Метки, Хранитель). */
+body.holo-ui :is(#tech,#steward,#scipick,#logwin,#market,:is(#constructor,#heroes),#diplo,#coalwin,#spywin,#settings,#codexhub,
+  #playercard,#pingpanel,#battlewin,#swarm-dossier) :is(.lw-head,.cn-head,.dp-head,.pc-head,.ch-head){
+  justify-content:flex-start;}
+body.holo-ui :is(#tech,#steward,#scipick,#logwin,#market,#diplo,#coalwin,#spywin,#pingpanel,#battlewin)
+  :is(.lw-head,.dp-head){min-height:48px;padding:10px 12px 10px 16px;}
+body.holo-ui :is(#tech,#steward,#scipick,#logwin,#market,:is(#constructor,#heroes),#diplo,#coalwin,#spywin,#settings,#codexhub,
+  #playercard,#pingpanel,#battlewin,#swarm-dossier) :is(.lw-head,.cn-head,.dp-head,.pc-head,.ch-head) > b{
+  min-width:0;font:700 var(--fs-heading)/1.3 var(--sf-font);color:var(--sf-hi);text-align:left;letter-spacing:0;}
+body.holo-ui :is(#tech,#steward,#scipick,#logwin,#market,:is(#constructor,#heroes),#diplo,#coalwin,#spywin,#settings,#codexhub,
+  #playercard,#pingpanel,#battlewin,#swarm-dossier) :is(.lw-head,.cn-head,.dp-head,.pc-head,.ch-head) > .btn-x{
+  flex:0 0 auto;width:var(--win-x);height:var(--win-x);min-width:0;min-height:0;margin:0 0 0 auto;padding:0;
+  border-radius:6px;font-size:var(--fs-body);line-height:1;}
+/* Производство — свой лист со своей шапкой (`production-presentation.css`): те же величины. */
+body.holo-ui :is(#constructor,#heroes).pw-production .cnbox > .cn-head > b{font:700 var(--fs-heading)/1.3 var(--sf-font);}
+body.holo-ui :is(#constructor,#heroes).pw-production .cnbox > .cn-head > .cn-close{min-width:0;min-height:0;margin:0 0 0 auto;
+  border-radius:6px;}
+
+/* Окно выбора (своя планета, чужая, флот): та же шапка, что у окон. */
+body.holo-ui #holo-selection-window #side .ptitle b,
+body.holo-ui #holo-selection-window .holo-command-head b,
+body.holo-ui #holo-selection-window.fleet-console .holo-command-head b{
+  font:700 var(--fs-heading)/1.3 var(--sf-font);color:var(--sf-hi);}
+body.holo-ui #holo-selection-window #side button.pclose.btn-x,
+body.holo-ui #holo-selection-window #cmdbar button.holo-command-close.btn-x,
+body.holo-ui #holo-selection-window.fleet-console #cmdbar button.holo-command-close.btn-x{
+  width:var(--win-x);min-width:var(--win-x);height:var(--win-x);min-height:var(--win-x);padding:0;
+  border-radius:6px;font-size:var(--fs-body);line-height:1;}
+
+/* «Шпионы» и «Коалиции» — сведения по партии, как Дипломатия и Рынок: окно у правого края
+   поверх карты, без затемнения, его можно двигать. Затемнение остаётся у Настроек и
+   Справочника — они не про карту. */
+body.holo-ui :is(#spywin,#coalwin){background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;
+  pointer-events:none;padding:calc(var(--tbh) + 90px) 20px 84px;align-items:flex-start;justify-content:flex-end;}
+/* Вопрос «Да / Нет» шпионов стоит вне панели (`.sp-ask`): без своей строки он видим, но
+   нажатие уходит сквозь него в карту и карточку мира. */
+body.holo-ui :is(#spywin .spbox,#spywin .sp-ask,#coalwin .dpbox){pointer-events:auto;}
+body.holo-ui #spywin .spbox{width:min(740px,calc(var(--vpw) * .72));max-height:calc(var(--vph) - var(--tbh) - 176px);}
+
+/* Один вид вкладок на ПК (аудит 2026-11-24). Было пять: квадратные кнопки (Настройки, Рынок,
+   Дипломатия), «таблетки» (Новости), равные полосы во всю ширину (Игры), переключатель в рамке
+   (Арсенал, теперь он устроен как аукцион), а в Настройках последняя вкладка растягивалась одна на весь второй ряд. Теперь
+   вкладка — кнопка по своей подписи, выбранная — бирюзовой рамкой. Плитки веток в окне
+   технологий — не вкладки, а карточки веток с прогрессом: они остаются. */
+body.holo-ui :is(.set-tabs button,.dp-tab,.mk-tab,.nw-chip,#connect .mtab){
+  flex:0 0 auto;min-height:36px;padding:0 14px;border:1px solid var(--line-hi);border-radius:6px;
+  background:transparent;color:var(--dim);font:600 var(--fs-body)/1.2 var(--sf-font);box-shadow:none;}
+body.holo-ui :is(.set-tabs button,.dp-tab,.mk-tab,.nw-chip,#connect .mtab):hover{
+  border-color:var(--cyan-dim);color:var(--ink);}
+body.holo-ui :is(.set-tabs button.on,.dp-tab.on,.mk-tab.on,.nw-chip[aria-pressed="true"]:not(.mine),
+  #connect .mtab.active){
+  border-color:var(--cyan);color:var(--cyan);background:rgba(53,214,230,.12);box-shadow:none;}
+
+/* Мелочи аудита ПК 2026-11-24. */
+/* Пауза — две полосы, а не тонкий знак «‖», который читался одной чертой. */
+body.holo-ui #speedbar #spd-pause{display:inline-flex;align-items:center;justify-content:center;font-size:0;}
+body.holo-ui #speedbar #spd-pause::before{content:'';width:4px;height:12px;border-left:3px solid currentColor;
+  border-right:3px solid currentColor;}
+/* Названия узлов дерева технологий — целыми словами: перенос по слогам давал «раз-ведка». */
+body.holo-ui #tech .tt-item b{-webkit-hyphens:manual;hyphens:manual;}
+/* «Игры» в хабе: вкладки по подписи, а не четыре равные полосы во всю ширину. */
+body.holo-ui #connect .mtabs{display:flex;flex-wrap:wrap;gap:6px;}
+
+/* Листы хаба (Новости и др.): крестик того же размера, что у окон; у Новостей он в одной
+   строке с названием, а не отдельной строкой над ним. */
+body.holo-ui :is(.nw-sheet-top,.cb-sheet-top,.ar-sheet-top) .btn-x{width:var(--win-x);height:var(--win-x);
+  border-radius:6px;font-size:var(--fs-body);}
+body.holo-ui .nw-sheet-top{position:absolute;top:12px;right:12px;z-index:1;padding:0;}
+body.holo-ui .nw-sheet .nw-h{padding:16px 56px 0 16px;}

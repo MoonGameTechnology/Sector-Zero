@@ -28,13 +28,24 @@ describe('карточка корабля — разметка (заказ вл�
       moduleRarity: { shield_booster: 'legendary' },
     });
     expect(html).toContain('mod:targeting_array');
-    expect(html).toContain('🎯');
+    expect(html).toContain('module-pictogram slot-weapon');
+    expect(html).toContain('<svg');
     expect(html).toContain('★★');
     expect(html).toContain(t('rarity.legendary'));
-    expect(html).toContain(`+15 ${t('loadout.stat.shield')}`);
+    expect(html).toContain(`+7.5 ${t('loadout.stat.shield')}`);
     expect(html).toContain('name:cruiser <span class="sc-n">×2</span>');
     // Игроку — имена, а не id модулей.
     expect(html).not.toMatch(/>targeting_array</);
+  });
+
+  it('lists missile interception, aircraft interception, weak return fire and the fitted reload separately', () => {
+    const html = card({ unit: 'frigate', count: 1, modules: ['point_defense_array'], moduleStars: { point_defense_array: 6 } });
+    for (const key of ['module-cycle.missile', 'shipcard.stat.pd', 'module-cycle.return', 'module-cycle.pd-time'])
+      expect(html).toContain(t(key));
+    expect(html).toContain(t('module-cycle.minutes', { n: 15 }));
+    const first = card({ unit: 'cruiser', count: 1, modules: ['point_defense_array'], moduleStars: { point_defense_array: 1 } });
+    expect(first).toContain(t('module-cycle.min-sec', { m: 19, s: 50 }));
+    expect(first).toContain('4.04');
   });
 
   it('пустой отсек виден пустым, с типом слота', () => {
@@ -80,8 +91,13 @@ describe('карточка корабля — проводка', () => {
   // Сторож проводки: плитка корабля во флоте открывает карточку стека, а не справочник
   // корпуса, где про надетое не было ни слова. Наземные плитки остаются со справочником.
   it('плитка корабля ведёт в карточку, наземная — в справочник', () => {
-    const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
-    expect(main).toContain("def.domain === 'space' ? `data-shipcard=\"${esc(f.id)}|${index}\"` : `data-codex=\"u:${esc(u.unit)}\"`");
-    expect(main).toMatch(/if \(bEl\.dataset\.shipcard\) \{[\s\S]{0,300}openShipCard\(/);
+    // Плитки состава рисует карточка флота (`fleetCard.ts`, REFM-224), тап по ним ловит лист
+    // (`sidePanel.ts`, REFM-225).
+    const panel = readFileSync(fileURLToPath(new URL('./sidePanel.ts', import.meta.url)), 'utf8');
+    const card = readFileSync(fileURLToPath(new URL('./fleetCard.ts', import.meta.url)), 'utf8');
+    expect(card).toMatch(
+      /def\.domain === 'space'\s*\?\s*`data-shipcard="\$\{esc\(f\.id\)\}\|\$\{index\}"`\s*:\s*`data-codex="u:\$\{esc\(u\.unit\)\}"`/,
+    );
+    expect(panel).toMatch(/if \(bEl\.dataset\.shipcard\) \{[\s\S]{0,300}openShipCard\(/);
   });
 });

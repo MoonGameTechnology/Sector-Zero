@@ -1,3 +1,5 @@
+import { installCollectionArt } from './installCollectionArt';
+import { preferPhonePortrait } from './phonePortrait';
 // Entry labels must not depend on game/map initialization reaching the welcome
 // handlers. esbuild keeps this dynamic import inside the self-contained bundle;
 // no network request is needed to start the game, including in the APK.
@@ -53,6 +55,9 @@ async function loadActiveLocale(): Promise<void> {
 }
 
 document.body.classList.add('app-starting');
+preferPhonePortrait();
+document.addEventListener('submit', (e) => e.preventDefault());
+installCollectionArt(document.documentElement.style);
 if (!__EXTERNAL_LOCALES__) labelStaticDom();
 
 /**

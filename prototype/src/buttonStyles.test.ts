@@ -1,13 +1,14 @@
 // Три стиля кнопок (UIX-11.1): главная — действие, ради которого карточка открыта, вторичная —
 // остальные действия, тихая — переход и пояснение. Вид кнопка берёт классом `.btn-main`,
-// `.btn-second`, `.btn-quiet` (лист `build.mjs`), а правило экрана задаёт ей только размер и
-// место. Сторож держит обе половины на переведённых экранах — карточке флота (телефон и ПК),
+// `.btn-second`, `.btn-quiet` (листы `prototype/styles/`), а правило экрана задаёт ей только
+// размер и место. Сторож держит обе половины на переведённых экранах — карточке флота (телефон и ПК),
 // производстве и науке (UIX-11.1), карточке мира, разделении флота, окне боя, рынке, штабе
 // героев, корпорации, итоге партии, входе и обозревателе партий (UIX-11.2), настройке схватки
-// и заставке входа в партию (UIX-16.1):
+// и заставке входа в партию (UIX-16.1), арсенале хаба и его шторке:
 // разметка ставит класс, а лист не красит кнопку поверх него. Правило с id в селекторе
 // перебило бы класс, и кнопка тихо вернулась бы к своему цвету.
 import { readdirSync, readFileSync } from 'node:fs';
+import { gameCss } from '../gameSheets.mjs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { setLocale } from '../../localization/runtime';
 import { cargoSplit, splitSlots } from '../../decisions/splitPlan';
@@ -26,14 +27,18 @@ beforeAll(() => setLocale('ru'));
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const BUILD = read('../build.mjs');
-const GAME = /const css = `([\s\S]*?)\n`;/.exec(BUILD)?.[1] ?? '';
-if (!GAME) throw new Error('Game CSS template not found');
+/** Листы игры (`prototype/styles/`) и разметка страницы из `build.mjs`. */
+const GAME =
+  gameCss() + BUILD.slice(BUILD.indexOf('const css = '), BUILD.indexOf('const adminCss = '));
 const SHEETS: Record<string, string> = {
-  'build.mjs': GAME,
+  'styles/*.css': GAME,
   'bridge-shell.css': read('../bridge-shell.css'),
   'holographic.css': read('../holographic.css'),
   'mobile-console.css': read('../mobile-console.css'),
   'mobile-strategy.css': read('../mobile-strategy.css'),
+  'production-presentation.css': read('../production-presentation.css'),
+  'production-lanes.css': read('../production-lanes.css'),
+  'pc-frame.css': read('../pc-frame.css'),
 };
 const STYLES = ['btn-main', 'btn-second', 'btn-quiet'];
 
@@ -45,8 +50,6 @@ function rules(sheet: string): { sel: string; body: string }[] {
     body: m[2]!,
   }));
 }
-
-const GAME_RULES = rules(GAME);
 
 /** Запятые верхнего уровня: `:is(a,b)` — одна часть, а не две. */
 function parts(sel: string): string[] {
@@ -101,6 +104,12 @@ function converted(part: string): boolean {
   // и «Создать сетевую игру».
   if (/#(setup|seatpick)(?![-\w])/.test(part) && /^\.(sgo|scancel|smapchip)\b/.test(s)) return true;
   if (/^#setup-network-create\b/.test(s)) return true;
+  // Арсенал и корпорация хаба и их шторки: лист задаёт кнопкам только рост и отступы.
+  if (
+    /#(hp-arsenal|arsenal-sheet|hp-corp|corp-sheet)(?![-\w])/.test(part) &&
+    /(^|[(,\s])\.btn-(main|second|quiet)\b/.test(s)
+  )
+    return true;
   if (part.includes('#splitdlg') && /^(button|\.cbtn)\b/.test(s)) return true;
   if (/#battlewinbody (\.bw-(actions|orders) )?button\b/.test(part) || s.includes('bw-attack'))
     return true;
@@ -117,7 +126,7 @@ const LOOK =
 
 describe('три стиля кнопок (UIX-11.1)', () => {
   it('классы стилей заданы токенами, без своих цветов', () => {
-    const own = GAME_RULES.filter((r) => STYLES.some((c) => r.sel.includes(`.${c}`)));
+    const own = rules(GAME).filter((r) => STYLES.some((c) => r.sel.includes(`.${c}`)));
     expect(own.length).toBeGreaterThan(5);
     for (const c of STYLES) expect(own.some((r) => r.sel === `.${c}`)).toBe(true);
     const raw = own.filter((r) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(r.body)).map((r) => r.sel);
@@ -151,8 +160,14 @@ describe('три стиля кнопок (UIX-11.1)', () => {
     const tags = [...src.matchAll(/<button class="(tt-take|tt-mbtn|bw-take|cn-build)[^"]*"/g)].map(
       (m) => m[0],
     );
-    expect(tags.length).toBeGreaterThanOrEqual(10);
+    // TT-5: «Исследовать» живёт только в окошке узла, плитки дерева кнопок не несут.
+    expect(tags.length).toBeGreaterThanOrEqual(8);
     expect(tags.filter((tag) => !tag.includes('btn-main'))).toEqual([]);
+    // «Исследовать» у запертой технологией строки — вторичная: это путь в другое окно, а
+    // главная кнопка строки — «Строить», когда её откроет технология.
+    expect([...src.matchAll(/<button class="bw-tech[^"]*"/g)].map((m) => m[0])).toEqual([
+      '<button class="bw-tech btn-second"',
+    ]);
   });
 
   it('ряд приказов: «Курс» — главная, остальные — вторичные, состояние добавляется к стилю', () => {
@@ -174,7 +189,7 @@ describe('три стиля кнопок (UIX-11.1)', () => {
       .map((m) => m[0])
       .filter((tag) => !STYLES.some((c) => new RegExp(`class="[^"]*\\b${c}\\b`).test(tag)));
 
-  it('полоска «Приказ»: «Отправить» — главная, «Отмена» — вторичная красная', () => {
+  it('полоска «Приказ»: «Отправить» — главная, «Отмена» — вторичная жёлтая', () => {
     const html = chainStripHtml({
       fleets: 1,
       count: 2,
@@ -187,7 +202,7 @@ describe('три стиля кнопок (UIX-11.1)', () => {
     });
     expect(unstyled(html)).toEqual([]);
     expect(html).toMatch(/data-cmd="chsend" class="btn-main"/);
-    expect(html).toMatch(/data-cmd="chexit" class="btn-second danger"/);
+    expect(html).toMatch(/data-cmd="chexit" class="btn-second warning"/);
   });
 
   it('приказ на телефоне: «Отправить» — главная, «Отмена» — вторичная', () => {
@@ -233,18 +248,23 @@ describe('три стиля кнопок (UIX-11.1)', () => {
   });
 
   it('карточка мира: «Постройки» и «Юниты» — главные, крепость — вторичная, путь в науку — тихий', () => {
-    const main = read('./main.ts');
-    const tags = [...main.matchAll(/<button class="bw-open[^"]*" data-act="(\w+)"/g)].map(
+    // Карточка мира живёт у своего владельца (`worldCard.ts`, REFM-223).
+    const card = read('./worldCard.ts');
+    expect(read('./main.ts')).not.toContain('<button class="bw-open');
+    const tags = [...card.matchAll(/<button class="bw-open[^"]*" data-act="(\w+)"/g)].map(
       (m) => `${m[1]}:${m[0].match(/btn-\w+/)?.[0]}`,
     );
     expect(tags).toEqual([
       'openunits:btn-main',
       'openbuild:btn-main',
-      'fortress:btn-second',
-      'opentech:btn-quiet',
+      'openbuild:btn-main',
       'forkfortress:btn-main',
       'opentech:btn-quiet',
     ]);
+    // Крепость мира и путь в науку переехали в окно «Построить» (UIX-10.12) с теми же стилями.
+    const orders = read('./worldOrdersPane.ts');
+    expect(orders).toContain("style = 'btn-second'");
+    expect(orders).toMatch(/orderButton\(\s*'opentech'[\s\S]*?'btn-quiet'/);
     expect(actionButton('ping', '', 'Метка', true)).toContain('class="b btn-second"');
   });
 
@@ -269,8 +289,8 @@ describe('три стиля кнопок (UIX-11.1)', () => {
     expect(html).toMatch(/data-sx="cancel" class="cbtn btn-quiet"/);
   });
 
-  it('окно боя: «Атаковать всеми» — главная, отход и атака стороны — вторичные', () => {
-    const side = (owner: string, role: 'attacker' | 'defender', mine: boolean) => ({
+  it('окно боя: главная одна — «В атаку» флота или «Атака всеми»; отход и сведения вторичные', () => {
+    const side = (owner: string, role: 'attacker' | 'defender', mine: boolean, n = 1) => ({
       owner,
       ownerName: owner,
       ownerFaction: 'x',
@@ -278,31 +298,41 @@ describe('три стиля кнопок (UIX-11.1)', () => {
       units: [{ unit: 'cruiser', count: 3 }],
       mine,
       role,
-      ref: { kind: 'fleet' as const, fleetId: `${owner}-1` },
+      ref: { kind: 'fleet' as const, fleetId: `${owner}-${n}` },
     });
-    const sides = [side('p1', 'defender', true), side('p2', 'attacker', false)];
-    const m = {
-      kind: 'battle',
-      id: 'b1',
-      location: 'L',
-      phase: 'orbital',
-      round: 1,
-      nextRoundAt: 9000,
-      sides,
-      attacker: sides[1],
-      defender: sides[0],
-    } as unknown as BattleModel;
-    const html = battleWindowHtml(m, ['p1-1']);
-    const toggles = /class="bw-(expand|effect-toggle|more|rules-toggle)\b|class="ptile/;
-    expect(unstyled(html).filter((tag) => !toggles.test(tag))).toEqual([]);
-    expect(html).toMatch(/class="b bw-attack btn-main" data-battle-attack-all/);
-    expect(html).toMatch(/class="b btn-second" data-battle-retreat-all/);
-    expect(html).toMatch(/class="b bw-attack btn-second" data-battle-attack=/);
-    expect(html).toMatch(/class="b btn-second" data-battle-retreat=/);
+    const model = (sides: ReturnType<typeof side>[]) =>
+      ({
+        kind: 'battle',
+        id: 'b1',
+        location: 'L',
+        phase: 'orbital',
+        round: 1,
+        nextRoundAt: 9000,
+        sides,
+        attacker: sides[1],
+        defender: sides[0],
+      }) as unknown as BattleModel;
+    // Плитки сторон и фильтры стрелок — переключатели схемы, а не кнопки действия.
+    const toggles =
+      /class="bw-(expand|effect-toggle|more|rules-toggle|ft|tog|seg-b)\b|class="ptile/;
+    const one = battleWindowHtml(model([side('p1', 'defender', true), side('p2', 'attacker', false)]), ['p1-1']);
+    expect(unstyled(one).filter((tag) => !toggles.test(tag))).toEqual([]);
+    expect(one).toMatch(/class="b bw-ot bw-attack btn-main" data-battle-attack=/);
+    expect(one).toMatch(/class="b bw-ot btn-second" data-battle-retreat=/);
+    expect(one).toMatch(/class="b bw-ot btn-second" data-battle-info=/);
+    expect(one.match(/btn-main/g)).toHaveLength(1);
+    const two = battleWindowHtml(
+      model([side('p1', 'defender', true), side('p1', 'attacker', true, 2), side('p2', 'attacker', false)]),
+      ['p1-1', 'p1-2'],
+    );
+    expect(unstyled(two).filter((tag) => !toggles.test(tag))).toEqual([]);
+    expect(two).toMatch(/class="b bw-ot bw-attack btn-main" data-battle-attack-all/);
+    expect(two).toMatch(/class="b bw-ot btn-second" data-battle-retreat-all/);
+    expect(two.match(/btn-main/g)).toHaveLength(1);
   });
 
   it('рынок, штаб героев, корпорация: у каждой кнопки действия — стиль, главная — одна на форму', () => {
-    const src = ['marketScreen.ts', 'heroStaff.ts', 'corpScreen.ts', 'corpBuildingsView.ts']
+    const src = ['marketScreen.ts', 'heroStaff.ts', 'corpScreen.ts', 'corpNoMembershipView.ts', 'corpBuildingsView.ts']
       .map((f) => read(`./${f}`))
       .join('\n');
     const tags = [
@@ -313,10 +343,12 @@ describe('три стиля кнопок (UIX-11.1)', () => {
     const main = tags
       .filter((tag) => tag.includes('btn-main'))
       .map((tag) => /data-(\w+)/.exec(tag)?.[1]);
-    expect(main).toEqual(['mkgo', 'hspawn', 'hskill', 'corpact', 'corpact']);
+    // `hfallen` — погашенная «Мобилизовать» павшего героя: она стоит на месте `hspawn` в
+    // другой ветке той же формы, так что главная кнопка на форме по-прежнему одна.
+    expect(main).toEqual(['mkgo', 'hspawn', 'hfallen', 'corpact', 'corpact']);
     expect(src).toContain('class="cbtn2 btn-main" data-corpact="create"');
     expect(src).toContain('class="cbtn2 wide btn-main" data-corpact="build"');
-    expect(src).toMatch(/class="hx-btn btn-quiet" data-hunequip=/);
+    expect(src).toMatch(/class="pw-skill-remove btn-x"[^>]* data-hunequip=/);
     expect(src).toContain('class="mk-btn btn-second danger" data-mkcancel=');
   });
 
@@ -340,9 +372,10 @@ describe('три стиля кнопок (UIX-11.1)', () => {
       [...html.matchAll(/<button class="es-btn([^"]*)" data-es="(\w+)"/g)].map(
         (m) => `${m[2]}:${STYLES.find((c) => m[1]!.includes(c)) ?? m[1]!.trim()}`,
       );
+    // Порядок макета 2026-12-02: «В меню» слева, главная справа — палец правой руки.
     expect(looks(endScreenHtml(newGame(), 'p1', end, view))).toEqual([
-      'again:btn-main',
       'menu:btn-second',
+      'again:btn-main',
       'board:btn-quiet',
     ]);
     const ran = endScreenHtml(
@@ -357,8 +390,8 @@ describe('три стиля кнопок (UIX-11.1)', () => {
     expect(looks(ran)).toEqual([
       'double:ad',
       'replay:btn-main',
-      'again:btn-second',
       'menu:btn-second',
+      'again:btn-second',
       'board:btn-quiet',
     ]);
   });
@@ -380,23 +413,29 @@ describe('три стиля кнопок (UIX-11.1)', () => {
         'cwgo:btn-second',
         'crback:btn-quiet',
         'crgo:btn-main',
-        'crrecover:btn-quiet',
+        'cwrecover:btn-quiet',
         'crecback:btn-quiet',
         'crecgo:btn-main',
         'cresetgo:btn-main',
-        'cback:btn-quiet',
         'cgo:btn-second',
         'match-create-go:btn-main',
+        'mnum-go:btn-second',
         'ctest:—',
       ].sort(),
     );
-    // Строки обозревателя и «Мои партии» рисует их владелец (REFM-217).
+    // Строки обозревателя, пути вместо пустого списка и «Мои партии» рисует их владелец
+    // (REFM-217, UIX-17.1).
     const browser = read('./matchBrowser.ts');
     expect(browser).toContain('<button class="mbtn btn-second" id="msolo-go">');
-    expect(browser).toContain("join.className = 'mbtn btn-second';");
-    expect(browser).toContain("arch.className = 'mbtn btn-quiet';");
-    expect(browser).toContain("open.className = 'mbtn btn-second';");
-    expect(browser).toContain("copy.className = 'mbtn btn-quiet';");
+    expect(browser).toContain('<button class="mbtn btn-second" id="mfind-go">');
+    expect(browser).toContain('<button class="mbtn btn-second" id="mreset-go">');
+    expect(browser).toContain("go.className = 'mbtn btn-second mgo';");
+    expect(browser).toContain("button.className = 'mbtn btn-quiet mdescription';");
+    // «В архив» / «Восстановить» живут в «Описании» (UIX-10.4): тихая рядом с «Закрыть».
+    const description = read('./matchDescription.ts');
+    expect(description).toContain('class="mbtn btn-quiet" data-description-action');
+    expect(description).toContain('class="mbtn btn-second" data-description-close');
+    expect(read('./matchNumberButton.ts')).toContain("button.className = 'mnumber btn-quiet';");
   });
 
   it('выбранная вкладка — токенами, без мятной заливки', () => {
@@ -409,7 +448,7 @@ describe('три стиля кнопок (UIX-11.1)', () => {
       '#connect .mfbtn.active',
     ];
     for (const sel of sels) {
-      const body = GAME_RULES.find((r) => r.sel === sel)?.body ?? '';
+      const body = rules(GAME).find((r) => r.sel === sel)?.body ?? '';
       expect(body, sel).toContain('var(--sf-sel)');
       expect(body, sel).not.toMatch(/#4fe0b0|--grn/);
     }
@@ -457,7 +496,7 @@ describe('крестик ✕ — красная рамка классом .btn-x
   });
 
   it('вид крестика задан токенами: красная рамка', () => {
-    const own = GAME_RULES.filter((r) => /^\.btn-x(:[\w-]+)?$/.test(r.sel));
+    const own = rules(GAME).filter((r) => /^\.btn-x(:[\w-]+)?$/.test(r.sel));
     expect(own.map((r) => r.sel)).toContain('.btn-x');
     expect(own.find((r) => r.sel === '.btn-x')!.body).toMatch(/border:1px solid var\(--red\)/);
     expect(own.filter((r) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(r.body)).map((r) => r.sel)).toEqual(
@@ -465,12 +504,25 @@ describe('крестик ✕ — красная рамка классом .btn-x
     );
   });
 
-  /** Классы и id крестиков из разметки: правило с ними в последнем звене красит крестик. */
+  it('скос `.btn-cut` не красит: только форма, срез — цветом рамки самой кнопки', () => {
+    const own = rules(GAME).filter((r) => /^\.btn-cut\b/.test(r.sel));
+    expect(own.length).toBeGreaterThanOrEqual(3);
+    for (const { body } of own) {
+      expect(body).not.toMatch(/(?<![-\w])(background|color|box-shadow|opacity)\s*:/);
+      expect(body).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+      for (const m of body.matchAll(/border-(?:top|bottom)-color\s*:\s*([^;]+)/g))
+        expect(m[1]!.trim()).toBe('inherit');
+    }
+  });
+
+  /** Классы и id крестиков из разметки: правило с ними в последнем звене красит крестик.
+   *  `.btn-cut` — модификатор формы (скос углов): срез он обводит цветом рамки самой кнопки
+   *  (`inherit`), поэтому крестик остаётся красным, и в метки он не идёт. */
   const marks = new Set([
     '.btn-x',
     ...[...tags.map(({ tag }) => /class="([^"]*)"/.exec(tag)?.[1] ?? ''), ...made.map((x) => x.cls)]
       .flatMap((cls) => cls.split(/\s+/))
-      .filter((c) => c && !/^(btn-x|danger)$/.test(c))
+      .filter((c) => c && !/^(btn-x|danger|btn-cut)$/.test(c))
       .map((c) => `.${c}`),
     ...tags.flatMap(({ tag }) => [...tag.matchAll(/\bid="([\w-]+)"/g)].map((m) => `#${m[1]}`)),
   ]);
@@ -486,7 +538,7 @@ describe('крестик ✕ — красная рамка классом .btn-x
           const s = subject(part);
           if (/:not\([^)]*\.btn-x\b/.test(s)) return false; // правило явно обходит крестики
           const bare = s.replace(/::?[\w-]+(\([^)]*\))?/g, '');
-          if (name === 'build.mjs' && part === s && bare === '.btn-x') return false; // сам вид
+          if (name === 'styles/*.css' && part === s && bare === '.btn-x') return false; // сам вид
           return [...bare.matchAll(/[.#][\w-]+/g)].some((m) => marks.has(m[0]));
         }),
       )

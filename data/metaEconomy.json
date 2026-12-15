@@ -1,11 +1,169 @@
 {
-  "version": "meta-v0.1",
+  "version": "meta-v0.3",
+  "finalMatch": {
+    "version": 1,
+    "scoreDivisor": 2,
+    "maxSovereigns": 100,
+    "baseWarrants": 5,
+    "killsPerWarrant": 5,
+    "veteranPointsPerMaterial": 10,
+    "veteranMaterialCap": 3,
+    "moduleChance": 0.05,
+    "modulePool": [
+      {
+        "defId": "targeting_array",
+        "weight": 3
+      },
+      {
+        "defId": "shield_booster",
+        "weight": 3
+      },
+      {
+        "defId": "siege_platform",
+        "weight": 2
+      },
+      {
+        "defId": "tractor_beam",
+        "weight": 2
+      },
+      {
+        "defId": "repair_tender",
+        "weight": 2
+      },
+      {
+        "defId": "mine_layer",
+        "weight": 2
+      },
+      {
+        "defId": "rocket_mine_layer",
+        "weight": 1
+      }
+    ],
+    "minimumOrders": 2,
+    "minimumContribution": 1,
+    "finalPresence": 0.25,
+    "presenceGraceMs": 1800000,
+    "maxAbsenceMs": 172800000,
+    "baseMaterialCount": 3,
+    "materialPool": [
+      {
+        "materialId": "ferroalloys",
+        "weight": 30
+      },
+      {
+        "materialId": "technical_composites",
+        "weight": 20
+      },
+      {
+        "materialId": "control_circuits",
+        "weight": 20
+      },
+      {
+        "materialId": "energy_cells",
+        "weight": 15
+      },
+      {
+        "materialId": "construction_blocks",
+        "weight": 10
+      },
+      {
+        "materialId": "engineering_kits",
+        "weight": 3
+      },
+      {
+        "materialId": "technology_archives",
+        "weight": 1
+      },
+      {
+        "materialId": "command_cores",
+        "weight": 1
+      }
+    ]
+  },
   "materials": {
+    "card_speed_5m": {"nameKey": "arsenal.card.speedup", "purpose": "card", "card": {"kind": "speedup", "hours": 0.08333333333333333}},
+    "card_resources_5m": {"nameKey": "shop.wheel.universal", "purpose": "card", "card": {"kind": "resources", "hours": 0.08333333333333333}},
+    "card_metal_5m": {"nameKey": "hud.resource.metal", "purpose": "card", "card": {"kind": "resources", "hours": 0.08333333333333333, "resource": "metal"}},
+    "card_credits_5m": {"nameKey": "hud.resource.credits", "purpose": "card", "card": {"kind": "resources", "hours": 0.08333333333333333, "resource": "credits"}},
+    "card_food_5m": {"nameKey": "hud.resource.food", "purpose": "card", "card": {"kind": "resources", "hours": 0.08333333333333333, "resource": "food"}},
+    "card_energy_5m": {"nameKey": "hud.resource.energy", "purpose": "card", "card": {"kind": "resources", "hours": 0.08333333333333333, "resource": "energy"}},
+    "card_microelectronics_5m": {"nameKey": "hud.resource.microelectronics", "purpose": "card", "card": {"kind": "resources", "hours": 0.08333333333333333, "resource": "microelectronics"}},
+    "card_speed_30m": {"nameKey": "arsenal.card.speedup", "purpose": "card", "card": {"kind": "speedup", "hours": 0.5}},
+    "card_resources_30m": {"nameKey": "shop.wheel.universal", "purpose": "card", "card": {"kind": "resources", "hours": 0.5}},
+    "card_metal_30m": {"nameKey": "hud.resource.metal", "purpose": "card", "card": {"kind": "resources", "hours": 0.5, "resource": "metal"}},
+    "card_credits_30m": {"nameKey": "hud.resource.credits", "purpose": "card", "card": {"kind": "resources", "hours": 0.5, "resource": "credits"}},
+    "card_food_30m": {"nameKey": "hud.resource.food", "purpose": "card", "card": {"kind": "resources", "hours": 0.5, "resource": "food"}},
+    "card_energy_30m": {"nameKey": "hud.resource.energy", "purpose": "card", "card": {"kind": "resources", "hours": 0.5, "resource": "energy"}},
+    "card_microelectronics_30m": {"nameKey": "hud.resource.microelectronics", "purpose": "card", "card": {"kind": "resources", "hours": 0.5, "resource": "microelectronics"}},
+    "card_metal_60m": {"nameKey": "hud.resource.metal", "purpose": "card", "card": {"kind": "resources", "hours": 1.0, "resource": "metal"}},
+    "card_credits_60m": {"nameKey": "hud.resource.credits", "purpose": "card", "card": {"kind": "resources", "hours": 1.0, "resource": "credits"}},
+    "card_food_60m": {"nameKey": "hud.resource.food", "purpose": "card", "card": {"kind": "resources", "hours": 1.0, "resource": "food"}},
+    "card_energy_60m": {"nameKey": "hud.resource.energy", "purpose": "card", "card": {"kind": "resources", "hours": 1.0, "resource": "energy"}},
+    "card_microelectronics_60m": {"nameKey": "hud.resource.microelectronics", "purpose": "card", "card": {"kind": "resources", "hours": 1.0, "resource": "microelectronics"}},
+    "card_speed_3h": {"nameKey": "arsenal.card.speedup", "purpose": "card", "card": {"kind": "speedup", "hours": 3.0}},
+    "card_resources_3h": {"nameKey": "shop.wheel.universal", "purpose": "card", "card": {"kind": "resources", "hours": 3}},
+    "card_metal_180m": {"nameKey": "hud.resource.metal", "purpose": "card", "card": {"kind": "resources", "hours": 3.0, "resource": "metal"}},
+    "card_credits_180m": {"nameKey": "hud.resource.credits", "purpose": "card", "card": {"kind": "resources", "hours": 3.0, "resource": "credits"}},
+    "card_food_180m": {"nameKey": "hud.resource.food", "purpose": "card", "card": {"kind": "resources", "hours": 3.0, "resource": "food"}},
+    "card_energy_180m": {"nameKey": "hud.resource.energy", "purpose": "card", "card": {"kind": "resources", "hours": 3.0, "resource": "energy"}},
+    "card_microelectronics_180m": {"nameKey": "hud.resource.microelectronics", "purpose": "card", "card": {"kind": "resources", "hours": 3.0, "resource": "microelectronics"}},
+    "card_speed_6h": {"nameKey": "arsenal.card.speedup", "purpose": "card", "card": {"kind": "speedup", "hours": 6.0}},
+    "card_resources_6h": {"nameKey": "shop.wheel.universal", "purpose": "card", "card": {"kind": "resources", "hours": 6}},
+    "card_metal_360m": {"nameKey": "hud.resource.metal", "purpose": "card", "card": {"kind": "resources", "hours": 6.0, "resource": "metal"}},
+    "card_credits_360m": {"nameKey": "hud.resource.credits", "purpose": "card", "card": {"kind": "resources", "hours": 6.0, "resource": "credits"}},
+    "card_food_360m": {"nameKey": "hud.resource.food", "purpose": "card", "card": {"kind": "resources", "hours": 6.0, "resource": "food"}},
+    "card_energy_360m": {"nameKey": "hud.resource.energy", "purpose": "card", "card": {"kind": "resources", "hours": 6.0, "resource": "energy"}},
+    "card_microelectronics_360m": {"nameKey": "hud.resource.microelectronics", "purpose": "card", "card": {"kind": "resources", "hours": 6.0, "resource": "microelectronics"}},
+    "card_resources_8h": {"nameKey": "shop.wheel.universal", "purpose": "card", "card": {"kind": "resources", "hours": 8}},
+    "card_metal_480m": {"nameKey": "hud.resource.metal", "purpose": "card", "card": {"kind": "resources", "hours": 8.0, "resource": "metal"}},
+    "card_credits_480m": {"nameKey": "hud.resource.credits", "purpose": "card", "card": {"kind": "resources", "hours": 8.0, "resource": "credits"}},
+    "card_food_480m": {"nameKey": "hud.resource.food", "purpose": "card", "card": {"kind": "resources", "hours": 8.0, "resource": "food"}},
+    "card_energy_480m": {"nameKey": "hud.resource.energy", "purpose": "card", "card": {"kind": "resources", "hours": 8.0, "resource": "energy"}},
+    "card_microelectronics_480m": {"nameKey": "hud.resource.microelectronics", "purpose": "card", "card": {"kind": "resources", "hours": 8.0, "resource": "microelectronics"}},
+    "card_speed_12h": {"nameKey": "arsenal.card.speedup", "purpose": "card", "card": {"kind": "speedup", "hours": 12.0}},
+    "card_resources_12h": {"nameKey": "shop.wheel.universal", "purpose": "card", "card": {"kind": "resources", "hours": 12}},
+    "card_metal_720m": {"nameKey": "hud.resource.metal", "purpose": "card", "card": {"kind": "resources", "hours": 12.0, "resource": "metal"}},
+    "card_credits_720m": {"nameKey": "hud.resource.credits", "purpose": "card", "card": {"kind": "resources", "hours": 12.0, "resource": "credits"}},
+    "card_food_720m": {"nameKey": "hud.resource.food", "purpose": "card", "card": {"kind": "resources", "hours": 12.0, "resource": "food"}},
+    "card_energy_720m": {"nameKey": "hud.resource.energy", "purpose": "card", "card": {"kind": "resources", "hours": 12.0, "resource": "energy"}},
+    "card_microelectronics_720m": {"nameKey": "hud.resource.microelectronics", "purpose": "card", "card": {"kind": "resources", "hours": 12.0, "resource": "microelectronics"}},
+
     "ferroalloys": { "nameKey": "meta.material.ferroalloys" },
     "technical_composites": { "nameKey": "meta.material.technical_composites" },
     "control_circuits": { "nameKey": "meta.material.control_circuits" },
     "energy_cells": { "nameKey": "meta.material.energy_cells" },
-    "technology_archives": { "nameKey": "meta.material.technology_archives" }
+    "technology_archives": { "nameKey": "meta.material.technology_archives" },
+    "construction_blocks": {
+      "nameKey": "meta.material.construction_blocks",
+      "purpose": "corporation"
+    },
+    "engineering_kits": { "nameKey": "meta.material.engineering_kits", "purpose": "corporation" },
+    "command_cores": { "nameKey": "meta.material.command_cores", "purpose": "corporation" },
+    "card_speed_15m": {
+      "nameKey": "meta.card.speed_15m",
+      "purpose": "card",
+      "card": { "kind": "speedup", "hours": 0.25 }
+    },
+    "card_speed_1h": {
+      "nameKey": "meta.card.speed_1h",
+      "purpose": "card",
+      "card": { "kind": "speedup", "hours": 1 }
+    },
+    "card_speed_8h": {
+      "nameKey": "meta.card.speed_8h",
+      "purpose": "card",
+      "card": { "kind": "speedup", "hours": 8 }
+    },
+    "card_resources_1h": {
+      "nameKey": "meta.card.resources_1h",
+      "purpose": "card",
+      "card": { "kind": "resources", "hours": 1, "units": 500 }
+    },
+    "card_resources_4h": {
+      "nameKey": "meta.card.resources_4h",
+      "purpose": "card",
+      "card": { "kind": "resources", "hours": 4, "units": 1500 }
+    }
   },
   "recipes": {
     "siege_platform": {
@@ -15,6 +173,11 @@
     },
     "targeting_array": {
       "defId": "targeting_array",
+      "ingredients": { "ferroalloys": 10, "control_circuits": 25, "energy_cells": 4 },
+      "salvage": { "ferroalloys": 2, "control_circuits": 6, "energy_cells": 1 }
+    },
+    "intercept_turret": {
+      "defId": "intercept_turret",
       "ingredients": { "ferroalloys": 10, "control_circuits": 25, "energy_cells": 4 },
       "salvage": { "ferroalloys": 2, "control_circuits": 6, "energy_cells": 1 }
     },
@@ -47,9 +210,35 @@
         "technology_archives": 1
       },
       "salvage": { "ferroalloys": 7, "control_circuits": 5, "energy_cells": 4 }
+    },
+    "cloak_field": {
+      "defId": "cloak_field",
+      "ingredients": {
+        "technical_composites": 25,
+        "control_circuits": 25,
+        "energy_cells": 16,
+        "technology_archives": 1
+      },
+      "salvage": { "technical_composites": 6, "control_circuits": 6, "energy_cells": 4 }
+    },
+    "revival_pod": {
+      "defId": "revival_pod",
+      "ingredients": {
+        "technical_composites": 20,
+        "control_circuits": 20,
+        "energy_cells": 20,
+        "technology_archives": 1
+      },
+      "salvage": { "technical_composites": 5, "control_circuits": 5, "energy_cells": 5 }
     }
   },
   "rewards": {
+    "corporationMaterials": {
+      "construction_blocks": 12,
+      "engineering_kits": 5,
+      "command_cores": 1
+    },
+    "activeDayCards": { "card_speed_1h": 1 },
     "materials": {
       "ferroalloys": 20,
       "technical_composites": 14,
@@ -75,7 +264,22 @@
       "finalPresence": 0.25
     }
   },
-  "market": { "minimumAccountXp": 100 },
+  "market": { "minimumAccountXp": 700, "shelf": { "base": 6, "unlockXp": [3850, 6750] }, "closed": true },
+  "likes": { "giverSovereigns": 50 },
+  "graduation": {
+    "modules": ["targeting_array", "shield_booster", "intercept_turret"],
+    "scientists": ["bastion_marshal", "wing_commodore"]
+  },
+  "medals": {
+    "contributionIII": { "sovereigns": 5000, "warrants": 20, "xp": 200 },
+    "academyAct": { "sovereigns": 300, "warrants": 300, "xp": 60 },
+    "grades": {
+      "3": { "sovereigns": 10, "warrants": 20, "xp": 50 },
+      "2": { "sovereigns": 25, "warrants": 50, "xp": 150 },
+      "1": { "sovereigns": 60, "warrants": 120, "xp": 400 }
+    },
+    "sovereignsOnly": []
+  },
   "seasons": [
     {
       "id": "frontier_fleet_2026",
@@ -100,12 +304,109 @@
           "premium": { "labelKey": "meta.reward.portrait", "cosmetic": "frontier_officer_portrait" }
         },
         {
+          "level": 2,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 3,
+          "free": {
+            "labelKey": "meta.reward.materials",
+            "materials": { "technical_composites": 3 }
+          },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 6 } }
+        },
+        {
+          "level": 4,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 5,
+          "free": { "labelKey": "meta.card.resources_4h", "materials": { "card_resources_4h": 1 } },
+          "premium": { "labelKey": "meta.card.speed_8h", "materials": { "card_speed_8h": 1 } }
+        },
+        {
+          "level": 6,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 7,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "energy_cells": 3 } },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 6 } }
+        },
+        {
+          "level": 8,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 9,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
           "level": 10,
           "free": {
             "labelKey": "meta.reward.blueprint_choice",
             "choices": ["mine_layer", "targeting_array", "shield_booster"]
           },
-          "premium": { "labelKey": "meta.reward.ship_skin", "cosmetic": "frontier_cruiser_livery" }
+          "premium": {
+            "labelKey": "meta.reward.portrait_frame",
+            "cosmetic": "frontier_portrait_frame"
+          }
+        },
+        {
+          "level": 11,
+          "free": {
+            "labelKey": "meta.reward.materials",
+            "materials": { "technical_composites": 3 }
+          },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 6 } }
+        },
+        {
+          "level": 12,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 13,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
+          "level": 14,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 15,
+          "free": { "labelKey": "meta.card.resources_4h", "materials": { "card_resources_4h": 1 } },
+          "premium": { "labelKey": "meta.card.speed_8h", "materials": { "card_speed_8h": 1 } }
+        },
+        {
+          "level": 16,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 17,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
+          "level": 18,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 19,
+          "free": {
+            "labelKey": "meta.reward.materials",
+            "materials": { "technical_composites": 3 }
+          },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 6 } }
         },
         {
           "level": 20,
@@ -122,6 +423,54 @@
           "premium": { "labelKey": "meta.reward.banner", "cosmetic": "frontier_profile_banner" }
         },
         {
+          "level": 21,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
+          "level": 22,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 23,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "energy_cells": 3 } },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 6 } }
+        },
+        {
+          "level": 24,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 25,
+          "free": { "labelKey": "meta.reward.medal", "medal": 3 },
+          "premium": { "labelKey": "meta.card.speed_8h", "materials": { "card_speed_8h": 1 } }
+        },
+        {
+          "level": 26,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 27,
+          "free": {
+            "labelKey": "meta.reward.materials",
+            "materials": { "technical_composites": 3 }
+          },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 6 } }
+        },
+        {
+          "level": 28,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 29,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
           "level": 30,
           "free": { "labelKey": "meta.reward.module", "module": "repair_tender" },
           "premium": {
@@ -136,6 +485,51 @@
           }
         },
         {
+          "level": 31,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "energy_cells": 3 } },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 6 } }
+        },
+        {
+          "level": 32,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 33,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
+          "level": 34,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 35,
+          "free": { "labelKey": "meta.card.resources_4h", "materials": { "card_resources_4h": 1 } },
+          "premium": { "labelKey": "meta.card.speed_8h", "materials": { "card_speed_8h": 1 } }
+        },
+        {
+          "level": 36,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 37,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
+          "level": 38,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 39,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "energy_cells": 3 } },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 6 } }
+        },
+        {
           "level": 40,
           "free": { "labelKey": "meta.reward.goal_materials", "goalMaterials": true },
           "premium": {
@@ -144,32 +538,278 @@
           }
         },
         {
+          "level": 41,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
+          "level": 42,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 43,
+          "free": {
+            "labelKey": "meta.reward.materials",
+            "materials": { "technical_composites": 3 }
+          },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "control_circuits": 6 } }
+        },
+        {
+          "level": 44,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 45,
+          "free": { "labelKey": "meta.card.resources_4h", "materials": { "card_resources_4h": 1 } },
+          "premium": { "labelKey": "meta.card.speed_8h", "materials": { "card_speed_8h": 1 } }
+        },
+        {
+          "level": 46,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 47,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "energy_cells": 3 } },
+          "premium": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 6 } }
+        },
+        {
+          "level": 48,
+          "free": { "labelKey": "meta.reward.warrants", "warrants": 50 },
+          "premium": { "labelKey": "meta.card.speed_1h", "materials": { "card_speed_1h": 1 } }
+        },
+        {
+          "level": 49,
+          "free": { "labelKey": "meta.reward.materials", "materials": { "ferroalloys": 3 } },
+          "premium": { "labelKey": "meta.reward.warrants", "warrants": 100 }
+        },
+        {
           "level": 50,
           "free": {
             "labelKey": "meta.reward.final",
             "module": "rocket_mine_layer",
-            "cosmetic": "frontier_completion_mark"
+            "cosmetic": "frontier_completion_mark",
+            "medal": 2
           },
           "premium": {
             "labelKey": "meta.reward.visual_set",
-            "cosmetic": "frontier_admiral_visual_set"
+            "cosmetic": "frontier_admiral_visual_set",
+            "medal": 1
           }
         }
       ],
+      "overflow": {
+        "xp": 400,
+        "reward": {
+          "labelKey": "meta.reward.crate",
+          "materials": {
+            "ferroalloys": 4,
+            "technical_composites": 3,
+            "control_circuits": 3,
+            "energy_cells": 2
+          }
+        }
+      },
       "contracts": [
-        { "id": "week_1_service", "week": 1, "metric": "matches", "target": 3, "xp": 400 },
-        { "id": "week_2_recon", "week": 2, "metric": "recon", "target": 12, "xp": 400 },
-        { "id": "week_3_logistics", "week": 3, "metric": "logistics", "target": 6, "xp": 400 },
-        { "id": "week_4_defense", "week": 4, "metric": "defense", "target": 6, "xp": 400 },
-        { "id": "week_5_objectives", "week": 5, "metric": "objectives", "target": 6, "xp": 400 },
-        { "id": "week_6_service", "week": 6, "metric": "matches", "target": 5, "xp": 400 },
-        { "id": "week_7_recon", "week": 7, "metric": "recon", "target": 20, "xp": 400 },
-        { "id": "week_8_logistics", "week": 8, "metric": "logistics", "target": 10, "xp": 400 }
+        { "id": "week_1_service", "week": 1, "metric": "matches", "target": 3, "xp": 300 },
+        {
+          "id": "week_1_logistics_extra",
+          "week": 1,
+          "metric": "logistics",
+          "target": 6,
+          "xp": 250
+        },
+        {
+          "id": "week_1_objectives_extra",
+          "week": 1,
+          "metric": "objectives",
+          "target": 6,
+          "xp": 250
+        },
+        { "id": "week_2_recon", "week": 2, "metric": "recon", "target": 12, "xp": 300 },
+        { "id": "week_2_defense_extra", "week": 2, "metric": "defense", "target": 6, "xp": 250 },
+        { "id": "week_2_matches_extra", "week": 2, "metric": "matches", "target": 2, "xp": 250 },
+        { "id": "week_3_logistics", "week": 3, "metric": "logistics", "target": 6, "xp": 300 },
+        {
+          "id": "week_3_objectives_extra",
+          "week": 3,
+          "metric": "objectives",
+          "target": 8,
+          "xp": 250
+        },
+        { "id": "week_3_recon_extra", "week": 3, "metric": "recon", "target": 14, "xp": 250 },
+        { "id": "week_4_defense", "week": 4, "metric": "defense", "target": 6, "xp": 300 },
+        { "id": "week_4_matches_extra", "week": 4, "metric": "matches", "target": 4, "xp": 250 },
+        {
+          "id": "week_4_logistics_extra",
+          "week": 4,
+          "metric": "logistics",
+          "target": 8,
+          "xp": 250
+        },
+        { "id": "week_5_objectives", "week": 5, "metric": "objectives", "target": 6, "xp": 300 },
+        { "id": "week_5_recon_extra", "week": 5, "metric": "recon", "target": 16, "xp": 250 },
+        { "id": "week_5_defense_extra", "week": 5, "metric": "defense", "target": 10, "xp": 250 },
+        { "id": "week_6_service", "week": 6, "metric": "matches", "target": 5, "xp": 300 },
+        { "id": "week_6_defense_extra", "week": 6, "metric": "defense", "target": 10, "xp": 250 },
+        { "id": "week_6_recon_extra", "week": 6, "metric": "recon", "target": 16, "xp": 250 },
+        { "id": "week_7_recon", "week": 7, "metric": "recon", "target": 20, "xp": 300 },
+        {
+          "id": "week_7_objectives_extra",
+          "week": 7,
+          "metric": "objectives",
+          "target": 12,
+          "xp": 250
+        },
+        {
+          "id": "week_7_logistics_extra",
+          "week": 7,
+          "metric": "logistics",
+          "target": 12,
+          "xp": 250
+        },
+        { "id": "week_8_logistics", "week": 8, "metric": "logistics", "target": 10, "xp": 300 },
+        { "id": "week_8_matches_extra", "week": 8, "metric": "matches", "target": 8, "xp": 250 },
+        { "id": "week_8_defense_extra", "week": 8, "metric": "defense", "target": 12, "xp": 250 }
       ]
     }
   ],
+  "store": {
+    "cardWheel": {"price": 500, "universal": true, "currencyPrizes": [{"amount": 200, "basisPoints": 70}, {"amount": 500, "basisPoints": 25}, {"amount": 1000, "basisPoints": 5}], "tiers": [{"minutes": 5, "resourceUnits": 100, "weight": 450, "quantity": 3}, {"minutes": 30, "resourceUnits": 200, "weight": 270, "quantity": 3}, {"minutes": 60, "resourceUnits": 500, "weight": 150, "quantity": 2}, {"minutes": 180, "resourceUnits": 1000, "weight": 70, "quantity": 1}, {"minutes": 360, "resourceUnits": 2000, "weight": 35, "quantity": 1}, {"minutes": 480, "resourceUnits": 3000, "weight": 20, "quantity": 1}, {"minutes": 720, "resourceUnits": 5000, "weight": 5, "quantity": 1}], "resources": ["metal", "credits", "food", "energy", "microelectronics"]},
+    "modulePrices": {
+      "targeting_array": 180,
+      "intercept_turret": 180,
+      "shield_booster": 180,
+      "repair_tender": 180,
+      "mine_layer": 200,
+      "siege_platform": 220,
+      "tractor_beam": 220,
+      "rocket_mine_layer": 360,
+      "cloak_field": 360,
+      "revival_pod": 300
+    },
+    "offers": {
+      "founder_30": { "category": "premium", "price": 2000, "addon": "founder", "premiumDays": 30 },
+      "match_host_30": { "category": "premium", "price": 2000, "addon": "matchHost", "premiumDays": 30 },
+      "premium_7": { "category": "premium", "price": 149, "premiumDays": 7 },
+      "premium_30": { "category": "premium", "price": 449, "premiumDays": 30 },
+      "premium_90": { "category": "premium", "price": 1090, "premiumDays": 90 },
+      "season_frontier_fleet": {
+        "category": "premium",
+        "price": 690,
+        "premiumSeason": "frontier_fleet_2026"
+      },
+      "pack_defense": {
+        "category": "modules",
+        "modules": ["shield_booster", "repair_tender"],
+        "discountPercent": 15
+      },
+      "pack_assault": {
+        "category": "modules",
+        "modules": ["targeting_array", "siege_platform"],
+        "discountPercent": 15
+      },
+      "pack_control": {
+        "category": "modules",
+        "modules": ["tractor_beam", "mine_layer"],
+        "discountPercent": 15
+      },
+      "pack_full": {
+        "category": "modules",
+        "modules": [
+          "targeting_array",
+          "shield_booster",
+          "repair_tender",
+          "mine_layer",
+          "siege_platform",
+          "tractor_beam",
+          "rocket_mine_layer"
+        ],
+        "discountPercent": 25
+      },
+      "module_targeting_array": { "category": "modules", "modules": ["targeting_array"] },
+      "module_intercept_turret": { "category": "modules", "modules": ["intercept_turret"] },
+      "module_shield_booster": { "category": "modules", "modules": ["shield_booster"] },
+      "module_repair_tender": { "category": "modules", "modules": ["repair_tender"] },
+      "module_mine_layer": { "category": "modules", "modules": ["mine_layer"] },
+      "module_siege_platform": { "category": "modules", "modules": ["siege_platform"] },
+      "module_tractor_beam": { "category": "modules", "modules": ["tractor_beam"] },
+      "module_rocket_mine_layer": { "category": "modules", "modules": ["rocket_mine_layer"] },
+      "module_cloak_field": { "category": "modules", "modules": ["cloak_field"] },
+      "module_revival_pod": { "category": "modules", "modules": ["revival_pod"] },
+      "materials_personal": {
+        "category": "materials",
+        "price": 60,
+        "materials": {
+          "ferroalloys": 5,
+          "technical_composites": 3,
+          "control_circuits": 3,
+          "energy_cells": 2
+        }
+      },
+      "materials_engineer": {
+        "category": "materials",
+        "price": 250,
+        "materials": {
+          "ferroalloys": 25,
+          "technical_composites": 15,
+          "control_circuits": 15,
+          "energy_cells": 10
+        }
+      },
+      "materials_ferroalloys": {
+        "category": "materials",
+        "price": 120,
+        "materials": { "ferroalloys": 30 }
+      },
+      "materials_circuits": {
+        "category": "materials",
+        "price": 150,
+        "materials": { "control_circuits": 25 }
+      },
+      "materials_archives": {
+        "category": "materials",
+        "price": 200,
+        "materials": { "technology_archives": 1 }
+      },
+      "cards_speed_1h_x5": {
+        "category": "materials",
+        "price": 43,
+        "materials": { "card_speed_1h": 5 }
+      },
+      "cards_speed_8h": {
+        "category": "materials",
+        "price": 68,
+        "materials": { "card_speed_8h": 1 }
+      },
+      "cards_resources_4h_x3": {
+        "category": "materials",
+        "price": 102,
+        "materials": { "card_resources_4h": 3 }
+      },
+      "corp_style_imperial_gothic": {
+        "category": "styles",
+        "price": 490,
+        "corpStyle": "imperial_gothic"
+      },
+      "corp_style_high_tech": { "category": "styles", "price": 490, "corpStyle": "high_tech" },
+      "corp_style_soviet_retrofuturism": {
+        "category": "styles",
+        "price": 490,
+        "corpStyle": "soviet_retrofuturism"
+      },
+      "corp_style_imperial": { "category": "styles", "price": 490, "corpStyle": "imperial" },
+      "corp_backdrop_nebula": { "category": "styles", "price": 290, "corpBackdrop": "nebula" },
+      "corp_backdrop_ice_moon": { "category": "styles", "price": 290, "corpBackdrop": "ice_moon" },
+      "corp_backdrop_gas_giant": { "category": "styles", "price": 290, "corpBackdrop": "gas_giant" }
+    },
+    "premium": { "dailySovereigns": 5, "extraDailyAds": 1 }
+  },
   "commerce": {
     "dailyAdLimit": 2,
+    "firstPackFactor": 2.5,
     "products": {
       "supply_personal": {
         "source": "payment",
@@ -182,6 +822,12 @@
       },
       "module_shield_booster": { "source": "payment", "module": "shield_booster" },
       "frontier_fleet_premium": { "source": "payment", "premiumSeason": "frontier_fleet_2026" },
+      "sovereigns_100": { "source": "payment", "sovereigns": 100 },
+      "sovereigns_330": { "source": "payment", "sovereigns": 300, "bonusSovereigns": 30 },
+      "sovereigns_690": { "source": "payment", "sovereigns": 600, "bonusSovereigns": 90 },
+      "sovereigns_1440": { "source": "payment", "sovereigns": 1200, "bonusSovereigns": 240 },
+      "sovereigns_3125": { "source": "payment", "sovereigns": 2500, "bonusSovereigns": 625 },
+      "sovereigns_7800": { "source": "payment", "sovereigns": 6000, "bonusSovereigns": 1800 },
       "rewarded_supply": {
         "source": "rewarded_ad",
         "materials": {
@@ -190,6 +836,11 @@
           "control_circuits": 1,
           "energy_cells": 1
         }
+      },
+      "rewarded_speedup": {
+        "source": "rewarded_ad",
+        "materials": { "card_speed_15m": 1 },
+        "dailyAdLimit": 3
       }
     }
   }

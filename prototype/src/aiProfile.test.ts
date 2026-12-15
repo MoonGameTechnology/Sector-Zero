@@ -31,12 +31,16 @@ const PLAYER_VICTORY_PATHS = ['prototype/src/protoKernel.ts'];
 const read = (p: string): string => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 function game2(): GameState {
-  return newGame({
+  const s = newGame({
     seats: [
       { id: 'p1', name: 'A', faction: 'azure', start: START_CANDIDATES[0]!, ai: true },
       { id: 'p2', name: 'B', faction: 'crimson', start: START_CANDIDATES[1]!, ai: true },
     ],
   });
+  // Keep affordability independent of the profile's decision/skip windows.
+  for (const p of Object.values(s.players))
+    p.resources = { credits: 10000, metal: 10000, microelectronics: 1000, energy: 1000, food: 1000 };
+  return s;
 }
 
 const research = (actions: Action[]): Action[] =>
@@ -116,7 +120,7 @@ describe('профиль бота — сложность соперника', ()
     // У забега нет строки места — место в нём ровно одно (Рой) и выключить его нельзя,
     // — поэтому сложность пришла своей кнопкой рядом с запуском. Сторож по исходнику:
     // вернётся зашитый литерал, и кнопка станет декорацией, которая ничего не меняет.
-    const src = read('prototype/src/main.ts');
+    const src = read('prototype/src/matchLifecycle.ts');
     const from = src.indexOf('function startPvEMatch');
     expect(from, 'startPvEMatch не найден — сторож ослеп').toBeGreaterThan(-1);
     const body = src.slice(from, src.indexOf('\n}', from));

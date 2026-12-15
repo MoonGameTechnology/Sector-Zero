@@ -36,6 +36,7 @@ interface OwnerCalls {
   captures: Array<[string, string]>;
   mines: Array<[string, XY | undefined]>;
   notices: Array<XY | null | undefined>;
+  landings: Array<XY | null | undefined>;
   tells: unknown[];
 }
 
@@ -48,6 +49,7 @@ function mockOwners(rec: OwnerCalls): void {
     flashProvince: (node: string, owner: string) => void rec.captures.push([node, owner]),
     flashMines: (node: string, position: XY | undefined) => void rec.mines.push([node, position]),
     noticeFlash: (at: XY | null | undefined) => void rec.notices.push(at),
+    flashLanding: (at: XY | null | undefined) => void rec.landings.push(at),
   }));
   vi.doMock('./orderPipeline', () => ({
     tellSteward: (kind: StewardEvent, p: Record<string, unknown>) =>
@@ -62,7 +64,7 @@ function mockOwners(rec: OwnerCalls): void {
 // греется один раз; тесты после `vi.resetModules()` берут его из кеша трансформаций.
 beforeAll(async () => {
   vi.stubGlobal('__PLAYER_BUILD__', false);
-  mockOwners({ shots: [], captures: [], mines: [], notices: [], tells: [] });
+  mockOwners({ shots: [], captures: [], mines: [], notices: [], landings: [], tells: [] });
   await import('./eventFeed');
   vi.unstubAllGlobals();
 }, 60_000);
@@ -140,6 +142,7 @@ async function boot(opts: { fog?: boolean } = {}) {
     captures: [] as Array<[string, string]>,
     mines: [] as Array<[string, XY | undefined]>,
     notices: [] as Array<XY | null | undefined>,
+    landings: [] as Array<XY | null | undefined>,
     pulses: 0,
     jumps: [] as string[],
   };
@@ -156,6 +159,7 @@ async function boot(opts: { fog?: boolean } = {}) {
     net: () => false,
     contacts: () => [],
     sight: () => [],
+    planets: () => Object.values(env.s.planets),
   });
   if (opts.fog !== false) fog.refreshVision();
   const geometry = await import('./fleetGeometry');
@@ -181,8 +185,8 @@ async function boot(opts: { fog?: boolean } = {}) {
     pulseAlly: () => void env.pulses++,
   });
   const format = await import('./format');
-  /** Тексты ленты без метки времени. */
-  const lines = () => feed.logLines.map((l) => l.split(' · ').slice(1).join(' · '));
+  /** Тексты ленты. */
+  const lines = () => feed.logLines.map((l) => l.msg);
   return { feed, fog, env, format, lines };
 }
 
@@ -233,10 +237,10 @@ function stubToasts() {
 }
 
 describe('REFM-230 — строка ленты', () => {
-  it('пишет игровую метку в журнал и событие — в сводку возвращения', async () => {
-    const { feed, env, format } = await boot();
+  it('пишет игровое время в журнал и событие — в сводку возвращения', async () => {
+    const { feed, env } = await boot();
     feed.note('взрыв', 'A');
-    expect(feed.logLines).toEqual([`${format.gameStamp(env.s.time)} · взрыв`]);
+    expect(feed.logLines).toEqual([{ time: env.s.time, msg: 'взрыв', at: 'A' }]);
     expect(feed.eventLog).toEqual([{ at: env.s.time, text: 'взрыв', anchor: 'A' }]);
   });
 
@@ -259,7 +263,7 @@ describe('REFM-230 — строка ленты', () => {
     const total = log.EVENT_LOG_MAX + 5;
     for (let i = 0; i < total; i++) feed.note(`n${i}`);
     expect(feed.logLines).toHaveLength(log.LOG_LINES);
-    expect(feed.logLines.at(-1)).toMatch(/ · n84$/);
+    expect(feed.logLines.at(-1)!.msg).toBe('n84');
     expect(feed.eventLog).toHaveLength(log.EVENT_LOG_MAX);
     expect(feed.eventLog[0]!.text).toBe('n5');
   });
@@ -368,6 +372,155 @@ describe('REFM-230 — бои', () => {
   });
 });
 
+describe('рапорт о своём бое и потери вне боя (решение владельца 2026-11-01)', () => {
+  /** Орбитальный бой у N: мой F1 против четырёх фрегатов F2. */
+  function battleAtN(env: { s: GameState }, foes: number): void {
+    env.s.fleets.F2 = { ...fleet('F2', 'p2', 'N'), units: [{ unit: 'frigate', count: foes }] } as Fleet;
+    env.s.fleets.F1 = { ...env.s.fleets.F1!, location: 'N', battleId: 'b1' } as Fleet;
+    env.s.battles = {
+      b1: {
+        id: 'b1',
+        location: 'N',
+        phase: 'orbital',
+        round: 0,
+        sides: [
+          { ref: { kind: 'fleet', fleetId: 'F1' }, owner: 'p1', role: 'attacker' },
+          { ref: { kind: 'fleet', fleetId: 'F2' }, owner: 'p2', role: 'defender' },
+        ],
+      },
+    } as unknown as GameState['battles'];
+  }
+
+  it('начало называет врагов, итог — сколько их было, выбито и корпус, следом награды', async () => {
+    const { feed, env, lines } = await boot();
+    battleAtN(env, 4);
+    feed.handleEvents([ev('battle.started', { battleId: 'b1', location: 'N', attacker: 'p1', defender: 'p2' })]);
+    expect(lines()).toEqual([
+      t('log.battle.start', { at: '«N»', phase: t('log.battle.phase.orbit') }) + t('log.battle.start.foes', { n: 4 }),
+    ]);
+    // Раунд: трое пали, мой фрегат ранен.
+    env.s.fleets.F2!.units = [{ unit: 'frigate', count: 1 }];
+    env.s.fleets.F1!.units = [{ unit: 'frigate', count: 1, hp: 20 }];
+    feed.handleEvents([ev('unit.died', { battleId: 'b1', at: 'N', owner: 'p2', unit: 'frigate', count: 3 })]);
+    // Итог: последний пал, бой удалён, выжившему — выслуга и «Искра», мне — очки.
+    delete env.s.fleets.F2;
+    env.s.battles = {};
+    env.s.fleets.F1!.units = [{ unit: 'frigate', count: 1, hp: 20, battles: 1, damageDealt: 30 }];
+    env.s.match = { ...env.s.match, battlePoints: { p1: 20 } };
+    feed.handleEvents([
+      ev('unit.died', { battleId: 'b1', at: 'N', owner: 'p2', unit: 'frigate', count: 1 }),
+      ev('battle.resolved', { battleId: 'b1', location: 'N', winner: 'p1', winners: ['p1'], losers: ['p2'] }),
+    ]);
+    expect(lines().slice(1)).toEqual([
+      t('log.battle.end', { at: '«N»', res: t('log.battle.win', { who: 'Орион' }) }) +
+        t('log.battle.losses', { tally: 'Багровые −4' }) +
+        t('log.battle.foes', { n: 4, k: 4 }) +
+        t('log.battle.hull', { cur: 20, max: 30, pct: 67 }),
+      t('log.battle.reward', {
+        at: '«N»',
+        what: [
+          t('log.battle.reward.points', { sign: '+', n: 20 }),
+          t('log.battle.reward.service', { n: 1 }),
+          t('log.battle.reward.medal', { medal: t('medal.valour.1'), unit: tData('Frigate') }),
+          t('log.battle.reward.medal', { medal: t('medal.service.1'), unit: tData('Frigate') }),
+        ].join(', '),
+      }),
+    ]);
+    expect(feed.logLines.every((l) => l.at === 'N')).toBe(true);
+  });
+
+  it('подкрепление поднимает число врагов, гибель — нет', async () => {
+    const { feed, env, lines } = await boot();
+    battleAtN(env, 2);
+    feed.handleEvents([ev('battle.started', { battleId: 'b1', location: 'N', attacker: 'p1', defender: 'p2' })]);
+    env.s.fleets.F2!.units = [{ unit: 'frigate', count: 5 }]; // вступили ещё трое
+    feed.handleEvents([ev('battle.joined', { battleId: 'b1', location: 'N', owner: 'p2' })]);
+    delete env.s.fleets.F1;
+    env.s.battles = {};
+    feed.handleEvents([
+      ev('unit.died', { battleId: 'b1', at: 'N', owner: 'p1', unit: 'frigate', count: 1 }),
+      ev('battle.resolved', { battleId: 'b1', location: 'N', winner: 'p2', winners: ['p2'], losers: ['p1'] }),
+    ]);
+    // Флота нет — корпуса не называем, наград нет — строки наград нет.
+    expect(lines().at(-1)).toBe(
+      t('log.battle.end', { at: '«N»', res: t('log.battle.win', { who: 'Багровые' }) }) +
+        t('log.battle.losses', { tally: 'Орион −1' }) +
+        t('log.battle.foes', { n: 5, k: 0 }),
+    );
+  });
+
+  it('потери вне боя копятся до тишины и пишутся одной строкой; мины пишут своё', async () => {
+    const { feed, env, lines } = await boot();
+    feed.handleEvents([ev('unit.died', { at: 'A', owner: 'p1', unit: 'militia', count: 2 })]);
+    env.clock += 1000;
+    feed.handleEvents([ev('unit.died', { at: 'A', owner: 'p1', unit: 'militia', count: 1 })]);
+    feed.handleEvents([ev('unit.died', { at: 'N', owner: 'p2', unit: 'frigate', count: 1, killedBy: 'p1' })]);
+    feed.handleEvents([ev('unit.died', { at: 'N', owner: 'p2', unit: 'frigate', count: 9, killedBy: 'p3' })]);
+    expect(lines()).toEqual([]);
+    env.clock += 3000;
+    feed.flushStrayLosses();
+    expect(lines()).toEqual([
+      t('log.stray.lost', { at: '«A»', list: t('log.stray.unit', { n: 3, u: tData('Militia') }) }),
+      t('log.stray.killed', { at: '«N»', list: t('log.stray.unit', { n: 1, u: tData('Frigate') }) }),
+    ]);
+    feed.handleEvents([
+      ev('unit.died', { at: 'A', owner: 'p1', unit: 'frigate', count: 1, killedBy: 'p2' }),
+      ev('mines.triggered', { at: 'A', owner: 'p1', by: ['p2'], lost: 1 }),
+    ]);
+    env.clock += 5000;
+    feed.flushStrayLosses();
+    expect(lines().at(-1)).toBe(t('log.mines.hit', { n: 1 }));
+  });
+});
+
+describe('разведка в журнале (`scoutNews.ts`)', () => {
+  it('первый взгляд — отсчёт; новый чужой мир — строка со всем видимым, без тоста', async () => {
+    const { feed, fog, env, lines } = await boot();
+    const scout = await import('./scoutNews');
+    const host = () => ({ world: env.s, me: 'p1', names: env.names, placeName: (id: string) => `«${id}»` });
+    scout.tickScoutNews(host(), 0);
+    expect(lines()).toEqual([]); // N виден с первого кадра — не новость
+    // Рядом появился чужой мир с гарнизоном, постройкой и флотом на орбите.
+    env.s = {
+      ...env.s,
+      planets: {
+        ...env.s.planets,
+        Q: {
+          ...planet('Q', 40, 'p3'),
+          garrison: [{ unit: 'militia', count: 6 }],
+          buildings: [{ type: 'mine_t1', level: 2 }],
+        } as Planet,
+      },
+      fleets: { ...env.s.fleets, F3: { ...fleet('F3', 'p3', 'Q'), units: [{ unit: 'frigate', count: 3 }] } as Fleet },
+    };
+    fog.refreshVision();
+    scout.tickScoutNews(host(), 500);
+    expect(lines()).toEqual([]); // не чаще раза в секунду
+    scout.tickScoutNews(host(), 1500);
+    expect(lines()).toEqual([
+      t('log.scout.world', {
+        at: '«Q»',
+        who: 'Вега',
+        what: [
+          t('log.scout.garrison', { n: 6 }),
+          t('log.scout.buildings', { list: `${tData('Metal Extractor I')} 2` }),
+          t('log.scout.orbit', { n: 1, k: 3 }),
+        ].join(', '),
+      }),
+    ]);
+    expect(feed.logLines.at(-1)!.at).toBe('Q');
+    // Тот же мир снова — молчание.
+    env.s = { ...env.s };
+    fog.refreshVision();
+    scout.tickScoutNews(host(), 3000);
+    expect(lines()).toHaveLength(1);
+    // Смена матча забывает названное.
+    scout.resetScoutNews();
+    scout.tickScoutNews(host(), 5000);
+    expect(lines()).toHaveLength(1);
+  });
+});
+
 describe('REFM-230 — смена матча', () => {
   it('забывает журнал, сводку, счёт войны и свои бои старого матча', async () => {
     const { feed, env, lines } = await boot();
@@ -378,7 +531,9 @@ describe('REFM-230 — смена матча', () => {
       ev('unit.died', { battleId: 'b2', at: 'A', owner: 'p2', unit: 'frigate', count: 1 }),
     ]);
     expect(feed.killStats.destroyed).toBe(3);
+    const revision = feed.logVersion();
     feed.resetEventFeed();
+    expect(feed.logVersion()).toBeGreaterThan(revision);
     expect([feed.logLines, feed.eventLog, feed.killStats]).toEqual([
       [],
       [],
@@ -395,13 +550,14 @@ describe('REFM-230 — смена матча', () => {
     feed.handleEvents([ev('battle.resolved', { battleId: 'b2', location: 'A' })]);
     expect(lines()).toEqual([t('log.battle.end', { at: '«A»', res: t('log.battle.draw') })]);
     feed.resetEventFeed();
-    // Защита от повторов мерит реальное время, а не матч.
+    // Одинаковое первое событие нового матча должно быть видно сразу.
     feed.note('x');
     feed.resetEventFeed();
     feed.note('x');
+    expect(lines()).toEqual(['x']);
     env.clock += 2000;
     feed.note('x');
-    expect(lines()).toEqual(['x']);
+    expect(lines()).toEqual(['x', 'x']);
   });
 });
 
@@ -545,6 +701,16 @@ describe('REFM-230 — двери игры', () => {
     expect(env.notices).toEqual([{ x: 0, y: 0 }]);
   });
 
+  it('свой десант ступил на мир — вспышка высадки у мира; чужой — нет', async () => {
+    const { feed, env } = await boot();
+    feed.handleEvents([
+      ev('assault.ashore', { fleetId: 'F1', planetId: 'N', owner: 'p1' }),
+      ev('assault.ashore', { fleetId: 'G', planetId: 'A', owner: 'p2' }),
+    ]);
+    expect(env.landings).toEqual([{ x: 60, y: 0 }]);
+    expect(env.notices).toEqual([]);
+  });
+
   it('вахта и герой: рассказ просят только о своём', async () => {
     const { feed, env } = await boot();
     const hours = 3_600_000;
@@ -581,6 +747,8 @@ describe('REFM-230 — двери игры', () => {
 
 describe('REFM-230 — стык с main.ts', () => {
   const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  // Установка партии — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+  const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
   const FEED = readFileSync(new URL('./eventFeed.ts', import.meta.url), 'utf8');
 
   it('main.ts поднимает ленту всеми хуками и не держит её старых определений', () => {
@@ -602,8 +770,10 @@ describe('REFM-230 — стык с main.ts', () => {
       expect(body, hook).toMatch(new RegExp(`\\b${hook}\\b`));
     expect(body).toMatch(/allyPulseUntil = performance\.now\(\) \+ 12_000;/);
     // Смена матча забывает журнал и память боёв старого.
-    const install = /function installMatch\([^)]*\): void \{([\s\S]*?)\n\}/.exec(MAIN)?.[1];
-    expect(install).toMatch(/\bresetEventFeed\(\);/);
+    const install = /export function installMatch\([^)]*\): void \{([\s\S]*?)\n\}/.exec(LIFE)?.[1];
+    expect(install).toContain('resetMatchReports();');
+    expect(MAIN).toMatch(/if \(fanfare\) \{\s*resetMatchReports\(\);/);
+    expect(LIFE).toMatch(/function resetMatchReports\(\): void \{\s*resetEventFeed\(\);/);
     for (const old of [
       /function handleEvents\(/,
       /function note\(/,

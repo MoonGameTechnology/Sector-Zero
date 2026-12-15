@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { defaultAppearance, type PlayerProfile } from '../../packages/protocol/src/playerProfile';
-import { profileSaveBarHtml, profileStudioHtml, type StudioState } from './profileStudio';
+import {
+  defaultAppearance,
+  PROFILE_MEDALS,
+  type PlayerProfile,
+} from '../../packages/protocol/src/playerProfile';
+import {
+  appearanceOf,
+  lookBannerClass,
+  toggleLook,
+  medalEmblem,
+  portraitSrc,
+  profileSaveBarHtml,
+  profileStudioHtml,
+  type StudioState,
+} from './profileStudio';
 import { setLocale } from '../../localization/runtime';
+import { LOOK_PORTRAITS, PORTRAITS, RESPECT_MEDAL, TUTORIAL_MEDAL } from './profileArt';
+import { tutorialMedalHtml } from './tutorialMedal';
 
 const state: StudioState = {
   owner: true,
@@ -19,10 +34,11 @@ const profile: PlayerProfile = {
   progress: { wins: 10 },
 };
 describe('profile editor and public portrait', () => {
-  it('offers all forty portraits and exactly fifteen medal positions', () => {
+  it('offers all forty portraits and no empty medal positions', () => {
     const html = profileStudioHtml(profile, state);
     expect([...html.matchAll(/data-portrait="/g)]).toHaveLength(40);
-    expect([...html.matchAll(/data-slot="/g)]).toHaveLength(15);
+    expect(html).not.toContain('data-slot=');
+    expect(html).not.toContain('data-ps="remove"');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(html).not.toContain('<img src=x');
   });
@@ -34,8 +50,50 @@ describe('profile editor and public portrait', () => {
     const cloth = (html: string) => /<div class="ps-cloth".*?<\/div>/.exec(html)?.[0];
     expect(cloth(preview)).toBe(cloth(publicView));
     expect(publicView).not.toMatch(/data-portrait=|data-slot=|data-medal=|data-ps=/);
+    for (const html of [publicView, preview]) {
+      expect(html).toContain('data-award="first" aria-haspopup="dialog"');
+      expect(html).toContain('<span class="ar-art"><span class="ps-medal"');
+      expect(html).toContain('<template><h3>');
+      expect(html).toContain('class="earned" aria-current="true">II · 10');
+      expect(html).toMatch(/<details class="ps-achievements">\s*<summary>[^<]+<\/summary>\s*<details class="ps-medal-section">/);
+      expect(html.match(/<details/g)).toHaveLength(2);
+    }
     expect(publicView).toContain('>II</i>');
     expect(publicView).not.toContain('>III</i>');
+  });
+  it('opens a single-class award with its own requirement and no extra thresholds', () => {
+    setLocale('ru');
+    const slots = [...profile.slots];
+    slots[0] = 'tutorial';
+    const html = profileStudioHtml({ ...profile, slots, progress: { tutorial: 1 } }, { ...state, owner: false });
+    expect(html).toContain('data-award="tutorial" aria-haspopup="dialog"');
+    expect(html).toContain('<b>Выпускник академии</b><small>III степень</small>');
+    expect(html).toContain('Обучение пройдено целиком');
+    expect(html).not.toContain('ps-goals');
+  });
+  it('pins the first five and folds the next ten into two ribbon rows', () => {
+    const full = { ...profile, slots: PROFILE_MEDALS.map((m) => m.id) };
+    const html = profileStudioHtml(full, { ...state, tab: 'medals' });
+    expect([...html.matchAll(/data-slot="/g)]).toHaveLength(15);
+    expect(html).toContain('data-ps="earlier" disabled');
+    expect(html).not.toContain('data-ps="later" disabled');
+    for (const n of [1, 5, 6, 10, 11, 15]) {
+      const pub = profileStudioHtml({ ...full, slots: full.slots.slice(0, n) }, { ...state, owner: false });
+      expect([...pub.matchAll(/class="ps-pin"/g)]).toHaveLength(Math.min(n, 5));
+      expect([...pub.matchAll(/class="ps-ribbon"/g)]).toHaveLength(Math.max(0, n - 5));
+      expect([...pub.matchAll(/class="ps-ribbons"/g)]).toHaveLength(Math.ceil(n / 5) - 1);
+    }
+  });
+  it('every medal tells the chest rack where its ribbon starts', () => {
+    for (const { id } of PROFILE_MEDALS) {
+      const style = /style="([^"]*)"/.exec(medalEmblem(id, 3))?.[1] ?? '';
+      const rx = Number(/--rx:([\d.]+)/.exec(style)?.[1]);
+      const ry = Number(/--ry:([\d.]+)/.exec(style)?.[1]);
+      expect(rx, id).toBeGreaterThan(0.4);
+      expect(rx, id).toBeLessThan(0.6);
+      expect(ry, id).toBeGreaterThan(0);
+      expect(ry, id).toBeLessThan(0.15);
+    }
   });
   it('English and Russian both localize the collection and grade guidance', () => {
     for (const locale of ['en', 'ru'] as const) {
@@ -67,7 +125,7 @@ describe('profile tabs, collection order and save bar (UIX-15.3)', () => {
     expect(panel(html, 'medals')).toContain('hidden');
     expect(panel(html, 'career')).toContain('hidden');
     expect(panelBody(html, 'portrait')).toContain('data-portrait="1"');
-    expect(panelBody(html, 'medals')).toContain('data-slot="0"');
+    expect(panelBody(html, 'medals')).not.toContain('data-slot=');
     expect(panelBody(html, 'medals')).toContain('data-medal=');
     expect(panelBody(html, 'career')).toContain('career');
   });
@@ -103,10 +161,31 @@ describe('profile tabs, collection order and save bar (UIX-15.3)', () => {
       (m) => m[1],
     );
     expect(order[0]).toBe('service');
-    expect(order).toHaveLength(12);
+    expect(order).toHaveLength(15); // «Слово чести» (likes) joined 2026-12-02
     const card = /<button data-medal="service"[^>]*>/.exec(profileStudioHtml(veteran, state))?.[0];
     expect(card).toContain('--p:25%'); // 25 of the 100 matches for grade II
     expect(card).not.toContain('locked');
+  });
+
+  it('the tutorial medal wears its own art and opens with the course', () => {
+    const graduate = { ...profile, progress: { tutorial: 1 } };
+    const card =
+      /<button data-medal="tutorial".*?<\/button>/.exec(profileStudioHtml(graduate, state))?.[0] ??
+      '';
+    expect(card).toContain(TUTORIAL_MEDAL);
+    expect(card).not.toContain('<i>');
+    expect(card).not.toContain('locked');
+    const locked = /<button data-medal="tutorial"[^>]*>/.exec(
+      profileStudioHtml(profile, state),
+    )?.[0];
+    expect(locked).toContain('locked');
+    for (const locale of ['en', 'ru'] as const) {
+      setLocale(locale);
+      const win = tutorialMedalHtml('later');
+      expect(win).toContain(TUTORIAL_MEDAL);
+      expect(win).not.toMatch(/profile\.(tutorial|medal)\./);
+      expect(tutorialMedalHtml('saving')).toMatch(/role="status" aria-live="polite"><\/p>/);
+    }
   });
 
   it('the save bar exists only for the owner with unsaved changes', () => {
@@ -122,5 +201,65 @@ describe('profile tabs, collection order and save bar (UIX-15.3)', () => {
     expect(profileStudioHtml(profile, { ...state, dirty: true })).not.toMatch(
       /data-ps="(save|cancel)"/,
     );
+  });
+});
+
+describe('respect medal (likes, owner 2026-12-02)', () => {
+  it('wears its own art and, unlike the single-class medals, shows its degree', () => {
+    const liked = { ...profile, progress: { likes: 120 } };
+    const card = /<button data-medal="respect".*?<\/button>/.exec(profileStudioHtml(liked, state))?.[0] ?? '';
+    expect(card).toContain(RESPECT_MEDAL);
+    expect(card).toContain('<i>II</i>');
+    expect(card).not.toContain('locked');
+  });
+});
+
+describe('season looks on the card (owner 2026-11-26)', () => {
+  const dressed: PlayerProfile = {
+    ...profile,
+    portrait: 7,
+    look: { portrait: 'frontier_officer_portrait', frame: 'frontier_portrait_frame' },
+    ownedLooks: ['frontier_officer_portrait', 'frontier_portrait_frame', 'frontier_profile_banner'],
+    seasonMedals: [{ seasonId: 'frontier_fleet_2026', grade: 1 }],
+  };
+  it('a worn season portrait replaces the numbered one, and the frame dresses the stage', () => {
+    expect(portraitSrc(dressed)).toBe(LOOK_PORTRAITS.frontier_officer_portrait);
+    expect(portraitSrc({ portrait: 7 })).toBe(PORTRAITS[6]);
+    const html = profileStudioHtml(dressed, { ...state, preview: true });
+    expect(html).toContain('ps-stage look-frame');
+    expect(html).toContain(`src="${LOOK_PORTRAITS.frontier_officer_portrait}"`);
+    expect(lookBannerClass(dressed)).toBe('');
+    expect(lookBannerClass({ look: { banner: 'frontier_profile_banner' } })).toBe(' look-banner');
+  });
+  it('the owner toggles only owned looks; nothing to wear means no season block', () => {
+    setLocale('ru');
+    const html = profileStudioHtml(dressed, state);
+    expect(html).toContain('<h3>Сезон</h3>');
+    expect(html).toMatch(/data-look="frontier_officer_portrait"\s+aria-pressed="true"/);
+    expect(html).toMatch(/data-look="frontier_profile_banner"\s+aria-pressed="false"/);
+    expect(profileStudioHtml(profile, state)).not.toContain('data-look=');
+  });
+  it('a toggle wears an owned look, replaces its kind, and takes it off on a second press', () => {
+    expect(toggleLook(dressed, 'frontier_profile_banner')).toEqual({
+      look: { ...dressed.look, banner: 'frontier_profile_banner' },
+      stage: false,
+    });
+    expect(toggleLook(dressed, 'frontier_officer_portrait')).toEqual({
+      look: { frame: 'frontier_portrait_frame' },
+      stage: true,
+    });
+    expect(toggleLook({ ...dressed, ownedLooks: [] }, 'frontier_profile_banner')).toBeNull();
+    expect(toggleLook(dressed, 'livery')).toBeNull();
+    expect(appearanceOf({ ...dressed, look: {} })).not.toHaveProperty('look');
+    expect(appearanceOf(dressed).look).toEqual(dressed.look);
+  });
+  it('season medals show on the public card, highest degree', () => {
+    setLocale('ru');
+    const html = profileStudioHtml(dressed, { ...state, owner: false });
+    expect(html).toContain('ps-season-medal');
+    expect(html).toContain('data-award="season-frontier_fleet_2026" aria-haspopup="dialog"');
+    expect(html).toContain('Пограничный флот · Уровень 50 · Флотский пропуск');
+    expect(html).toContain('Медаль сезона · I степень');
+    expect(html).not.toContain('data-look=');
   });
 });

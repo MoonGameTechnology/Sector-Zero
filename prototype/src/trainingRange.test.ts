@@ -43,9 +43,10 @@ describe('учебный полигон: исход', () => {
     expect(s.match.status).not.toBe('ended');
   });
 
-  it('взяты пост и планета-цель — победа игрока, даже без маяка и разведки', () => {
+  it('взяты пост и планета-цель — ещё не победа: исход объявляет сценарий после контратаки (TRN-3)', () => {
     const s = advance(take(start(), ['outpost', 'target']), 2 * HOUR).state;
-    expect({ status: s.match.status, winner: s.match.winner }).toEqual({ status: 'ended', winner: 'p1' });
+    expect(s.match.status).not.toBe('ended');
+    expect(s.players.p2?.status).toBe('active'); // противник без миров не выбывает
     const rows = missionRows(trainingObjectives(), s, 'p1');
     expect(rows.find((r) => r.id === 'mission.training-beacon')?.complete).toBe(false);
   });
@@ -104,7 +105,8 @@ describe('учебный полигон: герой экспедиции', () =>
   });
 
   it('кнопка «Обучение» готовит мир тем же правилом, что и главы', () => {
-    const src = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+    // Запуск полигона — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+    const src = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
     const body = /function startTraining\(\)[^{]*\{([\s\S]*?)\n\}/.exec(src)?.[1] ?? '';
     expect(body).toContain('prepareSectorZeroRun(trainingState(data), sectorProgress, data)');
   });

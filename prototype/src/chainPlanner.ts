@@ -138,11 +138,11 @@ export function applyMenuAction(
     case 'assault':
       return point.kind === 'enemy' ? push([{ kind: 'assault' }]) : null;
     case 'ability': {
-      if (!ability || room < 1) return null;
+      if (!ability || room < 1 || (ability.id === 'pursuit' && point.kind !== 'fleet')) return null;
       steps.push({
         kind: 'ability',
         abilityId: ability.id,
-        ...(ability.ranged && point.kind !== 'fleet' ? { target: point.id } : {}),
+        ...(ability.ranged && (point.kind !== 'fleet' || ability.id === 'pursuit') ? { target: point.id } : {}),
       });
       gestures.push(1);
       return { steps, gestures };
@@ -184,17 +184,16 @@ export function chainMenuItems(
     const ok = can('assault');
     items.push({ act: 'assault', label: `⚔ ${t('cmd.assault')}`, disabled: !ok, why: fullWhy(ok) });
   }
-  if (point.kind !== 'fleet') {
-    for (const ab of opts.abilities) {
-      const ok = ab.cdH <= 0 && can('ability', ab);
-      items.push({
-        act: 'ability',
-        ability: ab.id,
-        label: `★ ${ab.name}${ab.cdH > 0 ? ` ${t('hero.abil.cooldown', { h: fmtCd(ab.cdH) })}` : ''}`,
-        disabled: !ok,
-        ...(ab.desc ? { hint: ab.desc } : {}),
-      });
-    }
+  for (const ab of opts.abilities) {
+    if ((point.kind === 'fleet') !== (ab.id === 'pursuit')) continue;
+    const ok = ab.cdH <= 0 && can('ability', ab);
+    items.push({
+      act: 'ability',
+      ability: ab.id,
+      label: `★ ${ab.name}${ab.cdH > 0 ? ` ${t('hero.abil.cooldown', { h: fmtCd(ab.cdH) })}` : ''}`,
+      disabled: !ok,
+      ...(ab.desc ? { hint: ab.desc } : {}),
+    });
   }
   return items;
 }
@@ -304,7 +303,7 @@ export function chainStripHtml(m: ChainStripModel): string {
     btn('chundo', '⟲', t('chain.undo'), !m.canUndo) +
     btn('chhome', '⌂', t('tgt.step.home'), !m.canHome) +
     btn('chsend', '✓', m.clearMode ? t('tgt.clear') : t('tgt.send'), !m.canSend, 'btn-main') +
-    btn('chexit', '✕', t('ping.cancel'), false, 'btn-second danger')
+    btn('chexit', '✕', t('ping.cancel'), false, 'btn-second warning')
   );
 }
 

@@ -1,0 +1,73 @@
+/* Игровой выпадающий список (заказ владельца 2026-11-19): `prototype/src/gameSelect.ts`, место —
+   `decisions/selectPopup.ts`. Нативный `<select>` нажатий не принимает: их ловит список игры, а
+   окно Android или системы так не открывается. Клавиатура работает с полем как прежде. */
+select:not([data-native-select]) {
+  pointer-events: none;
+}
+/* Прозрачная подложка: касание мимо закрывает список и не нажимает окно под ним. Слой 80 — над
+   ВСЕМИ окнами, где бывает поле со списком (настройки 59, корпорация и аукцион 60, загрузка
+   карты и вопросы 70): на 55 список вставал под окно настроек, и язык было не сменить (телефон
+   владельца, 2026-11-26). Под комиксом (90) и экранами сбоя запуска. */
+.gsel-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+}
+.gsel-pop {
+  position: fixed;
+  z-index: 81;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-hi);
+  border-radius: 12px;
+  /* Стекло игры (`--glass`), но плотнее: строки списка читаются поверх любого окна. */
+  background: rgb(3 14 18 / 0.97);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  animation: gsel-in 0.12s ease-out;
+}
+.gsel-opt {
+  flex: none;
+  min-height: 48px;
+  padding: 0 12px 0 14px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: var(--fs-body) / 1.3 var(--sf-font);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.gsel-opt.on {
+  border-left-color: var(--cyan);
+  color: var(--cyan);
+  background: rgba(53, 214, 230, 0.08);
+}
+.gsel-opt:hover:not(:disabled),
+.gsel-opt:focus-visible {
+  background: rgba(53, 214, 230, 0.14);
+  outline: none;
+}
+.gsel-opt:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--cyan);
+}
+.gsel-opt:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+@keyframes gsel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gsel-pop {
+    animation: none;
+  }
+}

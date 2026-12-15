@@ -34,7 +34,7 @@ function world(): GameState {
   const s = createInitialState({ seed: 'ft', version: { data: data.version, manifest: '1' } });
   return {
     ...s,
-    players: { p1: { id: 'p1', name: 'p1', faction: 'x', status: 'active', resources: { metal: 9000, credits: 9000 } } },
+    players: { p1: { id: 'p1', name: 'p1', faction: 'x', status: 'active', resources: { metal: 9000, credits: 9000, energy: 9000 } } },
     planets: {
       A: { id: 'A', owner: 'p1', kind: 'asteroid', position: { x: 0, y: 0 }, links: [], resources: {}, buildings: [], garrison: [], traits: [] },
     },
@@ -78,7 +78,8 @@ describe('крепость открывается технологией — р�
     const r = deploy(st, 400 * HOUR);
     expect(r.ok, r.ok ? '' : `отказ ${r.code}`).toBe(true);
     if (!r.ok) return;
-    expect(r.state.planets.A?.kind).toBe('void_station');
+    expect(r.state.planets.A?.kind).toBe('asteroid');
+    expect(r.state.planets['station-A']?.fortress?.assembly).toBeDefined();
   });
 
   it('ПРЕДПОСЫЛКА обязательна — технологию крепости не заказать первой', () => {

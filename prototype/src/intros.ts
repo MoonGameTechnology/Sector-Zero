@@ -19,6 +19,9 @@ export interface IntroCard {
   titleKey: string;
   bodyKey: string;
   trigger: IntroTrigger;
+  /** A mechanic newer than the players who already finished a match: they see it too,
+   *  the veteran skip is for what they already know (ревизия обучения 2026-11-20). */
+  news?: boolean;
 }
 
 /** The advanced systems worth a first-contact card. Panel-open triggers for now;
@@ -93,6 +96,58 @@ export const INTROS: IntroCard[] = [
     titleKey: 'onb.intro.retreat.title',
     bodyKey: 'onb.intro.retreat.body',
   },
+  {
+    // The FIRST accepted patrol order (SHU-6.18): the circle is a radar, and the squadron
+    // dives only on identified targets unless «Бить по радару» is on.
+    id: 'patrol',
+    trigger: 'firstAvailable',
+    titleKey: 'onb.intro.patrol.title',
+    bodyKey: 'onb.intro.patrol.body',
+    news: true,
+  },
+  {
+    // The FIRST wounded ground stack after a ground battle (`decisions/woundedAfterBattle.ts`):
+    // wounds stay until a hospital mends them.
+    id: 'hospital',
+    trigger: 'firstAvailable',
+    titleKey: 'onb.intro.hospital.title',
+    bodyKey: 'onb.intro.hospital.body',
+    news: true,
+  },
+  // ONB-26: first contact with a mechanic an academy act teaches as a chain. `news`: a
+  // veteran may never have played that act, and the card names it only while unpassed.
+  {
+    // The first space battle the player fights (`spaceBattleStarted`).
+    id: 'spaceBattle',
+    trigger: 'firstAvailable',
+    titleKey: 'onb.intro.space-battle.title',
+    bodyKey: 'onb.intro.space-battle.body',
+    news: true,
+  },
+  {
+    // The first battle of three or more sides with the player in it (`inMultiSideBattle`).
+    id: 'multiSide',
+    trigger: 'firstAvailable',
+    titleKey: 'onb.intro.multi-side.title',
+    bodyKey: 'onb.intro.multi-side.body',
+    news: true,
+  },
+  {
+    // The first open of the spy window.
+    id: 'spies',
+    trigger: 'panelOpen',
+    titleKey: 'onb.intro.spies.title',
+    bodyKey: 'onb.intro.spies.body',
+    news: true,
+  },
+  {
+    // The first own planet beyond the control limit.
+    id: 'beyondLimit',
+    trigger: 'firstAvailable',
+    titleKey: 'onb.intro.beyond-limit.title',
+    bodyKey: 'onb.intro.beyond-limit.body',
+    news: true,
+  },
 ];
 
 /** Fast lookup by id. */
@@ -126,7 +181,8 @@ export function markIntroSeen(seen: readonly string[], id: string): string[] {
  * one is a no-op (`card: null`, seen unchanged). Otherwise the intro is marked
  * seen and returned — UNLESS `veteran` is set, in which case it's marked seen
  * silently (`card: null`) so an experienced player is never nagged ("помечено
- * сразу"). Callers persist the returned `seen` and show `card` when present.
+ * сразу"); a `news` card is new to veterans too and still shows. Callers persist the
+ * returned `seen` and show `card` when present.
  */
 export function resolveIntro(
   seen: readonly string[],
@@ -135,5 +191,5 @@ export function resolveIntro(
 ): { card: IntroCard | null; seen: string[] } {
   const card = INTRO_BY_ID[id];
   if (!card || hasSeenIntro(seen, id)) return { card: null, seen: [...seen] };
-  return { card: opts.veteran ? null : card, seen: markIntroSeen(seen, id) };
+  return { card: opts.veteran && !card.news ? null : card, seen: markIntroSeen(seen, id) };
 }

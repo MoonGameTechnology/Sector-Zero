@@ -18,6 +18,7 @@ import {
 import {
   blitGlow as hdBlitGlow,
   blitSphere as hdBlitSphere,
+  prepareSphere as hdPrepareSphere,
 } from '../../packages/client/src/holoDraw';
 import { glowOn } from './graphicsPrefs';
 import { readRaw, writeRaw } from './prefs';
@@ -111,7 +112,11 @@ for (let i = 10; i < 100; i++) {
 
 export const GRID = 'rgba(46,150,160,0.07)';
 export const LOCK = '#7df0d0'; // selection / targeting reticle accent
+// RALLY-2: точка сбора выбранного мира — прямая и флажок оранжевым (заказ владельца 2026-11-12).
+export const RALLY = '#ff9a3c';
 export const HOSTILE = '#ff5a4d'; // «Атака»: цели и путь к ним — красным (заказ владельца 2026-09-24)
+// Штурмовая высадка: дуга капсул, плашка, кольцо-часы и вспышка касания — одним цветом.
+export const ASSAULT_TONE = '#ffb347';
 // RANGE-UX: три вида оружия — три РАЗНЫХ цвета, чтобы круги не сливались в кашу, когда
 // в выделении и артиллерия, и носитель. Линия огня — того же цвета, что круг стрелка.
 export const R_ARTY = '#ffb43a'; // артиллерия: янтарный (как и весь огневой контур в HUD)
@@ -133,7 +138,7 @@ export const TAU = Math.PI * 2;
 
 // Holographic draw primitives (rgba tint, cached glow/sphere sprites) now live in the
 // shared render kit (@void/client · holoDraw.ts, CP0.2 — one render implementation). The
-// prototype keeps thin same-named delegators so every call site is unchanged; they pass the
+// game client keeps thin same-named delegators so every call site is unchanged; they pass the
 // map canvas ctx + current DPR (hooks of `initMapPalette`), and the kit owns the dpr-keyed
 // sprite caches.
 export function blitGlow(color: string, x: number, y: number, r: number, a: number): void {
@@ -149,6 +154,10 @@ export function blitSphere(
   clockMs = 0,
 ): void {
   hdBlitSphere(game.ctx(), game.dpr(), color, x, y, r, a, clockMs);
+}
+/** The sphere of `color` made before a frame needs it (`holoDraw.ts`). */
+export function prepareSphere(color: string): void {
+  hdPrepareSphere(game.ctx(), game.dpr(), color);
 }
 
 // Map-marker geometry / palette, shared so every blip reads the same way.

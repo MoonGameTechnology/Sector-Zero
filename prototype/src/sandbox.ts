@@ -7,8 +7,8 @@
  *  Everything for it lives in THIS file plus a few clearly fenced hooks in the
  *  shared code. To cut the whole feature without a trace:
  *    1. delete this file (prototype/src/sandbox.ts);
- *    2. remove the `<!-- SANDBOX -->` HTML blocks + the CSS block fenced by the
- *       SANDBOX marker comments in prototype/build.mjs;
+ *    2. remove the `<!-- SANDBOX -->` HTML blocks (build.mjs) + the CSS block fenced by the
+ *       SANDBOX marker comments (prototype/styles/05-entry-setup.css);
  *    3. remove the `SANDBOX` import + the fenced hooks in prototype/src/main.ts
  *       (the setup checkbox, the frame-loop `enforceSandbox` call, the fog gate,
  *       the free-build snapshot in the order path, and the `initSandbox(...)`
@@ -282,7 +282,7 @@ export function initSandbox(hooks: SandboxHooks): void {
       <div class="sbx-compare-picks">${pick('left', left, 'sandbox.compare.left')}${pick('right', right, 'sandbox.compare.right')}</div>
       <table class="sbx-compare"><thead><tr><th>${t('sandbox.compare.stat')}</th><th>${esc(displayUnit(left))}</th><th>${esc(displayUnit(right))}</th></tr></thead>
       <tbody><tr><th>${t('sandbox.compare.domain')}</th><td>${domain(left)}</td><td>${domain(right)}</td></tr>
-      ${rows.map(r => `<tr><th>${esc(t(r.label))}</th><td>${r.left}</td><td>${r.right}</td></tr>`).join('')}</tbody></table>`;
+      ${rows.map(r => `<tr><th>${esc(t(r.label))}</th><td>${r.left ?? '—'}</td><td>${r.right ?? '—'}</td></tr>`).join('')}</tbody></table>`;
   }
 
   function render(): void {

@@ -49,7 +49,7 @@ describe('герои за главы Sector Zero', () => {
     const won = { ...p, chaptersWon: ['m2'] };
     const r = grantChapterHeroes(won, ['m1', 'm2'], data);
     expect(r.joined).toEqual([CHAPTER_HEROES[1]]);
-    expect(r.progress.heroes[CHAPTER_HEROES[1]!]).toMatchObject({ level: 1, skills: [] });
+    expect(r.progress.heroes[CHAPTER_HEROES[1]!]).toMatchObject({ level: 1 });
     expect(r.progress.heroes[CHAPTER_HEROES[0]!]).toBeUndefined();
   });
 
@@ -58,7 +58,7 @@ describe('герои за главы Sector Zero', () => {
     const p = {
       ...fresh(),
       chaptersWon: ['m1'],
-      heroes: { ...fresh().heroes, [hero]: { level: 3, skills: ['x'], equipped: [] } },
+      heroes: { ...fresh().heroes, [hero]: { level: 3, equipped: [] } },
     };
     const r = grantChapterHeroes(p, ['m1'], data);
     expect(r.joined).toEqual([]);
@@ -81,7 +81,7 @@ describe('герои за главы Sector Zero', () => {
     const saved = { ...p, objectivesDone: { m1: ['mission.rescue'] } };
     const r = grantChapterHeroes(saved, ['m1'], data, rescues);
     expect(r.joined).toEqual(['scientist']);
-    expect(r.progress.heroes.scientist).toMatchObject({ level: 1, skills: [] });
+    expect(r.progress.heroes.scientist).toMatchObject({ level: 1 });
     expect(r.progress.chaptersWon).toEqual([]); // спасение не выдаёт победу в главе
     // Спасён и глава выиграна — приходит один раз; уже в отряде — не приходит и не сбрасывается.
     expect(grantChapterHeroes({ ...saved, chaptersWon: ['m1'] }, ['m1'], data, rescues).joined).toEqual(['scientist']);
@@ -115,7 +115,7 @@ describe('Учёный — пятый герой (решение владель�
   it('пассивку надевают в Академии, профиль её помнит, в забеге она надета', () => {
     const passive = slottedOf('scientist')[0]!;
     let p = grantChapterHeroes({ ...fresh(), chaptersWon: ['m1'] }, ['m1'], data).progress;
-    expect(sectorHeroSlotItems('scientist', p.heroes.scientist!, data)).toEqual(['scan', passive]);
+    expect(sectorHeroSlotItems('scientist', data)).toEqual(['scan', passive]);
     expect(sectorSlotItem(passive, data)?.name).toBe(data.heroPassives[passive]!.name);
     // Уровень 1 — один слот, в нём «Разведка»: снять её и надеть пассивку.
     p = changeSectorZeroProgress(p, { kind: 'ability', hero: 'scientist', id: 'scan' }, data)!;

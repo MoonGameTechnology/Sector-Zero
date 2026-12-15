@@ -15,6 +15,14 @@ import {
   clampCam,
   centerOn,
   inView,
+  panRange,
+  elasticCam,
+  elasticPull,
+  dragCam,
+  settleCam,
+  ELASTIC_REACH,
+  PAN_SLACK,
+  SLACK_FULL_SCALE,
 } from './camera';
 
 // A portrait play area and a square map — the prototype's typical shape.
@@ -122,6 +130,49 @@ describe('camera — pan clamp & centring', () => {
     const b = worldToScreen(anchor, after, VP, B);
     expect(Math.abs(a.y - b.y)).toBeLessThan(0.02);
   });
+  it('zoomed in, the outermost node can be pulled in to the middle of the play area', () => {
+    // Owner's asks 2026-10-24 and 2026-11-05: the camera stopped too early at the map edge.
+    const left = clampCam({ scale: 5, x: 10_000, y: 10_000 }, VP, B);
+    const tl = worldToScreen({ x: 0, y: 0 }, left, VP, B);
+    expect(tl.x).toBeCloseTo(VP.left + PAN_SLACK * 400, 6);
+    expect(tl.y).toBeCloseTo(VP.top + PAN_SLACK * 800, 6);
+    const right = clampCam({ scale: 5, x: -10_000, y: -10_000 }, VP, B);
+    const br = worldToScreen({ x: 1000, y: 1000 }, right, VP, B);
+    expect(br.x).toBeCloseTo(VP.right - PAN_SLACK * 400, 6);
+    expect(br.y).toBeCloseTo(VP.bottom - PAN_SLACK * 800, 6);
+  });
+
+  it('from the slack-open zoom on, centerOn puts even a corner province in the middle', () => {
+    for (const corner of [
+      { x: 0, y: 0 },
+      { x: 1000, y: 0 },
+      { x: 0, y: 1000 },
+      { x: 1000, y: 1000 },
+    ]) {
+      const cam = centerOn({ scale: 1, x: 0, y: 0 }, corner, SLACK_FULL_SCALE, VP, B);
+      const at = worldToScreen(corner, cam, VP, B);
+      expect(at.x).toBeCloseTo(200, 6);
+      expect(at.y).toBeCloseTo(400, 6);
+    }
+  });
+
+  it('an axis narrower than the play area does not stay locked once zoomed in', () => {
+    // Scale 2: the square map is 752px tall in the 800px area — it used to park centred
+    // on Y, so a top-edge province could not be brought down at all.
+    const cam = clampCam({ scale: 2, x: 0, y: 10_000 }, VP, B);
+    expect(worldToScreen({ x: 500, y: 0 }, cam, VP, B).y).toBeCloseTo(400, 6);
+  });
+
+  it('the slack opens with the zoom: none at the whole-map fit, half way between', () => {
+    const reach = (scale: number) =>
+      worldToScreen({ x: 0, y: 0 }, clampCam({ scale, x: 10_000, y: 0 }, VP, B), VP, B).x;
+    const fit = reach(1);
+    expect(reach(1 + 1e-6) - fit).toBeLessThan(0.01); // no jump off the fit
+    // Half way to full zoom the left edge comes in half the full slack (letterbox is less).
+    expect(reach(1 + (SLACK_FULL_SCALE - 1) / 2)).toBeCloseTo(VP.left + (PAN_SLACK * 400) / 2, 6);
+    expect(reach(SLACK_FULL_SCALE)).toBeCloseTo(VP.left + PAN_SLACK * 400, 6);
+  });
+
   it('parks a smaller-than-viewport axis centred at the min-zoom floor', () => {
     const cam = clampCam({ scale: 1, x: 0, y: 0 }, VP, B);
     // At scale 1 the square map fits the 400px width → its centre sits at the play-area centre.
@@ -170,9 +221,88 @@ describe('camera — edge slack (панель поверх карты)', () => {
   it('zoomAt and centerOn accept the slack (bounded wider, same anchor math)', () => {
     const viaZoom = zoomAt({ scale: 3, x: 0, y: -10_000 }, 200, 400, 1, VP, B, { bottom: 300 });
     expect(viaZoom.y).toBeCloseTo(clampCam({ scale: 3, x: 0, y: -10_000 }, VP, B).y - 300, 6);
-    const c = centerOn({ scale: 1, x: 0, y: 0 }, { x: 500, y: 1000 }, 3, VP, B, { bottom: 300 });
-    const noSlack = centerOn({ scale: 1, x: 0, y: 0 }, { x: 500, y: 1000 }, 3, VP, B);
+    // At the whole-map fit the bare range parks the map; only the panel slack frees it.
+    const c = centerOn({ scale: 1, x: 0, y: 0 }, { x: 500, y: 1000 }, 1, VP, B, { bottom: 300 });
+    const noSlack = centerOn({ scale: 1, x: 0, y: 0 }, { x: 500, y: 1000 }, 1, VP, B);
     expect(c.y).toBeLessThan(noSlack.y); // the bottom-edge target gets closer to centre
+  });
+});
+
+describe('camera — elastic edge (упругий край)', () => {
+  // Owner's ask 2026-10-25: at the map border the camera "hit a wall".
+  const reachX = 400 * ELASTIC_REACH;
+  const atLeftEdge = (): Cam => {
+    const r = panRange(3, VP, B);
+    return { scale: 3, x: r.maxX, y: (r.minY + r.maxY) / 2 };
+  };
+
+  it('inside the pan range the map follows the finger one to one', () => {
+    const r = panRange(3, VP, B);
+    const mid: Cam = { scale: 3, x: (r.minX + r.maxX) / 2, y: (r.minY + r.maxY) / 2 };
+    expect(dragCam(mid, 25, -40, VP, B)).toEqual({ scale: 3, x: mid.x + 25, y: mid.y - 40 });
+  });
+
+  it('past the range the map still moves, slower the further it is pulled, never past the reach', () => {
+    const edge = atLeftEdge();
+    const one = dragCam(edge, 60, 0, VP, B);
+    const two = dragCam(one, 60, 0, VP, B);
+    expect(one.x).toBeGreaterThan(edge.x); // no wall: the camera moves past the range
+    expect(one.x - edge.x).toBeLessThan(60); // ...but less than the finger
+    expect(two.x - one.x).toBeLessThan(one.x - edge.x); // resistance grows
+    const far = dragCam(edge, 100_000, 0, VP, B);
+    expect(far.x - edge.x).toBeLessThan(reachX);
+    expect(far.x - edge.x).toBeGreaterThan(reachX * 0.95);
+  });
+
+  it('pulling back the same way returns the camera exactly where it was', () => {
+    const r = panRange(3, VP, B);
+    const start: Cam = { scale: 3, x: r.maxX - 20, y: r.minY + 10 };
+    const out = dragCam(start, 300, -300, VP, B);
+    const back = dragCam(out, -300, 300, VP, B);
+    expect(back.x).toBeCloseTo(start.x, 6);
+    expect(back.y).toBeCloseTo(start.y, 6);
+  });
+
+  it('a gesture that grabs a stretched camera starts where it is, without a jump', () => {
+    const stretched = dragCam(atLeftEdge(), 200, 0, VP, B);
+    expect(dragCam(stretched, 0, 0, VP, B).x).toBeCloseTo(stretched.x, 6);
+    expect(elasticCam(elasticPull(stretched, VP, B), VP, B).x).toBeCloseTo(stretched.x, 6);
+    // A pinch that begins on it (zero movement) leaves it in place too.
+    const pair = { dist: 120, mid: { x: 200, y: 400 } };
+    const pinched = pinchAt(elasticPull(stretched, VP, B), pair, pair, VP, B, {}, elasticCam);
+    expect(pinched.x).toBeCloseTo(stretched.x, 6);
+  });
+
+  it('a pinch past the edge stretches with the elastic edge and stays hard by default', () => {
+    const edge = atLeftEdge();
+    const start = { dist: 120, mid: { x: 200, y: 400 } };
+    const moved = { dist: 120, mid: { x: 500, y: 400 } };
+    expect(pinchAt(edge, start, moved, VP, B).x).toBeCloseTo(edge.x, 6);
+    const soft = pinchAt(edge, start, moved, VP, B, {}, elasticCam);
+    expect(soft.x).toBeGreaterThan(edge.x);
+    expect(soft.x - edge.x).toBeLessThan(300);
+  });
+
+  it('released, the camera eases back into range and lands exactly on it', () => {
+    let cur = dragCam(atLeftEdge(), 400, 0, VP, B);
+    const target = clampCam(cur, VP, B);
+    let prev = Math.abs(cur.x - target.x);
+    let frames = 0;
+    for (let done = false; !done; frames++) {
+      const step = settleCam(cur, 16, VP, B);
+      cur = step.cam;
+      done = step.done;
+      const gap = Math.abs(cur.x - target.x);
+      expect(gap).toBeLessThanOrEqual(prev); // never overshoots back the other way
+      prev = gap;
+    }
+    expect(cur).toEqual(target);
+    expect(frames).toBeLessThan(30); // under half a second at 60 fps
+  });
+
+  it('a camera at rest inside the range is already settled', () => {
+    const cam = clampCam({ scale: 2, x: 0, y: 0 }, VP, B);
+    expect(settleCam(cam, 16, VP, B)).toEqual({ cam, done: true });
   });
 });
 

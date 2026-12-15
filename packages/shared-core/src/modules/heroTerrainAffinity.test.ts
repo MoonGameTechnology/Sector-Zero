@@ -60,6 +60,9 @@ const data: GameData = parseGameData({
     nameless: { name: 'Nameless', speedBonus: 0 },
   },
   heroPassives: {
+    vanguard_impulse: {
+      name: 'Vanguard Impulse', hook: 'fleet.speed', scope: 'heroFleet', params: { bonus: 0.10 },
+    },
     pilot: {
       name: 'Asteroid Pilot',
       hook: 'fleet.speed',
@@ -150,10 +153,45 @@ const kernel = createKernel([sectorModule, heroModule, movementModule]);
 
 /** Часов в пути: 250 единиц делить на итоговую скорость. */
 function hours(state: GameState, fleetId: string, to: string): number {
-  const r: ApplyResult = kernel.applyAction(state, move(fleetId, to), ctx(0));
+  const order = { ...move(fleetId, to), playerId: state.fleets[fleetId]!.owner };
+  const r: ApplyResult = kernel.applyAction(state, order, ctx(0));
   if (!r.ok) throw new Error(`move rejected: ${r.code}`);
   return (r.state.fleets[fleetId]?.movement?.arrivesAt ?? 0) / HOUR;
 }
+
+describe('native Vanguard Impulse ranks', () => {
+  it.each([undefined, 1, 2, 3, 4])('moves the flagship with rank %s; only IV accelerates escorts', rank => {
+    const state = world(['vanguard_impulse']);
+    const hero = state.heroes!['hero:p1']!;
+    hero.archetype = 'vanguard';
+    if (rank) hero.skillRanks = { vanguard_impulse: rank };
+    expect(hours(state, 'F1', 'O')).toBeCloseTo(250 / (11 + Math.max(0, (rank ?? 1) - 1) * 0.1), 6);
+    expect(hours(state, 'F2', 'O')).toBeCloseTo(250 / (rank === 4 ? 10.3 : 10), 6);
+  });
+
+  it('shares speed once at 42, never beyond it, with a foreign fleet or from reserve', () => {
+    const state = world(['vanguard_impulse']);
+    const hero = state.heroes!['hero:p1']!;
+    hero.archetype = 'vanguard';
+    hero.skillRanks = { vanguard_impulse: 4 };
+    state.fleets.F2!.location = 'N';
+    state.planets.N!.position.y = 42;
+    state.fleets.F3 = fleet('F3', 'A');
+    state.heroes!.second = { ...hero, id: 'second', fleetId: 'F3' };
+    expect(hours(state, 'F2', 'A')).toBeCloseTo(42 / 10.3, 6);
+    expect(hours(state, 'F1', 'O')).toBeCloseTo(250 / 11.3, 6);
+    state.planets.N!.position.y = 43;
+    expect(hours(state, 'F2', 'A')).toBeCloseTo(4.3, 6);
+    state.planets.N!.position.y = 42;
+    state.players.p2 = player('p2');
+    state.fleets.F2!.owner = 'p2';
+    expect(hours(state, 'F2', 'A')).toBeCloseTo(4.2, 6);
+    state.fleets.F2!.owner = 'p1';
+    delete state.heroes!.second;
+    hero.alive = false;
+    expect(hours(state, 'F2', 'A')).toBeCloseTo(4.2, 6);
+  });
+});
 
 describe('M2.8 — сродство к семейству местности', () => {
   it('ШТРАФ СРЕДЫ, ПОТОМ ПРИБАВКА: поле −25% и навык +20% дают 0.90 от базовой', () => {

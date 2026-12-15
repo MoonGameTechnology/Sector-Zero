@@ -5,7 +5,7 @@ import type { CorpInfrastructureView } from '../packages/protocol/src/corpInfras
 // A wire fixture keeps the pure parser tests independent of the multiplayer server.
 function fixture(): CorpInfrastructureView {
   const level = {cost: 0, durationMs: 1000, headquarters: 0, influencePerDay: 0, constructionReduction: 0};
-  return {corpId: 'corp', serverNow: 0, influence: 0, influencePerDay: 0, constructionReduction: 0, canBuild: true, construction: null, buildings: [{id: 'headquarters', nameKey: 'corp.building.headquarters.name', descriptionKey: 'corp.building.headquarters.desc', level: 0, levels: [level], next: {...level, actualDurationMs: 1000}, blocked: null}]};
+  return {corpId: 'corp', members: 0, battles: 0, serverNow: 0, influence: 0, influencePerDay: 0, constructionReduction: 0, canBuild: true, construction: null, buildings: [{id: 'headquarters', nameKey: 'corp.building.headquarters.name', descriptionKey: 'corp.building.headquarters.desc', level: 0, levels: [level], next: {...level, actualDurationMs: 1000}, blocked: null}]};
 }
 
 describe('corporation infrastructure presentation', () => {

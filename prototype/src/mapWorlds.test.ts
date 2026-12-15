@@ -18,6 +18,7 @@ import { rgba } from '../../packages/client/src/holoDraw';
 import type { MapLod } from '../../packages/client/src/mapLod';
 import { BADGE_R, badgeBob, badgeCenterY, badgeLook, badgeTether } from './kindBadge';
 import { chipFontPx, chipGlyph, chipMetrics, chipXs, chipY } from './buildChips';
+import { STALE_ALPHA } from '../../decisions/worldLook';
 import { asteroidsFor, bracketStrokes, polyPoints } from './mapShapes';
 import { phaseAt } from './pulseFx';
 import type { MapNode } from './game';
@@ -80,6 +81,7 @@ function fakeCanvas() {
         });
         if (name.startsWith('create')) return { addColorStop() {} };
         if (name === 'measureText') return { width: 40 };
+        if (name === 'getLineDash') return dash;
         return undefined;
       };
     },
@@ -111,7 +113,7 @@ const MONO = 'ui-monospace,Menlo,monospace';
 
 /** Детализация карты: по умолчанию — крупная карта во всей красе. */
 const LOD = (over: Partial<MapLod> = {}): MapLod =>
-  ({ scale: 1, art: 1, detail: 1, provinceDetail: 1, markerRadius: 3, ...over }) as MapLod;
+  ({ scale: 1, art: 1, detail: 1, provinceDetail: 1, showFleetCounts: true, markerRadius: 3, ...over }) as MapLod;
 
 async function boot() {
   vi.stubGlobal('__PLAYER_BUILD__', false); // туман читает профиль сборки
@@ -153,6 +155,7 @@ async function boot() {
     net: () => false,
     contacts: () => [],
     sight: () => sightCircles(env.world, 'p1', game.data),
+    planets: () => Object.values(env.world.planets),
   });
   fog.refreshVision();
   const geo = await import('./fleetGeometry');
@@ -249,6 +252,9 @@ describe('REFM-235 — мир на карте', () => {
     const ring = arcAt(frame.calls, c, R + 14 + 2 * pulse(n, 0))!;
     expect([ring.dash, ring.offset, ring.width]).toEqual([[3, 5], -1234 / 240, 0.75]);
     expect(ring.stroke).toBe(rgba(col, 0.12 + 0.05 * pulse(n, 0)));
+    // Пунктир кольца не уходит дальше: save() на кольцо больше нет, его возвращают руками.
+    const [, nextStroke] = frame.calls.slice(frame.calls.indexOf(ring)).filter((k) => k.name === 'stroke');
+    expect([nextStroke!.dash, nextStroke!.offset]).toEqual([[], 0]);
     // Ряд построек: плитки по центру под узлом, значок — цветом владельца.
     const xs = chipXs(home.buildings.length, c.x, 1);
     const by = chipY(c.y, R, 1);
@@ -282,7 +288,7 @@ describe('REFM-235 — мир на карте', () => {
     const g = home.garrison.reduce((a, st) => a + st.count, 0);
     const stats = [t('map.callout.garrison', { n: g }), home.buildings.map((b) => icons.BUILD_ICON[b.type]).join('')].join('  ');
     const line = call(frame.calls, 'fillText', stats, c.x + R + 12, c.y + 12)!;
-    expect([line.fill, line.font]).toEqual([rgba('#96d2cd', 0.6), `10px ${MONO}`]);
+    expect([line.fill, line.font]).toEqual([rgba('#96d2cd', 0.82), `11px ${MONO}`]);
   });
 
   it('нейтральный мир: аура тусклее, имя нейтральным цветом, без радара нет кольца, без построек нет ряда', async () => {
@@ -361,6 +367,27 @@ describe('REFM-235 — мир на карте', () => {
     const c = at(node(home.id));
     expect(frame.named('drawImage').find((k) => k.args.length === 9)?.args.slice(5)).toEqual([c.x - 13, c.y - 13, 26, 26]);
   });
+
+  it('звезда — своя провинция: каркас её класса; зона вспышек снова точка', async () => {
+    const { worlds, env, frame, next, node, at, asSector, patchPlanet } = await boot();
+    env.holographic = true;
+    asSector(next.id, 'star');
+    patchPlanet(next.id, { kind: 'star', terrain: 'red_giant', owner: null });
+    worlds.drawWorlds(0, LOD());
+    const c = at(node(next.id));
+    // The wire sphere of a red giant (1.5 × the base radius of 20) and its corona round the node.
+    const near = (r: number) =>
+      frame.named('lineTo').filter((k) => Math.hypot((k.args[0] as number) - c.x, (k.args[1] as number) - c.y) < r);
+    expect(near(20 * 2.2).length).toBeGreaterThan(40);
+    expect(arcAt(frame.calls, c, 2.4)).toBeUndefined();
+    // A flare zone is terrain again: its survey point, no star.
+    frame.calls.length = 0;
+    asSector(next.id, 'solar_flare');
+    patchPlanet(next.id, { kind: 'solar_flare', terrain: 'solar_flare_zone' });
+    worlds.drawWorlds(0, LOD());
+    expect(arcAt(frame.calls, c, 2.4)).toBeDefined();
+    expect(near(20 * 2.2).length).toBeLessThan(40);
+  });
 });
 
 describe('REFM-235 — схема и области', () => {
@@ -389,12 +416,14 @@ describe('REFM-235 — схема и области', () => {
   });
 
   it('имена областей проступают при отдалении и гаснут вблизи; карта без областей молчит', async () => {
-    const { worlds, env, camera, frame, game, catalog } = await boot();
-    worlds.drawWorlds(0, LOD({ art: 0, provinceDetail: 0.25 }));
-    expect(frame.named('strokeText')).toEqual([]); // у Фронтира областей нет
+    const { worlds, env, camera, frame, game, catalog, prefs, fog } = await boot();
+    worlds.drawWorlds(0, LOD({ art: 0, provinceDetail: 0.5 }));
+    // У Фронтира областей нет: обводку (`strokeText`) получают только подписи миров.
+    expect(frame.named('strokeText').filter((k) => !frame.named('fillText').some((f) => f.args[0] === k.args[0]))).toEqual([]);
     const { provingGroundState, mapRegions } = await import('../../packages/client/src/gameData');
     const { regionLabels } = await import('../../decisions/regionName');
     env.world = provingGroundState(game.data);
+    fog.refreshVision();
     env.nodes = catalog.mapNodesFromState(env.world) as MapNode[];
     camera.frameMap(env.nodes);
     camera.setView({ scale: 1, x: 0, y: 0 });
@@ -402,25 +431,57 @@ describe('REFM-235 — схема и области', () => {
       .filter((l) => camera.visible(camera.world(l), 240));
     expect(labels.length).toBeGreaterThan(0);
     frame.calls.length = 0;
-    worlds.drawWorlds(0, LOD({ art: 0, provinceDetail: 0.25 }));
+    worlds.drawWorlds(0, LOD({ art: 0, provinceDetail: 0.5 }));
     for (const l of labels) {
       const c = camera.world(l);
       const text = l.text.toUpperCase();
       const halo = call(frame.calls, 'strokeText', text, c.x, c.y)!;
-      expect([halo.stroke, halo.width, halo.alpha]).toEqual(['rgba(4,10,12,.35)', 2, 0.75]);
+      expect([halo.stroke, halo.width, halo.alpha]).toEqual(['rgba(4,10,12,.35)', 2, 0.5]);
       const ink = call(frame.calls, 'fillText', text, c.x, c.y)!;
       expect([ink.fill, ink.font]).toEqual(['rgba(200,226,236,.5)', '300 12px ui-sans-serif, system-ui, sans-serif']);
     }
-    expect(frame.named('strokeText')).toHaveLength(labels.length);
+    const regionText = new Set(labels.map((label) => label.text.toUpperCase()));
+    // Обводка у подписей миров своя (находка 16 аудита 2026-12-09); здесь считаем области.
+    const regionHalo = () => frame.named('strokeText').filter((k) => regionText.has(String(k.args[0])));
+    expect(regionHalo()).toHaveLength(labels.length);
+    const worldText = frame.named('fillText').filter((call) => !regionText.has(String(call.args[0])));
+    expect(worldText.length).toBeGreaterThan(0);
+    frame.calls.length = 0;
+    prefs.setRegionNames(false);
+    try {
+      worlds.drawWorlds(0, LOD({ art: 0, provinceDetail: 0.5 }));
+      expect(regionHalo()).toEqual([]);
+      expect(frame.named('fillText')).toEqual(worldText);
+    } finally {
+      prefs.setRegionNames(true);
+    }
     // Имя области за экраном не пишется.
     frame.calls.length = 0;
     camera.setView({ scale: 1, x: 1e6, y: 1e6 });
-    worlds.drawWorlds(0, LOD({ art: 0, provinceDetail: 0.25 }));
-    expect(frame.named('strokeText')).toEqual([]);
+    worlds.drawWorlds(0, LOD({ art: 0, provinceDetail: 0.5 }));
+    expect(regionHalo()).toEqual([]);
     camera.setView({ scale: 1, x: 0, y: 0 });
     frame.calls.length = 0;
     worlds.drawWorlds(0, LOD({ art: 0, provinceDetail: 1 }));
-    expect(frame.named('strokeText')).toEqual([]);
+    expect(regionHalo()).toEqual([]);
+  });
+
+  it('на общем плане над территорией крупно пишется имя игрока, а имена миров уходят', async () => {
+    const { worlds, frame, palette, home, name, env } = await boot();
+    // Владелец — как его знает зритель: его отдаёт слой карты (`knownOwner`).
+    vi.stubGlobal('document', { createElement: () => fakeCanvas().ctx, getElementById: () => ({ addEventListener() {} }) });
+    (await import('./mapLayer')).initMapLayer({ world: () => env.world, me: () => 'p1' } as never);
+    worlds.drawWorlds(0, LOD({ art: 0, detail: 0, provinceDetail: 0 }));
+    const names = frame.named('fillText');
+    expect(names.some((k) => k.args[0] === name(home.id))).toBe(false);
+    const empire = frame.named('strokeText');
+    expect(empire.length).toBeGreaterThan(0);
+    const ink = names.find((k) => k.args[0] === empire[0]!.args[0])!;
+    expect(ink.fill).toBe(palette.ownerColor('p1'));
+    // Вблизи имени игрока нет.
+    frame.calls.length = 0;
+    worlds.drawWorlds(0, LOD({ art: 0, detail: 0, provinceDetail: 0.5 }));
+    expect(frame.named('fillText').some((k) => k.args[0] === empire[0]!.args[0])).toBe(false);
   });
 
   it('за экраном не рисуется ничего', async () => {
@@ -428,7 +489,7 @@ describe('REFM-235 — схема и области', () => {
     camera.setView({ scale: 1, x: 1e6, y: 1e6 });
     worlds.drawWorlds(0, LOD());
     worlds.drawWorlds(0, LOD({ art: 0.5, detail: 0 }));
-    expect(frame.calls.filter((k) => !['save', 'restore'].includes(k.name))).toEqual([]);
+    expect(frame.calls.filter((k) => !['save', 'restore', 'getLineDash'].includes(k.name))).toEqual([]);
   });
 });
 
@@ -452,27 +513,63 @@ describe('REFM-235 — туман', () => {
     expect(frame.named('fillText').some((k) => k.args[0] === '?')).toBe(false);
   });
 
-  it('помнимый — пунктир цветом прежнего владельца, имя и последние данные: гарнизон, постройки, «старое»', async () => {
+  it('никогда не виденный, куда залетал корабль, — тот же знак и тип провинции рядом', async () => {
+    const { worlds, env, fog, frame, node, at, tData, game } = await boot();
+    const dark = env.nodes.find((n) => !fog.known(n.id) && n.sector === 'planet' && !fog.memory.has(n.id))!;
+    const c = at(node(dark.id));
+    const type = tData(game.SECTOR_TYPES.graveyard!.name);
+    worlds.drawWorlds(0, LOD({ detail: 0.5 }));
+    expect(frame.named('fillText').some((k) => k.args[0] === type)).toBe(false);
+    env.world = { ...env.world, surveyed: { p1: { [dark.id]: { kind: 'graveyard', at: 0 } } } };
+    frame.calls.length = 0;
+    worlds.drawWorlds(0, LOD({ detail: 0.5 }));
+    expect(call(frame.calls, 'fillText', '?', c.x, c.y + 3)).toBeTruthy();
+    const label = call(frame.calls, 'fillText', type, c.x + 10, c.y + 3)!;
+    expect([label.fill, label.alpha]).toEqual(['rgba(150,210,205,0.45)', 0.5]);
+    // Тип узнан, мир — нет: ни сферы, ни имени.
+    expect(frame.named('drawImage').some((k) => k.args.length === 9 && near(k.args[5] as number, c.x - 13 * (0.45 + 0.55 * 0.5)))).toBe(false);
+  });
+
+  it('помнимый — нарисован, как его разведали: по снимку, приглушён, неподвижен, с пометкой «старые данные»', async () => {
     const { worlds, env, fog, palette, frame, node, at, name, patchPlanet, t, icons } = await boot();
     const dark = env.nodes.find((n) => !fog.known(n.id) && n.sector === 'planet')!;
     patchPlanet(dark.id, { owner: 'p2', buildings: [{ type: 'mine', level: 1, hp: 20 }], garrison: [{ unit: 'militia', count: 5 }] });
     fog.rememberScan([dark.id]);
-    // Мир с тех пор сменил хозяина — память этого не знает.
-    patchPlanet(dark.id, { owner: null });
+    // Мир с тех пор сменил хозяина, лишился шахты и гарнизона: память этого не знает.
+    patchPlanet(dark.id, { owner: null, buildings: [], garrison: [] });
     const c = at(node(dark.id));
+    const R = 13;
     const col = palette.ownerColor('p2');
+    const sphereOf = () => frame.named('drawImage').find((k) => k.args.length === 9 && near(k.args[5] as number, c.x - R))!;
     worlds.drawWorlds(0, LOD());
-    const ring = arcAt(frame.calls, c, 9)!;
-    expect([ring.stroke, ring.dash]).toEqual([rgba(col, 0.34), [2, 4]]);
-    expect(arcAt(frame.calls, c, 1.6)?.fill).toBe(rgba(col, 0.4));
-    expect(call(frame.calls, 'fillText', name(dark.id), c.x + 13, c.y - 1)?.fill).toBe(rgba(col, 0.5));
-    const stats = [t('map.callout.garrison', { n: 5 }), icons.BUILD_ICON.mine, t('map.fog.old')].join(' ');
-    expect(call(frame.calls, 'fillText', stats, c.x + 13, c.y + 10)?.font).toBe(`9px ${MONO}`);
-    // Вполовину крупная карта — кольцо меньше, подпись бледнее.
+    const sphere = sphereOf();
+    expect(sphere.args.slice(5)).toEqual([c.x - R, c.y - R, 2 * R, 2 * R]);
+    expect(sphere.alpha).toBeCloseTo(0.65 * STALE_ALPHA);
+    // Имя — цветом прежнего владельца, вторая строка — гарнизон и постройки снимка.
+    const title = call(frame.calls, 'fillText', name(dark.id), c.x + R + 12, c.y - 1)!;
+    expect([title.fill, title.alpha]).toEqual([col, STALE_ALPHA]);
+    const stats = [t('map.callout.garrison', { n: 5 }), icons.BUILD_ICON.mine, t('map.fog.old')].join('  ');
+    expect(call(frame.calls, 'fillText', stats, c.x + R + 12, c.y + 12)?.alpha).toBeCloseTo(STALE_ALPHA);
+    // Постройка снимка — плиткой под миром, как у живого.
+    expect(call(frame.calls, 'fillText', chipGlyph(icons.BUILD_ICON.mine), chipXs(1, c.x, 1)[0]!, chipY(c.y, R, 1) + 0.5)).toBeTruthy();
+    // Снимок не дышит и не вращается: кадр сферы тот же на любых часах.
+    const frozen = sphere.args.slice(1, 3);
+    env.clock = 98765;
     frame.calls.length = 0;
-    worlds.drawWorlds(0, LOD({ detail: 0.5 }));
-    expect(arcAt(frame.calls, c, 3 + (9 - 3) * 0.5)).toBeTruthy();
-    expect(call(frame.calls, 'fillText', name(dark.id), c.x + 13, c.y - 1)?.alpha).toBeCloseTo(0.5);
+    worlds.drawWorlds(0, LOD());
+    expect(sphereOf().args.slice(1, 3)).toEqual(frozen);
+  });
+
+  it('помнимый тихий сектор без гарнизона пишет только «старые данные»', async () => {
+    const { worlds, env, fog, frame, node, at, name, asSector, patchPlanet, t } = await boot();
+    const dark = env.nodes.find((n) => !fog.known(n.id) && n.sector === 'planet')!;
+    asSector(dark.id, 'dead_world');
+    patchPlanet(dark.id, { kind: 'dead_world', owner: null, buildings: [], garrison: [] });
+    fog.rememberScan([dark.id]);
+    const c = at(node(dark.id));
+    worlds.drawWorlds(0, LOD());
+    expect(call(frame.calls, 'fillText', name(dark.id), c.x + 13 + 12, c.y - 1)).toBeTruthy();
+    expect(call(frame.calls, 'fillText', t('map.fog.old'), c.x + 13 + 12, c.y + 11)?.alpha).toBeCloseTo(STALE_ALPHA);
   });
 });
 
@@ -485,8 +582,9 @@ describe('REFM-235 — искусство секторов', () => {
     worlds.drawWorlds(0, LOD({ detail: 0.5 }));
     const half = 0.45 + 0.55 * 0.5;
     const hole = arcAt(frame.calls, c, 20 * half)!;
-    expect([hole.fill, hole.stroke, hole.width]).toEqual(['#03030a', '#8764ce', 3]);
-    expect(call(frame.calls, 'ellipse', c.x, c.y, 31 * half, 10 * half, -0.3)).toBeTruthy();
+    expect(hole.fill).toBe('#020207');
+    expect(arcAt(frame.calls, c, 20 * half * 1.12)?.stroke).toBe('rgba(217,204,255,0.9)');
+    expect(call(frame.calls, 'ellipse', c.x, c.y, 20 * half * 1.9, 20 * half * 1.9 * 0.3, -0.25)).toBeTruthy();
     expect(frame.named('fillText').some((k) => k.args[0] === name(next.id))).toBe(false);
     frame.calls.length = 0;
     asSector(next.id, 'empty');
@@ -541,7 +639,7 @@ describe('REFM-235 — искусство секторов', () => {
     // Не мир — подпись приглушена, а вторая строка есть, пока в секторе стоит гарнизон.
     const g = next.garrison.reduce((a, st) => a + st.count, 0);
     const stats = call(frame.calls, 'fillText', t('map.callout.garrison', { n: g }), c.x + R + 12, c.y + 11)!;
-    expect([stats.fill, stats.font]).toEqual([rgba('#96d2cd', 0.42), `9px ${MONO}`]);
+    expect([stats.fill, stats.font]).toEqual([rgba('#96d2cd', 0.6), `10px ${MONO}`]);
     draw('dense_nebula');
     expect(call(frame.calls, 'moveTo', c.x, c.y - R * 0.85)?.stroke).toBe(rgba(kc('dense_nebula'), 0.7));
     for (const [sector, spikes] of [['ion_storm', 5], ['solar_flare', 8]] as const) {

@@ -22,7 +22,7 @@
       "owner": "slot_a",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -46,7 +46,7 @@
       "owner": "slot_b",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -83,16 +83,16 @@
       "team": "A",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     },
     "slot_b": {
       "team": "B",
       "spawn": "fixed",
       "resources": {
-        "credits": 300,
-        "metal": 300
+        "credits": 600,
+        "metal": 600
       }
     }
   },

@@ -1,3 +1,7 @@
+import { shortageOffers } from './matchResourceCards';
+import { CAPITAL_SEAT, capitalSiteBlocker } from '../../packages/shared-core/src/state/capitol';
+import { ctx } from './protoKernel';
+import { productionBuildingRow } from './productionBuildingRow';
 /**
  * BUILD-1 — окно построек мира (макет владельца): полноэкранный список зданий,
  * сгруппированный категориями, каждая строка — имя (у построенного с уровнем
@@ -18,9 +22,17 @@
  * Чего в макете было, а здесь НЕТ — потому что нет в данных (не выдумываем):
  * «Слоты 2/5» (у ядра нет бюджета слотов — лимит объявлен НА здании, `maxPerPlanet`;
  * вместо слотов честный счётчик «построено: N») и «Черта: заражено» (каталог
- * прототипа не несёт черт зданий). Оба — остаток в бэклоге, не ложь на экране.
+ * клиента не несёт черт зданий). Оба — остаток в бэклоге, не ложь на экране.
  */
-import { BASE_BUILDING_DEFENSE, buildingLevel, buildingMaxLevel } from '../../packages/shared-core/src/index';
+import {
+  BASE_BUILDING_DEFENSE,
+  buildingLevel,
+  buildingMaxLevel,
+  matchCost,
+  matchUnitCost,
+  matchBuildingHours,
+  matchUnitHours,
+} from '../../packages/shared-core/src/index';
 import type { Action, GameState } from '../../packages/shared-core/src/index';
 import { t, tData } from '../../localization/runtime';
 import { data } from './gameData';
@@ -31,13 +43,19 @@ import { buildBuilding, buildUnit, upgradeBuilding } from '../../decisions/actio
 import {
   isLander,
   landerCost,
-  landerTroopCandidates,
-  orderableTroops,
+  orderableTroop,
   orderHours,
 } from '../../decisions/landerTroops';
+import { canAfford } from '../../packages/shared-core/src/util/treasury';
 import { canBuildHere } from '../../decisions/buildGate';
 import { feedsOnBiomass } from '../../packages/shared-core/src/util/infestation';
 import { worldName } from './planetName';
+import { buildingRepairHtml } from './fortressView';
+import { landerPayloads } from './landerPayloads';
+import { techNeed, type TechNeed } from '../../decisions/techNeed';
+import { techOfferLabel, techWhyHtml } from './techOffer';
+
+import { productionInfoButton, productionRequirementsHtml } from './productionRequirementsView';
 
 type BuildingDef = (typeof data.buildings)[string];
 
@@ -86,9 +104,11 @@ export function buildFx(def: BuildingDef, level: number): string {
   // было вовсе: строку «строит корабли» здание делило с верфью, а про челноки не
   // говорило ничего.
   if ((lv.shuttleBay ?? 0) > 0) fx.push(t('build.fx.hangar', { n: lv.shuttleBay ?? 0 }));
+  // Содержание здания в данных — за СУТКИ (как у юнитов): `per: 'd'` пересчитывает его в
+  // единицу игрока, а не подписывает суточное число часовым суффиксом.
   const keep = resLine(
     Object.fromEntries(Object.entries(lv.upkeep ?? {}).map(([r, n]) => [r, -(n ?? 0)])),
-    { sign: true, per: 'h' },
+    { sign: true, per: 'd' },
   );
   if (keep) fx.push(keep);
   return fx.join(' · ');
@@ -112,8 +132,8 @@ export type BuildUpSt =
   | { up: 'max' }
   | { up: 'lock'; code: string };
 
-function upgradeState(code: string | null, waiting: boolean): BuildUpSt {
-  if (code === null) return { up: 'ready', affordable: true };
+function upgradeState(code: string | null, waiting: boolean, affordable: boolean): BuildUpSt {
+  if (code === null) return { up: 'ready', affordable };
   if (code === 'E_INSUFFICIENT') return { up: 'ready', affordable: false };
   if (code === 'E_MAX_LEVEL') return { up: 'max' };
   if (code === 'E_ALREADY_QUEUED' || code === 'E_ALREADY_PAUSED') return { up: 'queued', waiting };
@@ -133,11 +153,23 @@ export function buildRowState(
   // Заказ ЖДЁТ в очереди мира (BLD-1), а не строится: строка говорит «в очереди», иначе
   // второй заказ подряд горел бы идущим, как первый.
   const waiting = (kind: 'building' | 'upgrade'): boolean =>
-    (node?.buildQueue ?? []).some((q) => q.kind === kind && q.building === id);
+    [...(node?.buildQueue ?? []), ...(node?.pausedConstruction ?? [])].some((q) => q.kind === kind && q.building === id);
+  // Идёт, ждёт или на паузе — по состоянию мира, а не по пробе: в сетевом матче проба
+  // отвечает «можно» на любой приказ сервера, и заказанное здание снова предлагало «Строить».
+  const underway = (kind: 'building' | 'upgrade'): boolean =>
+    waiting(kind) ||
+    state.scheduled.some((e) => {
+      if (e.type !== 'construction.complete') return false;
+      const q = e.payload as { kind?: string; planetId?: string; building?: string };
+      return q.kind === kind && q.planetId === planetId && q.building === id;
+    });
   // Очередь хоста знает и улучшения: у стоящего здания в ней лежит его следующий уровень,
-  // и строка горела «строится» с первым уровнем. Его состояние — проба улучшения ниже.
-  if (mine.length === 0 && localQueued(planetId, id))
+  // и строка горела «строится» с первым уровнем. Его состояние — `underway('upgrade')` ниже.
+  if (mine.length === 0 && (localQueued(planetId, id) || underway('building')))
     return { st: 'queued', waiting: waiting('building') };
+  // Retired definitions still describe saved buildings and paid orders. Only a
+  // fresh choice disappears; restoring an old match must not hide its work.
+  if (mine.length === 0 && data.buildings[id]?.retired) return { st: 'hidden' };
   // Вид провинции этого здания не пускает — строки нет вовсе, а не замок с причиной
   // (решение владельца 2026-09-26: «если в провинции по её типу нельзя что-то строить,
   // этого просто нет в выборе»). Спрашиваем воротами вида, а не кодом отказа: ядро
@@ -146,8 +178,28 @@ export function buildRowState(
   // после постройки (`station.deploy`).
   if (node && mine.length === 0 && !canBuildHere(node, id, data, feedsOnBiomass(state, me, data)))
     return { st: 'hidden' };
+  if (node && !mine.length && data.buildings[id]?.traits.includes(CAPITAL_SEAT) &&
+      capitalSiteBlocker(ctx(state.time, state), state, me, node)) return { st: 'hidden' };
+  const affordable = (level: number) => canAfford(
+    state.players[me]?.resources ?? {}, matchCost(state, buildingLevel(data.buildings[id]!, level).cost, 'building'),
+  );
+  const built = (): BuildRowSt => ({
+    st: 'built',
+    level: Math.max(...mine.map((b) => b.level)),
+    count: mine.length,
+    up: underway('upgrade')
+      ? { up: 'queued', waiting: waiting('upgrade') }
+      : Math.max(...mine.map((b) => b.level)) >= buildingMaxLevel(data.buildings[id]!)
+        ? { up: 'max' }
+        : upgradeState(probe(upgradeBuilding(me, planetId, id)), waiting('upgrade'), affordable(mine[0]!.level + 1)),
+  });
   const code = probe(buildBuilding(me, planetId, id));
-  if (code === null) return { st: 'avail', affordable: true };
+  // Все экземпляры уже стоят, а проба говорит «можно»: так отвечает сетевой матч, где
+  // клиент не судит приказы сервера. Строка предлагала «Строить» у готового здания, и
+  // сервер отказывал «уже построено». Предел экземпляров берём из данных.
+  const full = mine.length >= (data.buildings[id]?.maxPerPlanet ?? 1);
+  if (full && (code === null || code === 'E_INSUFFICIENT')) return built();
+  if (code === null) return { st: 'avail', affordable: affordable(1) };
   if (code === 'E_INSUFFICIENT') return { st: 'avail', affordable: false };
   if (code === 'E_ALREADY_QUEUED' || code === 'E_ALREADY_PAUSED')
     return { st: 'queued', waiting: waiting('building') };
@@ -160,13 +212,7 @@ export function buildRowState(
   // ростере ни одной крепости — его ставит `station.deploy`; сообщение владельца 2026-10-03
   // «нет возможности строить на крепости»), кончившиеся места, технологию. Строка с
   // такой причиной прятала главное — уровень и путь к следующему.
-  if (mine.length > 0)
-    return {
-      st: 'built',
-      level: Math.max(...mine.map((b) => b.level)),
-      count: mine.length,
-      up: upgradeState(probe(upgradeBuilding(me, planetId, id)), waiting('upgrade')),
-    };
+  if (mine.length > 0) return built();
   // Достроится — станет built.
   if (code === 'E_ALREADY_BUILT') return { st: 'queued', waiting: false };
   return { st: 'lock', code }; // незнакомый отказ показываем причиной, не прячем
@@ -182,8 +228,8 @@ function builtRight(
 ): string {
   const up = st.up;
   if (up.up === 'ready') {
-    const label = up.affordable ? t('build.action.upgrade') : t('build.action.no-res');
-    return `<button class="bw-take btn-main" data-bw-up="${id}"${up.affordable ? '' : ' disabled'}>▲ ${label}</button>`;
+    const label = up.affordable ? t('build.action.upgrade') : t('build.action.queue');
+    return `<button class="bw-take btn-main" data-bw-up="${id}">▲ ${label}</button>`;
   }
   if (up.up === 'queued') {
     const label = up.waiting ? t('build.state.waiting') : t('build.state.upgrading');
@@ -192,6 +238,22 @@ function builtRight(
   if (up.up === 'lock') return `<span class="bw-st lock">🔒 ${esc(lockText(up.code))}</span>`;
   const done = maxLvl > 1 ? t('build.state.max') : t('build.state.done');
   return `<span class="bw-st done">✓ ${done}${st.count > 1 ? ` ×${st.count}` : ''}</span>`;
+}
+
+/**
+ * Заперто ТЕХНОЛОГИЕЙ — строка называет её и ведёт в досье (как крепость, FORT-0.2): кнопка
+ * на месте замка, причина с именем — строкой под заголовком. Решает отказ ядра на настоящий
+ * приказ, а не своя проверка; `null` — причина другая или назвать нечего (технологии нет в
+ * этом матче), и строка остаётся замком с причиной, как была.
+ */
+function techLock(code: string | null, need: () => TechNeed | null): { right: string; why: string } | null {
+  if (code !== 'E_TECH_LOCKED') return null;
+  const n = need();
+  if (!n) return null;
+  return {
+    right: `<button class="bw-tech btn-second" data-bw-tech="${esc(n.offer)}">${techOfferLabel(n)}</button>`,
+    why: techWhyHtml(n),
+  };
 }
 
 /** Всё тело окна для одного мира. Чистая функция — `initBuildScreen` кормит её живым
@@ -206,6 +268,7 @@ export function buildScreenHtml(
   lockText: (code: string) => string,
   dossierBody?: (id: string, level: number) => string,
   activeCat: BuildCategory | null = null,
+  compact = false,
 ): string {
   const p = state.planets[planetId];
   if (!p) return '';
@@ -226,20 +289,22 @@ export function buildScreenHtml(
   const head =
     `<div class="bw-top"><div class="bw-world"><b>${esc(worldName(state, p.id))}</b>` +
     (sub.length ? `<span>${sub.join(' · ')}</span>` : '') +
-    `</div><span class="bw-cnt">⛭ ${t('build.head.built', { n: p.buildings.length })}</span></div>`;
+    `</div><span class="bw-cnt">⛭ ${t('build.head.built', { n: p.buildings.filter((b) => !p.fortress || b.type !== 'starfort').length })}</span></div>`;
 
   const groups = new Map<BuildCategory, string[]>();
   for (const id of Object.keys(data.buildings)) {
     const def = data.buildings[id]!;
     const st = buildRowState(state, me, planetId, id, probe, localQueued);
     if (st.st === 'hidden') continue;
+    const tech =
+      st.st === 'lock' ? techLock(st.code, () => techNeed(state, me, data, 'building', id)) : null;
     const maxLvl = buildingMaxLevel(def);
     const shownLvl = st.st === 'built' ? st.level : 1;
     // Уровень — у СТОЯЩЕГО здания и словами, «Ур. 1 / 3»: римская цифра после имени
     // читалась частью имени, и владелец не увидел, что у построенного есть уровни
     // (сообщение 2026-10-03). У нестоящего уровня нет — строится первый.
     const name =
-      esc(buildingName(def.name, id)) +
+      esc(p.fortress && id === 'starfort' ? t('fortress.core') : buildingName(def.name, id)) +
       (st.st === 'built' && maxLvl > 1
         ? ` <i class="bw-lv">${t('build.level.now', { n: st.level, max: maxLvl })}</i>`
         : '');
@@ -248,35 +313,45 @@ export function buildScreenHtml(
         ? builtRight(st, id, maxLvl, lockText)
         : st.st === 'queued'
           ? `<span class="bw-st run">⏳ ${st.waiting ? t('build.state.waiting') : t('build.state.queued')}</span>`
-          : st.st === 'lock'
+          : tech
+            ? ''
+            : st.st === 'lock'
             ? `<span class="bw-st lock">🔒 ${esc(lockText(st.code))}</span>`
-            : `<button class="bw-take btn-main" data-bw-go="${id}"${st.affordable ? '' : ' disabled'}>▷ ${
-                st.affordable ? t('build.action.build') : t('build.action.no-res')
+            : `<button class="bw-take btn-main" data-bw-go="${id}">▷ ${
+                st.affordable ? t('build.action.build') : t('build.action.queue')
               }</button>`;
     // Эффект СВОЕГО уровня: построенное показывает, что даёт СЕЙЧАС, остальное — L1.
-    const fx = buildFx(def, shownLvl) || (dossierBody ? dossierBody(id, shownLvl) : '');
+    const currentFx = p.fortress && id === 'starfort' ? t('fortress.core-effect', { n: buildingLevel(def, shownLvl).buildSlots })
+      : buildFx(def, shownLvl) || (dossierBody ? dossierBody(id, shownLvl) : '');
     // Цена и срок: для построенного — цена СЛЕДУЮЩЕГО уровня (то, что можно купить),
     // для остального — вход первого уровня. Достроенному до упора платить нечего.
     const nextLvl = st.st === 'built' ? st.level + 1 : 1;
     const lv = nextLvl <= maxLvl ? buildingLevel(def, nextLvl) : null;
+    const fx = st.st === 'built' && lv && Object.keys(lv.produces ?? {}).length
+      ? `${resLine(buildingLevel(def, st.level).produces, { per: 'h' })} → <span class="pw-better">${resLine(lv.produces, { per: 'h' })}</span>` : currentFx;
+    const shortage = (lv && ((st.st === 'avail' && !st.affordable) || (st.st === 'built' && st.up.up === 'ready' && !st.up.affordable))
+        ? shortageOffers(state, me, matchCost(state, lv.cost, 'building')) : '');
     const foot = lv
-      ? `<div class="bw-foot"><span>${st.st === 'built' ? `<i class="bw-next">▲ ${t('build.level.next', { n: nextLvl })}</i> ` : ''}${cost(lv.cost, res)}</span>` +
-        `<span class="bw-dur">${fmtDur(lv.buildTimeHours)}</span></div>`
+      ? `<div class="bw-foot"><span>${st.st === 'built' ? `<i class="bw-next">▲ ${t('build.level.next', { n: nextLvl })}</i> ` : ''}${cost(matchCost(state, lv.cost, 'building'), compact ? undefined : res)}</span>` +
+        `<span class="bw-dur">${fmtDur(matchBuildingHours(state, lv.buildTimeHours))}</span></div>`
       : '';
     // Рамка строки — что с ней можно сделать: улучшаемое горит, как доступное к стройке.
-    const look =
-      st.st !== 'built'
+    const look = tech
+      ? 'tech'
+      : st.st !== 'built'
         ? st.st
         : st.up.up === 'ready'
           ? 'up'
           : st.up.up === 'max'
             ? 'built'
             : st.up.up;
-    const row =
-      `<div class="bw-item st-${look}" data-bw="${id}">` +
-      `<div class="bw-ih"><span class="bw-ic">${BUILD_ICON[id] ?? '▣'}</span><b>${name}</b>${right}</div>` +
+    const row = compact ? productionBuildingRow(state, planetId, id, st.st === 'built' ? st.level : 0, Math.min(nextLvl, maxLvl), name, right, foot, shortage + productionRequirementsHtml(state, me, planetId, 'building', id, true), p.buildings.filter(b => b.type === id).map(b => buildingRepairHtml(state, me, planetId, b, probe)).join('')) :
+      `<div class="bw-item st-${look}"${p.fortress && id === 'starfort' ? '' : ` data-bw="${id}"`}>` +
+      `<div class="bw-ih"><span class="bw-ic">${BUILD_ICON[id] ?? '▣'}</span><b>${name}</b>${right}${productionInfoButton('building', id)}</div>` +
+      productionRequirementsHtml(state, me, planetId, 'building', id) +
       (fx ? `<div class="bw-fx">${fx}</div>` : '') +
-      foot +
+      foot + shortage +
+      p.buildings.filter((b) => b.type === id).map((b) => buildingRepairHtml(state, me, planetId, b, probe)).join('') +
       `</div>`;
     const cat = buildCategory(def);
     groups.set(cat, [...(groups.get(cat) ?? []), row]);
@@ -302,10 +377,11 @@ export function buildScreenHtml(
     const rows = groups.get(c.key);
     if (!rows?.length) continue; // пустую категорию не рисуем — заголовок без строк лжёт
     if (activeCat !== null && c.key !== activeCat) continue; // чужая вкладка скрыта
-    if (activeCat === null) list += `<div class="bw-cath">${t(c.label)}</div>`; // «все» — с заголовками
+    if (activeCat === null && !compact) list += `<div class="bw-cath">${t(c.label)}</div>`; // «все» — с заголовками
     list += rows.join('');
   }
-  return head + `<div class="bw-scroll"><div class="bw-list">${tabs}${list}</div></div>`;
+  const title = `<header class="pw-catalog-heading"><h2>${t('production.catalog.buildings')}</h2><span>${t('build.head.built', { n: p.buildings.filter(b => !p.fortress || b.type !== 'starfort').length })}</span></header>`;
+  return (compact ? '' : head) + `<div class="bw-scroll"><div class="bw-list">${tabs}${compact ? title : ''}${list}</div></div>`;
 }
 
 export type UnitCatalogTab = 'ground' | 'ships' | 'shuttle';
@@ -325,18 +401,24 @@ export function unitScreenHtml(
     .map((id) => {
       const def = data.units[id];
       if (!def) return '';
-      if (isLander(def)) return landerRowHtml(me, planetId, id, res, probe, lockText, unitArt(state, me, id));
+      if (isLander(def))
+        return landerRowHtml(state, me, planetId, id, res, probe, lockText, unitArt(state, me, id));
       const code = probe(buildUnit(me, planetId, id, 1));
       if (code === 'E_FORBIDDEN' || code === 'E_NO_PLANET') return '';
       const locked = code !== null && code !== 'E_INSUFFICIENT';
-      const right = locked
+      const tech = techLock(code, () => techNeed(state, me, data, 'unit', id));
+      const right = tech
+        ? ''
+        : locked
         ? `<span class="bw-st lock">🔒 ${esc(lockText(code))}</span>`
         : `<button class="bw-take btn-main" data-unit-go="${esc(id)}"${code ? ' disabled' : ''}>▷ ${t(code ? 'build.action.no-res' : 'build.action.build')}</button>`;
       const art = unitArt(state, me, id);
       return (
-        `<div class="bw-item st-${locked ? 'lock' : 'ready'}${art ? ' with-art' : ''}" data-unit-info="${esc(id)}">${art}<div class="bw-ih"><span class="bw-ic">${unitIcon(id, data)}</span><b>${esc(displayUnit(id))}</b>${right}</div>` +
+        `<div class="bw-item st-${tech ? 'tech' : locked ? 'lock' : 'ready'}${art ? ' with-art' : ''}" data-unit-info="${esc(id)}">${art}<div class="bw-ih"><span class="bw-ic">${unitIcon(id, data)}</span><b>${esc(displayUnit(id))}</b>${right}${productionInfoButton('unit', id)}</div>` +
+        productionRequirementsHtml(state, me, planetId, 'unit', id) +
+        (!locked ? shortageOffers(state, me, matchUnitCost(state, def)) : '') +
         `<div class="bw-fx">⚔ ${def.stats.attack} · 🛡 ${def.stats.defense} · ♥ ${def.stats.hp}</div>` +
-        `<div class="bw-foot"><span>${cost(def.cost, res)}</span><span class="bw-dur">${fmtDur(def.buildTimeHours)}</span></div></div>`
+        `<div class="bw-foot"><span>${cost(matchUnitCost(state, def), res)}</span><span class="bw-dur">${fmtDur(matchUnitHours(state, def.buildTimeHours))}</span></div></div>`
       );
     })
     .join('');
@@ -358,10 +440,10 @@ function unitArt(state: GameState, me: string, id: string): string {
 /**
  * Строка ДЕСАНТНОГО ЧЕЛНОКА (SHU-5.2): он строится сразу с бойцом внутри, поэтому
  * вместо одной кнопки «Строить» — по кнопке на каждого бойца, которого ядро примет на
- * этом мире, с ценой «челнок + боец». Кого можно посадить, решает ядро пробой приказа
- * (`orderableTroops`); некого — строка заперта кодом первого кандидата своей фракции.
+ * этом мире, с ценой «челнок + боец». Закрытые варианты показывают причину отказа.
  */
 function landerRowHtml(
+  state: GameState,
   me: string,
   planetId: string,
   id: string,
@@ -371,161 +453,41 @@ function landerRowHtml(
   art: string,
 ): string {
   const def = data.units[id]!;
-  const candidates = landerTroopCandidates(data);
   const order = (g: string): Action => buildUnit(me, planetId, id, 1, g);
-  const troops = orderableTroops(candidates, (g) => probe(order(g)));
-  // A faction-exclusive troop must not hide an otherwise available human shuttle.
-  const first = candidates.find((g) => probe(order(g)) !== 'E_FORBIDDEN') ?? candidates[0];
-  const code = troops.length === 0 ? (first ? probe(order(first)) : 'E_NOT_BUILDABLE') : null;
-  if (code === 'E_FORBIDDEN' || code === 'E_NO_PLANET') return '';
+  const choices = landerPayloads(state, me, planetId, id, g => probe(order(g)));
+  const first = choices[0]?.id;
+  const code = choices.some(c => orderableTroop(c.code)) ? null : choices[0]?.code ?? 'E_NOT_BUILDABLE';
+  if (!choices.length || code === 'E_NO_PLANET') return '';
+  // Заперт сам челнок — ведём к его технологии; челнок открыт, а некого посадить — к
+  // технологии первого бойца: того самого, чьим отказом заперта строка.
+  const tech = techLock(
+    code,
+    () => techNeed(state, me, data, 'unit', id) ?? (first ? techNeed(state, me, data, 'unit', first) : null),
+  );
   const head =
     `<div class="bw-ih"><span class="bw-ic">${unitIcon(id, data)}</span><b>${esc(displayUnit(id))}</b>` +
-    (code ? `<span class="bw-st lock">🔒 ${esc(lockText(code))}</span>` : '') +
-    `</div>`;
+    (tech ? '' : code ? `<span class="bw-st lock">🔒 ${esc(lockText(code))}</span>` : '') +
+    `</div>` +
+    (tech?.why ?? '');
   const fx = `<div class="bw-fx">⚔ ${def.stats.attack} · 🛡 ${def.stats.defense} · ♥ ${def.stats.hp}</div>`;
-  const pick = troops
-    .map((g) => {
-      const short = probe(order(g)) !== null; // E_INSUFFICIENT: цена видна, кнопка серая
-      const hours = orderHours(data, id, g);
+  const pick = choices
+    .map(({ id: g, code: blocker, research }) => {
+      if (research) return `<div class="bw-foot"><span>${esc(displayUnit(g))}</span>${techWhyHtml(research)}</div>`;
+      if (blocker && !orderableTroop(blocker)) {
+        return `<div class="bw-foot"><span>${esc(displayUnit(g))}</span><span class="bw-st lock">🔒 ${esc(lockText(blocker))}</span></div>`;
+      }
+      const short = blocker !== null; // E_INSUFFICIENT: цена видна, кнопка серая
+      const hours = matchUnitHours(state, orderHours(data, id, g));
       return (
         `<div class="bw-foot"><button class="bw-take btn-main" data-unit-go="${esc(id)}" data-unit-troop="${esc(g)}"${short ? ' disabled' : ''}>▷ ${unitIcon(g, data)} ${esc(displayUnit(g))}</button>` +
-        `<span>${cost(landerCost(data, id, g), res)}</span><span class="bw-dur">${fmtDur(hours)}</span></div>`
+        `<span>${cost(landerCost(data, id, g, state), res)}</span><span class="bw-dur">${fmtDur(hours)}</span></div>` +
+        shortageOffers(state, me, landerCost(data, id, g, state))
       );
     })
     .join('');
   return (
-    `<div class="bw-item st-${code ? 'lock' : 'ready'}${art ? ' with-art' : ''}" data-unit-info="${esc(id)}">${art}${head}${fx}` +
-    (pick ? `<div class="bw-fx">${t('build.lander.troop')}</div>${pick}` : '') +
+    `<div class="bw-item st-${tech ? 'tech' : code ? 'lock' : 'ready'}${art ? ' with-art' : ''}" data-unit-info="${esc(id)}">${art}${head}${fx}` +
+    (tech?.right ?? '') + (pick ? `<div class="bw-fx">${t('build.lander.troop')}</div>${pick}` : '') +
     `</div>`
   );
-}
-
-/** Что окну нужно от матч-экрана. */
-export interface BuildHost {
-  /** Само окно (`#buildwin`) — показ/скрытие классом .show и делегат кликов. */
-  root(): HTMLElement;
-  /** Тело (`#buildwinbody`) — часть, которая перерисовывается. */
-  body(): HTMLElement;
-  state(): GameState;
-  me(): string;
-  /** Проба ядра (canOrder) — та же, которой решается сам приказ. */
-  probe(a: Action): string | null;
-  /** Очередь стройки мира: заказ этого здания уже лежит в ней. */
-  localQueued(planetId: string, id: string): boolean;
-  /** Заказ стройки хостовым путём (enqueueBuild: сеть → приказ, соло → очередь). */
-  build(planetId: string, id: string): void;
-  /** Улучшение стоящего здания тем же хостовым путём, что и «Улучшить» в его карточке. */
-  upgrade(planetId: string, id: string): void;
-  unitIds(tab: UnitCatalogTab): string[];
-  /** `troop` — боец десантного челнока (SHU-5.2); у остальных юнитов его нет. */
-  buildUnit(planetId: string, id: string, troop?: string): void;
-  openUnitInfo(id: string): void;
-  /** Тап по строке → полная карточка здания (кодекс с листалкой уровней). */
-  openInfo(id: string): void;
-  /** Незнакомый код отказа → слова (errText хоста). */
-  lockText(code: string): string;
-  /** Короткое описание здания для строк без числового эффекта (досье). */
-  dossierBody(id: string, level: number): string;
-}
-
-export function initBuildScreen(host: BuildHost): {
-  open: (planetId: string, units?: UnitCatalogTab) => void;
-  repaint: () => void;
-  isOpen: () => boolean;
-} {
-  let planetId: string | null = null;
-  let units: UnitCatalogTab | null = null;
-  let activeCat: BuildCategory | null = null;
-  // Кэш разметки как у techTree: одинаковую строку не переприсваиваем — innerHTML
-  // пересоздаёт DOM даже на идентичном тексте и выбивал бы кнопку из-под пальца.
-  let lastHtml = '';
-
-  function repaint(): void {
-    if (!planetId) return;
-    const html = units
-      ? unitScreenHtml(
-          host.state(),
-          host.me(),
-          planetId,
-          host.unitIds(units),
-          (a) => host.probe(a),
-          (code) => host.lockText(code),
-        )
-      : buildScreenHtml(
-          host.state(),
-          host.me(),
-          planetId,
-          (a) => host.probe(a),
-          (pid, id) => host.localQueued(pid, id),
-          (code) => host.lockText(code),
-          (id, level) => host.dossierBody(id, level),
-          activeCat,
-        );
-    if (html === lastHtml) return;
-    const body = host.body();
-    const before = body.querySelector('.bw-scroll');
-    const sy = before?.scrollTop ?? 0;
-    body.innerHTML = html;
-    lastHtml = html;
-    const after = body.querySelector('.bw-scroll');
-    if (after) after.scrollTop = sy;
-  }
-
-  host.root().addEventListener('click', (e) => {
-    const tg = e.target as HTMLElement;
-    if (tg === host.root() || tg.classList.contains('tw-close')) {
-      host.root().classList.remove('show');
-      return;
-    }
-    const goEl = tg.closest<HTMLElement>('[data-unit-go]');
-    const unitGo = goEl?.dataset.unitGo;
-    if (unitGo && planetId && units && host.unitIds(units).includes(unitGo)) {
-      host.buildUnit(planetId, unitGo, goEl?.dataset.unitTroop);
-      repaint();
-      return;
-    }
-    const unitInfo = tg.closest<HTMLElement>('[data-unit-info]')?.dataset.unitInfo;
-    if (unitInfo) {
-      host.openUnitInfo(unitInfo);
-      return;
-    }
-    // Вкладка категории — переключает фильтр и перерисовывает список.
-    const tab = (tg.closest('[data-bwtab]') as HTMLElement | null)?.dataset.bwtab;
-    if (tab !== undefined) {
-      activeCat = tab === '*' ? null : (tab as BuildCategory);
-      lastHtml = ''; // вкладка сменилась — прошлая разметка не годится
-      repaint();
-      return;
-    }
-    // Кнопка «Строить» лежит ВНУТРИ кликабельной строки — спрашиваем по самому
-    // приказу (data-bw-go) и выходим рано, иначе тап дал бы и заказ, и карточку.
-    const go = (tg.closest('[data-bw-go]') as HTMLElement | null)?.dataset.bwGo;
-    if (go && planetId) {
-      host.build(planetId, go);
-      repaint(); // строка тут же перекрашивается в «строится»
-      return;
-    }
-    // «Улучшить» лежит там же и выходит так же рано.
-    const up = (tg.closest('[data-bw-up]') as HTMLElement | null)?.dataset.bwUp;
-    if (up && planetId) {
-      host.upgrade(planetId, up);
-      repaint(); // строка тут же перекрашивается в «улучшается»
-      return;
-    }
-    const row = (tg.closest('[data-bw]') as HTMLElement | null)?.dataset.bw;
-    if (row) host.openInfo(row);
-  });
-
-  return {
-    open: (pid: string, unitTab?: UnitCatalogTab) => {
-      units = unitTab ?? null;
-      planetId = pid;
-      activeCat = null; // новый мир открывается на «все»
-      lastHtml = ''; // другой мир — прошлая разметка не годится даже совпав строкой
-      host.root().classList.add('show');
-      repaint();
-    },
-    repaint,
-    isOpen: () => host.root().classList.contains('show'),
-  };
 }

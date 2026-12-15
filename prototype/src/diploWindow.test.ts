@@ -14,7 +14,8 @@ import { readFileSync } from 'node:fs';
 import { t } from '../../localization/runtime';
 import type { Action, DiplomaticStance, GameState } from '../../packages/shared-core/src/index';
 import { COALITION } from './conversations';
-import { declareWar, newGame, shareMap, spyOn, START_CANDIDATES } from './game';
+import { declareWar, newGame, shareMap, START_CANDIDATES } from './game';
+import { liveRender } from './liveTimers.fixture';
 
 interface El {
   id: string;
@@ -24,11 +25,18 @@ interface El {
   scrollHeight: number;
   dataset: Record<string, string>;
   classes: Set<string>;
-  classList: { add(c: string): void; remove(c: string): void; contains(c: string): boolean };
+  classList: {
+    add(c: string): void;
+    remove(c: string): void;
+    contains(c: string): boolean;
+    toggle(c: string, on?: boolean): void;
+  };
+  style: Record<string, string>;
   addEventListener(type: string, fn: (ev: unknown) => void): void;
   fire(type: string, ev?: unknown): void;
   click(): void;
   focus(): void;
+  querySelectorAll(sel: string): unknown[];
 }
 
 let page: Map<string, El>;
@@ -47,13 +55,17 @@ function stub(id: string): El {
       add: (c) => void el.classes.add(c),
       remove: (c) => void el.classes.delete(c),
       contains: (c) => el.classes.has(c),
+      toggle: (c, on = !el.classes.has(c)) => void (on ? el.classes.add(c) : el.classes.delete(c)),
     },
+    style: {},
     addEventListener: (type, fn) => void on.set(type, [...(on.get(type) ?? []), fn]),
     fire: (type, ev = {}) => {
       for (const fn of on.get(type) ?? []) fn(ev);
     },
     click: () => el.fire('click', { target: { id: '', closest: () => null } }),
     focus: () => {},
+    // Живой патч (`liveTimers.ts`) ищет свои узлы; разметку заглушка не разбирает.
+    querySelectorAll: () => [],
   };
   return el;
 }
@@ -71,7 +83,8 @@ const tap = (root: string, hits: Record<string, Record<string, string>>, id = ''
 
 function stubPage(): void {
   page = new Map();
-  vi.stubGlobal('document', { getElementById: el });
+  // Окно «Шпионаж» слушает цифры 1–8 на документе (SPM-1b); здесь клавиши не нажимаются.
+  vi.stubGlobal('document', { getElementById: el, addEventListener: () => {} });
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
   vi.stubGlobal('location', { pathname: '/', href: '' });
   vi.stubGlobal('__PLAYER_BUILD__', false);
@@ -129,8 +142,12 @@ async function boot() {
     jumps: [] as string[],
     chatRefresh: 0,
     sent: [] as Array<[string, string, string?]>,
+    nicks: {} as Record<string, string>,
+    nickPulls: 0,
+    intel: [] as Array<{ kind: 'planet'; target: string; until: number }>,
   };
   log.initMessageLog({
+    canMessageSeat: win.canMessageSeat,
     now: () => env.s.time,
     me: () => 'p1',
     changed: () => {},
@@ -151,7 +168,7 @@ async function boot() {
     killStats: () => ({ destroyed: 3, lost: 1 }),
     ownerColor: () => '#fff',
     stanceCol: () => '#888',
-    myIntel: () => [],
+    myIntel: () => [...env.intel],
     placeName: (id) => `«${id}»`,
     note: (text) => void env.notes.push(text),
     playerOrder: (a) => (env.orders.push(a), true),
@@ -162,13 +179,15 @@ async function boot() {
     jumpToPing: (id) => void env.jumps.push(id),
     openProfile: (login) => void env.profiles.push(login),
     refreshChat: () => void env.chatRefresh++,
+    seatNick: (id) => env.nicks[id],
+    refreshNicks: () => void env.nickPulls++,
   });
   return { win, log, interaction, env };
 }
 
 /** Имена мест в ростере по порядку строк. */
 const rosterNames = (): string[] =>
-  [...el('diplo').innerHTML.matchAll(/class="dp-name">([^ <]+)/g)].map((m) => m[1]!);
+  [...el('diplo').innerHTML.matchAll(/class="dp-prof"[^>]*>([^<]+)/g)].map((m) => m[1]!);
 
 describe('REFM-214 — окно и вкладки', () => {
   it('дверь открывает окно на вкладке; крестик и подложка закрывают', async () => {
@@ -188,18 +207,23 @@ describe('REFM-214 — окно и вкладки', () => {
   it('вкладка переключается тапом и перерисовывает окно', async () => {
     const { win } = await boot();
     win.openDiplo('diplo');
-    tap('diplo', { '.dp-tab': { tab: 'intel' } });
-    expect(win.diploTab).toBe('intel');
-    expect(el('diplo').innerHTML).toContain(t('spy.log.title'));
+    tap('diplo', { '.dp-tab': { tab: 'msgs' } });
+    expect(win.diploTab).toBe('msgs');
+    expect(el('diplo').innerHTML).toContain('dp-convo');
   });
 
-  it('в забеге Sector Zero вкладки «Шпионаж» нет, открытая уступает ростеру', async () => {
-    const { win, env } = await boot();
-    env.szHidden = true;
-    win.openDiplo('intel');
-    expect(win.diploTab).toBe('diplo');
+  it('вкладки «Шпионаж» в дипломатии больше нет: шпионаж — своё окно', async () => {
+    const { win } = await boot();
+    win.openDiplo('diplo');
     expect(el('diplo').innerHTML).not.toContain('data-tab="intel"');
-    expect(el('diplo').innerHTML).not.toContain('class="dp-spy"');
+    expect(el('diplo').innerHTML).not.toContain(t('spy.log.title'));
+  });
+
+  it('в забеге Sector Zero окно «Шпионаж» не открывается', async () => {
+    const { env } = await boot();
+    env.szHidden = true;
+    el('rail-spy').click();
+    expect(el('spywin').classes.has('show')).toBe(false);
   });
 
   it('кнопки полосы: «Дипломатия» — ростер и подсказка, «Сообщения» гасят значок', async () => {
@@ -214,13 +238,15 @@ describe('REFM-214 — окно и вкладки', () => {
 });
 
 describe('REFM-214 — ростер', () => {
-  it('я первым, дальше по стойке (война раньше мира), сортировка по имени', async () => {
+  it('стойки идут от войны к миру, имя сортирует все строки и повторный клик меняет направление', async () => {
     const { win, env } = await boot();
     env.s = withStance(withStance(env.s, 'p1|p2', 'peace'), 'p1|p3', 'war');
     win.openDiplo('diplo');
     expect(rosterNames()).toEqual(['Орион', 'Вега', 'Багровые']);
     tap('diplo', { '.dp-sortb': { sort: 'name' } });
-    expect(rosterNames()).toEqual(['Орион', 'Багровые', 'Вега']);
+    expect(rosterNames()).toEqual(['Багровые', 'Вега', 'Орион']);
+    tap('diplo', { '.dp-sortb': { sort: 'name' } });
+    expect(rosterNames()).toEqual(['Орион', 'Вега', 'Багровые']);
   });
 
   it('фильтр стойки прячет и меня, фильтр рода делит людей и ботов, сброс снимает оба', async () => {
@@ -238,15 +264,96 @@ describe('REFM-214 — ростер', () => {
     expect(rosterNames()).toHaveLength(3);
   });
 
-  it('строка раскрывается тапом, а спрятанная фильтром не раскрывается снова сама', async () => {
-    const { win, env } = await boot();
+  it('конверт и личка доступны у людей; у ИИ остаётся полоса отношений', async () => {
+    const { win, env, log } = await boot();
     env.s = withStance(env.s, 'p1|p2', 'peace');
     win.openDiplo('diplo');
-    tap('diplo', { '.dp-row': { seat: 'p2' } });
-    expect(el('diplo').innerHTML).toContain('data-seat="p2" style');
-    tap('diplo', { '.dp-fchip[data-ftype]': { ftype: 'human' } });
-    tap('diplo', { '.dp-fchip[data-ftype]': { ftype: 'human' } });
+    expect(el('diplo').innerHTML).toContain('data-msgseat="p3"');
+    expect(el('diplo').innerHTML).not.toContain('data-msgseat="p2"');
+    win.openSeatCard('p2');
+    expect(el('playercard').innerHTML).toContain('dp-fav-track');
+    expect(el('playercard').innerHTML).not.toContain('data-msgseat=');
+    log.pushMsg('p2', 'old message', true, 'p2');
+    tap('diplo', { '.dp-msg': { msgseat: 'p2' } });
+    expect(win.diploTab).toBe('diplo');
+    expect(win.conversations.listHtml()).not.toContain('data-convo="p2"');
+    tap('diplo', { '.dp-msg': { msgseat: 'p3' } });
+    expect(win.conversations.current()).toBe('p3');
+    expect(win.diploTab).toBe('msgs');
+    env.localAi.add('p3');
+    log.dispatchChat('p3', 'draft');
+    expect(log.sessionMessages.some(m => m.text === 'draft')).toBe(false);
+    expect(win.conversations.listHtml()).not.toContain('data-convo="p3"');
+    expect(win.conversations.current()).toBe('session');
+  });
+});
+
+describe('ник игрока в ростере', () => {
+  it('сортировка по имени сравнивает показанный ник, а не скрытое за ним имя дома', async () => {
+    const { win, env } = await boot();
+    env.nicks = { p1: 'Zulu', p3: 'Alpha' };
+    win.openDiplo('diplo');
+    tap('diplo', { '.dp-sortb': { sort: 'name' } });
+    const html = el('diplo').innerHTML;
+    expect(html.indexOf('data-prof="p3"')).toBeLessThan(html.indexOf('data-prof="p1"'));
+  });
+  it('без сетевого ника одиночный участник сохраняет сценарное имя', async () => {
+    const { win } = await boot();
+    win.openDiplo('diplo');
+    expect(el('diplo').innerHTML).toContain('data-prof="p3"');
+    expect(rosterNames()).toContain('Вега');
+  });
+
+  it('открытие окна переспрашивает ники', async () => {
+    const { win, env } = await boot();
+    win.openDiplo('diplo');
+    expect(env.nickPulls).toBe(1);
+  });
+
+  it('публичный ник участника показывается без названия дома', async () => {
+    const { win, env } = await boot();
+    env.nicks = { p1: 'orion', p2: 'bot-nick', p3: 'vega_42' };
+    win.openDiplo('diplo');
+    const html = el('diplo').innerHTML;
+    expect(html).toContain('<button class="dp-prof" data-prof="p3"');
+    expect(html).toContain('>vega_42</button>');
+    expect(html).not.toContain('Вега');
+    expect(html).toContain('>bot-nick</button>');
+  });
+
+  it('ник открывает карточку в матче, из неё доступен профиль аккаунта', async () => {
+    const { win, env } = await boot();
+    env.nicks = { p1: 'orion', p3: 'vega_42' };
+    win.openDiplo('diplo');
+    tap('diplo', { '.dp-prof': { prof: 'p3' }, '.dp-row': { seat: 'p3' } });
+    expect(el('playercard').dataset.seat).toBe('p3');
+    tap('playercard', { '.pc-dossier': {} });
+    tap('diplo', { '.dp-prof': { prof: 'p1' } });
+    tap('playercard', { '.pc-dossier': {} });
+    expect(env.profiles).toEqual(['vega_42', undefined]);
     expect(el('diplo').innerHTML).not.toContain('class="dp-actions"');
+  });
+
+  it('личка использует ник до и после контакта, а фракция появляется только в карточке', async () => {
+    const { win, env } = await boot();
+    env.nicks.p3 = 'Pilot <42>';
+    win.conversations.open('p3');
+    expect(win.conversations.listHtml()).toContain('Pilot &lt;42&gt;');
+    expect(win.conversations.threadHtml()).toContain('Pilot &lt;42&gt;');
+    win.openSeatCard('p3');
+    expect(el('playercard').innerHTML).not.toContain('Amber Concord');
+    env.s.players.p1!.knownFactions = { p3: 'amber' };
+    win.refreshOpenPlayerCard();
+    expect(el('playercard').innerHTML).toContain('Amber Concord');
+    expect(el('playercard').innerHTML).toContain('Pilot &lt;42&gt;');
+    expect(win.conversations.listHtml()).not.toContain('Вега');
+  });
+  it('досье карточки места ведёт в профиль по нику, а не по имени дома', async () => {
+    const { win, env } = await boot();
+    env.nicks = { p3: 'vega_42' };
+    win.openSeatCard('p3');
+    tap('playercard', { '.pc-dossier': {} });
+    expect(env.profiles).toEqual(['vega_42']);
   });
 });
 
@@ -262,15 +369,11 @@ describe('REFM-214 — стойки, договор карт и шпионаж',
     expect(env.notes).toEqual([t('comms.bots-no-coalition')]);
   });
 
-  it('договор карт и шпион уходят приказом от моего места', async () => {
+  it('договор карт уходит приказом от моего места', async () => {
     const { win, env } = await boot();
     win.openDiplo('diplo');
     tap('diplo', { '.dp-map': { mapseat: 'p3' } });
-    tap('diplo', { '.dp-spy': { seat: 'p3', spy: 'fleets' } });
-    expect(env.orders.map(intent)).toEqual([
-      intent(shareMap('p1', 'p3', true)),
-      intent(spyOn('p1', 'p3', 'fleets')),
-    ]);
+    expect(env.orders.map(intent)).toEqual([intent(shareMap('p1', 'p3', true))]);
   });
 
   it('✉ в строке ростера открывает тред этого места', async () => {
@@ -281,11 +384,12 @@ describe('REFM-214 — стойки, договор карт и шпионаж',
     expect(env.orders).toEqual([]);
   });
 
-  it('мир в окне разведки ведёт камеру к миру и закрывает окно', async () => {
-    const { win, env } = await boot();
-    win.openDiplo('intel');
-    tap('diplo', { '[data-iw]': { iw: 'n7' } });
-    expect([win.diploOpen, env.focus]).toEqual([false, ['n7']]);
+  it('мир в окне разведки ведёт камеру к миру и закрывает окно «Шпионаж»', async () => {
+    const { env } = await boot();
+    el('rail-spy').click();
+    expect(el('spywin').classes.has('show')).toBe(true);
+    tap('spywin', { '[data-iw]': { iw: 'n7' } });
+    expect([el('spywin').classes.has('show'), env.focus]).toEqual([false, ['n7']]);
   });
 });
 
@@ -325,13 +429,13 @@ describe('REFM-214 — карточки', () => {
     expect(env.orders).toEqual([]);
   });
 
-  it('досье ведёт в профиль аккаунта: чужое по логину места, своё без логина', async () => {
+  it('при отсутствии ника нельзя открыть профиль по имени дома, своё досье доступно', async () => {
     const { win, env } = await boot();
     win.openSeatCard('p3');
     tap('playercard', { '.pc-dossier': {} });
     win.openPlayerCard();
     tap('playercard', { '.pc-dossier': {} });
-    expect(env.profiles).toEqual(['Vega', undefined]);
+    expect(env.profiles).toEqual([undefined]);
     expect(el('playercard').classes.has('show')).toBe(false);
   });
 
@@ -345,18 +449,67 @@ describe('REFM-214 — карточки', () => {
 });
 
 describe('REFM-214 — журнал разведки', () => {
-  it('строка штампуется временем мира, новые сверху, перерисовка — только на своей вкладке', async () => {
+  it('строка штампуется временем мира, новые сверху, перерисовка — только в открытом окне', async () => {
     const { win, env } = await boot();
     win.openDiplo('diplo');
     el('diplo').innerHTML = 'ростер';
     win.pushSpyLog('первая');
     expect(el('diplo').innerHTML).toBe('ростер');
+    expect(el('spywin').innerHTML).toBe('');
     env.s = { ...env.s, time: env.s.time + 3_600_000 };
-    win.openDiplo('intel');
+    el('rail-spy').click();
     win.pushSpyLog('вторая');
-    const html = el('diplo').innerHTML;
+    const html = el('spywin').innerHTML;
     expect(html.indexOf('вторая')).toBeLessThan(html.indexOf('первая'));
-    expect(html).not.toContain(t('spy.log.empty'));
+  });
+
+  it('SPY-20: запись с миром ведёт к нему, архив ставится из сейва и чистится новой партией', async () => {
+    const { win } = await boot();
+    win.restoreSpyArchive();
+    el('rail-spy').click();
+    win.pushSpyLog('кража', 'espionage.succeeded', { planetId: 'n7', kind: 'theft' });
+    win.pushSpyLog('провал', 'espionage.failed', { target: 'p3', kind: 'theft' });
+    expect(win.spyArchive()).toEqual([
+      expect.objectContaining({ text: 'провал', op: 'theft' }),
+      expect.objectContaining({ text: 'кража', planetId: 'n7', op: 'theft' }),
+    ]);
+    expect(el('spywin').innerHTML).toContain('data-iw="n7"');
+    const saved = win.spyArchive();
+    win.restoreSpyArchive();
+    expect(win.spyArchive()).toEqual([]);
+    win.restoreSpyArchive(saved);
+    el('rail-spy').click();
+    expect(el('spywin').innerHTML).toContain('кража');
+  });
+});
+
+// Перерисовка «Шпионажа» по таймеру пересобирала вкладку каждые пять секунд: строки миров и
+// крестик под курсором пересоздавались (как «Штурм» на высадке, #1801).
+describe('живые таймеры «Шпионажа»', () => {
+  it('таймер перерисовки не пересобирает окно, пока в нём ничего не изменилось', async () => {
+    const { win, env } = await boot();
+    const until = env.s.time + 3 * 3_600_000;
+    env.intel = [{ kind: 'planet', target: 'n7', until }];
+    el('rail-spy').click();
+    const html = el('spywin').innerHTML;
+    expect(html).toContain(`⏳ <span class="pn-timer" data-at="${until}" data-fmt="hceil">…</span>`);
+    expect(liveRender(html, env.s.time, { hceil: (ms) => String(Math.ceil(ms / 3_600_000)) })).toContain('>3<');
+    el('spywin').innerHTML = 'нарисовано';
+    env.s = { ...env.s, time: env.s.time + 3_600_000 };
+    win.refreshIntelTab();
+    expect(el('spywin').innerHTML).toBe('нарисовано');
+    // Окно разведки закрылось — разметка изменилась, и перерисовка её пересобирает.
+    env.intel = [];
+    win.refreshIntelTab();
+    expect(el('spywin').innerHTML).not.toBe('нарисовано');
+    expect(el('spywin').innerHTML).not.toContain('pn-timer');
+  });
+
+  it('закрытое окно таймер не трогает', async () => {
+    const { win } = await boot();
+    win.refreshIntelTab();
+    expect(el('spywin').innerHTML).toBe('');
+    expect(win.spyWindow.live()).toBe(false);
   });
 });
 
@@ -454,7 +607,7 @@ describe('REFM-214 — проводка в main.ts', () => {
     expect(MAIN).not.toMatch(/\b(diploOpen|diploTab|diploSort|diploExpanded)\s*=[^=]/);
     expect(MAIN).not.toMatch(/\bdiplo(Stance|Type)Filter\b/);
     expect(MAIN).not.toMatch(/\bspyLog\s*[:=]/);
-    expect(MAIN).not.toContain('pushSpyEntry(');
+    expect(MAIN).not.toContain('pushSpyRecord(');
     expect(MAIN).not.toMatch(
       /\bfunction (renderDiplo|openDiplo|closeDiplo|proposeStance|toggleMapShare|playerCardHtml|seatCardHtml|intelTabHtml|diffNetDiplomacy|sendDiploMsg|pingSelected|pushSpyLog)\b/,
     );
@@ -475,5 +628,35 @@ describe('REFM-214 — проводка в main.ts', () => {
     expect(MAIN).toContain(
       'const diploShift = plan.catchUp && s !== snap.state && diffNetDiplomacy(s, snap.state);',
     );
+  });
+});
+
+
+describe('coalition treaty and invitation controls', () => {
+  it.each(['war', 'peace', 'pact'] as const)('allows a human alliance proposal from %s', async (stance) => {
+    const { win, env } = await boot();
+    env.s = withStance(env.s, 'p1|p3', stance);
+    env.s.coalitions = { c1: { id: 'c1', founder: 'p1', members: ['p1'], emblem: 'star', description: '' } };
+    win.openSeatCard('p3');
+    const button = el('playercard').innerHTML.match(/<button[^>]*data-stance="alliance"[^>]*>/)?.[0];
+    expect(button).toBeDefined();
+    expect(button).not.toContain('disabled');
+    expect(el('playercard').innerHTML).toContain(t('coal.invite'));
+    tap('playercard', { '.dp-act': { seat: 'p3', stance: 'alliance' } });
+    expect(env.orders.map(intent)).toEqual([intent(declareWar('p1', 'p3', 'alliance'))]);
+  });
+  it('blocks invitation during cooldown and direct treaty breaks while still a member', async () => {
+    const { win, env } = await boot();
+    env.s.coalitionJoinAfter = { p3: env.s.time + 1000 };
+    win.openSeatCard('p3');
+    tap('playercard', { '.dp-act': { seat: 'p3', stance: 'alliance' } });
+    expect(env.orders).toEqual([]);
+    expect(env.notes).toContain(t('err.coalition-cooldown'));
+    env.s.coalitions = { c1: { id: 'c1', founder: 'p1', members: ['p1', 'p3'], emblem: 'star', description: '' } };
+    env.s = withStance(env.s, 'p1|p3', 'alliance');
+    win.openSeatCard('p3');
+    tap('playercard', { '.dp-act': { seat: 'p3', stance: 'war' } });
+    expect(env.orders).toEqual([]);
+    expect(env.notes).toContain(t('err.coalition-leaving'));
   });
 });

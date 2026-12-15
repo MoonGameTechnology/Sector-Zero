@@ -86,7 +86,8 @@ export function measureRunEconomy(
       apply(buildBuilding('p1', home.id, 'barracks'));
     }
     // Each successful order is placed once; failed affordability/queue checks retry next hour.
-    const infrastructure = ['power_plant', 'farm', 'refinery', 'fabricator'];
+    const infrastructure = ['power_plant', 'farm', 'refinery', 'fabricator']
+      .filter(id => !home.buildings.some(b => b.type === id));
     let nextBuilding = 0;
     const horizon = RUN_SPINE_HOURS + RUN_TAIL_HOURS;
     for (let hour = 0; hour <= horizon; hour++) {

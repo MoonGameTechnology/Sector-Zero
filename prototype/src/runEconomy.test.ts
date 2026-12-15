@@ -48,9 +48,9 @@ describe('economy of a fresh Sector Zero run, without paid supply', () => {
         const home = Object.values(state.planets).find(
           (p) => p.owner === 'p1' && p.buildings.some((b) => b.type === 'shipyard'),
         )!;
-        const ship = order(state, buildUnit('p1', home.id, 'cruiser', 4), state.time);
+        const ship = order(state, buildUnit('p1', home.id, 'cruiser'), state.time);
         expect(ship.error).toBeUndefined(); // starter chips bridge the first replacements
-        expect(ship.state.players.p1!.resources.microelectronics).toBe(0);
+        expect(ship.state.players.p1!.resources.microelectronics).toBe(12 - data.units.cruiser!.cost.microelectronics!);
         const exhausted = structuredClone(state);
         exhausted.players.p1!.resources.microelectronics = 0;
         expect(order(exhausted, buildUnit('p1', home.id, 'frigate'), state.time).error).toBe(
@@ -81,6 +81,7 @@ describe('economy of a fresh Sector Zero run, without paid supply', () => {
     const home = state.planets.landing!;
     home.garrison.push({ unit: 'militia', count: 30 });
     home.buildings.push({ type: 'fabricator', level: 1, hp: data.buildings.fabricator!.hp });
+    home.buildings = home.buildings.filter(b => b.type !== 'farm' && b.type !== 'power_plant');
     for (const building of ['farm', 'power_plant']) {
       const out = order(state, buildBuilding('p1', home.id, building), state.time);
       expect(out.error).toBeUndefined();

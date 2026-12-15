@@ -15,7 +15,7 @@ const ctx = (now = 0): Context => ({ now, data });
 function fleet(id: string, over: Partial<Fleet> = {}): Fleet {
   return {
     id, owner: 'green', location: 'A', movement: null,
-    units: [{ unit: 'cruiser', count: 1 }], landing: [], traits: [], battleId: null, ...over,
+    units: [{ unit: 'cruiser', count: 1 }], landing: [{ unit: 'militia', count: 1 }], traits: [], battleId: null, ...over,
   } as unknown as Fleet;
 }
 function planet(id: string, pos: { x: number; y: number }, owner: string | null = null, links: string[] = []): Planet {
@@ -113,7 +113,7 @@ describe('serverAutoAssaultActions — the CC-2 server driver core', () => {
     (defended as unknown as { garrison: Array<{ unit: string; count: number }> }).garrison = [
       { unit: 'militia', count: 3 },
     ];
-    const s = flag(stateWith([fleet('F')], [defended]), 'F'); // у флота landing: []
+    const s = flag(stateWith([fleet('F', { landing: [] })], [defended]), 'F'); // у флота landing: []
     expect(serverAutoAssaultActions(s)).toEqual([]); // ядро: E_NO_TROOPS
   });
 

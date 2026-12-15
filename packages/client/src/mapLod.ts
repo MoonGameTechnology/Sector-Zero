@@ -1,3 +1,5 @@
+import { MIN_SCALE } from './camera';
+
 /** Presentation detail follows CSS-pixel spacing, not a map-specific zoom number. */
 export const LOD_FROM = 1.2;
 export const LOD_SPAN = 0.25;
@@ -17,6 +19,8 @@ export interface MapLod {
   detail: number;
   /** Inner borders, terrain tint and roads dissolve into political regions. */
   provinceDetail: number;
+  /** Fleet counts disappear only at the whole-map camera limit. */
+  showFleetCounts: boolean;
   markerRadius: number;
 }
 
@@ -29,6 +33,7 @@ export function mapLod(gap: number, cameraScale = Infinity): MapLod {
     art: Math.min(clamp01((gap - 32) / 32), overview),
     detail: Math.min(detailAt(scale), overview),
     provinceDetail: Math.min(province * province * (3 - 2 * province), overview),
+    showFleetCounts: cameraScale > MIN_SCALE,
     markerRadius: Math.max(1.2, Math.min(3.2, gap * 0.09)),
   };
 }

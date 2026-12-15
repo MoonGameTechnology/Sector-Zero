@@ -83,7 +83,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function boot(opts: { holo?: boolean; straight?: boolean } = {}) {
+async function boot(opts: { holo?: boolean; straight?: boolean; dpr?: number } = {}) {
   const made: FakeCanvas[] = [];
   vi.stubGlobal('__PLAYER_BUILD__', false); // туман читает профиль сборки
   const page = fakeCanvas(); // #map
@@ -103,7 +103,7 @@ async function boot(opts: { holo?: boolean; straight?: boolean } = {}) {
       { id: 'p2', name: 'B', faction: 'crimson', start: game.START_CANDIDATES[1]!, ai: false },
     ],
   });
-  const env = { world, holo: !!opts.holo, lost: 0, fps: 60, width: 1600, height: 900 };
+  const env = { world, holo: !!opts.holo, lost: 0, fps: 60, width: 1600, height: 900, clock: 0, still: false, dpr: opts.dpr ?? 1 };
   const nodes = (await import('./mapCatalog')).mapNodesFromState(world);
   const camera = await import('./mapCamera');
   camera.initMapCamera({
@@ -117,13 +117,20 @@ async function boot(opts: { holo?: boolean; straight?: boolean } = {}) {
   camera.frameMap(nodes);
   camera.setView({ scale: 1, x: 0, y: 0 });
   const fog = await import('./mapFog');
-  fog.initMapFog({ world: () => env.world, me: () => 'p1', net: () => false, contacts: () => [], sight: () => [] });
+  fog.initMapFog({
+    world: () => env.world,
+    me: () => 'p1',
+    net: () => false,
+    contacts: () => [],
+    sight: () => [],
+    planets: () => Object.values(env.world.planets),
+  });
   fog.refreshVision();
   (await import('./mapPalette')).initMapPalette({
     world: () => env.world,
     me: () => 'p1',
     ctx: () => frame.getContext() as CanvasRenderingContext2D,
-    dpr: () => 1,
+    dpr: () => env.dpr,
   } as never);
   const ml = await import('./mapLayer');
   ml.initMapLayer({
@@ -133,7 +140,7 @@ async function boot(opts: { holo?: boolean; straight?: boolean } = {}) {
     ctx: () => frame.getContext() as CanvasRenderingContext2D,
     vw: () => env.width,
     vh: () => env.height,
-    dpr: () => 1,
+    dpr: () => env.dpr,
     mobile: () => false,
     fps: () => env.fps,
     outline: () => [],
@@ -145,12 +152,20 @@ async function boot(opts: { holo?: boolean; straight?: boolean } = {}) {
     },
     lod: () => mapLod(camera.worldDist(mapSpacing(nodes)), camera.cam.scale),
     surfacesLost: () => env.lost++,
+    clock: () => env.clock,
+    still: () => env.still,
   });
-  const [bg, layer, spare] = made as [FakeCanvas, FakeCanvas, FakeCanvas];
+  const [bg, layer, spare, under] = made as [FakeCanvas, FakeCanvas, FakeCanvas, FakeCanvas];
   /** Источники `drawImage` холста, с режимом наложения. */
   const drawn = (c: FakeCanvas) => c.calls.filter((x) => x.name === 'drawImage').map((x) => ({ src: x.args[0], op: x.op }));
   const home = (id: string) => Object.values(env.world.planets).find((p) => p.owner === id)!;
-  return { ml, fog, camera, env, nodes, page, frame, bg, layer, spare, drawn, home };
+  return { ml, fog, camera, env, nodes, page, frame, bg, layer, spare, under, drawn, home };
+}
+
+/** Кадру — новый мир. Соло и сеть заменяют мир целиком, а не правят прежний (договор
+ *  `visionMemo` в `mapFog.ts`): тест правит его на месте и отдаёт новый объект. */
+function newWorld(env: { world: GameState }): void {
+  env.world = { ...env.world };
 }
 
 describe('REFM-232 — статический слой карты', () => {
@@ -221,22 +236,102 @@ describe('REFM-232 — статический слой карты', () => {
     ml.blitStaticLayer(1000);
     const geo = ml.provinceGeometry;
     env.world.planets[hidden.id]!.owner = 'p2';
+    newWorld(env);
     expect(ml.knownOwner(hidden.id)).toBeNull();
     ml.blitStaticLayer(1016);
     expect(ml.provinceGeometry).toBe(geo);
     // Своя провинция сменила владельца — это знание, и карта перепекается.
     env.world.planets[mine]!.owner = 'p2';
+    newWorld(env);
     expect(ml.knownOwner(mine)).toBe('p2');
     ml.blitStaticLayer(1032);
     expect(ml.provinceGeometry).not.toBe(geo);
   });
 
+  it('repaints a hidden province from viewer-specific political intel without identifying its centre', async () => {
+    const { ml, env, fog } = await boot();
+    const id = Object.keys(env.world.planets).find(id => !fog.known(id))!;
+    ml.blitStaticLayer(1000);
+    const before = ml.provinceGeometry;
+    env.world.provinceOwners = { p1: { [id]: 'p2' } };
+    newWorld(env);
+    ml.blitStaticLayer(1016);
+    expect(ml.knownOwner(id)).toBe('p2');
+    expect(ml.provinceGeometry).not.toBe(before);
+    expect(fog.known(id)).toBe(false);
+    expect(fog.memory.has(id)).toBe(false);
+    env.world.provinceOwners = { p1: { [id]: null }, p2: { [id]: 'p2' } };
+    newWorld(env);
+    expect(ml.knownOwner(id)).toBeNull();
+  });
+
+  it('туман: местность — какой её знает игрок, скрытая смена не перерисовывает карту', async () => {
+    const { ml, fog, env, home } = await boot({ holo: true });
+    const hidden = Object.values(env.world.planets).find((p) => !fog.known(p.id))!;
+    ml.blitStaticLayer(1000);
+    const geo = ml.provinceGeometry;
+    hidden.terrain = 'asteroid_field';
+    newWorld(env);
+    ml.blitStaticLayer(1016);
+    expect(ml.provinceGeometry).toBe(geo);
+    // Своя провинция сменила местность — это знание, и карта перепекается.
+    home('p1').terrain = 'asteroid_field';
+    newWorld(env);
+    ml.blitStaticLayer(1032);
+    expect(ml.provinceGeometry).not.toBe(geo);
+  });
+
+  it('знание о мирах кадр сверяет, только когда сменилось то, что оно читает', async () => {
+    const { ml, fog, env, home } = await boot();
+    vi.stubGlobal('performance', { now: () => 0 }); // часы стоят: выпечка не дорогая (правило 8)
+    const { KnowledgeRevision } = await import('./staticLayerCache');
+    const check = vi.spyOn(KnowledgeRevision.prototype, 'check');
+    const hidden = Object.values(env.world.planets).find(
+      (p) => !fog.known(p.id) && !fog.memory.has(p.id) && !fog.surveyed(p.id),
+    )!;
+    ml.blitStaticLayer(1000);
+    ml.blitStaticLayer(1016);
+    expect(check).toHaveBeenCalledTimes(1);
+    const geo = ml.provinceGeometry;
+    // Новый мир с прежним знанием: сверка есть, выпечки нет.
+    newWorld(env);
+    ml.blitStaticLayer(1032);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(ml.provinceGeometry).toBe(geo);
+    // Мир и зрение прежние, а в память разведки лёг снимок мира за туманом (дверь
+    // `rememberScan`): его местность теперь известна, и карта перепекается.
+    fog.rememberScan([hidden.id]);
+    ml.blitStaticLayer(1048);
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(ml.provinceGeometry).not.toBe(geo);
+    // Без тумана зрения нет, а песочница правит мир на месте: сверка каждым кадром.
+    const { sandboxConfig } = await import('./sandbox');
+    sandboxConfig.enabled = true;
+    sandboxConfig.fog = false;
+    fog.refreshVision();
+    ml.blitStaticLayer(1064);
+    ml.blitStaticLayer(1080);
+    expect(check).toHaveBeenCalledTimes(5);
+    const open = ml.provinceGeometry;
+    home('p1').owner = 'p2';
+    ml.blitStaticLayer(1096);
+    expect(ml.provinceGeometry).not.toBe(open);
+  });
+
   it('кадр: в движении небо и карта рисуются живьём, на покое — одна копия готового кадра', async () => {
     const { ml, frame, bg, layer, drawn } = await boot();
+    // Часы стоят: загруженная машина гейта не сделает устройство медленным, а его покой — печью
+    // подложки (правило 9).
+    vi.stubGlobal('performance', { now: () => 0 });
     ml.blitStaticLayer(1000);
     expect(ml.mapSettled).toBe(false);
+    // Движется ли камера, судится по моменту вопроса: кадра, рисующего карту, для этого не ждут.
+    expect(ml.mapMoving(1000 + SETTLE_MS - 1)).toBe(true);
+    expect(ml.mapMoving(1000 + SETTLE_MS)).toBe(false);
     expect(ml.mapView).toEqual({ k: 1, tx: 0, ty: 0 });
-    expect(drawn(frame).map((d) => d.src)).toEqual([layer]);
+    // Первый кадр печёт карту: её растр делается пикселем в кадр, чтобы цена выпечки его
+    // учла (правило 8), потом выпечка ложится под камеру.
+    expect(drawn(frame).map((d) => d.src)).toEqual([layer, layer]);
     expect(drawn(bg)).toEqual([]);
     frame.calls.length = 0;
     ml.blitStaticLayer(1000 + SETTLE_MS);
@@ -313,8 +408,294 @@ describe('REFM-232 — статический слой карты', () => {
     expect(spare.width).toBeGreaterThan(0);
   });
 
-  it('потерянный контекст выпечки: карта рисуется прямо в кадр', async () => {
-    const { ml, frame, layer, drawn } = await boot();
+  it('покой (правило 10 `simClock.ts`): слою нечего доделывать, только когда камера стоит и выпечка легла', async () => {
+    const { ml, camera } = await boot();
+    // Часы стоят: на загруженном раннере CI выпечка выходила «дорогой» (правило 8) или не
+    // укладывалась в бюджет кадра, и слой не успокаивался к проверке покоя.
+    vi.stubGlobal('performance', { now: () => 0 });
+    ml.blitStaticLayer(1000);
+    expect(ml.mapLayerIdle).toBe(false); // камера только что сдвинулась
+    ml.blitStaticLayer(1000 + SETTLE_MS);
+    expect(ml.mapLayerIdle).toBe(true);
+    camera.zoomAt(800, 450, 1.25);
+    ml.blitStaticLayer(2000);
+    expect(ml.mapLayerIdle).toBe(false);
+    const geo = ml.provinceGeometry;
+    let now = 2000 + SETTLE_MS;
+    ml.blitStaticLayer(now);
+    // Камера стоит, но резкость допекается в фоне: её полосы идут кадрами.
+    expect(ml.mapSettled).toBe(true);
+    expect(ml.mapLayerIdle).toBe(false);
+    let frames = 0;
+    while (ml.provinceGeometry === geo && frames++ < 2000) {
+      expect(ml.mapLayerIdle).toBe(false);
+      ml.blitStaticLayer((now += 16));
+    }
+    ml.blitStaticLayer(now + 16);
+    expect(ml.mapLayerIdle).toBe(true);
+  });
+
+  it('медленное устройство: приближение в жесте растягивает выпечку, дальше печёт черновик, полосы ждут покоя', async () => {
+    // Быстрое устройство: растянутую вчетверо выпечку жест перепекает сразу. Часы стоят:
+    // цена выпечки не зависит от того, чем ещё занята машина с тестами.
+    const fast = await boot();
+    vi.stubGlobal('performance', { now: () => 0 });
+    fast.ml.blitStaticLayer(1000);
+    fast.ml.blitStaticLayer(1000 + SETTLE_MS);
+    expect(fast.ml.mapCostly).toBe(false);
+    const fastGeo = fast.ml.provinceGeometry;
+    fast.camera.zoomAt(800, 450, 4);
+    fast.ml.blitStaticLayer(2000);
+    expect(fast.ml.provinceGeometry).not.toBe(fastGeo);
+    vi.resetModules();
+    // Экран с плотностью 1 (так рисует и слабое устройство после вердикта): целая выпечка и
+    // черновик — пиксель на точку, у черновика запас меньше. Плотному экрану черновик нужен
+    // только дальше ×8, а камера этой карты так далеко не подходит.
+    const { ml, camera, layer, spare, bg, drawn } = await boot();
+    // Каждое чтение часов — 60 мс: целая выпечка дороже GESTURE_BAKE_MS.
+    let clock = 0;
+    vi.stubGlobal('performance', { now: () => (clock += 60) });
+    ml.blitStaticLayer(1000);
+    ml.blitStaticLayer(1000 + SETTLE_MS);
+    expect(ml.mapCostly).toBe(true);
+    const sharp = layer.width;
+    expect(sharp).toBeGreaterThan(1.4 * 1600);
+    const geo = ml.provinceGeometry;
+    // Вчетверо — четверть пикселя выпечки на точку экрана: она ещё растянута, а не перепечена.
+    camera.zoomAt(800, 450, 4);
+    ml.blitStaticLayer(2000);
+    expect(ml.provinceGeometry).toBe(geo);
+    expect(ml.mapView.k).toBeCloseTo(4, 6);
+    expect(spare.width).toBe(0);
+    // Дальше — черновик в пиксель на точку, без новых растров рельефа и без цены выпечки.
+    camera.zoomAt(800, 450, 1.25);
+    ml.blitStaticLayer(2016);
+    const draft = ml.provinceGeometry;
+    expect(draft).not.toBe(geo);
+    expect(ml.mapView.k).toBe(1);
+    expect(layer.width).toBeLessThan(sharp);
+    expect(layer.width).toBeGreaterThanOrEqual(1600);
+    expect(spare.width).toBe(0);
+    // Покой: чёткая выпечка печётся в фоне, на экране черновик.
+    let now = 2016 + SETTLE_MS;
+    ml.blitStaticLayer(now);
+    expect(spare.width).toBe(sharp);
+    expect(ml.provinceGeometry).toBe(draft);
+    // Новый жест: полоса не рисуется, пока камера не встанет.
+    camera.zoomAt(800, 450, 1.1);
+    const painted = spare.calls.length;
+    ml.blitStaticLayer((now += 16));
+    ml.blitStaticLayer((now += 16));
+    expect(spare.calls.length).toBe(painted);
+    expect(ml.provinceGeometry).toBe(draft);
+    now += SETTLE_MS;
+    bg.calls.length = 0;
+    let frames = 0;
+    while (ml.provinceGeometry === draft && frames++ < 2000) ml.blitStaticLayer((now += 16));
+    expect(ml.provinceGeometry).not.toBe(draft);
+    // Холсты поменялись ролями: в готовый кадр легла чёткая выпечка.
+    expect(drawn(bg).some((d) => d.src === spare)).toBe(true);
+    expect(spare.width).toBe(sharp);
+  });
+
+  it('медленное устройство: кольца обзора рисует кадр, а не растянутая выпечка', async () => {
+    const arcs = (c: FakeCanvas) => c.calls.filter((x) => x.name === 'arc').length;
+    // Быстрое: кольца в выпечке, готовый кадр — одна её копия.
+    const fast = await boot();
+    vi.stubGlobal('performance', { now: () => 0 });
+    fast.ml.blitStaticLayer(1000);
+    fast.ml.blitStaticLayer(1000 + SETTLE_MS);
+    expect(fast.ml.provinceGeometry?.rings).toBe(true);
+    expect(arcs(fast.layer)).toBeGreaterThan(0);
+    expect(fast.drawn(fast.bg).map((d) => d.src)).toEqual([fast.layer]);
+    vi.resetModules();
+    const { ml, camera, nodes, bg, frame, spare, drawn } = await boot();
+    let clock = 0;
+    vi.stubGlobal('performance', { now: () => (clock += 60) });
+    ml.blitStaticLayer(1000);
+    ml.blitStaticLayer(1000 + SETTLE_MS);
+    // Первую выпечку испекли, когда цена устройства ещё не была известна: кольца в ней.
+    expect(ml.mapCostly).toBe(true);
+    expect(ml.provinceGeometry?.rings).toBe(true);
+    const geo = ml.provinceGeometry;
+    camera.zoomAt(800, 450, 1.1);
+    let now = 2000;
+    ml.blitStaticLayer(now);
+    now += SETTLE_MS;
+    let frames = 0;
+    while (ml.provinceGeometry === geo && frames++ < 2000) ml.blitStaticLayer((now += 16));
+    // Выпечка медленного устройства колец не несёт: растянутая, она раздула бы их.
+    expect(ml.provinceGeometry?.rings).toBe(false);
+    expect(arcs(spare)).toBe(0);
+    // Их кладёт в готовый кадр сам кадр, картинкой на каждое кольцо на экране.
+    const lod = mapLod(camera.worldDist(mapSpacing(nodes)), camera.cam.scale);
+    expect(lod.art).toBeLessThan(1);
+    const reach = Math.round(lod.markerRadius * 10) / 10 + 1;
+    const onScreen = ml.provinceGeometry!.nodes.filter((n) => {
+      const c = camera.world(n);
+      return c.x >= -reach && c.x <= 1600 + reach && c.y >= -reach && c.y <= 900 + reach;
+    }).length;
+    expect(onScreen).toBeGreaterThan(0);
+    bg.calls.length = 0;
+    bg.fire('contextlost');
+    ml.blitStaticLayer((now += 16));
+    const [map, ...rings] = drawn(bg).map((d) => d.src);
+    expect(map).toBe(spare);
+    expect(rings).toHaveLength(onScreen);
+    expect(new Set(rings).size).toBe(1);
+    // В движении — тоже, их здесь немного (LIVE_RING_BUDGET).
+    camera.panBy(5, 0);
+    frame.calls.length = 0;
+    ml.blitStaticLayer((now += 16));
+    expect(ml.mapSettled).toBe(false);
+    expect(drawn(frame).filter((d) => d.src === rings[0]).length).toBeGreaterThan(0);
+
+    // A restored thumbnail keeps its dimensions but has lost all of its pixels.
+    const erased = rings[0] as FakeCanvas;
+    erased.fire('contextrestored');
+    bg.calls.length = 0;
+    ml.blitStaticLayer((now += SETTLE_MS));
+    const replacement = drawn(bg)[1]!.src as FakeCanvas;
+    expect(replacement).not.toBe(erased);
+    expect(arcs(replacement)).toBe(1);
+
+    // If the browser cannot allocate another sprite, every visible node still gets a ring.
+    const create = vi.spyOn(document, 'createElement').mockImplementation(() => {
+      const c = fakeCanvas();
+      const context = c.getContext();
+      c.getContext = () => c.width === replacement.width && c.height === replacement.height ? null : context;
+      return c as unknown as HTMLCanvasElement;
+    });
+    replacement.fire('contextlost');
+    bg.calls.length = 0;
+    ml.blitStaticLayer(now + 16);
+    expect(arcs(bg)).toBe(onScreen);
+    create.mockRestore();
+  });
+
+  it('медленное устройство: отдаление в жесте открывает подложку, а не перепекает карту', async () => {
+    const { ml, camera, frame, bg, layer, under, drawn } = await boot();
+    camera.zoomAt(800, 450, 4);
+    // Каждое чтение часов — 60 мс: целая выпечка дороже GESTURE_BAKE_MS.
+    let clock = 0;
+    vi.stubGlobal('performance', { now: () => (clock += 60) });
+    ml.blitStaticLayer(1000);
+    // Покой: подложка — вся карта на обзоре — печётся полосами, а выпечка на экране та же.
+    const geo = ml.provinceGeometry;
+    let now = 1000 + SETTLE_MS;
+    for (let i = 0; i < 200; i++) ml.blitStaticLayer((now += 16));
+    expect(ml.mapCostly).toBe(true);
+    expect(ml.provinceGeometry).toBe(geo);
+    expect(under.width).toBeGreaterThan(0);
+    expect(under.calls.some((c) => c.name === 'fill')).toBe(true);
+    // Подложку мерили на обзоре, а камеру вернули на место.
+    expect(camera.cam.scale).toBe(4);
+    // Отдаление втрое посреди жеста открыло край выпечки: его закрывает подложка, а выпечка —
+    // своими целыми пикселями, без перепечки.
+    camera.zoomAt(800, 450, 1 / 3);
+    frame.calls.length = 0;
+    ml.blitStaticLayer((now += 16));
+    expect(ml.mapSettled).toBe(false);
+    expect(ml.provinceGeometry).toBe(geo);
+    expect(ml.mapView.k).toBeCloseTo(1 / 3, 6);
+    const map = frame.calls.filter((c) => c.name === 'drawImage' && c.args[0] === layer);
+    expect(map).toHaveLength(1);
+    expect(map[0]!.args).toHaveLength(9);
+    expect(drawn(frame).filter((d) => d.src === under).length).toBeGreaterThan(0);
+    // Покой: новая выпечка печётся в фоне, а готовый кадр — сжатая выпечка на подложке.
+    now += SETTLE_MS;
+    ml.blitStaticLayer(now);
+    expect(drawn(bg).map((d) => d.src)).toContain(under);
+    let frames = 0;
+    while (ml.provinceGeometry === geo && frames++ < 2000) ml.blitStaticLayer((now += 16));
+    expect(ml.provinceGeometry).not.toBe(geo);
+    expect(ml.mapView.k).toBe(1);
+    bg.calls.length = 0;
+    bg.fire('contextlost');
+    ml.blitStaticLayer(now + 16);
+    expect(drawn(bg).length).toBeGreaterThan(0);
+    expect(drawn(bg).map((d) => d.src)).not.toContain(under);
+  });
+
+  it('устаревшую подложку кадр не показывает: отдаление перепекает карту, как раньше', async () => {
+    const { ml, camera, env, frame, under, drawn, home } = await boot();
+    camera.zoomAt(800, 450, 4);
+    let clock = 0;
+    vi.stubGlobal('performance', { now: () => (clock += 60) });
+    ml.blitStaticLayer(1000);
+    let now = 1000 + SETTLE_MS;
+    for (let i = 0; i < 200; i++) ml.blitStaticLayer((now += 16));
+    expect(under.width).toBeGreaterThan(0);
+    // Своя провинция сменила владельца: выпечка перепекается сразу, подложка устарела.
+    home('p1').owner = 'p2';
+    newWorld(env);
+    ml.blitStaticLayer((now += 16));
+    const geo = ml.provinceGeometry;
+    camera.zoomAt(800, 450, 1 / 3);
+    frame.calls.length = 0;
+    ml.blitStaticLayer(now + 16);
+    expect(ml.provinceGeometry).not.toBe(geo);
+    expect(drawn(frame).map((d) => d.src)).not.toContain(under);
+  });
+
+  it('быстрое устройство подложку не печёт', async () => {
+    const { ml, under } = await boot();
+    vi.stubGlobal('performance', { now: () => 0 });
+    ml.blitStaticLayer(1000);
+    for (let i = 0; i < 200; i++) ml.blitStaticLayer(1000 + SETTLE_MS + 16 * i);
+    expect(ml.mapCostly).toBe(false);
+    expect(under.width).toBe(0);
+    expect(under.calls).toEqual([]);
+  });
+
+  it('подложку, которой не хватило пикселей, покой не меряет каждый кадр, а отдаление перепекает', async () => {
+    const { ml, camera, env, under } = await boot();
+    // Экран больше бюджета выпечки: вся карта на обзоре в него не влезает.
+    env.width = 6000;
+    env.height = 4000;
+    camera.zoomAt(3000, 2000, 4);
+    let clock = 0;
+    vi.stubGlobal('performance', { now: () => (clock += 60) });
+    const overview = vi.spyOn(camera, 'atOverview');
+    ml.blitStaticLayer(1000);
+    let now = 1000 + SETTLE_MS;
+    for (let i = 0; i < 200; i++) ml.blitStaticLayer((now += 16));
+    expect(ml.mapCostly).toBe(true);
+    expect(under.width).toBe(0);
+    expect(overview).toHaveBeenCalledTimes(1);
+    const geo = ml.provinceGeometry;
+    camera.zoomAt(3000, 2000, 1 / 3);
+    ml.blitStaticLayer(now + 16);
+    expect(ml.provinceGeometry).not.toBe(geo);
+  });
+
+  it('rebuilds the active layer once on the healthy spare when its backing store is lost', async () => {
+    const { ml, layer, spare, frame, bg, drawn } = await boot();
+    vi.stubGlobal('performance', { now: () => 0 });
+    ml.blitStaticLayer(1000);
+    layer.lost = true;
+    layer.fire('contextlost');
+    ml.blitStaticLayer(1000 + SETTLE_MS);
+    expect(drawn(bg).some(d => d.src === spare)).toBe(true);
+    const rebuilt = ml.provinceGeometry;
+    for (let i = 1; i <= 4; i++) {
+      frame.calls.length = 0;
+      ml.blitStaticLayer(1000 + SETTLE_MS + 16 * i);
+      expect(ml.provinceGeometry).toBe(rebuilt);
+      expect(drawn(frame).map(d => d.src)).toEqual([bg]);
+    }
+    layer.lost = false;
+    layer.fire('contextrestored');
+    ml.blitStaticLayer(2000);
+    expect(ml.provinceGeometry).toBe(rebuilt);
+  });
+
+  it('потеряны оба контекста выпечки: карта рисуется прямо в кадр', async () => {
+    const { ml, frame, layer, spare, drawn } = await boot();
+    spare.lost = true;
+    // Часы стоят: выпечка ничего не стоит, устройство быстрое. По настоящим часам загруженная
+    // машина гейта делала его медленным, и кольца обзора рисовал бы кадр (правило 8).
+    vi.stubGlobal('performance', { now: () => 0 });
     ml.blitStaticLayer(1000);
     const geo = ml.provinceGeometry;
     layer.lost = true;
@@ -343,6 +724,36 @@ describe('REFM-232 — статический слой карты', () => {
     expect(ml.livingBorders()).not.toBeNull();
     expect(ml.holographicFrame).toBe(ml.provinceGeometry!.frame);
     expect(ml.holographicFrame.width).toBeGreaterThan(0);
+  });
+
+  it('движение выключено: стоящие рамку и волну стекла печёт выпечка, движение отдаёт их кадру', async () => {
+    const { ml, env, layer } = await boot({ holo: true });
+    vi.stubGlobal('performance', { now: () => 0 });
+    // Рамку выдаёт её тление — единственный конический градиент выпечки; волну — её кривая,
+    // проведённая в режиме 'screen'.
+    const glass = () => {
+      const rims = layer.calls.filter((c) => c.name === 'createConicGradient').length;
+      const waves = layer.calls.filter((c) => c.name === 'bezierCurveTo' && c.op === 'screen').length;
+      layer.calls.length = 0;
+      return { rims, waves: waves > 0 };
+    };
+    ml.blitStaticLayer(1000);
+    expect(glass()).toEqual({ rims: 0, waves: false });
+    env.still = true;
+    let geo = ml.provinceGeometry;
+    ml.blitStaticLayer(1050);
+    expect(ml.provinceGeometry).not.toBe(geo);
+    expect(glass()).toEqual({ rims: 1, waves: true });
+    // Та же картинка: кадр её только кладёт.
+    geo = ml.provinceGeometry;
+    ml.blitStaticLayer(1100);
+    expect(ml.provinceGeometry).toBe(geo);
+    expect(glass()).toEqual({ rims: 0, waves: false });
+    // Движение включено: новая выпечка без стекла, его рисует кадр.
+    env.still = false;
+    ml.blitStaticLayer(1150);
+    expect(ml.provinceGeometry).not.toBe(geo);
+    expect(glass()).toEqual({ rims: 0, waves: false });
   });
 
   it('рецепт подготовки: фон, геометрия, местность каждой провинции, последняя выпечка', async () => {
@@ -396,6 +807,7 @@ describe('REFM-232 — статический слой карты', () => {
     expect(geometry.seeds[index]!.kind).toBe('nebula');
     hidden.kind = 'graveyard';
     hidden.terrain = 'graveyard';
+    newWorld(env);
     const authoritative = structuredClone(env.world);
     ml.blitStaticLayer(1016);
     expect(ml.provinceGeometry).toBe(geometry);
@@ -441,7 +853,7 @@ describe('REFM-232 — статический слой карты', () => {
   });
 
   it('захват меняет политическую заливку, сохраняя ту же мировую среду и её растры', async () => {
-    const { ml, home } = await boot({ holo: true });
+    const { ml, env, home } = await boot({ holo: true });
     const mine = home('p1');
     mine.terrain = 'asteroid_field';
     ml.blitStaticLayer(1000);
@@ -450,6 +862,7 @@ describe('REFM-232 — статический слой карты', () => {
     const fingerprints = environment.tiles.map(t => [t.id, t.fingerprint]);
     expect(fingerprints.length).toBeGreaterThan(0);
     mine.owner = 'p2';
+    newWorld(env);
     ml.blitStaticLayer(1016);
     expect(ml.provinceGeometry).not.toBe(geometry);
     expect(ml.knownOwner(mine.id)).toBe('p2');
@@ -530,6 +943,8 @@ describe('REFM-232 — стык с main.ts', () => {
       'sectorType: sectorTypeOf,',
       'wave: provinceWave,',
       'lod: currentMapLod,',
+      'clock: () => hologramTime,',
+      'still: hologramStill,',
     ])
       expect(init, hook).toContain(hook);
     // Слой живых границ забывает картинку своей дверью (`borderLayer.ts`, часть 2).

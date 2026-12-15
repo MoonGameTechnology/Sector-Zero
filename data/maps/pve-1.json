@@ -25,7 +25,10 @@
       "owner": "p1",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "farm"
+        },
+        {
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -65,7 +68,7 @@
       "owner": "covenant",
       "buildings": [
         {
-          "type": "mine_t1"
+          "type": "mine"
         },
         {
           "type": "shipyard",
@@ -160,7 +163,8 @@
           "type": "swarm_synapse"
         },
         {
-          "type": "mine_t2"
+          "type": "mine",
+          "level": 3
         },
         {
           "type": "shipyard",
@@ -446,7 +450,7 @@
         "p1_2": [
           {
             "unit": "cruiser",
-            "count": 5
+            "count": 8
           }
         ]
       }

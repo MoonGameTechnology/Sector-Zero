@@ -52,7 +52,7 @@ const data: GameData = parseGameData({
     },
     interceptor: {
       faction: 'x',
-      stats: { attack: 14, defense: 3, speed: 14, hp: 10, strikeRange: 180, fuel: 3, rearmRounds: 2 },
+      stats: { attack: 14, defense: 3, speed: 14, hp: 10, strikeRange: 180 },
       cost: { metal: 90, credits: 40 },
       buildTimeHours: 2,
       traits: ['shuttle'],
@@ -64,6 +64,7 @@ const data: GameData = parseGameData({
     // RULES-2: здание, которому каталог РАЗРЕШАЕТ стоять в двух экземплярах —
     // сторож ниже проверяет, что лимит берётся из данных, а не зашит в редьюсере.
     turret: { name: 'Turret', cost: { metal: 10 }, buildTimeHours: 1, maxPerPlanet: 2 },
+    forge: { name: 'Forge', cost: { metal: 10 }, buildTimeHours: 1, maxPerPlayer: 1 },
     shipyard: {
       name: 'Shipyard',
       cost: { metal: 100 },
@@ -271,7 +272,7 @@ describe('construction module — buildings paid from the treasury', () => {
     const ordered = okApply(kernel.applyAction(st, construct('mine'), ctx(0)));
     // While building (0→4h) the mine isn't in `planet.buildings` yet, but it DOES
     // ramp in partial output from the 50% mark (2h) onward — see economy.ts
-    // `pendingProduction` — so this single 0→4h advance (nothing else scheduled, so
+    // `rampsOn` — so this single 0→4h advance (nothing else scheduled, so
     // it's ONE time.advanced span) integrates 0 for 0-2h then a 0.5→1.0 ramp for
     // 2-4h: avg ramp 0.75 × 10/h × 2h = 15 metal on top of the 50 paid up-front.
     const built = okAdvance(kernel.advanceTo(ordered.state, ctx(4 * HOUR)));
@@ -294,21 +295,24 @@ describe('construction module — buildings paid from the treasury', () => {
 });
 
 describe('construction module — units paid from the treasury', () => {
-  it('charges cost × count and reinforces the garrison on completion', () => {
+  it('delivers and charges each of five hulls in its own production slot', () => {
     const kernel = createKernel([constructionModule]);
     const st = stateWith({
       players: [player('p1', { metal: 100 })],
       planets: [planet('A', 'p1', ['shipyard'])],
     });
-
-    const ordered = okApply(kernel.applyAction(st, build('cruiser', 3), ctx(0)));
-    expect(ordered.state.players.p1?.resources.metal).toBe(70); // 100 − 3 × 10
-    expect(ordered.state.planets.A?.garrison).toEqual([]); // not delivered yet
-
-    const done = okAdvance(kernel.advanceTo(ordered.state, ctx(2 * HOUR)));
-    expect(done.state.planets.A?.garrison).toEqual([{ unit: 'cruiser', count: 3 }]);
-    const built = done.events.find((e) => e.type === 'unit.built');
-    expect(built?.payload).toMatchObject({ unit: 'cruiser', count: 3, owner: 'p1' });
+    let s = okApply(kernel.applyAction(st, build('cruiser', 5), ctx(0))).state;
+    expect(s.players.p1?.resources.metal).toBe(90);
+    expect(s.planets.A?.buildQueue?.map(q => q.count)).toEqual([1, 1, 1, 1]);
+    expect(new Set(s.planets.A?.buildQueue?.map(q => q.id)).size).toBe(4);
+    for (let n = 1; n <= 5; n++) {
+      const done = okAdvance(kernel.advanceTo(s, ctx(n * 2 * HOUR)));
+      expect(done.events.filter(e => e.type === 'unit.built').map(e => e.payload))
+        .toEqual([expect.objectContaining({ unit: 'cruiser', count: 1, owner: 'p1' })]);
+      s = done.state;
+      expect(s.planets.A?.garrison).toEqual([{ unit: 'cruiser', count: n }]);
+      expect(s.players.p1?.resources.metal).toBe(100 - 10 * Math.min(n + 1, 5));
+    }
   });
 
   it('defaults count to 1 and merges into an existing garrison stack', () => {
@@ -498,12 +502,13 @@ describe('construction module — fail-secure validation (OWASP A01/A10)', () =>
   const base = () =>
     stateWith({ players: [player('p1', { metal: 100 })], planets: [planet('A', 'p1')] });
 
-  it('rejects an unaffordable order and charges nothing', () => {
+  it('queues an unaffordable building and charges nothing', () => {
     const kernel = createKernel([constructionModule]);
     const st = stateWith({ players: [player('p1', { metal: 10 })], planets: [planet('A', 'p1')] });
     const r = kernel.applyAction(st, construct('mine'), ctx(0)); // mine costs 50
-    expect(errCode(r)).toBe('E_INSUFFICIENT');
-    expect(st.players.p1?.resources.metal).toBe(10); // untouched
+    const queued = okApply(r).state;
+    expect(queued.planets.A?.buildQueue?.[0]?.building).toBe('mine');
+    expect(queued.players.p1?.resources.metal).toBe(10);
   });
 
   it('rejects building on a planet you do not own', () => {
@@ -554,7 +559,7 @@ describe('construction module — real-time integrity', () => {
       planets: [planet('A', 'p1', ['shipyard'])],
     });
     const ordered = okApply(kernel.applyAction(st, build('cruiser', 2), ctx(0)));
-    expect(ordered.state.players.p1?.resources.metal).toBe(80); // charged
+    expect(ordered.state.players.p1?.resources.metal).toBe(90); // only the active hull was charged
 
     // Enemy captures planet A before the build finishes.
     const captured: GameState = {
@@ -668,6 +673,28 @@ describe('construction module — building levels and upgrades', () => {
     ];
     const st = stateWith({ players: [player('p1', { metal: 100 })], planets: [a] });
     expect(errCode(kernel.applyAction(st, construct('turret'), ctx(0)))).toBe('E_ALREADY_BUILT');
+  });
+
+  // TT-5.2: чудо одно на ИГРОКА — второй мир его не заложит, пока первое стоит, строится,
+  // ждёт в очереди или на паузе; у соседа свой лимит.
+  it('maxPerPlayer: второе чудо на другом мире отбивается E_PLAYER_LIMIT', () => {
+    const kernel = createKernel([constructionModule]);
+    const st = stateWith({
+      players: [player('p1', { metal: 100 }), player('p2', { metal: 100 })],
+      planets: [planet('A', 'p1'), planet('B', 'p1'), planet('C', 'p2')],
+    });
+    const first = okApply(kernel.applyAction(st, construct('forge', 'A'), ctx(0)));
+    expect(errCode(kernel.applyAction(first.state, construct('forge', 'B'), ctx(0)))).toBe('E_PLAYER_LIMIT');
+    const built = okAdvance(kernel.advanceTo(first.state, ctx(HOUR)));
+    expect(errCode(kernel.applyAction(built.state, construct('forge', 'B'), ctx(HOUR)))).toBe('E_PLAYER_LIMIT');
+    okApply(kernel.applyAction(built.state, construct('forge', 'C', 'p2'), ctx(HOUR)));
+  });
+
+  it('maxPerPlayer: чудо на ПОТЕРЯННОМ мире лимит освобождает', () => {
+    const kernel = createKernel([constructionModule]);
+    const lost = planet('A', 'p2', ['forge']);
+    const st = stateWith({ players: [player('p1', { metal: 100 })], planets: [lost, planet('B', 'p1')] });
+    okApply(kernel.applyAction(st, construct('forge', 'B'), ctx(0)));
   });
 
   // RULES-2.1: upgrade addresses a SPECIFIC instance by uid when maxPerPlanet > 1.

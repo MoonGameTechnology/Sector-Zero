@@ -14,7 +14,7 @@
 import { t } from '../../localization/runtime';
 import { entryOffer, type MatchSeat as EntrySeat } from '../../decisions/entrySetup';
 import { afterTokenRefused, joinStep } from '../../decisions/joinGate';
-import { queryOutcome, seatsUrl } from '../../decisions/matchQuery';
+import { layoutUrl, queryOutcome, seatsUrl } from '../../decisions/matchQuery';
 import { tokenFor } from '../../decisions/sessionStore';
 import {
   askSignIn,
@@ -25,7 +25,9 @@ import {
   sessionRecord,
 } from './accountSession';
 import { detach } from './detach';
-import type { MapId } from './mapCatalog';
+import { isGeneratedMap } from './galaxyGenerator';
+import { primeLayout, type MapId } from './mapCatalog';
+import { serverLayout } from './serverLayout';
 import { connect, targetMatch } from './netSession';
 import { seatView, type SeatView } from './seatList';
 import { enterNetSetup, netSetup, openSetup, updateNetOffer } from './setupScreen';
@@ -126,12 +128,26 @@ let seatpickMatch: string | null = null;
  *  ОДНА точка на оба захода — открытие экрана и его тихий переопрос. Разъехавшись, они
  *  отличались бы правами: переопрос молча слеп бы там, где открытие работает, и игрок
  *  видел бы застывший список вместо живого. */
-function fetchSeats(base: string, matchId: string, nick: string): Promise<Response> {
+export function fetchSeats(base: string, matchId: string, nick: string): Promise<Response> {
   const pass = tokenFor(localStorage, base, nick);
   return fetch(
     seatsUrl(base, matchId, nick),
     pass ? { headers: { authorization: `Bearer ${pass}` } } : {},
   );
+}
+
+/** M5.3: the board the server drew for this match becomes the preview's, so the phone does
+ *  not redraw it. Any miss — the preview draws it itself, as before. */
+async function takeServerLayout(base: string, matchId: string, nick: string, mapId?: string, seed?: string): Promise<void> {
+  if (!isGeneratedMap(mapId) || seed === undefined) return;
+  try {
+    const pass = tokenFor(localStorage, base, nick);
+    const res = await fetch(layoutUrl(base, matchId, nick), pass ? { headers: { authorization: `Bearer ${pass}` } } : {});
+    const layout = res.ok ? serverLayout(await res.json(), mapId, seed) : null;
+    if (layout) primeLayout(mapId, seed, layout);
+  } catch {
+    /* связь моргнула — превью нарисует карту само */
+  }
 }
 
 /** Опрос мест, пока открыт сетевой экран (ENTRY-2, правило 5).
@@ -162,8 +178,8 @@ function startNetSetupPoll(base: string, matchId: string, nick: string): void {
         try {
           const res = await fetchSeats(base, matchId, nick);
           if (queryOutcome(res) !== 'ok') return;
-          const body = (await res.json()) as { seats: EntrySeat[]; mapId?: MapId };
-          updateNetOffer(matchId, entryOffer(body.seats ?? []));
+          const body = (await res.json()) as { seats: EntrySeat[]; houses?: string[]; mapId?: MapId; randomSpawn?: boolean; layoutSeed?: string };
+          updateNetOffer(matchId, entryOffer(body.seats ?? [], body.houses));
         } catch {
           /* тихий опрос: связь моргнула — выбор игрока не трогаем */
         }
@@ -202,11 +218,12 @@ export async function openSeatPicker(matchId: string): Promise<void> {
       показать(seatView('refused'));
       return;
     }
-    const body = (await res.json()) as { seats: EntrySeat[]; mapId?: MapId };
-    const offer = entryOffer(body.seats ?? []);
+    const body = (await res.json()) as { seats: EntrySeat[]; houses?: string[]; mapId?: MapId; randomSpawn?: boolean; layoutSeed?: string };
+    const offer = entryOffer(body.seats ?? [], body.houses);
+    if (!body.randomSpawn) await takeServerLayout(srv.base, matchId, srv.nick, body.mapId, body.layoutSeed);
     if (seatpickEl) seatpickEl.style.display = 'none';
     openSetup('hub'); // сбрасывает режим — сетевой ставим сразу после
-    enterNetSetup(matchId, body.mapId, offer);
+    enterNetSetup(matchId, body.mapId, offer, body.layoutSeed, body.randomSpawn);
     startNetSetupPoll(srv.base, matchId, srv.nick);
   } catch {
     показать(seatView('unreachable'));

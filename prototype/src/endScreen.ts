@@ -15,15 +15,20 @@
  * Форма REFM: разметка и подсчёт места чистые (`endScreenHtml`, `placementOf`), уход из
  * матча — дело хоста (сеть, туры, хаб), модуль только сообщает, что выбрал игрок.
  */
+import { currencyHtml, currencyIcon } from './currencyIcons';
 import { createMatchRewardsPanel, type MatchRewardsReader } from './metaMatchRewards';
+import { createMatchLikesPanel, httpMatchLikes, type MatchLikesClient } from './matchLikesPanel';
 import { missionLabelN } from '../../decisions/missionView';
 import { chapterChain, linkedAlly, type ChapterStepId } from '../../decisions/chapterChain';
 import type { GameState } from '../../packages/shared-core/src/index';
 import { t, tData } from '../../localization/runtime';
 import { data } from './gameData';
-import { esc } from './format';
+import { esc, nfmt } from './format';
 import { RUN_WIN_BONUS, type RunSummary } from '../../decisions/sectorZeroProgress';
 import { adRefusalKey, type AdOutcome, type AdPlacement } from '../../decisions/adPlacements';
+import { PLAYER_BUILD } from './playerBuild';
+import { endIcon, type EndIcon } from './endScreenIcons';
+import { rankSeats, standingRows } from '../../decisions/matchStandings';
 
 /** Что игрок выбрал на панели: сыграть ещё или уйти в меню. */
 /** `replay` — новая попытка той же главы Sector Zero, мимо меню (итоги забега). */
@@ -43,6 +48,9 @@ export interface MatchEnd {
   runSummary?: RunSummary;
   /** Итог учебного полигона (§14): без опыта, счёта и места; «ещё раз» — повтор полигона. */
   training?: boolean;
+  /** Стартовый пакет полигона, выданный ЭТОЙ победой (§14.7). Нет — не победа или пакет
+   *  уже получен раньше. */
+  trainingReward?: { research: number; warrants: number };
   /** Игрок закрыл панель, чтобы посмотреть на замерший стол. */
   dismissed?: boolean;
 }
@@ -53,9 +61,7 @@ export function placementOf(
   scores: Record<string, { total?: number } | undefined>,
   me: string,
 ): { place: number; of: number; total: number } {
-  const ranked = Object.keys(scores).sort(
-    (a, b) => (scores[b]?.total ?? 0) - (scores[a]?.total ?? 0),
-  );
+  const ranked = rankSeats(scores);
   return {
     place: ranked.indexOf(me) + 1,
     of: ranked.length,
@@ -70,7 +76,15 @@ export function outcomeTitle(end: MatchEnd, winners: readonly string[] | undefin
   return end.draw ? t('end.draw') : t('end.loss');
 }
 
-/** Панель целиком. Чистая: всё, что нужно, приходит аргументами. */
+/** Отметки (лайки) в таблице партии: строка подсказки, ячейка каждой строки, отказ. */
+export interface EndLikes {
+  hint: string;
+  cell(seat: string, name: string): string;
+  note: string;
+}
+
+/** Панель целиком (макет владельца 2026-12-02): шапка с исходом и сводкой, слева «ваша
+ *  империя» и награды, справа таблица партии с отметками. Чистая: всё приходит аргументами. */
 export function endScreenHtml(
   state: GameState,
   me: string,
@@ -86,80 +100,136 @@ export function endScreenHtml(
     note?: string;
     /** Already committed main-game grants; never a claim action. */
     rewardsHtml?: string;
+    /** Цвет стороны в таблице (как на карте); нет — линия панели. */
+    color?: (seat: string) => string;
+    commanderName?: (seat: string) => string | undefined;
+    /** Отметки после сетевого матча (`matchLikesPanel.ts`); нет — колонки нет. */
+    likes?: EndLikes;
   },
 ): string {
   const sc = state.match?.scores ?? {};
   const mine = sc[me];
   const { place, of, total } = placementOf(sc, me);
   const provinces = mine?.controlledPlanets ?? view.worldsFallback;
-  const fleets = mine?.fleets ?? 0;
-  const units = mine?.units ?? 0;
   const elapsed = Math.max(0, (state.match?.endedAt ?? state.time) - (state.startedAt ?? 0));
-  const dur = view.fmtStamp(elapsed, { day: true, time: true });
+  const dur = esc(view.fmtStamp(elapsed, { day: true, time: false }));
   const cls = end.won ? 'win' : end.draw ? 'draw' : 'lose';
-  const head = outcomeTitle(end, state.match?.winners);
-  const cell = (k: string, v: string): string =>
-    `<div class="es-cell"><span class="es-k">${k}</span><span class="es-v">${v}</span></div>`;
   // Боевой счёт PvE-матча (PVR-6.20): сколько своих погибло и сколько чужих уничтожено.
   // Считает ядро (`state.pve.tally`), панель только показывает; нет записи — нули.
   const tally = state.pve ? (state.pve.tally?.[me] ?? { lost: 0, destroyed: 0 }) : null;
-  const xpLine = end.runSummary
-    ? runSummaryHtml(end.runSummary)
-    : end.training
-      ? `<div class="es-xp">${t('training.end.none')}</div>`
-      : end.runReward !== undefined
-      ? `<div class="es-xp">${t('sector-zero.end.reward', { n: end.runReward })}</div>`
-      : end.xp > 0
-        ? `<div class="es-xp">${t('end.xp', { n: end.xp })}` +
-          (end.levelUp !== null
-            ? `<span class="lvl">${t('end.level-up', { lvl: end.levelUp })}</span>`
-            : '') +
-          `</div>`
-        : '';
+  // Счёт, место и таблица — не про забег Sector Zero (решение владельца 2026-09-24): победа
+  // в нём — выстоять волны, а место среди ИИ-соседей ничего не значит. И не про полигон.
+  const scored = end.runReward === undefined && !end.training;
+  const stat = (icon: EndIcon, label: string, value: number): string =>
+    `<li class="es-stat">${endIcon(icon)}<span class="es-k">${label}</span><b class="es-v">${value}</b></li>`;
+  const sum = (label: string, value: string, icon?: EndIcon): string =>
+    `<div class="es-sum-i"><dt class="es-kick">${icon ? endIcon(icon) : ''}${label}</dt><dd>${value}</dd></div>`;
   // ×2 (`run.double`) — сразу под наградой, которую удваивает, и только под разбивкой
   // ЭТОГО забега: без неё удвоилась бы награда прошлого. Кнопка называет и ролик, и сколько
   // придёт (п. 4.5.1).
   const double =
     end.runSummary && view.double
-      ? `<button class="es-btn ad" data-es="double">${t('sector-zero.prep.double', { n: view.double.research, m: view.double.warrants })}</button>`
+      ? `<button class="es-btn ad" data-es="double">${currencyHtml(t('sector-zero.prep.double', { n: view.double.research, m: view.double.warrants }))}</button>`
       : '';
-  const note = view.note ? `<p class="es-note" role="status">${esc(view.note)}</p>` : '';
+  const note = view.note ? `<p class="es-note" role="status">${currencyHtml(view.note)}</p>` : '';
   // Формулировка «ещё раз» честна по режиму: соло перезапускает схватку, сеть — открывает
-  // браузер матчей (пересадить тот же стол клиент не может).
+  // браузер матчей (пересадить тот же стол клиент не может). В боевой сборке одиночной
+  // схватки нет (заказ 2026-11-25) — «ещё» после обучения тоже браузер матчей.
   const againLabel = end.training
     ? t('training.end.again')
-    : end.runReward !== undefined ? t('sector-zero.end.prepare') : view.net ? t('end.new-match') : t('end.play-again');
+    : end.runReward !== undefined ? t('sector-zero.end.prepare') : view.net || PLAYER_BUILD ? t('end.new-match') : t('end.play-again');
+  const standings = scored ? standingsHtml(state, me, view) : '';
   return (
-    `<div class="es-box">` +
-    `<div class="es-head ${cls}">${head}</div>` +
-    `<div class="es-why">${esc(end.why)}</div>` +
-    `<div class="es-grid${tally ? ' tri' : ''}">` +
-    // Счёт и место — не про забег Sector Zero (решение владельца 2026-09-24): победа в нём —
-    // выстоять волны, а место среди ИИ-соседей ничего не значит.
-    (end.runReward !== undefined || end.training
-      ? ''
-      : `<div class="es-cell wide"><span class="es-k">${t('end.score')}</span><span class="es-v">✦ ${total} <small>· ${t('end.place', { p: place, n: of })}</small></span></div>`) +
-    cell(t('end.provinces'), `⬣ ${provinces}`) +
-    cell(t('end.fleets'), `⛴ ${fleets}`) +
-    cell(t('end.units'), `⚔ ${units}`) +
-    cell(t('end.duration'), dur) +
-    (tally
-      ? cell(t('end.lost'), `☠ ${tally.lost}`) + cell(t('end.destroyed'), `✹ ${tally.destroyed}`)
+    `<div class="es-box${standings ? ' wide' : ''}">` +
+    `<header class="es-top">` +
+    `<span class="es-emblem ${cls}">${endIcon(cls)}</span>` +
+    `<div class="es-title"><span class="es-kick">${t('end.kicker')}</span>` +
+    `<div class="es-head ${cls}">${outcomeTitle(end, state.match?.winners)}</div>` +
+    `<div class="es-why">${esc(end.why)}</div></div>` +
+    `<dl class="es-sum">` +
+    (scored
+      ? sum(t('end.rank'), `${place}<small> / ${of}</small>`) + sum(t('end.points'), nfmt(total))
       : '') +
-    `</div>` +
+    sum(t('end.time'), dur, 'clock') +
+    `</dl></header>` +
+    `<div class="es-body"><div class="es-side">` +
+    `<section class="es-sec"><h3 class="es-kick">${t('end.empire')}</h3>` +
+    `<ul class="es-stats">` +
+    stat('province', t('end.provinces'), provinces) +
+    stat('fleet', t('end.fleets'), mine?.fleets ?? 0) +
+    stat('troops', t('end.units'), mine?.units ?? 0) +
+    (tally ? stat('lost', t('end.lost'), tally.lost) + stat('destroyed', t('end.destroyed'), tally.destroyed) : '') +
+    `</ul></section>` +
     operationResultHtml(state, me) +
-    xpLine +
+    rewardLine(end) +
     (view.rewardsHtml ?? '') +
     double +
     note +
+    `</div>${standings}</div>` +
     `<div class="es-acts">` +
     // Повтор главы — только у засчитанного забега Sector Zero: у dev-забега разбивки нет.
-    (end.runSummary ? `<button class="es-btn wide btn-main" data-es="replay">↻ ${t('sector-zero.end.replay')}</button>` : '') +
+    (end.runSummary ? `<button class="es-btn wide btn-main btn-cut" data-es="replay">${t('sector-zero.end.replay')}</button>` : '') +
+    `<button class="es-btn btn-second btn-cut" data-es="menu">${t('end.to-menu')}</button>` +
     // Главная кнопка одна: при повторе главы «подготовка» становится второстепенной.
-    `<button class="es-btn ${end.runSummary ? 'btn-second' : 'btn-main'}" data-es="again">${againLabel}</button>` +
-    `<button class="es-btn btn-second" data-es="menu">⌂ ${t('end.to-menu')}</button>` +
+    `<button class="es-btn ${end.runSummary ? 'btn-second' : 'btn-main'} btn-cut" data-es="again">${againLabel}</button>` +
     `<button class="es-btn wide btn-quiet" data-es="board">${t('end.board')}</button>` +
     `</div></div>`
+  );
+}
+
+/** Награда под сводкой: разбивка забега, итог полигона, данные экспедиций или опыт. */
+function rewardLine(end: MatchEnd): string {
+  if (end.runSummary) return runSummaryHtml(end.runSummary);
+  if (end.training)
+    return `<div class="es-xp">${
+      end.trainingReward
+        ? currencyHtml(t('training.end.reward', { n: end.trainingReward.research, m: end.trainingReward.warrants }))
+        : t(end.won ? 'training.end.reward-taken' : 'training.end.none')
+    }</div>`;
+  if (end.runReward !== undefined)
+    return `<div class="es-xp">${t('sector-zero.end.reward', { n: end.runReward })}</div>`;
+  if (end.xp <= 0) return '';
+  return (
+    `<div class="es-xp es-stat es-reward-tile">${endIcon('xp')}<span class="es-k">${t('end.xp.label')}</span><b class="es-v">+${end.xp}</b>` +
+    (end.levelUp !== null ? `<span class="lvl">${t('end.level-up', { lvl: end.levelUp })}</span>` : '') +
+    `</div>`
+  );
+}
+
+/** Таблица партии: места по очкам, своя строка отмечена, в колонке отметок — что решил
+ *  сервер. Одна сторона — таблицы нет: сравнивать не с кем. */
+function standingsHtml(
+  state: GameState,
+  me: string,
+  view: Pick<EndScreenHost, 'color' | 'commanderName'> & { likes?: EndLikes },
+): string {
+  const { rows, of, trimmed } = standingRows(state.match?.scores ?? {}, me);
+  if (of < 2) return '';
+  const likes = view.likes;
+  const body = rows
+    .map((r) => {
+      const p = state.players[r.seat];
+      const name = view.commanderName?.(r.seat) ?? p?.name ?? r.seat;
+      const faction = p?.faction ? tData(data.factions[p.faction]?.name ?? p.faction) : '';
+      const sub = r.me ? (faction ? `${t('end.you')} · ${faction}` : t('end.you')) : faction;
+      const color = view.color ? ` style="--side:${esc(view.color(r.seat))}"` : '';
+      return (
+        `<li class="es-tr${r.me ? ' me' : ''}"><span class="es-place">${r.place}</span>` +
+        `<span class="es-who"><i class="es-stripe"${color}></i><span class="es-nm"><b>${esc(name)}</b>` +
+        `<small class="es-fac">${esc(sub)}</small><small class="es-pts-m">${t('end.points.n', { n: r.total })} · ${t('end.provinces')}: ${r.provinces}</small></span></span>` +
+        `<span class="es-pts">${nfmt(r.total)}</span><span class="es-prov">${r.provinces}</span>` +
+        (likes ? `<span class="es-lk">${likes.cell(r.seat, name)}</span>` : '') +
+        `</li>`
+      );
+    })
+    .join('');
+  return (
+    `<section class="es-main${likes ? '' : ' nolikes'}"><div class="es-main-head"><h3 class="es-kick">${t('end.standings')}</h3>${likes?.hint ?? ''}</div>` +
+    `<div class="es-tr es-th" aria-hidden="true"><span>#</span><span>${t('end.col.commander')}</span><span>${t('end.points')}</span><span>${t('end.provinces')}</span>${likes ? `<span>${t('end.likes.title')}</span>` : ''}</div>` +
+    `<ol class="es-table">${body}</ol>` +
+    (trimmed ? `<p class="es-trim">${t('end.standings.trimmed', { n: of })}</p>` : '') +
+    (likes?.note ? `<p class="es-note" role="status">${esc(likes.note)}</p>` : '') +
+    `</section>`
   );
 }
 
@@ -221,7 +291,7 @@ export function runSummaryHtml(r: RunSummary): string {
     // Уничтоженные враги платят Варрантами и при поражении (решение владельца 2026-09-25).
     // До первой волны бой не платит (PVR-6.38) — строки нет, а число уничтоженных и так
     // стоит в сетке итогов (✹).
-    ...(r.killWarrants ? [row('run kills', t('sector-zero.end.kills', { n: r.kills ?? 0 }), `+${r.killWarrants} ⌖`)] : []),
+    ...(r.killWarrants ? [row('run kills', t('sector-zero.end.kills', { n: r.kills ?? 0 }), `+${r.killWarrants} ${currencyIcon('warrants')}`)] : []),
     // PVR-4.7: убитый босс — своей строкой, его именем (ключ по архетипу: у имени свой падеж).
     ...(r.boss ? [row('run', t(`boss.${r.boss.hero}.slain`), `+${r.boss.reward}`)] : []),
   ].join('');
@@ -251,7 +321,7 @@ export function runSummaryHtml(r: RunSummary): string {
       .join('');
   return (
     `<div class="es-run"><ul>${rows}</ul>` +
-    `<div class="es-total"><span>${t('sector-zero.end.total')}</span><b>${t('sector-zero.end.reward', { n: r.total })} · +${r.warrants} ⌖</b></div>` +
+    `<div class="es-total"><span>${t('sector-zero.end.total')}</span><b>${t('sector-zero.end.reward', { n: r.total })} · +${r.warrants} ${currencyIcon('warrants')}</b></div>` +
     `${loot}${next}</div>`
   );
 }
@@ -293,11 +363,18 @@ export interface EndScreenHost {
   /** ×2 к награде забега; нет — кнопки нет. */
   double?: EndScreenDouble;
   rewards?: MatchRewardsReader;
+  /** Likes after a network match; the HTTP client when omitted. */
+  likes?: MatchLikesClient;
+  /** Цвет стороны в таблице — тот же, что на карте (`ownerColor`). */
+  color?: (seat: string) => string;
+  commanderName?: (seat: string) => string | undefined;
 }
 
 /** Собрать панель. `render()` зовётся каждым кадром — она сама решает, показываться ли. */
 export function initEndScreen(host: EndScreenHost): { render: () => void } {
   const rewards = host.rewards ? createMatchRewardsPanel(host.rewards, render) : null;
+  // Likes ride on the rewards reader's match id: both exist only for a network match.
+  const likes = host.rewards ? createMatchLikesPanel(host.rewards.matchId, host.likes ?? httpMatchLikes, render) : null;
   let lastHtml = ''; // кадр за кадром одна и та же разметка — не трогаем DOM зря
   /** Итог нажатия ×2 — живёт, пока панель на экране. */
   let note = '';
@@ -306,6 +383,7 @@ export function initEndScreen(host: EndScreenHost): { render: () => void } {
 
   const hide = (): void => {
     rewards?.show(false);
+    likes?.show(false);
     const root = host.root();
     if (root.style.display !== 'none') {
       root.style.display = 'none';
@@ -320,14 +398,29 @@ export function initEndScreen(host: EndScreenHost): { render: () => void } {
     if (host.hubVisible()) return hide();
     const end = host.end();
     if (!end || end.dismissed) return hide();
-    rewards?.show(host.net() && !end.training && end.runReward === undefined && !end.runSummary);
-    const html = endScreenHtml(host.state(), host.me(), end, {
+    const network = host.net() && !end.training && end.runReward === undefined && !end.runSummary;
+    rewards?.show(network);
+    likes?.show(network);
+    const state = host.state();
+    const me = host.me();
+    const now = Date.now();
+    const html = endScreenHtml(state, me, end, {
       net: host.net(),
       worldsFallback: host.worldsFallback(),
       fmtStamp: host.fmtStamp,
       double: host.double?.offer() ?? null,
       note,
       rewardsHtml: rewards?.html(),
+      color: host.color,
+      commanderName: host.commanderName,
+      likes:
+        likes && network
+          ? {
+              hint: likes.hint(),
+              note: likes.note(),
+              cell: (seat, name) => likes.cell(seat, me, name, now),
+            }
+          : undefined,
     });
     const root = host.root();
     if (html !== lastHtml) {
@@ -342,6 +435,7 @@ export function initEndScreen(host: EndScreenHost): { render: () => void } {
     if (!act) return;
     const which = act.dataset.es;
     if (which === 'rewards-refresh') { rewards?.refresh(); render(); return; }
+    if (which === 'like') { likes?.like(act.dataset.seat ?? ''); return; }
     if (which === 'board') {
       host.dismiss(); // спрятать панель, оставить замерший стол
       return;
@@ -367,6 +461,7 @@ export function initEndScreen(host: EndScreenHost): { render: () => void } {
     }
     const wasNet = host.net();
     rewards?.show(false);
+    likes?.show(false);
     host.clearEnd(); // уходим из законченного матча — итог не должен всплыть над хабом
     lastHtml = '';
     host.onLeave(which === 'again' || which === 'replay' ? which : 'menu', wasNet);

@@ -147,9 +147,8 @@ describe('ATK-3 — бой «Атаки» втягивает ждавших у �
     const battle = only(s);
     expect(battle.sides.map((x) => x.owner).sort()).toEqual(['p1', 'p1', 'p2']);
     expect(s.fleets.A2?.battleId).toBe(battle.id);
-    // Поэтому клиент шлёт `fleet.engage` одному флоту из выделенных у цели: второй приказ
-    // получил бы отказ — флот уже дерётся.
-    expect(errCode(kernel.applyAction(s, engage('A2', 'D', 'p1'), ctx))).toBe('E_IN_BATTLE');
+    const ordered = ok(kernel.applyAction(s, engage('A2', 'D', 'p1'), ctx));
+    expect(only(ordered).sides.find(side => side.ref.kind === 'fleet' && side.ref.fleetId === 'A2')?.stance).toBe('attack');
   });
 
   it('НЕ ВРАГ никому в бою не втягивается: втягивает вражда, а не соседство', () => {
@@ -170,7 +169,7 @@ describe('ATK-3 — бой «Атаки» втягивает ждавших у �
     expect(s.fleets.E?.battleId).toBeFalsy();
   });
 
-  it('ВТЯНУТЫЙ стреляет сразу, как всякий вступивший; «Атакующий» — через интервал, как раньше', () => {
+  it('Стоящий флот отвечает на огонь, а флот с приказом атакует через интервал', () => {
     const s = ok(
       kernel.applyAction(
         world([
@@ -185,15 +184,17 @@ describe('ATK-3 — бой «Атаки» втягивает ждавших у �
 
     const side = (fleetId: string) =>
       only(s).sides.find((x) => x.ref.kind === 'fleet' && x.ref.fleetId === fleetId);
-    expect(side('A2')?.nextAttackAt).toBe(NOW);
+    expect(side('A2')?.stance).toBe('defense');
+    expect(side('A2')?.nextAttackAt).toBeUndefined();
     expect(side('A1')?.nextAttackAt).toBe(NOW + hoursToMs(ctx, 1));
   });
 });
 
 describe('ATK-3 — «Атака» по цели, которая уже дерётся у этого мира', () => {
   /**
-   * Свободный флот рядом с идущим боем: гарнизон мира поднят флотом (`fleet.launch`) уже
-   * после того, как бой завязался, — прибытия не было, и втянуть его было нечему.
+   * Свободный флот рядом с идущим боем, которого бой не втянул. Раньше его получали взлётом
+   * гарнизона (`fleet.launch`) — прибытия не было, втягивать было нечему. Теперь вставший у
+   * мира флот сходится с врагом сам (`util/standUp.ts`), поэтому флот кладётся в мир прямо.
    */
   function launchedNextToBattle(): { s: GameState; launched: string } {
     const st = world([
@@ -201,24 +202,10 @@ describe('ATK-3 — «Атака» по цели, которая уже дерё
       ['E', 'p3'],
     ]);
     st.players.p1 = { id: 'p1', name: 'p1', faction: 'x', status: 'active', resources: {} };
-    st.planets.P = { ...planetOf('P', 'p1'), garrison: [{ unit: 'fighter', count: 2 }] };
+    st.planets.P = planetOf('P', 'p1');
     const fighting = ok(kernel.applyAction(st, engage('E', 'D', 'p3'), ctx));
-    const r = kernel.applyAction(
-      fighting,
-      {
-        id: 'a:p1:launch',
-        type: 'fleet.launch',
-        playerId: 'p1',
-        payload: { planetId: 'P' },
-        issuedAt: 0,
-      },
-      ctx,
-    );
-    if (!r.ok) throw new Error(`launch failed: ${r.code}`);
-    const launched = (
-      r.events.find((e) => e.type === 'fleet.launched')?.payload as { fleetId: string }
-    ).fleetId;
-    return { s: r.state, launched };
+    fighting.fleets.A = fleetOf('A', 'p1');
+    return { s: fighting, launched: 'A' };
   }
 
   it('вступает в её бой, как вступил бы прибывший: идущий бой важнее новой дуэли (MSB-3)', () => {

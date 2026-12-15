@@ -15,7 +15,12 @@ export function unitComparison(data: GameData, left: string, right: string) {
     ['pointDefense', 'data.area-defense-array'],
   ] as const;
   return [
-    ...fields.map(([field, label]) => ({ label, left: a.stats[field], right: b.stats[field] })),
+    ...fields.filter(([field]) => field !== 'speed' || a.domain !== 'ground' || b.domain !== 'ground')
+      .map(([field, label]) => ({
+        label,
+        left: field === 'speed' && a.domain === 'ground' ? undefined : a.stats[field],
+        right: field === 'speed' && b.domain === 'ground' ? undefined : b.stats[field],
+      })),
     { label: 'loadout.stat.radar', left: a.radarRange, right: b.radarRange },
   ];
 }

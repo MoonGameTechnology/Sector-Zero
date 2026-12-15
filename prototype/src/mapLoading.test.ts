@@ -370,6 +370,8 @@ describe('REFM-241 — «Отмена» и клавиши', () => {
 
 describe('REFM-241 — стык с main.ts', () => {
   const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  // Установка партии — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+  const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
   const SRC = readFileSync(new URL('./mapLoading.ts', import.meta.url), 'utf8');
   const init = /initMapLoading\(\{([\s\S]*?)\n\}\);/.exec(MAIN)?.[1] ?? '';
 
@@ -377,8 +379,8 @@ describe('REFM-241 — стык с main.ts', () => {
     for (const hook of [
       'entered: () => inMatch() && (!NET || netAdmitted),',
       'viewport: () => `${VW}:${VH}:${DPR}:${holographicMapOn()}`,',
-      // Рецепт и сброс выпечки — у слоя карты (`mapLayer.ts`, REFM-232).
-      'jobs: mapPreparationJobs,',
+      // Рецепт и сброс выпечки — у слоя карты (`mapLayer.ts`, REFM-232), сферы миров — у миров.
+      "jobs: () => [...mapPreparationJobs(), { label: t('map-loading.ready'), run: prepareWorldArt }],",
       'failed: forgetMapBake,',
       "leave: () => $('tomenu').click(),",
     ])
@@ -386,14 +388,17 @@ describe('REFM-241 — стык с main.ts', () => {
   });
 
   it('новую подготовку заказывают дверью: вход с фанфарами, новая геометрия, новый матч', () => {
-    expect(MAIN.match(/needMapPreparation\(\);/g)).toHaveLength(3);
-    expect(MAIN).toMatch(/if \(fanfare\) needMapPreparation\(\);/);
+    expect(MAIN.match(/needMapPreparation\(\);/g)).toHaveLength(2);
+    expect(LIFE.match(/needMapPreparation\(\);/g)).toHaveLength(1); // новый матч
+    expect(MAIN).toMatch(/if \(fanfare\) \{[^}]*\bneedMapPreparation\(\);/);
     expect(MAIN).not.toMatch(/mapNeedsPreparation/);
   });
 
   it('кадр и слой «Назад» читают подготовку модуля', () => {
     expect(MAIN).toMatch(/const preparingMap = prepareEnteringMap\(\);/);
-    expect(MAIN).toMatch(/if \(mapPreparation\.active && mapPreparation\.ready && /);
+    expect(MAIN).toMatch(/mapPreparation\.active &&\s+mapPreparation\.ready &&/);
+    // В сети заставка ждёт и калибровки часов картинки (`netViewClock.ts`, правило 6).
+    expect(MAIN).toContain('(!netWorld || netViewSettled(netView, nowReal))');
     expect(MAIN).toMatch(
       /\{ id: 'maploading', isOpen: \(\) => mapPreparation\.active, close: leaveLoadingMap \}/,
     );

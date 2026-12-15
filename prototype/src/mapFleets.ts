@@ -10,15 +10,20 @@
  * и вид голограммы и тип сектора модуль получает хуками {@link initMapFleets}: они живут в
  * `main.ts`, и импорт оттуда был бы циклом. Слои зовёт кадр `renderMap()`.
  */
-import { effectiveStats, type Battle, type Fleet, type GameState } from '../../packages/shared-core/src/index';
+import { commanderFace } from './commanderPortrait';
+import { strokeAttackPath } from './attackPath';
+import { effectiveStats, getStance, isActivelyBombarding, type Battle, type Fleet, type GameState } from '../../packages/shared-core/src/index';
 import { isOrdnanceFleet } from '../../packages/shared-core/src/state/ordnance';
 import { drawAmbushMark } from '../../packages/client/src/forkMark';
 import { drawHeroPortrait } from '../../packages/client/src/heroPortraits';
 import { rgba } from '../../packages/client/src/holoDraw';
-import { drawShipShape } from '../../packages/client/src/shipShapes';
+import { fortressRepairLights, paintRepairLights } from './fortressRepairArt';
+import { drawAssemblyHull, fortressReadiness } from './fortressAssemblyArt';
+import { mapHullCount, rememberFightingFleet } from './mapOutcomes';
 import type { MapLod } from '../../packages/client/src/mapLod';
 import { t } from '../../localization/runtime';
-import { battleBadgePoint } from '../../decisions/battleTap';
+import { battleScreenPoint, clashBadgeSide, prepareRoadClashes, rememberApproach, roadClash, smooth, spaceApproaches } from './roadClash';
+import { paintRoadClash } from './paintRoadClash';
 import { isEmplacementFleet } from '../../decisions/emplacement';
 import { fleetAloftPlaces, fleetHolds } from '../../decisions/fleetHolds';
 import { ambushOf } from '../../decisions/forkAmbush';
@@ -26,21 +31,22 @@ import { mapHeroes, type PortraitHit } from '../../decisions/heroIdentity';
 import { fleetVeteranGrade } from '../../decisions/veteranMark';
 import { battleMark } from './battleMark';
 import { chainStepsOf } from './chainComposer';
-import { battleAnchor, fleetAnchor, orbitRingRadius } from './fleetGeometry';
+import { battleAnchor, fleetAnchor, fleetLanePoint, fleetOriginPx, fleetPos, orbitRingRadius } from './fleetGeometry';
 import { drawFleetHoldBadge } from './fleetHoldView';
 import { emblemTally } from './fleetTally';
 import { data, type SECTOR_TYPES } from './game';
 import { fxBlur, fxBreath, glowOn, motionOn } from './graphicsPrefs';
 import { drawHolographicBattle } from './holographicEffects';
 import { selFleet, selFleets } from './interaction';
-import { visible, world } from './mapCamera';
-import { battleKnown, fleetSeen } from './mapFog';
+import { visible, visibleOnMap, world } from './mapCamera';
+import { battleKnown, fleetSeen, known } from './mapFog';
 import { drawBattlePulse, targetBrackets } from './mapOverlays';
 import { ORBIT_COLOR, TAU, ownerColor } from './mapPalette';
-import { ringShown } from './orbitRing';
+import { ORBIT_R_MAX, ringShown } from './orbitRing';
 import { isWingUnit } from './planetSummary';
 import { phaseOfId } from './pulseFx';
-import { chevronAlpha } from './semanticZoom';
+import { drawOrbitalFire } from './orbitalFire';
+import { artScale, chevronAlpha } from './semanticZoom';
 import { dominantUnit, glyphHalo, glyphScale, unitArchetype, unitShape, unitSizeClass } from './unitGlyphs';
 import { timeLeft } from './worldQueries';
 
@@ -96,6 +102,7 @@ export function drawBattles(now: number, detail: number): void {
   const cx = game.ctx();
   const hologramTime = game.clock();
   const wave = (now / 900) % 1;
+  prepareRoadClashes(s, game.me(), now, motionOn(), battleKnown, fleetSeen);
   for (const b of Object.values(s.battles)) {
     const anchor = battleAnchor(b);
     // Показывать ли бой и его таймер — `battleMark.ts` (REFM-118): под туманом отметки
@@ -108,11 +115,23 @@ export function drawBattles(now: number, detail: number): void {
       nextRoundAt: roundAt,
     });
     if (mark.do !== 'draw' || !anchor) continue;
-    // Значок висит НАД точкой схватки (`battleBadgePoint`) — одна точка на рисование и
+    // Значок висит НАД точкой схватки (`battleScreenPoint`) — одна точка на рисование и
     // на тап: кольцо поверх самих кораблей воровало бы у них тап, а разъехавшись с
     // целью тапа, оно отправляло бы палец мимо того, что видно.
-    const c = battleBadgePoint(world(anchor));
-    if (!visible(c, 120)) continue;
+    const center = world(anchor);
+    const clash = roadClash(b.id);
+    if (clash && visible(center, 120)) paintRoadClash(cx, center, clash.axis, clash.age);
+    const c = battleScreenPoint(b.id, center);
+    if (!c || !visible(c, 120)) continue;
+    const rising = clash && clash.rise < 1;
+    if (rising) {
+      cx.save();
+      cx.globalAlpha = smooth((clash.age - 710) / 650);
+      const scale = 0.32 + 0.68 * clash.rise;
+      cx.translate(c.x, c.y);
+      cx.scale(scale, scale);
+      cx.translate(-c.x, -c.y);
+    }
     if (holographicMapOn())
       drawHolographicBattle(
         cx,
@@ -125,10 +144,11 @@ export function drawBattles(now: number, detail: number): void {
         roundFlash(b),
       );
     else drawBattlePulse(c.x, c.y, wave, b.phase);
+    if (rising) cx.restore();
     if (mark.timer) {
       // `mark.timer` истинно только при назначенном раунде — отсюда и `!` ниже.
       cx.save();
-      cx.globalAlpha = detail; // LOD: the timer text dissolves on the schematic view
+      cx.globalAlpha = detail * (clash?.label ?? 1);
       cx.font = '700 10px ui-monospace,Menlo,monospace';
       cx.textAlign = 'center';
       cx.fillStyle = b.phase === 'ground' ? '#f5cf6b' : '#ff8a7d';
@@ -193,6 +213,8 @@ export function drawBattleTracers(now: number): void {
   const s = game.world();
   const cx = game.ctx();
   for (const b of Object.values(s.battles)) {
+    const links = roadClash(b.id)?.links ?? 1;
+    if (!links) continue;
     const sides = Object.values(s.fleets)
       .filter((f) => f.battleId === b.id && !f.movement && fleetSeen(f))
       .map((f) => ({ f, a: fleetAnchor(f) }))
@@ -211,6 +233,7 @@ export function drawBattleTracers(now: number): void {
       if (!best || !visible(a, 120)) continue;
       const col = ownerColor(f.owner);
       cx.save();
+      cx.globalAlpha *= links;
       cx.strokeStyle = rgba(col, 0.55);
       cx.lineWidth = 1.4;
       cx.setLineDash([6, 9]);
@@ -226,6 +249,13 @@ export function drawBattleTracers(now: number): void {
   }
 }
 
+/** Плашки флотов этого кадра — где их нарисовали. Рядом с плашкой своего носителя встаёт
+ *  значок его ангара (`mapHangars.ts`). */
+let holdBoxes = new Map<string, { x: number; y: number; w: number; h: number }>();
+export function fleetBadgeBox(id: string): { x: number; y: number; w: number; h: number } | null {
+  return holdBoxes.get(id) ?? null;
+}
+
 /** Флоты: светящиеся корпуса на кольце орбиты (стоящие) или вдоль дороги, и портреты героев. */
 export function drawFleets(now: number, lod: MapLod): void {
   const s = game.world();
@@ -235,9 +265,35 @@ export function drawFleets(now: number, lod: MapLod): void {
   // Portraits are resolved only from our own roster, even in full-state solo games.
   const heroesByFleet = mapHeroes(s, ME);
   heroPortraitHits = [];
+  holdBoxes = new Map();
   // fleets — glowing chevrons on their orbit ring (stationed) or along the lane
   cx.textAlign = 'center';
-  for (const f of Object.values(s.fleets)) {
+  // One save for the fleet layer, none per fleet: every save leaves ~0.8 KB on the browser's
+  // heap that only a major GC frees, and a fast pinch on a phone leaves no idle time for one —
+  // with a save per fleet the garbage outgrew the phone and the WebView was killed. The
+  // blocks below change plain properties instead, and put back by hand what the next fleet
+  // draws with: the screen transform, the glow and the line joins.
+  cx.save();
+  const screen = cx.getTransform();
+  const { lineJoin, shadowBlur, shadowColor } = cx;
+  const unglow = (): void => {
+    cx.shadowBlur = shadowBlur;
+    cx.shadowColor = shadowColor;
+  };
+  const atScreen = (): void => {
+    cx.setTransform(screen.a, screen.b, screen.c, screen.d, screen.e, screen.f);
+    unglow();
+    cx.lineJoin = lineJoin; // drawShipShape rounds the joins
+  };
+  // Флот за краем экрана не рисуется, и место на кольце ему не раскладывают: его точку на
+  // карте сверяют с экраном раньше якоря. Якорь стоящего флота — не дальше кольца от центра
+  // мира, у остальных это сама точка флота; лишний пиксель — на округление. На большой карте
+  // вблизи на экране треть флотов, а якорь каждого — радиус кольца и место в строю.
+  const pad = 120;
+  const near = visibleOnMap(pad + ORBIT_R_MAX + 1);
+  const fleets = Object.values(s.fleets);
+  spaceApproaches(s, fleets, detail, (f) => !isOrdnanceFleet(f, data) && fleetSeen(f), fleetOriginPx, (f) => fleetLanePoint(f)!.t);
+  for (const f of fleets) {
     // Мину рисует `drawMinefields` своим знаком (SM-3.6), ракету — `drawMissiles` (SM-3.7b).
     if (isOrdnanceFleet(f, data)) continue;
     if (!fleetSeen(f)) {
@@ -245,34 +301,36 @@ export function drawFleets(now: number, lod: MapLod): void {
       // swept signature (drawRadarContacts), painted by the arm — never live here.
       continue;
     }
+    const at = fleetPos(f);
+    if (!at || at.x < near.minX || at.x > near.maxX || at.y < near.minY || at.y > near.maxY)
+      continue;
     const A = fleetAnchor(f);
-    if (!A || !visible(A, 120)) continue;
+    if (!A || !visible(A, pad)) continue;
+    if (f.battleId) rememberFightingFleet(f, A);
+    else if (f.movement) rememberApproach(f.id, A.ang);
     const col = ownerColor(f.owner);
     // ROADS-4: флот на развилке — засада (`ambushOf` спрашивает у ядра, стоит ли он РОВНО на
     // ней): пунктирный ромб цвета владельца под корпусом.
     if (ambushOf(s, f)) drawAmbushMark(cx, A.x, A.y, rgba(col, 0.85));
     // Aircraft aboard never inflate the combat hull count.
-    const { ships } = emblemTally(f.units, [], isShuttle);
+    const showBadge = lod.showFleetCounts && !isEmplacementFleet(f, data);
+    const ships = showBadge ? mapHullCount(f.id, emblemTally(f.units, [], isShuttle).ships, now) : 0;
     // Фаза от ХЭША идентификатора, а не от его длины (`pulseFx.ts`, правило 2): у
     // «p1-1» и «p2-3» длина одна, и все флоты матча заводили двигатели в такт.
     const engine = fxBreath(now, { period: 120, base: 0.55, amp: 0.45, phase: phaseOfId(f.id) });
 
-    // bombardment beam down to the planet
-    if (f.bombarding && f.location) {
+    // The pinned catalogue and current diplomacy decide whether the order is still firing.
+    if (f.bombarding && f.location && !f.movement && s.match.status === 'ongoing' && known(f.location)) {
       const target = s.planets[f.location];
-      if (target) {
+      if (target && isActivelyBombarding(s, f, (a, b) => getStance(s, a, b) === 'war', data)) {
         const pc = world(target.position);
-        const spark = fxBreath(now, { period: 90, base: 0.45, amp: 0.55, phase: phaseOfId(f.id) });
-        cx.save();
-        cx.strokeStyle = rgba('#ffb15f', 0.3 + 0.3 * spark);
-        cx.lineWidth = 1.2 + spark;
-        cx.shadowColor = '#ffb15f';
-        cx.shadowBlur = fxBlur(12);
-        cx.beginPath();
-        cx.moveTo(A.x, A.y);
-        cx.lineTo(pc.x, pc.y);
-        cx.stroke();
-        cx.restore();
+        cx.lineWidth = 1;
+        strokeAttackPath(cx, [A, pc], now);
+        if (motionOn()) {
+          const clock = game.clock() + phaseOfId(f.id) * 1000;
+          const radius = detail > 0 ? 11.6 * artScale(detail) : lod.markerRadius;
+          drawOrbitalFire(cx, A, pc, clock, radius, detail > 0.45);
+        }
       }
     }
 
@@ -294,12 +352,14 @@ export function drawFleets(now: number, lod: MapLod): void {
 
     const dom = dominantUnit(f.units, data);
     const shape = (dom && unitShape(dom.def, dom.unit, s.players[f.owner]?.faction)) || 'cruiser';
+    const readiness = fortressReadiness(s, f.id);
+    const repair = fortressRepairLights(s, f, ME, data);
     const arch = dom ? unitArchetype(dom.def) : 'combat';
     const domK = glyphScale(dom ? unitSizeClass(dom.def.stats.hp ?? 0) : 'S');
     // На удалении остаётся внешний контур ТОГО ЖЕ корпуса. Внутренняя детализация,
     // карго и счёт плавно исчезают, но фрегат не превращается в общий треугольник.
     if (detail < 1) {
-      cx.save();
+      const alpha = cx.globalAlpha;
       cx.globalAlpha = chevronAlpha(detail);
       cx.translate(A.x, A.y);
       cx.rotate(A.ang + Math.PI / 2);
@@ -309,13 +369,14 @@ export function drawFleets(now: number, lod: MapLod): void {
       cx.translate(-12, -12);
       cx.fillStyle = rgba(col, 0.28);
       cx.strokeStyle = rgba(col, 0.95);
-      drawShipShape(cx, shape, false);
-      cx.restore();
+      drawAssemblyHull(cx, shape, false, readiness);
+      if (repair) paintRepairLights(cx, repair, now + phaseOfId(f.id) * 1000, motionOn());
+      cx.globalAlpha = alpha;
+      atScreen();
     }
-    // Крепость — одно сооружение: счёт «×N» у неё читался бы как N крепостей.
-    const emplacement = isEmplacementFleet(f, data);
     if (detail === 0) {
-      if (!emplacement) drawFleetHoldBadge(cx, A, null, ships, [], false, col, fleetVeteranGrade(f.units, data));
+      if (showBadge)
+        holdBoxes.set(f.id, drawFleetHoldBadge(cx, A, null, ships, [], false, col, fleetVeteranGrade(f.units, data), clashBadgeSide(f)));
       // selection still reads on the schematic view; the rest of the kit is gone
       if (selFleet === f.id || selFleets.has(f.id)) targetBrackets(A.x, A.y, 12, now);
       continue;
@@ -334,7 +395,6 @@ export function drawFleets(now: number, lod: MapLod): void {
     const domStack = dom ? f.units.find((st) => st.unit === dom.unit && st.count > 0) : undefined;
     const domShield =
       dom && domStack ? (effectiveStats(dom.def, domStack, data).shield ?? 0) > 0 : false;
-    cx.save();
     cx.translate(A.x, A.y);
     cx.rotate(A.ang + Math.PI / 2);
     cx.shadowColor = col;
@@ -355,21 +415,21 @@ export function drawFleets(now: number, lod: MapLod): void {
     cx.translate(-12, -12);
     cx.fillStyle = rgba(col, 0.24);
     cx.strokeStyle = rgba(col, 0.95);
-    drawShipShape(cx, shape, true);
-    cx.restore();
+    drawAssemblyHull(cx, shape, true, readiness);
+    if (repair) paintRepairLights(cx, repair, now + phaseOfId(f.id) * 1000, motionOn());
+    atScreen();
 
     if (f.owner === ME && chainStepsOf(f.id)) {
       // TGT-1: an army carrying a standing plan breathes a dashed accent ring —
       // one glance tells which fleets are already "spoken for".
       const pu = fxBreath(now, { period: 300, base: 0.5, amp: 0.5, phase: phaseOfId(f.id) });
-      cx.save();
       cx.strokeStyle = rgba(ownerColor(ME), 0.3 + 0.4 * pu);
       cx.lineWidth = 1.3;
       cx.setLineDash([4, 4]);
       cx.beginPath();
       cx.arc(A.x, A.y, 12.5, 0, TAU);
       cx.stroke();
-      cx.restore();
+      cx.setLineDash([]);
     }
     // Радиус артиллерии и линию огня рисует слой RANGE-UX (`drawCombatRanges` поверх
     // `combatRanges.ts`) — ровно для тех же выбранных флотов. Здесь стояла ВТОРАЯ копия
@@ -377,20 +437,22 @@ export function drawFleets(now: number, lod: MapLod): void {
     // (REFM-123). Осталась только рамка выбора.
     if (selFleet === f.id || selFleets.has(f.id)) targetBrackets(A.x, A.y, 15, now);
 
-    cx.globalAlpha = 1; // Counts remain readable throughout the LOD cross-fade.
+    cx.globalAlpha = 1; // Visible counts remain readable throughout the LOD cross-fade.
     // Own hold occupancy is read from the snapshot; foreign manifests stay private.
     // The badge remains horizontal and outside the orbit even as heading changes.
     const dock = !f.movement && f.location ? s.planets[f.location] : null;
-    if (!emplacement) drawFleetHoldBadge(
+    if (showBadge) holdBoxes.set(f.id, drawFleetHoldBadge(
       cx, A, heroesByFleet.has(f.id) ? null : dock ? world(dock.position) : null, ships,
-      f.owner === ME ? fleetHolds(f, data, s.time, fleetAloftPlaces(s, f, data)) : [],
+      f.owner === ME ? fleetHolds(f, data, fleetAloftPlaces(s, f, data)) : [],
       selFleet === f.id || selFleets.has(f.id) || lod.scale >= 1.9,
       col,
       fleetVeteranGrade(f.units, data),
-    );
+      clashBadgeSide(f),
+    ));
 
     cx.globalAlpha = 1; // end of the per-fleet LOD cross-fade
   }
+  cx.restore();
 
   // Draw portraits after hulls, in screen pixels; they never rotate with the ships.
   for (const [fleetId, hero] of heroesByFleet) {
@@ -399,7 +461,7 @@ export function drawFleets(now: number, lod: MapLod): void {
     const f = s.fleets[fleetId]!;
     const anchor = fleetAnchor(f);
     if (!anchor || !visible(anchor, 120)) continue;
-    const hit = drawHeroPortrait(cx, hero, anchor, ownerColor(f.owner), heroPortraitHits);
+    const hit = drawHeroPortrait(cx, hero, anchor, ownerColor(f.owner), heroPortraitHits, commanderFace(hero.archetype));
     if (hit) heroPortraitHits.push(hit);
   }
 }

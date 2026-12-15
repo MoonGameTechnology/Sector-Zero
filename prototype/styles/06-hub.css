@@ -1,0 +1,964 @@
+/* --- meta-shell hub: post-login home + bottom nav (docs/main-menu.md) --- */
+#hub{position:fixed;inset:0;z-index:52;display:none;flex-direction:column;
+  background:radial-gradient(130% 80% at 50% 0%,#06161e,#010409);color:var(--ink);}
+/* «Скачать APK» — рядом с позывным, в любом браузере, кроме iPhone/iPad и
+   самого APK (decisions/apkOffer.ts). Зелёный Android выделяет кнопку из бирюзы интерфейса;
+   раз в пять секунд по ней проходит блик и стрелка кивает вниз — движение редкое, а не сплошное.
+   QR для телефона генерируется при сборке и открывается наведением мыши на ПК. */
+#hub .hub-apk{position:relative;flex:0 0 auto;display:flex;margin-left:6px;}
+#hub .hub-apk-btn{position:relative;display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 16px;
+  border:1px solid rgba(61,220,132,.8);border-radius:999px;color:#d4ffe6;text-decoration:none;
+  background:linear-gradient(135deg,rgba(61,220,132,.26),rgba(53,214,230,.14));
+  box-shadow:0 0 14px rgba(61,220,132,.3),inset 0 0 10px rgba(61,220,132,.16);
+  font:600 var(--fs-body) var(--sf-font);white-space:nowrap;transition:background .2s,box-shadow .2s,color .2s;}
+/* Вспышка свечения — накладка, у которой меняется только прозрачность, блик — сдвиг полосы:
+   их крутит композитор. Анимация самой тени и позиции фона перерисовывала кнопку главным
+   потоком каждый кадр — на эмуляции телефона это была треть главного потока хаба в покое
+   (замер 2026-10-30). Блик режет рамка .hub-apk-glint, а не кнопка: та срезала бы и свечение. */
+#hub .hub-apk-btn::before{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
+  box-shadow:0 0 26px rgba(61,220,132,.5),inset 0 0 14px rgba(61,220,132,.18);opacity:0;}
+#hub .hub-apk-glint{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none;}
+#hub .hub-apk-glint::after{content:"";position:absolute;top:0;bottom:0;left:0;width:250%;
+  background:linear-gradient(105deg,transparent 38%,rgba(255,255,255,.42) 50%,transparent 62%);transform:translateX(-96%);}
+#hub .hub-apk-ic{flex:none;width:18px;height:18px;}
+#hub .hub-apk-btn:hover{color:#fff;background:linear-gradient(135deg,rgba(61,220,132,.4),rgba(53,214,230,.22));
+  box-shadow:0 0 22px rgba(61,220,132,.5),inset 0 0 12px rgba(61,220,132,.24);}
+#hub .hub-apk-btn:active{transform:translateY(1px);}
+#hub .hub-apk-btn:focus-visible{outline:2px solid #d4ffe6;outline-offset:3px;}
+#hub .hub-apk-qr{display:none;}
+@media (prefers-reduced-motion:no-preference){
+  body:not(.holo-still) #hub .hub-apk-btn::before{animation:hub-apk-glow 5s ease-in-out infinite;}
+  body:not(.holo-still) #hub .hub-apk-glint::after{animation:hub-apk-shine 5s ease-in-out infinite;}
+  body:not(.holo-still) #hub .hub-apk-ic{animation:hub-apk-nod 5s ease-in-out infinite;}
+}
+@keyframes hub-apk-glow{0%,100%{opacity:0;}12%{opacity:1;}}
+/* полоса шириной 250% кнопки проходит её слева направо: −96% и 36% своей ширины — те же
+   границы, что прежняя позиция фона 160% → −60% */
+@keyframes hub-apk-shine{0%{transform:translateX(-96%);}22%,100%{transform:translateX(36%);}}
+@keyframes hub-apk-nod{0%,24%,100%{transform:none;}8%{transform:translateY(3px);}16%{transform:translateY(-1px);}}
+/* Телефон: рядом с позывным только стрелка; подпись остаётся у экранного диктора. */
+@media (max-width:719px), ((pointer:coarse) and (max-height:519px)){
+  #hub .hub-apk{margin-left:2px;}
+  #hub .hub-apk-btn{min-width:44px;height:44px;padding:0 11px;justify-content:center;}
+  #hub .hub-apk-ic{width:15px;height:15px;}
+  #hub .hub-apk-lbl{display:none;}
+}
+/* QR — ПК с мышью: файл нужен телефону, а не компьютеру. Наведение или фокус с клавиатуры
+   раскрывают карточку под кнопкой; невидимый мостик сверху держит её, пока мышь идёт вниз. */
+@media (hover:hover) and (pointer:fine){
+  #hub .hub-apk-qr{position:absolute;top:100%;left:50%;z-index:5;width:204px;margin-top:12px;padding:14px 14px 12px;
+    transform:translateX(-50%);border:1px solid rgba(61,220,132,.55);border-radius:12px;background:rgba(4,20,26,.97);
+    box-shadow:0 10px 30px rgba(0,0,0,.55),0 0 18px rgba(61,220,132,.18);text-align:center;text-decoration:none;
+    color:var(--dim);font-size:var(--fs-caption);}
+  #hub .hub-apk-qr::before{content:"";position:absolute;left:0;right:0;top:-14px;height:14px;}
+  #hub .hub-apk:is(:hover,:focus-within) .hub-apk-qr{display:block;}
+  #hub .hub-apk-qr b{display:block;color:var(--ink);font-size:var(--fs-body);font-weight:600;}
+  #hub .hub-apk-qr svg{display:block;width:132px;height:132px;margin:10px auto 8px;background:#fff;border-radius:4px;}
+}
+#hub .hub-id{position:relative;z-index:3;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);}
+/* Премиум-подсветка затухает под позывным, до кнопок шапки. */
+#hub .hub-id:has(> .hub-av.premium-frame)::before{
+  content:"";position:absolute;z-index:-1;pointer-events:none;inset:0 auto auto 0;
+  width:min(52%,24rem);height:min(100%,60px);border-radius:inherit;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--cur-sovereigns) 20%,transparent),color-mix(in srgb,var(--cur-sovereigns) 9%,transparent) 48%,transparent 100%);
+}
+/* Шапка с профилем и валютами — только на «Домой» (заказ владельца 2026-11-05): на остальных
+   вкладках её место отдано содержимому. У магазина и аукциона свой кошелёк, настройки — плиткой
+   в «Ещё». Вкладку пишет в data-panel hubScreen.ts. */
+#hub:not([data-panel=home]) .hub-id{display:none;}
+#hub .hub-av{width:44px;height:44px;border-radius:50%;border:1px solid var(--line-hi);background:rgba(3,12,16,.8);
+  display:grid;place-items:center;color:var(--cyan);font-size:17px;flex:0 0 auto;box-shadow:inset 0 0 10px rgba(53,214,230,.1);
+  cursor:pointer;position:relative;font-variant-emoji:text;}
+#hub .hub-av:hover{border-color:var(--cyan);box-shadow:inset 0 0 12px rgba(53,214,230,.22),0 0 12px rgba(53,214,230,.2);}
+/* a tiny pencil badge hints the avatar is editable (pick your emblem) */
+#hub .hub-av::after{content:"✎";position:absolute;right:-3px;bottom:-3px;width:16px;height:16px;border-radius:50%;
+  background:var(--cyan);color:#04141c;font-size:var(--fs-caption);display:grid;place-items:center;box-shadow:0 0 8px rgba(53,214,230,.6);}
+/* emblem picker — a small console modal opened from the hub avatar */
+#emblempick{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+  background:rgba(1,5,9,.72);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);padding:20px;}
+#emblempick.show{display:flex;}
+#emblempick .ep-box{width:min(340px,92vw);background:var(--glass);border:1px solid var(--line-hi);border-radius:14px;
+  box-shadow:0 0 30px rgba(0,0,0,.6),inset 0 0 30px rgba(53,214,230,.05);overflow:hidden;}
+#emblempick .ep-head{display:flex;align-items:center;justify-content:space-between;padding:13px 15px;
+  border-bottom:1px solid var(--line);color:var(--cyan);font:700 var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;}
+#emblempick .ep-head .btn-x{width:32px;height:32px;border-radius:6px;font-size:16px;}
+#emblempick .ep-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:16px;}
+#emblempick .ep-cell{aspect-ratio:1;display:grid;place-items:center;font-size:24px;cursor:pointer;font-variant-emoji:text;
+  color:var(--cyan);background:rgba(3,12,16,.6);border:1px solid var(--line-hi);border-radius:10px;
+  text-shadow:0 0 8px rgba(53,214,230,.4);transition:background .12s,border-color .12s;}
+#emblempick .ep-cell:hover{background:rgba(53,214,230,.12);}
+#emblempick .ep-cell.sel{border-color:var(--cyan);background:rgba(53,214,230,.18);
+  box-shadow:inset 0 0 12px rgba(53,214,230,.25),0 0 10px rgba(53,214,230,.3);}
+#hub .hub-who{flex:1;min-width:0;}
+#hub .hub-profile-title{display:flex;align-items:center;gap:8px;}
+#hub .hub-profile-title .hub-name{flex:1;min-width:0;}
+#hub .hub-name{font-size:15px;color:#eafffb;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#hub .hub-st{font-size:var(--fs-caption);color:var(--dim);margin-top:3px;}
+#hub .hub-st::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#3ad17a;
+  box-shadow:0 0 6px #3ad17a;margin-right:6px;vertical-align:middle;}
+/* Main actions stay in the header; language selection lives in settings. */
+#hub .hub-gear,#hub .hub-news{position:relative;height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 13px;border-radius:10px;
+  border:1px solid var(--cyan-dim);background:rgba(3,12,16,.7);color:var(--cyan);cursor:pointer;flex:0 0 auto;
+  font:600 var(--fs-body) var(--sf-font);box-shadow:inset 0 0 10px rgba(53,214,230,.08);}
+#hub .hub-gear .hg-ic{font-size:17px;line-height:1;}
+#hub .hub-gear:hover,#hub .hub-news:hover{border-color:var(--cyan);color:#fff;box-shadow:0 0 12px rgba(53,214,230,.22);}
+#hub .hub-news{width:44px;padding:0;}
+#hub .hub-news svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}
+#hub .hub-news:focus-visible{outline:2px solid var(--sf-accent);outline-offset:3px;}
+#hub .news-dot{display:none;position:absolute;top:5px;right:5px;width:10px;height:10px;border:2px solid #06161e;border-radius:50%;background:#ff5f65;}
+#hub .has-news .news-dot{display:block;}
+#hub .hub-wallet-row{display:flex;align-items:center;gap:12px;min-width:0;}
+@media (max-width:560px){#hub .hub-gear .hg-lbl{display:none;}#hub .hub-gear{padding:0 11px;}}
+#hub .hub-msg{position:relative;width:44px;height:44px;border-radius:10px;border:1px solid var(--line-hi);
+  background:rgba(3,12,16,.7);color:var(--cyan);font-size:16px;cursor:pointer;flex:0 0 auto;}
+#hub .hub-msg .badge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;border-radius:9px;padding:0 4px;
+  background:var(--red);color:#180605;font:700 var(--fs-caption)/18px var(--sf-font);font-variant-numeric:tabular-nums;text-align:center;}
+/* Кошелёк главного экрана (hubWallet.ts, UIX-10.2): те же плашки, что фишка Суверенов в строке
+   статуса партии и кошелёк забега, ростом с кнопки шапки. Клавиша при Варрантах — дверь в аукцион. */
+#hub .hub-wallet{display:flex;align-items:center;gap:8px;flex:0 0 auto;}
+#hubwallet .dl-donate{position:relative;right:auto;margin-left:0;height:44px;gap:8px;padding:0 5px 0 12px;border-radius:10px;
+  font-size:16px;}
+#hubwallet .dl-donate :is(i,i svg){width:20px;height:20px;}
+#hubwallet .dl-donate em{width:30px;height:30px;border-radius:8px;font-size:18px;}
+:is(#hubwallet,.ar-wallet) .tw-cur{height:44px;gap:8px;padding:0 5px 0 14px;font-size:16px;cursor:pointer;}
+:is(#hubwallet,.ar-wallet) .tw-cur i{font-size:20px;}
+:is(#hubwallet,.ar-wallet) .hw-go{display:inline-flex;align-items:center;height:30px;margin-left:4px;padding:0 12px;border-radius:999px;
+  background:color-mix(in srgb,currentColor 24%,transparent);color:color-mix(in srgb,currentColor 30%,var(--ink));
+  font:600 14px/1 system-ui,sans-serif;}
+:is(#hubwallet,.ar-wallet) .tw-cur:hover .hw-go{background:color-mix(in srgb,currentColor 36%,transparent);}
+:is(#hubwallet,.ar-wallet) span.tw-warrants{padding-inline:12px;cursor:default;font-variant-numeric:tabular-nums;}
+/* Узкий экран: кошелёк — своей строкой под именем, а не вместо него. */
+@media (max-width:900px){
+  #hub .hub-id{flex-wrap:wrap;row-gap:8px;}
+  #hub .hub-wallet-row{order:10;flex:1 0 100%;}
+  #hub .hub-wallet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:1;min-width:0;}
+  #hubwallet .dl-donate{min-width:0;justify-content:center;}
+  #hubwallet .dl-donate b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  #hubwallet .dl-donate :is(i,em){flex-shrink:0;}
+}
+/* Поля по бокам на главной и в «Играх» — 4px (заказ владельца 2026-11-06): шире они читались
+   чёрными полосами вокруг карточек партий и режимов. Остальные вкладки держат 12px — у них текст
+   стоит прямо на поле панели и у самого края экрана теснится. Заголовки разделов на узких полях
+   отступают на 4px, чтобы не липнуть к краю. На ПК поля задаёт рамка окна (bridge-shell.css). */
+#hub .hub-body{flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px 12px;}
+#hub .hub-body,#hub .hub-body *{scrollbar-width:none;}
+#hub .hub-body::-webkit-scrollbar,#hub .hub-body *::-webkit-scrollbar{display:none;}
+#hub:is([data-panel=home],[data-panel=games]) .hub-body{padding-left:4px;padding-right:4px;}
+#hub .hub-panel{display:flex;flex-direction:column;gap:8px;}
+/* Живой обозреватель переносит connectScreen: внутри хаба это страница с общей
+   навигацией, а не фиксированное окно. У вложенного экрана нет второго зума ПК. */
+#hub[data-panel=games] .hub-body{min-height:0;overflow:hidden;}
+#hp-games{height:100%;min-height:0;min-width:0;}
+/* Без обрезки: страница листается в своей середине, а ромбик заголовка со свечением выходит за край
+   блока — `overflow:hidden` срезал ему левый угол. */
+#hub #connect[data-stage=browse]{position:relative;inset:auto;z-index:auto;flex:1;min-height:0;width:100%;height:100%;padding:0;overflow:visible;background:none;zoom:1;}
+#hub #connect[data-stage=browse]::before,#hub #connect[data-stage=browse]::after{display:none;}
+#hub #connect[data-stage=browse] .cwrap{flex:1;min-height:0;width:100%;height:100%;margin:0;padding:0;}
+#hub #connect[data-stage=browse] .cbox{width:100%;height:100%;padding:0;border:0;border-radius:0;background:none;box-shadow:none;}
+#hub #connect[data-stage=browse] .mflabel{padding-left:4px;}
+/* Главная дверь хаба (UIX-10.1, decisions/hubDoor.ts): крупная кнопка в палитре меню над
+   режимами — «Продолжить» с картой и днём партии или, новичку, «Начать обучение». */
+#hub .hub-door{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;padding:14px 18px;
+  border-radius:14px;border:1px solid var(--sf-accent);background:var(--sf-primary);box-shadow:var(--sf-glow);
+  color:var(--sf-hi);font-family:var(--sf-font);text-align:left;cursor:pointer;}
+#hub .hub-door[hidden]{display:none;}
+#hub .hub-door b{font-size:22px;font-weight:700;line-height:1.2;}
+#hub .hub-door span{font-size:15px;line-height:1.35;color:var(--sf-text);}
+#hub .hub-door span:empty{display:none;}
+#hub .hub-door:hover:not(:disabled){background:var(--sf-primary-hi);}
+#hub .hub-door:active:not(:disabled){transform:translateY(1px);}
+#hub .hub-door:disabled{opacity:.5;box-shadow:none;cursor:not-allowed;}
+/* «Пропустить» под дверью обучения — тихая ссылка: урок остаётся в «Ещё → Обучение». */
+#hub .hub-tutor{flex-direction:column;align-items:flex-start;gap:2px;}
+#hub .hub-tutor .ob-later{min-height:44px;padding:0 4px;border:0;background:none;color:var(--sf-dim);
+  font:14px var(--sf-font);text-decoration:underline;cursor:pointer;}
+#hub .hub-tutor .ob-later:hover{color:var(--sf-text);}
+/* Режимы списком: название и строка, чем режим отличается; «›» — строка ведёт дальше. */
+#hub .hub-mode{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;
+  width:100%;min-height:56px;padding:8px 40px 8px 12px;border-radius:12px;border:1px solid var(--sf-edge);
+  background:var(--sf-card);color:var(--sf-text);font-family:var(--sf-font);text-align:left;cursor:pointer;}
+#hub .hub-mode b{font-size:17px;font-weight:600;line-height:1.25;}
+#hub .hub-mode span{font-size:14px;line-height:1.35;color:var(--sf-dim);}
+#hub .hub-mode::after{content:"›";position:absolute;right:16px;top:50%;transform:translateY(-52%);
+  font-size:26px;font-weight:300;color:var(--sf-accent);}
+#hub .hub-mode:hover{border-color:var(--sf-edge-hi);}
+#hub .hub-mode:active{transform:translateY(1px);}
+#hub .hub-discord{text-decoration:none;}
+#hub .hub-discord svg.ht-ic{width:22px;height:22px;}
+#hub .hub-discord:focus-visible{outline:2px solid var(--sf-accent);outline-offset:3px;}
+#hub .hub-solo{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line-hi);background:transparent;
+  color:var(--dim);font:var(--fs-body) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;}
+#solo-replace{display:none;position:fixed;inset:0;z-index:60;align-items:center;justify-content:center;background:#000b;padding:20px;}
+#solo-replace .solo-box{width:min(440px,100%);padding:24px;background:#091b20;border:1px solid var(--cyan-dim);border-radius:12px;}
+#solo-replace button{min-height:44px;padding:10px 16px;margin:6px;border:1px solid var(--line-hi);border-radius:8px;background:var(--glass);color:var(--ink);cursor:pointer;}
+/* Под дверью — только беда со слотом (не сохранилось, не читается); пустая строка не занимает места. */
+#solo-save-status{margin:0;font-size:14px;line-height:1.4;color:var(--amber);}
+#solo-save-status:empty{display:none;}
+#hub .hub-sec{margin-top:2px;padding-bottom:5px;border-bottom:1px solid var(--line);
+  font:600 14px var(--sf-font);color:var(--sf-head);}
+#hub[data-panel=home] .hub-sec{padding-left:4px;}
+#hub .hub-card{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line-hi);border-radius:10px;
+  padding:10px 12px;background:rgba(255,255,255,.02);}
+#hub .hub-card .hc-ic{width:38px;height:38px;border-radius:8px;display:grid;place-items:center;flex:0 0 auto;
+  background:rgba(53,214,230,.1);color:var(--cyan);font-size:18px;}
+#hub .hub-card .hc-t{font-size:16px;color:#dfeef2;}
+#hub .hub-card .hc-s{font-size:14px;color:var(--dim);margin-top:2px;line-height:1.4;}
+/* ADDR-4 «Мои партии» — свои партии прямо на главном экране */
+#hub .hm-list{display:flex;flex-direction:column;gap:6px;}
+#hub .hm-more{font-size:var(--fs-caption);color:var(--dim);background:transparent;border:none;padding:2px 0;
+  cursor:pointer;text-align:left;text-decoration:underline;}
+/* Своих партий нет: строка и дверь туда, где партии берут (правило 6 decisions/myMatches.ts). */
+#hub .hm-go{margin-top:8px;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--sf-accent);
+  background:var(--sf-sel);color:var(--sf-hi);font:600 15px var(--sf-font);cursor:pointer;}
+#hub .hm-go:hover{border-color:var(--sf-edge-hi);}
+/* The home panel keeps the games; news opens from the wallet row. */
+#hp-home{height:100%;overflow-y:auto;overscroll-behavior:contain;container:home / size;}
+#hub .home-grid,#hub .home-main{display:flex;flex-direction:column;gap:8px;min-width:0;}
+.nw-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:14px 16px 0;}
+.nw-h h3{margin:0;font:600 var(--fs-heading) var(--sf-font);color:var(--sf-hi);}
+.nw-chips{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px 12px;border-bottom:1px solid var(--line);}
+.nw-chip{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--sf-edge);background:var(--sf-inset);
+  color:var(--sf-dim);font:600 var(--fs-caption) var(--sf-font);cursor:pointer;white-space:nowrap;}
+.nw-chip[aria-pressed="true"]{border-color:var(--sf-accent);color:var(--sf-hi);background:var(--sf-sel);}
+.nw-chip.mine[aria-pressed="true"]{border-color:var(--grn);color:var(--grn);background:color-mix(in srgb,var(--grn) 10%,transparent);}
+.nw-chip:focus-visible{outline:2px solid var(--sf-accent);outline-offset:-2px;}
+.nw-list{display:flex;flex-direction:column;min-height:0;}
+/* Строка ленты: значок раздела, подпись и время, фраза, кнопки. Цвет раздела — --k. */
+.nw-it{--k:var(--sf-accent);position:relative;display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;
+  padding:12px 16px;border-bottom:1px solid var(--line);}
+.nw-it:last-of-type{border-bottom:0;}
+.nw-it.k-ann{--k:var(--amber);}
+.nw-it.k-ann.s-update{--k:var(--cyan);}
+.nw-it.k-ann.s-event{--k:var(--cur-warrants);}
+.nw-it.k-battle{--k:#ff7a6b;}
+.nw-it.k-ach{--k:var(--cur-sovereigns);}
+/* Закреплённое — янтарная кромка и подсветка, новость своей корпорации — зелёная кромка. */
+.nw-it.pin{background:linear-gradient(90deg,color-mix(in srgb,var(--amber) 10%,transparent),transparent 70%);}
+.nw-it.pin::before,.nw-it.my::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;
+  border-radius:0 3px 3px 0;background:var(--amber);}
+.nw-it.my::before{background:var(--grn);}
+.nw-ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:16px;color:var(--k);
+  background:color-mix(in srgb,var(--k) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--k) 45%,transparent);}
+.nw-b{min-width:0;display:flex;flex-direction:column;gap:3px;}
+.nw-top{display:flex;justify-content:space-between;gap:8px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.nw-top span{color:var(--k);font-weight:600;}
+.nw-top time{flex:0 0 auto;}
+.nw-t{color:var(--sf-hi);font-weight:600;line-height:1.35;overflow-wrap:anywhere;}
+.nw-x{margin:0;font-size:var(--fs-caption);color:var(--sf-text);line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;}
+.nw-a{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;}
+.nw-btn{min-height:36px;padding:0 12px;border-radius:8px;font-size:var(--fs-caption);}
+.nw-pill{display:inline-flex;align-items:center;min-height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--sf-edge);
+  font-size:var(--fs-caption);font-weight:600;color:var(--sf-dim);white-space:nowrap;}
+.nw-pill.win{color:var(--grn);border-color:color-mix(in srgb,var(--grn) 60%,transparent);background:color-mix(in srgb,var(--grn) 10%,transparent);}
+.nw-pill.loss{color:var(--red);border-color:color-mix(in srgb,var(--red) 60%,transparent);background:color-mix(in srgb,var(--red) 10%,transparent);}
+.nw-pill.wait{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 55%,transparent);}
+.nw-empty{margin:0;padding:18px 16px;color:var(--sf-dim);font-size:var(--fs-body);}
+.nw-more{align-self:center;margin:10px 16px 14px;min-height:40px;padding:0 16px;border-radius:10px;}
+/* Шторка ленты: на телефоне — снизу, на широком экране — окном по центру. Вне тела хаба,
+   как шторки арсенала и магазина. */
+#news-sheet{position:fixed;inset:0;z-index:5;display:none;}
+#news-sheet.open{display:block;}
+.nw-scrim{position:absolute;inset:0;background:rgba(1,5,9,.6);}
+.nw-sheet{position:absolute;left:0;right:0;bottom:0;max-height:86%;display:flex;flex-direction:column;
+  border-radius:20px 20px 0 0;border-top:1px solid var(--sf-panel-edge);background:var(--sf-panel);box-shadow:var(--sf-shadow);
+  padding-bottom:env(safe-area-inset-bottom,0px);animation:nw-rise .22s ease-out;}
+.nw-sheet-top{position:relative;display:flex;justify-content:flex-end;padding:8px 10px 0;}
+.nw-sheet-top::before{content:"";position:absolute;left:50%;top:10px;width:40px;height:4px;border-radius:2px;
+  background:var(--sf-edge);transform:translateX(-50%);}
+.nw-sheet-top .btn-x{width:44px;height:44px;border-radius:10px;font-size:18px;}
+.nw-sheet-body{overflow-y:auto;overscroll-behavior:contain;padding:0 0 22px;}
+.nw-sheet .nw-h{padding-top:0;}
+.nw-sheet.card .nw-sheet-body{display:flex;flex-direction:column;gap:12px;padding:0 20px 22px;}
+.nw-sheet.card h3{margin:0;font:700 18px var(--sf-font);color:var(--sf-hi);overflow-wrap:anywhere;}
+.nw-facts{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;color:var(--sf-text);font-size:var(--fs-body);}
+.nw-note{margin:0;color:var(--sf-dim);}
+/* Ответ на заявку — над лентой и при прокрутке: строка хаба под шторкой не видна. */
+.nw-notice{position:sticky;top:0;z-index:1;margin:0 16px 8px;padding:8px 12px;border-radius:10px;
+  border:1px solid var(--sf-edge-hi);background:var(--sf-inset);color:var(--sf-hi);font-size:var(--fs-caption);}
+.nw-sheet.card .nw-notice{margin:0;}
+.nw-sheet.card .nw-a :is(.btn-main,.btn-second){min-height:44px;padding:0 18px;border-radius:10px;}
+@keyframes nw-rise{from{transform:translateY(32px);opacity:0;}}
+@media (min-width:760px){
+  .nw-sheet{left:50%;right:auto;top:50%;bottom:auto;width:min(560px,calc(100% - 48px));max-height:calc(100% - 56px);
+    transform:translate(-50%,-50%);border:1px solid var(--sf-panel-edge);border-radius:18px;animation:none;}
+  .nw-sheet-top::before{display:none;}
+}
+@media (prefers-reduced-motion:reduce){.nw-sheet{animation:none;}}
+@media (pointer:coarse){.nw-chip,.nw-btn{min-height:44px;}}
+/* Вкладка «Корпорация» (CORP-3, макет одобрен владельцем 2026-10-21): шапка, разделы «База»,
+   «Битвы», «Состав», «Казна», «Настройки» и шторка здания, уровней и участника. Раскладку решает ширина
+   самой вкладки (контейнер corp), а не окна: на ПК хаб идёт колонкой под зумом. Здания —
+   голограммы-заглушки до картинок (CORP-13). Разметка — corpHubView.ts. */
+#hp-corp{height:100%;overflow-y:auto;overscroll-behavior:contain;container:corp / size;}
+:is(#hp-corp,#corp-sheet){color:var(--sf-text);}
+:is(#hp-corp,#corp-sheet) :is(.btn-main,.btn-second,.btn-quiet){min-height:44px;padding:0 16px;border-radius:10px;
+  font-size:var(--fs-body);display:inline-flex;align-items:center;justify-content:center;gap:8px;text-align:center;}
+:is(#hp-corp,#corp-sheet) .btn-quiet{padding:0 6px;}
+/* Взведённый необратимый приказ (покинуть, расформировать, исключить) ждёт второго нажатия. */
+.btn-second.armed{border-color:var(--amber);color:var(--amber);}
+.cb{display:flex;flex-direction:column;gap:10px;}
+.cb-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;}
+.cb-emb{flex:0 0 auto;display:block;overflow:visible;}
+.cb-emb-frame{fill:color-mix(in srgb,var(--cyan) 12%,transparent);stroke:var(--cyan);stroke-width:1.2;}
+.cb-emb-mark{fill:none;stroke:var(--cyan);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+.cb-emblems{display:grid;grid-template-columns:repeat(5,minmax(44px,1fr));gap:8px;max-width:380px;margin:10px 0 14px;}
+.cb-emblem-choice{display:grid;place-items:center;min-width:44px;min-height:50px;padding:5px;border:1px solid var(--line-hi);border-radius:10px;background:rgba(5,23,30,.6);cursor:pointer;}
+.cb-emblem-choice:hover{border-color:var(--cyan);}
+.cb-emblem-choice[aria-pressed="true"]{border-color:var(--cyan);background:rgba(53,214,230,.16);box-shadow:inset 0 0 0 1px var(--cyan);}
+.cb-emblem-choice:focus-visible{outline:2px solid var(--cyan);outline-offset:3px;}
+.cb-emblem-choice:disabled{opacity:.5;cursor:default;}
+.cb-id{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;}
+.cb-id h2{margin:0;font-size:var(--fs-title);font-weight:700;line-height:1.2;color:var(--sf-hi);overflow-wrap:anywhere;}
+.cb-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-lvl{display:inline-flex;align-items:center;min-height:30px;padding:0 10px;border-radius:999px;border:1px solid var(--cyan);
+  background:var(--sf-sel);color:var(--sf-hi);font:700 var(--fs-caption) var(--sf-font);cursor:pointer;}
+.cb-infl{display:flex;flex-direction:column;justify-content:center;min-height:44px;padding:4px 14px;border-radius:12px;
+  border:1px solid var(--sf-edge-hi);background:var(--sf-inset);line-height:1.2;}
+.cb-infl b{font-size:18px;color:var(--sf-hi);}
+.cb-infl small{font-size:var(--fs-caption);color:var(--grn);}
+/* Вкладки и строка стройки «Базы» — один ряд: на ПК строка справа от вкладок, на узкой вкладке
+   переносится под них. */
+.cb-tabrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;}
+.cb-tabrow > .cb-hud{flex:1 1 320px;min-width:0;}
+.cb-tabs{display:flex;gap:4px;padding:4px;border:1px solid var(--sf-edge);border-radius:12px;background:var(--sf-inset);
+  max-width:100%;overflow-x:auto;scrollbar-width:none;}
+.cb-tab{min-height:44px;padding:0 18px;border:0;border-radius:9px;background:none;color:var(--sf-dim);cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;font:600 var(--fs-body) var(--sf-font);white-space:nowrap;}
+.cb-tab:hover{color:var(--sf-text);}
+.cb-settings-icon{font-size:22px;line-height:1;}
+.cb-tab small{min-width:20px;height:20px;padding:0 6px;border-radius:10px;display:grid;place-items:center;
+  font-size:var(--fs-caption);font-weight:700;background:var(--amber);color:#1c1200;}
+.cb-tab[data-corpsec="battles"] small{background:#ff5f65;color:#1a0505;}
+.cb-tab[aria-selected="true"]{background:var(--sf-sel);color:var(--sf-hi);box-shadow:inset 0 -2px 0 var(--sf-accent);}
+:is(.cb-tab,.cb-lvl,.cb-lot,.cb-bc):focus-visible{outline:2px solid var(--sf-accent);outline-offset:2px;}
+/* База: сцена — фон окружения и здания на палубе (corpSprites.ts). На ПК мир 1200×630, на узкой
+   вкладке 600×945: место участка — переменные --l* и --p*, кадр фона — высота картинки. Кнопка
+   участка сама нажатий не ловит: ловят силуэт, площадка и табличка — участки перекрываются. */
+.cb-base{display:flex;flex-direction:column;gap:12px;}
+.cb-pano-box{width:100%;margin:auto;min-width:0;}
+.cb-pano{position:relative;aspect-ratio:1.16;isolation:isolate;overflow:hidden;border:1px solid var(--sf-edge);border-radius:14px;
+ background:linear-gradient(180deg,var(--sky0),var(--sky1) 30%,var(--sky2) 36%,var(--deck0) 36%,var(--deck1));}
+.cb-sky,.cb-deck,.cb-shade,.cb-routes{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;user-select:none;}
+.cb-sky:not([data-corp-backdrop="orbit"]){object-fit:cover;object-position:center top;height:62%;}
+.cb-deck{mask-image:linear-gradient(transparent 33%,black 36%);}
+.cb-shade{background:linear-gradient(180deg,#00131d30,transparent 28%,#00101f33 55%,#01091c40 83%,#02121b60);}
+.cb-routes{stroke:#61efffee;stroke-width:.35;fill:none;stroke-dasharray:1.4 .3;filter:drop-shadow(0 0 3px #14edff);}
+.cb-lot{position:absolute;left:var(--lx);bottom:calc(100% - var(--ly));width:var(--lw);height:18%;transform:translateX(-50%);
+ background:none;border:0;padding:0;margin:0;color:inherit;cursor:pointer;pointer-events:auto;border-radius:8px;}
+.cb-lot[data-corpbld="headquarters"]{height:39%;}
+.cb-lot[data-corpbld="operations_center"],.cb-lot[data-corpbld="warehouse"]{height:21%;}
+.cb-lot[data-corpbld="monument"]{height:16%;}
+.cb-lot .spr{position:relative;width:100%;height:100%;pointer-events:none;}
+.cb-lot :is(.spr g,.cb-tagl,.cb-pad){pointer-events:auto;}
+.cb-lot .spr .hit{fill:transparent;stroke:none;}
+.cb-lot:is(:hover,:focus-visible) .spr{filter:drop-shadow(0 0 10px color-mix(in srgb,var(--cyan) 60%,transparent));}
+/* Площадка под зданием — основание из металла палубы фона (CORP_PAD, градиенты в разметке сцены):
+   середина её верха стоит на земле участка. Огни борта горят цветом огней палубы, у стройки —
+   янтарём, у закрытого здания погашены; у доступного к стройке огни и пунктир разметки дышат. */
+.cb-pad{position:absolute;left:50%;bottom:0;width:88%;aspect-ratio:200 / 60;
+  transform:translate(-50%,66.67%);}
+.cb-defs{position:absolute;width:0;height:0;overflow:hidden;}
+.cb-pad svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;}
+.cb-pad .lt{fill:var(--pad);}
+.cb-pad .lg{fill:var(--pad);opacity:.3;}
+.cb-pad .mk{display:none;fill:none;stroke:var(--pad);stroke-width:1.3;stroke-dasharray:5 4;stroke-opacity:.85;}
+.cb-lot.open .cb-pad .mk{display:inline;}
+.cb-lot.build .cb-pad :is(.lt,.lg){fill:var(--amber);}
+.cb-lot.locked .cb-pad .cb-pad-m{filter:brightness(.72);}
+.cb-lot.locked .cb-pad .lg{display:none;}
+.cb-lot:is(.open,.build) .cb-pad .lts{will-change:opacity;}
+.cb-lot.open .cb-pad .lts{animation:cbPadPulse 2.4s ease-in-out infinite;}
+.cb-lot.build .cb-pad .lts{animation:cbPadPulse 1.2s ease-in-out infinite;}
+@keyframes cbPadPulse{50%{opacity:.3;}}
+@media (prefers-reduced-motion:reduce){.cb-pad .lts{animation:none !important;}}
+.cb-tagl{position:absolute;left:50%;top:100%;z-index:2;transform:translate(-50%,-12%);
+ display:flex;align-items:center;justify-content:center;gap:5px;width:max-content;max-width:125%;font-size:12px;line-height:1.2;
+ padding:3px 7px;border-radius:9px;text-align:center;color:#fff;background:#03101be6;border:1px solid var(--sf-edge-hi);}
+.cb-tagl b{font-weight:600;color:var(--sf-hi);}
+.cb-tag-s{display:flex;align-items:center;gap:6px;min-height:15px;white-space:nowrap;}
+.cb-tag-s > i{font-style:normal;font-weight:600;display:inline-flex;align-items:center;gap:5px;}
+.cb-tag-go{color:var(--cyan);}
+.cb-tag-up{color:var(--grn);}
+.cb-tagl .cb-pips i{width:7px;height:7px;}
+.cb-ico{width:12px;height:12px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}
+.cb-tag-job{display:flex;align-items:center;gap:6px;color:var(--amber);font-weight:600;}
+.cb-tag-job > i{font-style:normal;}
+.cb-tag-job > span{display:flex;flex-direction:column;gap:3px;min-width:96px;}
+.cb-tag-job .cb-bar{height:4px;}
+.cb-tag-job small{font-size:var(--fs-caption);}
+.cb-lot.open .cb-tagl{border-color:color-mix(in srgb,var(--cyan) 60%,transparent);}
+.cb-lot.build .cb-tagl{border-color:color-mix(in srgb,var(--amber) 60%,transparent);}
+.cb-lot.locked .cb-tagl{border-color:var(--sf-edge);}
+.cb-lot.locked .cb-tagl :is(b,i){color:var(--sf-dim);}
+/* Нарисованные здания — картинки; голограммы их уровней красят фильтры #corpGhost и
+   #corpScaf из разметки хаба. Здание без рисунка — корпус: крыша, бок, окна; закрытое —
+   пунктир, строящееся — штриховка лесов (узор #corpHatch там же). */
+:is(#hp-corp,#corp-sheet) .spr{display:block;overflow:visible;}
+:is(#hp-corp,#corp-sheet) .spr .f{fill:rgba(53,214,230,.14);stroke:#35d6e6;stroke-width:1.4;stroke-linejoin:round;}
+:is(#hp-corp,#corp-sheet) .spr .t{fill:rgba(120,236,246,.3);stroke:#35d6e6;stroke-width:1.2;stroke-linejoin:round;}
+:is(#hp-corp,#corp-sheet) .spr .s{fill:rgba(20,90,110,.38);stroke:#35d6e6;stroke-width:1.2;stroke-linejoin:round;}
+:is(#hp-corp,#corp-sheet) .spr .w{fill:#a8f6fc;}
+:is(#hp-corp,#corp-sheet) .spr .wd{fill:rgba(168,246,252,.2);}
+:is(#hp-corp,#corp-sheet) .spr .ghost :is(.f,.t,.s){fill:none;stroke:rgba(140,233,242,.6);stroke-dasharray:4 4;}
+:is(#hp-corp,#corp-sheet) .spr .ghost :is(.w,.wd){opacity:.18;}
+:is(#hp-corp,#corp-sheet) .spr .ghost.scaf :is(.f,.t,.s){fill:url(#corpHatch);stroke:#ffb43a;stroke-opacity:.85;}
+/* Очередь строек. */
+.cb-hud{display:flex;align-items:center;gap:10px;padding:6px 14px 6px 6px;
+  border-radius:12px;background:rgba(3,12,20,.86);border:1px solid color-mix(in srgb,var(--amber) 55%,transparent);}
+.cb-hud.idle{border-color:var(--sf-edge);}
+.cb-hud-ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;flex:0 0 auto;font-size:16px;
+  background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber);}
+.cb-hud.idle .cb-hud-ic{background:var(--sf-sel);color:var(--cyan);}
+.cb-hud-b{display:flex;align-items:center;gap:6px 12px;min-width:0;flex-wrap:wrap;}
+.cb-hud-b .cb-bar{width:120px;}
+.cb-hud b{font-size:var(--fs-caption);font-weight:600;color:var(--sf-hi);}
+.cb-hud small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-bar{display:block;height:6px;border-radius:3px;background:color-mix(in srgb,var(--amber) 16%,transparent);overflow:hidden;}
+.cb-bar i{display:block;height:100%;border-radius:3px;background:var(--amber);}
+/* База: карточка уровня корпорации и здания. */
+.cb-base-grid{display:grid;grid-template-columns:330px minmax(0,1fr);gap:18px;align-items:start;}
+.cb-lvc{display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:14px;border:1px solid var(--sf-panel-edge);
+  background:linear-gradient(140deg,color-mix(in srgb,var(--cyan) 10%,transparent),transparent 60%),var(--sf-card);}
+.cb-lvc-top{display:flex;align-items:center;gap:14px;}
+.cb-lvc h3{margin:0;font-size:var(--fs-heading);color:var(--sf-hi);}
+.cb-lvc p{margin:2px 0 0;font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-lvc h4{margin:0 0 8px;font-size:var(--fs-caption);font-weight:600;color:var(--sf-head);}
+.cb-lvc > .btn-quiet{align-self:flex-start;}
+.cb-hexn{flex:0 0 auto;display:block;}
+.cb-hexn path{fill:color-mix(in srgb,var(--cyan) 14%,transparent);stroke:var(--cyan);stroke-width:1.4;}
+.cb-hexn text{fill:var(--sf-hi);font-size:18px;font-weight:700;font-family:var(--sf-font);}
+.cb-lvc-job,.cb-sheet-job{display:flex;flex-direction:column;gap:6px;flex:1 1 auto;}
+.cb-lvc-job b,.cb-sheet-job b{font-size:var(--fs-caption);color:var(--amber);}
+.cb-lvc-job small,.cb-sheet-job small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-reqs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;}
+.cb-reqs li{display:flex;gap:8px;align-items:baseline;font-size:var(--fs-caption);color:var(--sf-text);}
+.cb-reqs li::before{flex:0 0 auto;width:16px;text-align:center;font-weight:700;}
+.cb-reqs li.ok::before{content:"✓";color:var(--grn);}
+.cb-reqs li.no{color:var(--amber);}
+.cb-reqs li.no::before{content:"✕";color:var(--amber);}
+.cb-reqs li.info{color:var(--sf-dim);}
+.cb-reqs li.info::before{content:"◷";color:var(--sf-dim);}
+.cb-opens{display:flex;flex-wrap:wrap;gap:6px;}
+.cb-op{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 10px;border-radius:8px;
+  border:1px solid var(--sf-edge);background:var(--sf-inset);font-size:var(--fs-caption);color:var(--sf-text);}
+.cb-op.new{border-color:color-mix(in srgb,var(--grn) 55%,transparent);}
+.cb-op em{font-style:normal;font-weight:700;color:var(--grn);}
+.cb-blds{min-width:0;}
+.cb-sec-h{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:10px;
+  padding-bottom:8px;border-bottom:1px solid var(--line);}
+.cb-sec-h h3{margin:0;font-size:var(--fs-heading);font-weight:600;color:var(--sf-head);}
+.cb-sec-h small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-bgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;}
+.cb-bc{display:flex;flex-direction:column;min-width:0;padding:0;border-radius:12px;border:1px solid var(--sf-edge);
+  background:var(--sf-card);overflow:hidden;text-align:left;color:var(--sf-text);font:inherit;cursor:pointer;}
+.cb-bc:hover{border-color:var(--sf-edge-hi);}
+.cb-art{position:relative;display:flex;align-items:flex-end;justify-content:center;
+  background:linear-gradient(180deg,transparent 64%,rgba(53,214,230,.1) 64.5%,rgba(53,214,230,.03)),
+    radial-gradient(120% 90% at 50% 100%,#0d3447,#04121c 70%);}
+.cb-art::after{content:"";position:absolute;left:0;right:0;top:64%;border-top:1px solid rgba(53,214,230,.4);}
+.cb-art .spr{height:100%;width:auto;max-width:100%;position:relative;z-index:1;}
+.cb-bc .cb-art{height:118px;padding:10px 10px 6px;}
+.cb-bc.locked .cb-art .spr{opacity:.32;}
+.cb-bc-b{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;padding:10px 12px 12px;}
+.cb-bc-n{display:flex;align-items:center;gap:8px;}
+.cb-bc-n b{font-weight:600;color:var(--sf-hi);}
+.cb-bc-l{display:flex;align-items:center;gap:8px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-bc-e{font-size:var(--fs-caption);color:var(--sf-text);}
+.cb-bc-st{display:flex;flex-direction:column;gap:5px;margin-top:auto;padding-top:6px;font-size:var(--fs-caption);font-weight:600;}
+.cb-bc:is(.s-can,.s-view) .cb-bc-st{color:var(--cyan);}
+.cb-bc:is(.s-short,.s-job) .cb-bc-st{color:var(--amber);}
+.cb-bc.s-max .cb-bc-st{color:var(--grn);}
+.cb-bc:is(.s-locked,.s-busy) .cb-bc-st{color:var(--sf-dim);font-weight:500;}
+.cb-pips{display:inline-flex;gap:4px;align-items:center;}
+.cb-pips i{width:9px;height:9px;transform:rotate(45deg);border:1px solid var(--sf-edge-hi);}
+.cb-pips i.on{background:var(--cyan);border-color:var(--cyan);}
+.cb-pips i.bld{background:repeating-linear-gradient(90deg,var(--amber) 0 2px,transparent 2px 4px);border-color:var(--amber);}
+/* Состав и казна: список слева, сбоку заявки, роли и баланс. */
+.cb-two{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start;}
+.cb-materials{margin-top:16px;}
+.cb-material-row{display:grid;grid-template-columns:minmax(0,1fr) 76px auto;gap:8px;align-items:center;border-bottom:1px solid var(--sf-edge);padding:10px 0;}
+.cb-material-row>div{min-width:0;overflow-wrap:anywhere;}
+.cb-material-row b,.cb-material-row small{display:block;}
+.cb-material-row small{font-size:var(--fs-caption);color:var(--sf-dim);margin-top:4px;line-height:1.5;}
+.cb-material-row input{width:100%;min-width:0;box-sizing:border-box;padding:9px 6px;background:var(--sf-card);color:var(--sf-hi);border:1px solid var(--sf-edge);border-radius:8px;}
+.cb-materials .cb-lrow>b{font-size:var(--fs-caption);overflow-wrap:anywhere;}
+.cb-materials summary{cursor:pointer;padding:8px 0;}
+@media(max-width:540px){.cb-material-row{grid-template-columns:minmax(0,1fr) 92px;}.cb-material-row>div{grid-column:1/-1;}.cb-material-row button{min-height:42px;}}
+.cb-side{display:flex;flex-direction:column;gap:16px;min-width:0;}
+.cb-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px;border-radius:14px;border:1px solid var(--sf-edge);background:var(--sf-card);}
+.cb-card-h{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;}
+.cb-card-h h3{margin:0;font-size:var(--fs-heading);font-weight:600;color:var(--sf-hi);}
+.cb-card-h small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-note{margin:0;font-size:var(--fs-caption);line-height:1.5;color:var(--sf-dim);}
+.cb-note.warn{color:var(--amber);}
+.cb-note.ok{color:var(--grn);}
+.cb-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.cb-mlist{display:flex;flex-direction:column;}
+.cb-mrow{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);}
+.cb-mrow:last-child{border-bottom:0;}
+.cb-mav{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;flex:0 0 auto;background:var(--sf-inset);
+  border:1px solid var(--line-hi);color:var(--cyan);font-weight:700;}
+.cb-mrow.me .cb-mav{border-color:var(--grn);color:var(--grn);}
+:is(.cb-mrow,.cb-app) b{display:block;min-width:0;font-weight:600;color:var(--sf-hi);overflow-wrap:anywhere;}
+.cb-you{margin-left:6px;padding:1px 6px;border-radius:5px;font-style:normal;font-size:var(--fs-caption);font-weight:700;
+  background:var(--grn);color:#04140e;}
+.cb-role{margin-left:6px;padding:1px 7px;border-radius:6px;border:1px solid var(--sf-edge);font-size:var(--fs-caption);
+  font-weight:700;color:var(--sf-dim);white-space:nowrap;}
+.cb-role.head{border-color:var(--cur-sovereigns);color:var(--cur-sovereigns);}
+.cb-role.officer{border-color:var(--cyan-dim);color:var(--cyan);}
+.cb-settings{width:100%;max-width:680px;}
+.cb-settings-options{display:flex;flex-direction:column;gap:10px;}
+:is(#hp-corp,#corp-sheet) .cb-setting{justify-content:space-between;text-align:left;padding:10px 14px;}
+.cb-setting > span:first-child{min-width:0;overflow-wrap:anywhere;}
+.cb-setting b,.cb-setting small{display:block;}
+.cb-setting small{margin-top:4px;font-size:var(--fs-caption);font-weight:400;color:var(--sf-dim);}
+.cb-exit{display:flex;padding-top:16px;margin-top:8px;border-top:1px solid var(--sf-edge);}
+.cb-app{display:grid;grid-template-columns:38px minmax(0,1fr);gap:8px 10px;align-items:center;padding:10px;border-radius:12px;
+  background:var(--sf-inset);border:1px solid color-mix(in srgb,var(--amber) 45%,transparent);}
+.cb-app .cb-mav{color:var(--amber);}
+.cb-app .cb-acts{grid-column:2;}
+.cb-ledger{display:flex;flex-direction:column;}
+.cb-lrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:9px 0;border-bottom:1px solid var(--line);}
+.cb-lrow:last-child{border-bottom:0;}
+.cb-lrow small{grid-column:1;font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-lrow b{grid-row:1 / span 2;grid-column:2;align-self:center;font-size:15px;}
+.cb-lrow b.p{color:var(--grn);}
+.cb-lrow b.m{color:var(--sf-text);}
+.cb-bal > small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-big{font-size:30px;font-weight:700;line-height:1.1;color:var(--sf-hi);}
+.cb-incs{display:flex;flex-direction:column;gap:2px;}
+.cb-incs span{font-weight:600;color:var(--grn);}
+.cb-incs small{font-size:var(--fs-caption);color:var(--sf-dim);}
+/* Без корпорации, заявка, гость и «нет связи». */
+.cb-nc{display:flex;flex-direction:column;gap:16px;}
+.cb-nc-hero{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;align-items:center;padding:18px;border-radius:16px;
+  border:1px solid var(--sf-panel-edge);
+  background:linear-gradient(120deg,color-mix(in srgb,var(--cyan) 10%,transparent),transparent 60%),var(--sf-card);}
+.cb-nc-hero .cb-art{height:200px;padding:12px 12px 8px;border-radius:12px;}
+.cb-nc-hero h2{margin:0 0 6px;font-size:var(--fs-title);color:var(--sf-hi);}
+.cb-nc-hero p{margin:0 0 12px;max-width:56ch;}
+.cb-create{display:flex;flex-wrap:wrap;gap:8px;}
+.cb-rlist{display:flex;flex-direction:column;}
+#hp-corp .cb-rrow.btn-quiet{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 6px;border:0;border-bottom:1px solid var(--sf-edge);text-align:left;background:transparent;font:inherit;color:var(--sf-hi);cursor:pointer;}
+#hp-corp .cb-rrow[hidden]{display:none;}
+#hp-corp .cb-rrow:last-child{border-bottom:0;}
+.cb-rrow > span{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.cb-rrow b{font-weight:600;overflow-wrap:anywhere;}
+.cb-rrow small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-rrow i{font:22px var(--sf-font);color:var(--cyan);}
+#hp-corp .cb-rrow.cb-pending{padding:12px;border:1px solid #977234;border-radius:12px;background:linear-gradient(115deg,#563e1b77,#14191055);}
+.cb-pending :is(small,i){color:var(--cur-sovereigns);}
+.cb-rrow:is(:hover,:focus-visible){background-color:#1e718334;}
+.cb-empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:54px 16px;text-align:center;color:var(--sf-dim);}
+.cb-empty-ic{font-size:38px;line-height:1;color:var(--sf-dim);text-shadow:0 0 16px rgba(53,214,230,.3);}
+.cb-empty b{font-size:var(--fs-heading);color:var(--sf-hi);}
+.cb-empty p{margin:0;max-width:44ch;line-height:1.5;}
+/* «Битвы» до CORP-10 — построители окна корпорации из партии в палитре вкладки. */
+.cb-legacy{display:flex;flex-direction:column;gap:10px;}
+.cb-legacy h4{margin:8px 0 0;font-size:var(--fs-heading);font-weight:600;color:var(--sf-head);}
+.cb-legacy .chint{margin:0;font-size:var(--fs-caption);line-height:1.5;color:var(--sf-dim);}
+.cb-legacy .cbig{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;}
+.cb-legacy .cbig > div{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:12px 14px;border-radius:12px;
+  border:1px solid var(--sf-edge);background:var(--sf-card);}
+.cb-legacy .cbig span{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-legacy .cbig b{font-size:18px;color:var(--sf-hi);}
+#hp-corp .cbtn2{min-height:44px;padding:0 14px;border-radius:10px;font-size:var(--fs-body);}
+.cb-legacy :is(.cwars,.cbats,.ctable){display:flex;flex-direction:column;gap:8px;}
+.cb-legacy :is(.cwar,.crow2,.cbat){padding:10px 12px;border-radius:12px;border:1px solid var(--sf-edge);background:var(--sf-card);}
+.cb-legacy .cwar{display:flex;flex-direction:column;gap:8px;}
+.cb-legacy .cwtop{display:flex;justify-content:space-between;align-items:center;gap:10px;}
+.cb-legacy .cwtop b{color:var(--sf-hi);}
+.cb-legacy .cst{padding:2px 8px;border-radius:6px;border:1px solid var(--sf-edge);font-size:var(--fs-caption);color:var(--sf-dim);white-space:nowrap;}
+.cb-legacy .cst.st-pending{border-color:var(--amber);color:var(--amber);}
+.cb-legacy .cst.st-accepted{border-color:var(--cyan);color:var(--cyan);}
+.cb-legacy .cst.st-locked{border-color:var(--red);color:var(--red);}
+.cb-legacy .cwmid{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-legacy :is(.cwroster,.cwact,.cman){display:flex;flex-wrap:wrap;gap:6px;}
+.cb-legacy .crow2{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
+.cb-legacy .cnm{flex:1;min-width:120px;color:var(--sf-hi);}
+.cb-legacy .cinf{color:var(--grn);}
+.cb-legacy .cline{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);}
+.cb-legacy .cline:last-child{border-bottom:0;}
+.cb-legacy .cline em{font-style:normal;}
+.cb-legacy .cwhen{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-legacy .cbat{display:flex;align-items:center;gap:10px;}
+.cb-legacy .cbat-v{flex:none;padding:3px 10px;border:1px solid var(--sf-edge);border-radius:999px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-legacy .cbat-v.v-win{border-color:var(--grn);color:var(--grn);}
+.cb-legacy .cbat-v.v-loss{border-color:var(--red);color:var(--red);}
+.cb-legacy .cbat-f{flex:1;min-width:0;color:var(--sf-hi);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Шторка вкладки: на телефоне — снизу, на широком экране — окном по центру, как у ленты. Вне
+   тела хаба, как шторки арсенала, магазина и ленты. */
+#corp-sheet{position:fixed;inset:0;z-index:5;display:none;}
+#corp-sheet.open{display:block;}
+.cb-scrim{position:absolute;inset:0;background:rgba(1,5,9,.6);}
+.cb-sheet{position:absolute;left:0;right:0;bottom:0;max-height:90%;display:flex;flex-direction:column;
+  border-radius:20px 20px 0 0;border-top:1px solid var(--sf-panel-edge);background:var(--sf-panel);box-shadow:var(--sf-shadow);
+  padding-bottom:env(safe-area-inset-bottom,0px);animation:cb-rise .22s ease-out;}
+.cb-sheet-top{position:relative;display:flex;justify-content:flex-end;padding:8px 10px 0;}
+.cb-sheet-top::before{content:"";position:absolute;left:50%;top:10px;width:40px;height:4px;border-radius:2px;
+  background:var(--sf-edge);transform:translateX(-50%);}
+.cb-sheet-top .btn-x{width:44px;height:44px;border-radius:10px;font-size:18px;}
+.cb-sheet-body{display:flex;flex-direction:column;gap:14px;overflow-y:auto;overscroll-behavior:contain;padding:0 16px 22px;}
+.cb-sheet-body h3{margin:0;font-size:18px;line-height:1.25;color:var(--sf-hi);overflow-wrap:anywhere;}
+/* Ответ сервера на приказ из шторки — над её содержимым и при прокрутке: строка хаба под шторкой не видна. */
+.cb-notice{position:sticky;top:0;z-index:2;margin:0;padding:8px 12px;border-radius:10px;border:1px solid var(--sf-edge-hi);
+  background:var(--sf-inset);color:var(--sf-hi);font-size:var(--fs-caption);}
+.cb-bs-art{height:230px;padding:16px 16px 10px;border-radius:14px;border:1px solid var(--sf-edge);}
+.cb-bs-art.locked .spr{opacity:.35;}
+.cb-bs-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;}
+.cb-lvtag{padding:3px 10px;border-radius:999px;border:1px solid var(--cyan-dim);font-size:var(--fs-caption);font-weight:700;color:var(--cyan);}
+.cb-bs-d{margin:0;}
+.cb-cmp{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.cb-cmp div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;background:var(--sf-inset);border:1px solid var(--line);}
+.cb-cmp div:last-child{border-color:var(--cyan-dim);}
+.cb-cmp small{font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-cmp b{font-weight:600;color:var(--sf-hi);}
+.cb-sec{display:flex;flex-direction:column;gap:8px;}
+.cb-sec h4{margin:0;font-size:var(--fs-body);font-weight:600;color:var(--sf-head);}
+.cb-lvls{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;}
+.cb-lt{margin:0;flex:0 0 112px;display:flex;flex-direction:column;gap:6px;}
+.cb-lt .cb-art{height:84px;padding:6px 6px 4px;border-radius:9px;border:1px solid var(--line);}
+.cb-lt.cur .cb-art{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan);}
+.cb-lt.fut .cb-art .spr{opacity:.5;}
+.cb-lt figcaption{font-size:var(--fs-caption);line-height:1.35;color:var(--sf-dim);}
+.cb-lt figcaption b{margin-right:4px;color:var(--sf-hi);}
+/* Стили базы (CORP-14): штаб III уровня в каждом стиле, применённый обведён. */
+.cb-styles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;}
+.cb-sty{margin:0;display:flex;flex-direction:column;gap:8px;min-width:0;}
+.cb-sty .cb-art{height:150px;padding:10px 10px 6px;border-radius:12px;border:1px solid var(--line);}
+.cb-sty.cur .cb-art{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan);}
+.cb-bd-art{aspect-ratio:1200 / 540;border-radius:12px;border:1px solid var(--line);overflow:hidden;}
+.cb-bd-art svg{display:block;width:100%;height:100%;}
+.cb-sty.cur .cb-bd-art{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan);}
+.cb-sty-h{margin:16px 0 8px;font-size:var(--fs-body);font-weight:600;color:var(--sf-head);}
+.cb-sty figcaption{display:flex;flex-direction:column;align-items:flex-start;gap:8px;}
+.cb-sty figcaption b{font-weight:600;color:var(--sf-hi);}
+.cb-sty-st{min-height:28px;display:inline-flex;align-items:center;padding:0 10px;border-radius:999px;border:1px solid var(--sf-edge);
+  font-size:var(--fs-caption);font-weight:600;color:var(--sf-dim);}
+.cb-sty-st.applied{color:var(--grn);border-color:color-mix(in srgb,var(--grn) 50%,transparent);}
+.cb-sty-st.owned{color:var(--cyan);border-color:var(--cyan-dim);}
+.cb-tablewrap{overflow-x:auto;}
+.cb-lvtable{width:100%;border-collapse:collapse;font-size:var(--fs-caption);}
+.cb-lvtable :is(th,td){padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;}
+.cb-lvtable th{font-weight:600;color:var(--sf-dim);}
+.cb-lvtable tr.cur td{background:var(--sf-sel);}
+.cb-lvtable td:first-child{font-weight:700;color:var(--sf-hi);white-space:nowrap;}
+/* CORP-6: участники и битвы, без которых штаб этого уровня не заказать */
+.cb-lvtable .cb-lv-cond{display:block;margin-top:2px;color:var(--sf-dim);}
+.cb-ms-h{display:flex;align-items:center;gap:14px;}
+.cb-ms-h small{display:block;margin-top:2px;font-size:var(--fs-caption);color:var(--sf-dim);}
+.cb-ms-acts{display:flex;flex-wrap:wrap;gap:8px;}
+@keyframes cb-rise{from{transform:translateY(32px);opacity:0;}}
+@media (min-width:760px){
+  .cb-sheet{left:50%;right:auto;top:50%;bottom:auto;width:min(640px,calc(100% - 48px));max-height:calc(100% - 56px);
+    transform:translate(-50%,-50%);border:1px solid var(--sf-panel-edge);border-radius:18px;animation:none;}
+  .cb-sheet.member{width:min(440px,calc(100% - 48px));}
+  .cb-sheet-top::before{display:none;}
+  .cb-sheet-body{padding:0 22px 22px;}
+}
+@media (prefers-reduced-motion:reduce){.cb-sheet{animation:none;}}
+/* Узкая вкладка (телефон): одна колонка, панорама листается вбок, вместо подписей участков —
+   значки уровня. */
+@container corp (max-width:699px){
+  .cb-id h2{font-size:18px;}
+  .cb-infl{flex:1 1 100%;flex-direction:row;align-items:baseline;justify-content:space-between;}
+  .cb-tabs{width:100%;align-self:stretch;}
+  .cb-tab{flex:1;padding:0 4px;gap:5px;}
+  .cb-tab-settings{flex:0 0 44px;padding:0;}
+  .cb-settings-label{display:none;}
+  .cb-pano{aspect-ratio:1;border-radius:8px;}
+  /* Остаток стройки на телефоне — в строке очереди; на табличке — полоса. */
+  .cb-tag-job small{display:none;}
+  .cb-tag-job > span{min-width:64px;}
+  .cb-hud{padding:10px 14px;gap:12px;}
+  .cb-hud-ic{width:34px;height:34px;font-size:17px;}
+  .cb-hud-b{flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:5px;}
+  .cb-hud-b .cb-bar{width:auto;}
+  .cb-base-grid,.cb-two,.cb-nc-hero{grid-template-columns:minmax(0,1fr);}
+  .cb-bgrid{grid-template-columns:minmax(0,1fr);gap:8px;}
+  .cb-bc{flex-direction:row;}
+  .cb-bc .cb-art{flex:0 0 112px;height:auto;min-height:108px;}
+  .cb-side{display:contents;}
+  .cb-apps{order:-1;}
+  .cb-roles{order:1;}
+  .cb-nc-hero .cb-art{height:170px;}
+}
+/* Keep the settings button visible even with battle/application counts on a small phone. */
+@container corp (max-width:399px){
+  .cb-tabs{gap:2px;}
+  .cb-tab{position:relative;flex:1 0 auto;min-width:44px;padding:0 2px;font-size:var(--fs-caption);}
+  .cb-tab-settings{flex:0 0 44px;}
+  .cb-tabs:has(small) .cb-tab:not(.cb-tab-settings){padding-top:14px;}
+  .cb-tab small{position:absolute;top:2px;right:4px;min-width:16px;height:16px;padding:0 3px;font-size:var(--fs-caption);}
+}
+/* Палец: цели от 44 px (UIX-1.3). */
+@media (pointer:coarse){.cb-lvl{min-height:44px;}}
+#hub .hub-empty{padding:54px 16px;text-align:center;color:var(--dim);font-size:14px;line-height:1.9;}
+#hub .hub-empty .he-ic{font-size:38px;color:var(--dim);display:block;margin-bottom:14px;
+  text-shadow:0 0 16px rgba(53,214,230,.3);}
+#hub .hub-empty .he-sub{font-size:var(--fs-body);color:var(--dim);}
+#hub .hub-empty .he-signin{margin-top:14px;min-height:44px;padding:0 28px;}
+/* tile grid: auto-fill instead of a hard 1fr 1fr — phones still land on two columns,
+   wider screens fill the row instead of stretching two giant tiles across it */
+#hub .hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;}
+/* compact glass tile: smaller box, thinner type, a faint top highlight for the glass
+   read, hover/press feedback. Well over the 44px thumb rule even at min-height 62. */
+#hub .hub-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px 8px;
+  border-radius:10px;border:1px solid var(--line);color:#cfe7ea;
+  background:linear-gradient(180deg,rgba(6,18,23,.72),rgba(3,11,15,.62));
+  box-shadow:inset 0 1px 0 rgba(53,214,230,.07);
+  font:600 var(--fs-caption) var(--sf-font);font-variant-numeric:tabular-nums;cursor:pointer;min-height:62px;
+  transition:border-color .15s ease,background .15s ease,transform .1s ease;}
+#hub .hub-tile .ht-ic{font-size:19px;color:var(--cyan);text-shadow:0 0 10px rgba(53,214,230,.3);}
+#hub .hub-tile:hover{border-color:var(--cyan-dim);
+  background:linear-gradient(180deg,rgba(10,28,34,.8),rgba(4,14,19,.68));}
+#hub .hub-tile:active{background:rgba(53,214,230,.12);border-color:var(--cyan);transform:translateY(1px);}
+#hub .hub-tile.wide{grid-column:1 / -1;flex-direction:row;gap:10px;min-height:0;padding:11px;color:var(--dim);}
+#hub .hub-tile.wide .ht-ic{font-size:15px;color:var(--dim);text-shadow:none;}
+#hub .hub-note{flex:0 0 auto;min-height:0;text-align:center;color:var(--amber);font-size:var(--fs-body);
+  padding:0 16px;}
+#hub .hub-note:not(:empty){padding:6px 12px;}
+/* --- Профиль командира: the career dossier (main-menu.md §4.2). One overlay, two
+   entry points: the hub identity strip and the in-match player card, so the mount
+   below is a full-screen sheet rather than a hub panel. In the hub palette (UIX-15.3):
+   panels, cards and type from the --sf-* tokens, the same on the phone and the PC. */
+#profile{position:fixed;inset:0;z-index:57;display:none;flex-direction:column;--pf-pad:18px;
+  background:radial-gradient(130% 80% at 50% 0%,#06161e,#010409);color:var(--sf-text);
+  font:15px/1.4 var(--sf-font);font-variant-numeric:tabular-nums;}
+#profile.show{display:flex;}
+/* right padding clears the fixed ✕ in the corner — the capsule must never sit under it */
+#profile .pf-top{flex:0 0 auto;display:flex;align-items:center;gap:14px;padding:14px 76px 14px 18px;
+  border-bottom:1px solid var(--sf-edge);background:var(--sf-card-off);}
+#profile .pf-av{width:56px;height:56px;border-radius:14px;border:1px solid var(--sf-panel-edge);background:var(--sf-inset);
+  display:grid;place-items:center;overflow:hidden;color:var(--sf-accent);font-size:22px;font-weight:700;flex:0 0 auto;
+  font-variant-emoji:text;}
+/* the portrait framed as on the hub avatar: the face, not the whole tunic */
+#profile .pf-av.face img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top;
+  transform:scale(1.7);transform-origin:50% 8%;}
+#profile .pf-who{flex:1;min-width:0;}
+#profile .pf-nm{font-size:20px;color:var(--sf-hi);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#profile .pf-sub{font-size:14px;color:var(--sf-dim);margin-top:4px;line-height:1.4;}
+/* Рамка «Премиум» (бонус премиум-аккаунта): золотая кайма шапки и метка под позывным —
+   её видят все, кто открывает профиль. */
+#profile .pf-top.premium{border-bottom-color:color-mix(in srgb,var(--cur-sovereigns) 60%,transparent);
+  background:linear-gradient(100deg,color-mix(in srgb,var(--cur-sovereigns) 12%,transparent),transparent 60%),var(--sf-card-off);}
+#profile .pf-top.premium .pf-av{border-color:var(--cur-sovereigns);box-shadow:0 0 0 2px color-mix(in srgb,var(--cur-sovereigns) 35%,transparent);}
+#profile .pf-prem{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:1px 9px;border-radius:999px;
+  border:1px solid color-mix(in srgb,var(--cur-sovereigns) 60%,transparent);color:var(--cur-sovereigns);font-size:var(--fs-caption);font-weight:600;}
+/* Sovereigns capsule — the premium currency reads GOLD everywhere it appears
+   (the hub wallet's plaque), never the UI's cyan. */
+#profile .pf-cur{flex:0 0 auto;display:flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:999px;
+  border:1px solid rgba(255,207,98,.75);background:linear-gradient(180deg,rgba(66,46,8,.94),rgba(26,18,4,.96));
+  box-shadow:0 0 10px rgba(255,186,52,.24);color:#ffd978;font-size:16px;font-weight:700;}
+#profile .pf-cur i{font-style:normal;font-size:15px;text-shadow:0 0 9px rgba(255,212,94,.85);}
+#profile .pf-cur i img{display:block;width:16px;height:16px;
+  filter:drop-shadow(0 0 3px rgba(255,212,94,.75));}
+#profile .pf-cur b{font-weight:700;}
+#profile .pf-cur em{font-style:normal;color:rgba(255,212,94,.7);font-weight:400;font-size:16px;}
+#profile .pf-body{flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:var(--pf-pad);}
+#profile :is(.pf-h,.pf-sec){margin:18px 0 10px;font-size:16px;font-weight:600;color:var(--sf-head);}
+/* Stat tiles: the end screen's shape (caption under a big tabular number), re-declared
+   here because those rules are scoped to #endscreen. */
+#profile .pf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;}
+#profile .pf-cell{border:1px solid var(--sf-edge);border-radius:12px;padding:12px 14px;background:var(--sf-card);
+  display:flex;flex-direction:column-reverse;gap:4px;min-height:84px;justify-content:flex-end;}
+#profile .pf-k{font-size:14px;color:var(--sf-dim);}
+#profile .pf-v{font-size:26px;font-weight:700;color:var(--sf-hi);line-height:1.1;}
+#profile .pf-v.accent{color:var(--sf-accent);}
+#profile .pf-medals{display:flex;flex-wrap:wrap;gap:18px;padding:4px 0 2px;}
+#profile .pf-medal{width:92px;display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;}
+#profile .pf-mc{width:76px;height:76px;border-radius:50%;display:grid;place-items:center;font-size:30px;
+  border:1px solid var(--sf-accent);color:var(--sf-accent);background:var(--sf-sel);box-shadow:var(--sf-glow);
+  font-variant-emoji:text;}
+/* Not earned yet: the same silhouette, dashed and drained of colour — the showcase shows
+   what is still ahead instead of hiding it. */
+#profile .pf-medal.off .pf-mc{border-style:dashed;border-color:var(--sf-edge);color:var(--sf-dim);background:var(--sf-card-off);
+  box-shadow:none;}
+#profile .pf-mn{font-size:14px;color:var(--sf-text);line-height:1.35;}
+#profile .pf-medal.off .pf-mn{color:var(--sf-dim);}
+#profile .pf-hint{color:var(--sf-dim);font-size:14px;line-height:1.5;margin:0;}
+#profile .pf-close{position:absolute;top:20px;right:16px;width:44px;height:44px;border-radius:12px;
+  background-color:var(--sf-card);font-size:18px;z-index:2;}
+
+
+/* Readable controls and subscriptions on 320 px screens as well as desktop. */
+.news-prefs{display:flex;flex-direction:column;gap:16px;color:var(--sf-text);}
+.news-prefs fieldset{margin:0;padding:12px;border:1px solid var(--sf-edge);border-radius:12px;min-width:0;}
+.news-prefs legend{padding:0 6px;color:var(--sf-hi);font-weight:600;}
+.news-pref-topics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;}
+.news-pref-check{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;}
+.news-pref-check input{width:20px;height:20px;flex:none;accent-color:var(--sf-accent);}
+.news-pref-scope,.news-pref-search{display:flex;flex-direction:column;gap:8px;}
+.news-pref-search{margin-top:16px;}
+.news-prefs :is(input[type="search"],select),.set-language select{width:100%;min-height:44px;border:1px solid var(--sf-edge);border-radius:8px;padding:8px 10px;background:var(--sf-inset);color:var(--sf-hi);font:inherit;}
+.set-language select{width:auto;max-width:100%;}
+.news-pref-corp{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);}
+.news-pref-corp button[data-news-inspect]{flex:1;min-width:0;overflow-wrap:anywhere;padding-left:0;}
+.news-pref-corp button,.news-prefs [data-news-retry]{flex:none;min-height:44px;border-radius:8px;padding:0 12px;font:inherit;}
+.news-prefs [data-news-directory]{max-height:280px;overflow-y:auto;overscroll-behavior:contain;margin-top:8px;}
+.news-prefs .set-sub{margin:0;line-height:1.5;}
+@media (max-width:359px){
+  #hub .hub-wallet-row{gap:8px;}#hub .hub-wallet{gap:5px;}
+  #hubwallet .dl-donate,:is(#hubwallet,.ar-wallet) .tw-cur{font-size:14px;gap:6px;padding-left:8px;}
+  :is(#hubwallet,.ar-wallet) .hw-go{padding:0 8px;margin-left:0;font-size:12px;}
+  .news-pref-topics{grid-template-columns:1fr;}
+}
+
+#hub #hub-friends { position: relative; }
+#hub .friend-attention:not([hidden]) {
+  position: absolute; top: 3px; right: 5px;
+  display: grid; place-items: center; min-width: 17px; height: 17px;
+  padding: 0 4px; box-sizing: border-box; border-radius: 12px;
+  background: #b72742; color: #fff; font: 700 12px/1 var(--sf-font);
+  pointer-events: none;
+}
+
+/* Corporate dashboard. Width follows the hub pane, including the desktop game zoom. */
+.cb{--edge:rgba(95,197,225,.26);--aqua:#46eaff;gap:12px;padding-bottom:12px;}
+.cb .cb-head{flex-wrap:nowrap;gap:12px;}
+#hp-corp .cb-head .cb-overview{padding:0;}
+#hp-corp .cb-head .cb-gear{width:44px;height:44px;padding:0;flex:none;font-size:23px;border:1px solid var(--edge);}
+.cb .cb-gear[aria-pressed=true]{color:var(--aqua);background:#143845;}
+.cb .cb-id h2{overflow-wrap:anywhere;line-height:1.15;}
+.cb .cb-tabrow{border-bottom:1px solid var(--edge);gap:8px;}
+.cb .cb-tabs{border:0;border-radius:0;background:none;padding:0;gap:0;flex:1;}
+.cb .cb-tab{flex:1;min-width:0;border-radius:0;padding:0 6px;white-space:normal;overflow-wrap:anywhere;}
+.cb .cb-tab[aria-selected=true]{background:linear-gradient(transparent,rgba(49,226,255,.1));box-shadow:inset 0 -3px var(--aqua);}
+.cb .cb-hud.idle{display:none;}
+.cb .cb-tabrow>.cb-hud:not(.idle){flex:1 1 270px;}
+.cb-orbit{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(270px,1fr);align-items:stretch;gap:12px;}
+.cb-lot .spr{filter:drop-shadow(0 5px 5px #000b) saturate(1.35) brightness(1.14);}
+#hp-corp .cb-lot .cb-outpost{overflow:hidden;transform-origin:bottom center;transform:scale(var(--scale));}
+.cb-lot.built:has(.cb-outpost) .cb-pad{display:none;}
+.cb-lot.locked .spr{opacity:.55;filter:grayscale(1) brightness(.77);}
+.cb-lot:not(.built) .cb-outpost{filter:grayscale(1) sepia(1) saturate(5) hue-rotate(133deg);opacity:.6;}
+.cb-lot.build .cb-outpost{filter:sepia(1) saturate(3);opacity:.86;}
+.cb-lot[data-corpbld="headquarters"] .spr{filter:drop-shadow(0 6px 6px #000d) saturate(1.7) brightness(1.14);}
+.cb-lot[data-corpbld="headquarters"] .cb-pad{filter:drop-shadow(0 0 5px #00eaff);}
+.cb-lot.locked .cb-pad{filter:drop-shadow(0 0 4px #0ae2fc);}
+.cb-lot.locked .cb-pad .lt{fill:var(--cyan);}
+.cb-lot:is(:hover,:focus-visible) .spr{filter:drop-shadow(0 0 8px #44ffffc7);}
+.cb-lot .cb-tagl b{display:none;}
+.cb-lot[data-corpbld="headquarters"] .cb-tagl b{display:block;color:white;}
+.cb-lot:not([data-corpbld="headquarters"]).open .cb-tag-s>i{font-size:0;gap:0;}
+.cb-lot:not([data-corpbld="headquarters"]).open .cb-tag-s>i:before{content:"+";font-size:16px;line-height:1;}
+.cb-lot.locked .cb-tagl{top:68%;font-size:0;background:#002a41d9;border:1px solid #65efff;box-shadow:0 0 7px #02e5ff66;}
+.cb-lot.locked .cb-tagl i{gap:0;color:#9cfaff;}
+.cb-lot.locked .cb-ico{width:14px;height:16px;}
+.cb-lot .cb-tag-job>span{min-width:32px;}
+.cb-lot .cb-tag-job small{display:none;}
+.cb-lot:is(:hover,:focus-visible){z-index:3;}
+@media (hover:hover){
+ .cb-lot:not([data-corpbld="headquarters"]):is(:hover,:focus-visible) .cb-tagl{flex-direction:column;max-width:110%;font-size:12px;}
+ .cb-lot:is(:hover,:focus-visible) .cb-tagl b{display:block;}
+}
+.cb-orbit-tools{display:flex;position:absolute;inset:10px 10px auto;justify-content:space-between;pointer-events:none;z-index:4;}
+#hp-corp .cb-orbit-tools .btn-second{pointer-events:auto;padding:0 12px;backdrop-filter:blur(8px);}
+#hp-corp .cb-orbit-tools [data-corp-list]{font-size:23px;min-width:44px;padding:0;}
+.cb-goal,.cb-brief,.cb .cb-card,.cb .cb-empty{border:1px solid #204554;border-radius:14px;background:linear-gradient(140deg,#0d2533a8,#05131ed9);}
+.cb-goal{display:flex;flex-direction:column;justify-content:center;gap:12px;padding:16px;min-width:0;}
+.cb-goal h3{margin:0;color:var(--cyan);font-size:var(--fs-caption);}
+:is(#hp-corp,#corp-sheet) .cb-goal-title{display:flex;justify-content:space-between;padding:0;font-size:18px;text-align:left;color:var(--sf-hi);line-height:1.23;}
+.cb-goal-title strong{overflow-wrap:anywhere;}
+.cb-goal-title b{white-space:nowrap;color:var(--cyan);}
+.cb-goal small,.cb-deposit small,.cb-bank-row small{color:var(--sf-dim);font-size:var(--fs-caption);display:block;}
+.cb-needs{display:grid;gap:16px;}
+.cb-shortage{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;color:var(--sf-dim);font-size:var(--fs-caption);}
+.cb-shortage .cb-amounts{color:var(--amber);}
+.cb-goal .cb-needs .art-material{width:clamp(38px,13cqw,56px);height:auto;}
+.cb-lot.built:not([data-corpbld="headquarters"]):not(:hover,:focus-visible) .cb-tagl{visibility:hidden;}
+.cb-demand,.cb-bank-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px 9px;align-items:center;font-size:var(--fs-body);overflow-wrap:anywhere;}
+.cb-demand .art-material,.cb-bank-row .art-material{width:36px;height:36px;grid-row:span 2;margin:0;}
+.cb-demand{color:var(--amber);}
+.cb-demand span{color:var(--sf-hi);}
+.cb-demand.met{color:var(--grn);}
+.cb-demand progress{grid-column:2/-1;height:5px;width:100%;appearance:none;border:0;border-radius:6px;overflow:hidden;background:#183847;color:inherit;accent-color:currentColor;}
+.cb-demand progress::-webkit-progress-bar{background:#183847;}
+.cb-demand progress::-webkit-progress-value{background:currentColor;border-radius:6px;}
+.cb-transfer,#hp-corp .cb-transfer.btn-second,#corp-sheet .cb-transfer.btn-second{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:8px;padding:12px;font-size:var(--fs-caption);border-radius:12px;line-height:1.45;flex-wrap:wrap;}
+p.cb-transfer,div.cb-transfer{color:var(--sf-text);background:var(--sf-card);border:1px solid var(--sf-edge);}
+.cb-transfer i{font-style:normal;color:var(--cyan);font-size:22px;}
+#hp-corp .cb-goal .cb-transfer,#corp-sheet .cb-goal .cb-transfer{position:relative;padding-right:25px;}
+.cb-transfer>i{position:absolute;right:9px;}
+.cb summary,.cb-check summary{cursor:pointer;min-height:44px;line-height:1.45;align-content:center;color:var(--sf-hi);font-weight:600;}
+.cb-directory>summary,.cb-side summary,.cb-finance>details>summary,.cb-check summary{background:#0b2431;border:1px solid #295566;border-radius:10px;padding:9px 14px;}
+.cb-check{width:100%;}
+.cb-check summary{text-align:center;color:var(--cyan);}
+.cb-check[open]>*:not(summary){margin-top:8px;display:block;width:100%;}
+.cb-directory[open] .cb-base-grid{margin-top:10px;}
+.cb-brief,.cb-shortcuts{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:12px;margin:12px 0;}
+.cb-shortcuts button{flex:1;}
+.cb-query{width:100%;box-sizing:border-box;border:1px solid #305065;background:#06151e;color:var(--sf-hi);font:inherit;border-radius:10px;margin:10px 0 4px;min-height:44px;padding:8px 12px;}
+.cb [hidden]{display:none!important;}
+.cb-ready{font-size:var(--fs-caption);color:#65f3cf;margin-left:6px;}
+.cb-bank,.cb-finance{display:grid;gap:12px;min-width:0;}
+.cb-bank{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;}
+.cb-bank>.cb-card{min-width:0;}
+.cb-finance .cb-bal{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+.cb-finance .cb-bal .cb-big{margin:0;font-size:22px;}
+.cb-finance .cb-incs{margin:0 0 0 auto;}
+.cb-bank-row,.cb-deposit{padding:12px 0;border-bottom:1px solid #234050;}
+.cb-bank-row>.art-material{grid-row:1;}
+.cb-bank-row:last-child,.cb-deposit:last-child{border-bottom:0;}
+.cb-deposit summary{display:flex;gap:6px;align-items:center;justify-content:space-between;overflow-wrap:anywhere;flex-wrap:wrap;}
+.cb-deposit summary small{font-weight:400;}
+.cb-amounts,.cb-amounts>span{display:flex;align-items:center;gap:4px;}
+.cb-amounts{flex-wrap:wrap;gap:8px;}
+.cb-amounts .art-material{width:24px;height:24px;margin:0;}
+.cb-duel{display:flex;padding:18px 8px;gap:8px;align-items:center;justify-content:space-evenly;border-radius:12px;
+ background:linear-gradient(110deg,#09313e,#06121e 47%,#06121e 53%,#30212a);}
+.cb-duel>div{display:grid;justify-items:center;gap:8px;text-align:center;flex:1;min-width:0;overflow-wrap:anywhere;}
+.cb-duel>strong{font-size:23px;}
+.cb .cb-settings-options,.cb .cb-exit{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;}
+.cb .cb-setting{justify-content:space-between;min-height:54px;}
+.cb .cb-settings{max-width:650px;width:100%;align-self:center;box-sizing:border-box;}
+.cb .cb-nc-hero,.cb-empty,.cb-sheet .cb-bs-art{background:radial-gradient(ellipse at 50% 90%,#12465d,transparent 70%),#05131f;}
+.cb-sheet .cb-cmp>div{min-width:0;overflow-wrap:anywhere;}
+@container corp (max-width:890px){
+ .cb-orbit,.cb-bank{grid-template-columns:minmax(0,1fr);}
+ .cb .cb-tabrow>.cb-hud:not(.idle){flex-basis:100%;}
+}
+@container corp (max-width:699px){
+ .cb .cb-head{gap:7px;}
+ .cb .cb-infl,.cb .cb-meta>span:last-child{display:none;}
+ .cb .cb-tab{font-size:var(--fs-caption);padding:0 3px;}
+ .cb-orbit{gap:0;}
+ .cb-orbit .cb-tagl{font-size:var(--fs-caption);padding:3px 5px;max-width:114%;}
+ .cb-orbit .cb-lot.locked .cb-tagl{font-size:0;}
+ .cb-orbit .cb-tag-s{white-space:normal;}
+ .cb-orbit .cb-goal{gap:8px;padding:10px 6px;border:0;border-top:1px solid #1f8a95;border-radius:0;background:none;}
+ .cb-goal>h3{display:none;}
+ .cb-needs{display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:10px;}
+ .cb-needs .cb-demand{display:flex;flex-direction:column;border:1px solid #295762;border-radius:10px;padding:5px;gap:2px;color:var(--sf-hi);font-size:13px;}
+ .cb-goal .cb-shortage .art-material{width:18px;height:18px;}
+ .cb-needs .cb-demand>span:not(.art-material),.cb-demand progress{display:none;}
+ .cb-goal>small{text-align:center;}
+ .cb-needs .cb-demand:not(.met){color:var(--amber);}
+ .cb-side:has(.cb-apps){order:-1;}
+ .cb-finance .cb-incs{margin:0;}
+}
+/* Vector insignia stay sharp in the profile, combat roster and mobile picker. */
+.cb-emb .ce-rim{stroke:var(--ce-hi);fill:color-mix(in srgb,var(--ce-lo) 45%,#02121b);stroke-width:1.55;stroke-linejoin:round;}
+.cb-emb .ce-inset{stroke:var(--ce-lo);stroke-width:.7;fill:#061422;}
+.cb-emb:is(.ce-royal,.ce-corona,.ce-laurel) .ce-rim{stroke:#ffd27c;fill:#905023;}
+.ce-shadow,.ce-glyph{fill:color-mix(in srgb,var(--ce-lo) 55%,#0d1623);stroke-linecap:round;stroke-linejoin:round;}
+.ce-glyph{stroke:var(--ce-hi);stroke-width:1.75;}
+.ce-shadow{fill:none;stroke:var(--ce-lo);stroke-width:3;}
+.ce-beam{stroke:white;fill:none;}
+@keyframes ce-turn{to{transform:rotate(360deg);}}
+@keyframes ce-shine{0%,100%{opacity:.3;transform:translateY(3px)}50%{opacity:1;transform:translateY(-2px);stroke:#fff;}}
+@media(prefers-reduced-motion:no-preference){
+ .ce-turn{transform-origin:20px 22px;animation:ce-turn 8s linear infinite;}
+ .ce-beam{animation:ce-shine 2.8s ease-in-out infinite;}
+}
+.ce-preview,.ce-kit,.ce-special,.ce-group{display:flex;align-items:center;gap:12px;min-width:0;}
+.ce-preview,.ce-kit{background:linear-gradient(115deg,#113348,#061520);padding:10px 16px;border:1px solid #264a59;border-radius:12px;}
+.ce-preview small,.ce-special small{display:block;color:var(--sf-dim);margin-top:5px;}
+.ce-label{margin:12px 0 4px;color:var(--sf-text);}
+.ce-special{border-top:1px solid #193342;padding:9px 0;justify-content:space-between;font-size:var(--fs-caption);overflow-wrap:anywhere;}
+.ce-group{gap:5px;flex-shrink:0;}
+.cb-emblems{display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));max-width:100%;margin:7px 0;gap:6px;}
+.cb-emblem-choice{position:relative;min-width:44px;padding:4px;}
+.ce-special .cb-emblem-choice.locked{opacity:.8;}
+.cb-emblem-choice.locked>span{position:absolute;bottom:2px;right:2px;width:13px;height:12px;font-size:0;background:#261d0d;border:1px solid #ffca73;border-radius:3px;}
+.cb-emblem-choice.locked>span:before{content:"";position:absolute;top:-7px;left:2px;border-radius:6px 6px 0 0;width:5px;height:5px;border:1px solid #ffca73;}

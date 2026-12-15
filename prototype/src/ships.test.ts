@@ -16,9 +16,8 @@ const BASE: Record<ShipStat, number> = { attack: 10, defense: 8, speed: 6, hp: 4
 const load = (hull: string, modules: (string | null)[]): ShipLoadout => ({ hull, modules });
 
 describe('ship hulls — slot count grows with the hull role', () => {
-  it('maps cruiser 3 · siege 2 · scout 1 · carrier 2', () => {
+  it('maps cruiser 3 · scout 1 · carrier 2', () => {
     expect(hullSlots('cruiser')).toBe(3);
-    expect(hullSlots('siege_lance')).toBe(2);
     expect(hullSlots('scout_drone')).toBe(1);
     expect(hullSlots('carrier')).toBe(2);
     expect(hullSlots('nope')).toBe(0); // unknown hull → graceful 0

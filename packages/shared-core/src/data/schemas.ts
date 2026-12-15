@@ -1,3 +1,6 @@
+import { ModeVictorySchema, ScoringRulesSchema } from './victorySchema';
+import { TimeValueDefSchema } from './timeValueSchema';
+export { ModeVictorySchema } from './victorySchema';
 import { z } from 'zod';
 
 /**
@@ -59,14 +62,9 @@ export const UnitStatsSchema = z
     /** Orbital-AA damage per hour a (ground) unit deals to a hostile fleet on the
      *  NEAR orbit while the planet is not under a ground assault. 0 = no AA. */
     aaDamage: z.number().nonnegative().default(0),
-    /** Structural damage per game hour this hull rains on a bombarded planet's
-     *  BUILDINGS (ROS-1.3). 0 = not a siege hull: bombardment then falls back to
-     *  `attack × BOMBARD_FRACTION`, as it did for every hull before this stat.
-     *
-     *  A separate number from `attack` on purpose: while structural damage was a
-     *  fraction of `attack`, «weak against ships, terrible for buildings» could
-     *  not be expressed at all — a siege platform could only wreck a world by
-     *  also being a strong warship. It does NOT feed fleet-vs-fleet combat. */
+    /** Hourly structural damage for a hull that can bombard (ROS-1.3). A siege platform
+     *  can specialize against buildings independently of its ship-to-ship attack.
+     *  With zero siege damage an eligible hull uses `attack × BOMBARD_FRACTION`. */
     siegeDamage: z.number().nonnegative().default(0),
     /** Урон в час, которым НАЗЕМНЫЙ юнит гарнизона зачищает органы Роя (`infected`) на
      *  захваченном мире (решение владельца 2026-09-24: «постройки имеют хп, а наземные
@@ -112,12 +110,11 @@ export const UnitStatsSchema = z
      *  silent fallback would hide an underfilled hull. A squadron uses its
      *  TIGHTEST radius, the same weakest-link rule as `strikeRange` and `speed`. */
     chaseRadius: z.number().nonnegative().default(0),
-    /** Shuttle sorties before it must rearm (SQ-2.1). 0 = not a shuttle / no
-     *  sortie limit. Decrements per sortie; at 0 the shuttle goes to `rearmRounds`. */
-    fuel: z.number().nonnegative().default(0),
-    /** Combat rounds a spent shuttle sits rearming on its carrier before it can
-     *  sortie again (SQ-2.1). Deterministic cooldown, like a hero ability. */
-    rearmRounds: z.number().nonnegative().default(0),
+    /** Game minutes a shuttle refuels after it lands before its squadron may take off
+     *  again (decision of the owner 2026-11-17, replaced the base's shared sortie pool).
+     *  0 = ready at once. A squadron waits for its LONGEST time, the weakest-link rule
+     *  of `strikeRange` and `speed`. */
+    refuelMinutes: z.number().nonnegative().default(0),
     /** Game hours a shuttle loiters over a patrol point before it flies home to rearm
      *  (SHU-6.2). 0 = cannot patrol at all — the landing shuttle has none. A squadron
      *  loiters for its SHORTEST time, the same weakest-link rule as `strikeRange`. */
@@ -163,13 +160,15 @@ export const ShipSlotsSchema = z.object({
 });
 
 export const UnitDefSchema = z.object({
+  /** Allowed ground payloads on new lander orders. Older catalogues have no roster. */
+  landingPayloads: z.array(z.string().min(1)).optional(),
   faction: z.string(),
   stats: UnitStatsSchema,
-  /** Where the unit operates: `space` units crew fleets and fight in orbit;
-   *  `ground` units are the planetary army (garrison / transported as cargo /
-   *  the landing force in a ground assault). Fleets carry ground units up to
-   *  their ships' `cargoCapacity`. */
+  /** Space units crew fleets and fight in orbit. Ground units defend or assault worlds
+   * and travel as cargo up to their ships' `cargoCapacity`. */
   domain: z.enum(['space', 'ground']).default('space'),
+  /** A hull may opt out of orbital shelling. Older match catalogues allow it by default. */
+  orbitalBombardment: z.boolean().optional(),
   /** Род наземных войск (ROS-1.1): пехота строится в КАЗАРМАХ, техника — на ЗАВОДЕ.
    *  Читается только при `domain: 'ground'`; у космических корпусов поля нет смысла.
    *
@@ -186,6 +185,8 @@ export const UnitDefSchema = z.object({
   /** Build time in hours to produce the unit at a planet (real-time,
    *  timeScale-scaled). Mirrors BuildingDef.buildTimeHours. */
   buildTimeHours: z.number().nonnegative().default(0),
+  /** Shards that assemble this flagship hull into the arsenal for good (HPR-1.7.3). */
+  flagshipShards: z.number().int().positive().optional(),
   /** Daily upkeep paid to keep the unit (per day). */
   upkeep: ResourceBagSchema.default({}),
   /** Radar "signature": how detectable the unit is. A fleet's signature is the
@@ -217,6 +218,13 @@ export const UnitDefSchema = z.object({
    *  building; the built ship is locked (no refit). Omitted → all-zero → carries no
    *  modules (a partial object defaults the rest to 0). */
   slots: ShipSlotsSchema.default({ weapon: 0, defense: 0, utility: 0 }),
+  /** Боевая часть ракеты из ангара; ракета мины берёт её из модуля мины. */
+  warhead: z.object({
+    damage: z.number().positive(),
+    blastRadius: z.number().positive(),
+    structureMultiplier: z.number().positive().optional(),
+    productionBuilding: z.string().min(1).optional(),
+  }).optional(),
 });
 
 /** One stack in a faction's starting loadout (a unit id + how many). */
@@ -350,6 +358,15 @@ export const BuildingLevelSchema = z.object({
   /** Доля, на которую здание поднимает ВЕСЬ кредитный доход своего мира на этом
    *  уровне (0.25 = +25%). См. одноимённое поле в `BuildingDefSchema`. */
   creditsBonus: z.number().default(0),
+  /** Прибавка к шансу раскрыть вражеского шпиона на этом уровне (0.15 = +15 п.п.).
+   *  См. одноимённое поле в `BuildingDefSchema`. */
+  spyDetectBonus: z.number().nonnegative().default(0),
+  /** Прибавка к шансу, что раскрытый шпион погибнет, на этом уровне (0.1 = +10 п.п.).
+   *  См. одноимённое поле в `BuildingDefSchema`. */
+  spyKillBonus: z.number().nonnegative().default(0),
+  /** Шанс перевербовать шпиона, которого бюро убило бы, на этом уровне (0.3 = 30%).
+   *  См. одноимённое поле в `BuildingDefSchema`. */
+  spyTurnChance: z.number().min(0).max(1).default(0),
   /** Доля ускорения постройки юнитов на этом уровне (0.5 = +50% скорости, т.е.
    *  buildTime × (1 − 0.5)). Применяется к `unit.build` на планете, где стоит это
    *  здание. 0 = нет бонуса. */
@@ -374,7 +391,13 @@ export const BuildingLevelSchema = z.object({
 });
 
 export const BuildingDefSchema = z.object({
+  /** Fraction of unshielded fortress damage routed to one internal system. */
+  internalDamageShare: z.number().min(0).max(1).optional(),
   name: z.string(),
+  /** Retained for existing worlds and accepted construction orders, but no longer
+   *  available for new construction. Omitted on active catalogue entries so old
+   *  parsed bundles keep their original shape and content hash. */
+  retired: z.boolean().optional(),
   cost: ResourceBagSchema.default({}),
   buildTimeHours: z.number().nonnegative().default(0),
   produces: ResourceBagSchema.default({}),
@@ -492,6 +515,11 @@ export const BuildingDefSchema = z.object({
    *  всём каталоге стоит дефолт 1; полноценная поддержка — отдельный кирпич
    *  (адресация экземпляра + меню + локальная очередь + бот), см. `docs/backlog.md`. */
   maxPerPlanet: z.number().int().positive().default(1),
+  /** TT-5.2. Сколько таких зданий игрок может ЗАЛОЖИТЬ на всех своих мирах вместе (чудо —
+   *  одно на игрока). Считаются стоящие, строящиеся, ждущие в очереди и на паузе. Захват
+   *  чужого чуда лимит не нарушает: ворота стоят на заказе, а не на владении. Нет поля —
+   *  лимита нет. */
+  maxPerPlayer: z.number().int().positive().optional(),
   /** RULES-2. Доля, на которую здание поднимает ВЕСЬ кредитный доход своего мира
    *  (0.25 = +25%).
    *
@@ -501,6 +529,19 @@ export const BuildingDefSchema = z.object({
    *  `data/buildings.json` нет вовсе: ядро знало про контент, которого у него не было.
    *  Теперь эффект объявляет само здание, как уже объявляет `produces`/`radarRange`. */
   creditsBonus: z.number().default(0),
+  /** Контрразведка (SPY-7). Прибавка к шансу, что владелец здания раскроет вражеского
+   *  шпиона (0.15 = +15 п.п. к базе `espionageModule`). Действует на любую попытку
+   *  против владельца, а не только на свой мир: казну и флоты крадут не с планеты.
+   *  Из нескольких таких зданий игрока считается сильнейшее, а не сумма. */
+  spyDetectBonus: z.number().nonnegative().default(0),
+  /** Контрразведка (SPY-7). Прибавка к шансу, что РАСКРЫТЫЙ шпион погибнет (0.1 = +10 п.п.
+   *  к базе `espionageModule`). Охват и правило «сильнейшее, а не сумма» — как у
+   *  `spyDetectBonus`. */
+  spyKillBonus: z.number().nonnegative().default(0),
+  /** Перевербовка (SPY-18). Шанс, что шпион, которого бюро убило бы, вместо гибели
+   *  переходит к владельцу на 24 ч лишним агентом. Охват и «сильнейшее» — как у
+   *  `spyDetectBonus`. */
+  spyTurnChance: z.number().min(0).max(1).default(0),
   /** Доля ускорения постройки юнитов (0.5 = +50% скорости). См. BuildingLevelSchema. */
   buildSpeedBonus: z.number().nonnegative().default(0),
 });
@@ -609,6 +650,15 @@ export const TechnologyUnlocksSchema = z.object({
 });
 
 export const TechnologyEffectsSchema = z.object({
+  /** Additional simultaneously deployed heroes; an integer, not a percentage. */
+  heroSlots: z.number().int().min(0).max(2).optional(),
+  /** Planets added to the control limit (BAL-19); an integer, not a percentage. */
+  controlLimit: z.number().int().nonnegative().optional(),
+  /** Additional flight speed for missiles launched from a hangar. */
+  missileSpeedBonus: z.number().nonnegative().optional(),
+  /** Surcharge on the daily upkeep of the player's units (not buildings), e.g. 0.1 = +10%:
+   *  the price of the viceroy's control-limit line (BAL-19). */
+  armyUpkeep: z.number().nonnegative().optional(),
   /** Multiplier on owned planetary production, e.g. 0.1 = +10%. */
   productionBonus: z.number().default(0),
   /** Multiplier on owned fleet movement speed, e.g. 0.15 = +15%. */
@@ -651,13 +701,16 @@ export const TechnologyConditionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('controls_planet_type'), planetType: z.string(), min: conditionMin }),
   /** Field at least `min` of `unit` across fleets, their cargo, and garrisons. */
   z.object({ type: z.literal('has_unit'), unit: z.string(), min: conditionMin }),
-  /** Have a chosen scientist (optionally of `branch`) at level ≥ `minLevel` — the
-   *  seam for branch-focus and late-game capstone content. `minLevel` is a meta level;
-   *  a capstone should anchor it to the account/scientist max once account-level lands
-   *  (docs-only today), not a guessed magic number. */
+  /** Have a chosen scientist (optionally of `branch`, or exactly the leader `scientist`)
+   *  at level ≥ `minLevel` — the seam for branch-focus and late-game capstone content.
+   *  `scientist` names one leader's own line (BAL-19's viceroy), which no branch leader
+   *  opens. `minLevel` is a meta level; a capstone should anchor it to the
+   *  account/scientist max once account-level lands (docs-only today), not a guessed
+   *  magic number. */
   z.object({
     type: z.literal('has_scientist'),
     branch: BranchSchema.optional(),
+    scientist: z.string().min(1).optional(),
     minLevel: z.number().int().positive().default(1),
   }),
 ]);
@@ -758,6 +811,8 @@ export const SectorKindDefSchema = z.object({
    * прилетевший флот вступает в бой и бьёт по корпусу»).
    */
   bombardable: z.boolean().default(true),
+  /** Летает ли авиация над провинцией (владелец 2026-11-19); `false` — `state/closedSky.ts`. */
+  overflight: z.boolean().default(true),
   /** Province-centric build roster: the building ids raisable on this province type.
    *  Absent/undefined = ANY building (the permissive default, so kind-less / roster-less
    *  worlds keep building as before). Explicit `[]` = no construction here (empty /
@@ -791,6 +846,9 @@ export const ModuleAllowedSchema = z.object({
   domain: z.enum(['space', 'ground']).optional(),
   traits: z.array(z.string()).default([]),
   units: z.array(z.string()).default([]),
+  /** Hulls carrying ANY of these traits are refused (a cargo bay → never on a `recon`
+   *  scout, owner decision 2026-10-17). */
+  excludeTraits: z.array(z.string()).default([]),
 });
 /** A module's effect. Two separate channels (kept apart on the balance axis):
  *  `stats` = flat additive stat deltas (×count); `enables` = action/ability flags
@@ -830,6 +888,8 @@ export const RocketMineSchema = z.object({
   scanHours: z.number().positive(),
   maxActive: z.number().int().min(1).max(32),
   radarRange: z.number().positive(),
+  /** Запас дальности ракеты сверх радара: цель дальше `radarRange × (1 + запас)` — промах. */
+  guidanceReserve: z.number().nonnegative().default(0),
   radarLevel: z.number().int().min(1).max(3),
   sightRange: z.number().positive(),
   detectionRange: z.number().positive(),
@@ -939,19 +999,15 @@ export const ModuleDefSchema = z
     message: 'a vertical (combat) module may not be soulbound (anti pay-to-win)',
   });
 
-/** A hero's skill-tree branch (docs/heroes.md): `transhuman` (implant-users) vs
- *  `psionic`. Deliberately distinct from the tech-tree `BranchSchema` — a hero belongs
- *  to a hero branch, not a research branch. Optional on an archetype (a branchless hero
- *  simply draws from no branch tree until skill trees land, HERO-7).
+/** A hero's branch (docs/heroes.md): `transhuman` (implant-users) vs `psionic`.
+ *  Deliberately distinct from the tech-tree `BranchSchema`. Optional on an archetype.
  *
- *  ⚠️ **PARKED IN THE SHIPPED CATALOG (HERO-11, owner's order 2026-09-22.)** The
- *  mechanism below is intact and still gates `hero.skill.unlock` — but no shipped
- *  archetype and no shipped tree node declares a `branch` any more: every one of them
- *  carries the value under `parkedBranch` instead, a key this schema deliberately does
- *  NOT know, so zod drops it and the game sees one common tree. Bringing the split back
- *  is a rename of that key in `data/heroes.json` + `data/heroSkillTrees.json` and
- *  nothing else. `data/heroBranchParked.test.ts` guards both halves: that nothing ships
- *  a live branch, and that no parked value gets lost on the way. */
+ *  ⚠️ **PARKED (HERO-11, owner's order 2026-09-22).** No shipped archetype declares a
+ *  `branch`: each carries it under `parkedBranch`, a key this schema does NOT know, so
+ *  zod drops it. The skill tree the branch once gated is gone (HPR-1.7.1, owner
+ *  2026-12-07); the parked values stay so the split can return as a rename of that key.
+ *  `data/heroBranchParked.test.ts` guards that nothing ships a live branch and no parked
+ *  value is lost. */
 export const HERO_BRANCHES = ['transhuman', 'psionic'] as const;
 export const HeroBranchSchema = z.enum(HERO_BRANCHES);
 
@@ -972,25 +1028,11 @@ export const HeroAbilityDefSchema = z.object({
   range: z.number().nonnegative().default(0),
   /** Treasury cost to activate (absent / empty = cooldown-only). */
   cost: NonnegativeCostSchema.default({}),
+  /** Hulls the skill can be worn on (HPR-1.7.2, §0.40): `hero.equip` refuses it on any
+   *  other hull and `hero.flagship` takes it off when the hero changes hull. Absent = any. */
+  hulls: z.array(z.string()).min(1).optional(),
   /** Effect-specific parameters, interpreted by the type's handler. */
   params: z.record(z.string(), z.unknown()).default({}),
-  /** Progression steps of ONE ability (HERO-CORRIDOR-СПЕКА: «три ступени вместо
-   *  одной»). A step is earned by unlocking its skill-tree node (`Hero.skills` →
-   *  `data.heroSkillTrees`), and its `params` override the base `params` for that
-   *  hero. Every unlocked step applies IN ARRAY ORDER, so the ladder is written
-   *  top-down in data and the last unlocked step wins on a shared key. No steps ⇒
-   *  the ability behaves exactly as its base `params` say (fail-secure default:
-   *  an unknown/unreachable node grants nothing). */
-  tiers: z
-    .array(
-      z.object({
-        /** Node id in `data.heroSkillTrees` that unlocks this step. */
-        skill: z.string(),
-        /** Params replacing the base ones once the step is unlocked. */
-        params: z.record(z.string(), z.unknown()).default({}),
-      }),
-    )
-    .default([]),
 });
 
 /** The hook pipelines a hero passive may feed (HERO-5). A curated enum, not an open
@@ -1088,12 +1130,12 @@ export const SectorZeroPriceSchema = z.object({
   ad: z.number().int().positive().optional(),
 });
 
-/** Один лот витрины. `grants` трактуется по `kind`: id модуля, id узла навыка, имя
+/** Один лот витрины. `grants` трактуется по `kind`: id модуля, имя
  *  ресурса профиля (`research` / `warrants`) — тогда значим ещё и `amount` — ступень
  *  редкости чертежа (`blueprint`, SZE-5.3: `unique` / `mythic` / `legendary`) либо id
  *  героя, чьи жетоны продаются (`hero-tokens`, тоже с `amount`). */
 export const SectorZeroOfferSchema = z.object({
-  kind: z.enum(['module', 'skill', 'resource', 'blueprint', 'hero-tokens']),
+  kind: z.enum(['module', 'resource', 'blueprint', 'hero-tokens']),
   grants: z.string(),
   /** Сколько выдать. Значим для `kind: 'resource'` и `'hero-tokens'`. */
   amount: z.number().int().positive().default(1),
@@ -1138,6 +1180,13 @@ export const HeroGradeDefSchema = z.object({
    *  иначе правка корпуса тихо разъедется со ступенями. Ноль везде ⇒ ступень железо не
    *  трогает (так у всех, кроме `main`). */
   moduleSlots: ShipSlotsSchema.default({ weapon: 0, defense: 0, utility: 0 }),
+  /** Цена смены снаряжения (HPR-1.6.1): ресурсы списываются у живого героя в столице и у
+   *  мёртвого (раз за гибель); `hours` — сколько стоит в столице корабль живого героя,
+   *  пока смена не вступит в силу. Герой в резерве меняется бесплатно и сразу. Нет поля —
+   *  бесплатно и мгновенно, но место (столица) спрашивается всё равно. */
+  refit: z
+    .object({ cost: ResourceBagSchema.default({}), hours: z.number().nonnegative().default(0) })
+    .prefault({}),
 });
 
 export const HeroPassiveDefSchema = z.object({
@@ -1161,6 +1210,9 @@ export const HeroPassiveDefSchema = z.object({
    *  while it sits in `Hero.equipped`, and it shares the slot budget with abilities. Absent
    *  = always on, which is how every passive behaved before. */
   slotted: z.boolean().default(false),
+  /** Hulls the skill can be worn on (HPR-1.7.2, §0.40): `hero.equip` refuses it on any
+   *  other hull and `hero.flagship` takes it off when the hero changes hull. Absent = any. */
+  hulls: z.array(z.string()).min(1).optional(),
   params: z
     .object({
       /** Multiplier contribution, e.g. 0.1 = +10% — applied as ×(1 + Σ bonuses). */
@@ -1169,38 +1221,6 @@ export const HeroPassiveDefSchema = z.object({
       radius: z.number().nonnegative().default(0),
     })
     .default({ bonus: 0, radius: 0 }),
-});
-
-/** What a skill node grants when unlocked (HERO-7). Deliberately only the two grants
- *  the engine already interprets — an ability slot-in (`Hero.abilities`, HERO-4) or a
- *  passive (`Hero.passives`, HERO-5). Stat / ability-param bonuses join when their
- *  engine seams exist (don't ship data promising what nothing implements). */
-export const HeroSkillGrantsSchema = z.object({
-  /** Ability id (→ `data.heroAbilities`) added to the hero's loadout. */
-  ability: z.string().optional(),
-  /** Passive id (→ `data.heroPassives`) switched on for the hero. */
-  passive: z.string().optional(),
-  /** Несколько пассивок одним узлом (EVT-3). Последняя ступень лестницы «мародёра»
-   *  поднимает СРАЗУ обе половины — и долю трофеев, и урон, — а узел дерева это одна
-   *  ступень: дробить его на два узла ради формы поля значило бы соврать игроку в
-   *  дереве. Складывается с `passive`, не заменяет его. */
-  passives: z.array(z.string()).default([]),
-});
-
-/** One node of the hero skill tree (docs/heroes.md — «дерево = бонусы к способностям»,
- *  ветки transhuman/psionic). Unlock order is gated by `requires` (parent nodes) and
- *  the hero's archetype branch; `cost` is an optional treasury price (default free —
- *  the points economy is an open design question). */
-export const HeroSkillNodeSchema = z.object({
-  name: z.string(),
-  description: z.string().optional(),
-  /** Branch this node belongs to; omit for a common node any hero may take. */
-  branch: HeroBranchSchema.optional(),
-  /** Parent node ids that must be unlocked first (the tree edges). */
-  requires: z.array(z.string()).default([]),
-  /** Treasury cost to unlock. */
-  cost: NonnegativeCostSchema.default({}),
-  grants: HeroSkillGrantsSchema.prefault({}),
 });
 
 /** The ship a hero commands: either an existing unit archetype (`unit` → `data.units`) or
@@ -1237,7 +1257,7 @@ export const HeroArchetypeDefSchema = z.object({
 /** Session-end reward scale (SES-2 first slice, GDD §3.4) — the data knob for the
  *  XP table `victoryModule` reports on `match.ended`. XP per player =
  *  `xpParticipation + min(xpScoreCap, floor(score / xpScoreDivisor)) + (won ? xpWin : 0)`.
- *  Defaults mirror the prototype's meta formula (`prototype/src/meta.ts matchXp`:
+ *  Defaults mirror the prototype's meta formula (`game-client/src/meta.ts matchXp`:
  *  участие 40 + счёт до 100 + победа 160). GDD leaves smooth-vs-league place
  *  scaling open — the reported `place` is the substrate either maps onto. */
 export const RewardsDefSchema = z.object({
@@ -1301,26 +1321,22 @@ export const ResearchBoostDefSchema = z.object({
 });
 
 /** How a match is seated: N against N in two teams, or every player for themselves.
- *  A mode names the format; the lobby turns it into concrete seats (PVE-1.1). */
-export const TEAM_FORMATS = ['1v1', '2v2', '3v3', '4v4', '5v5', 'ffa'] as const;
+ *  A mode names the format; the lobby turns it into concrete seats (PVE-1.1). A
+ *  corporations battle goes up to 10 on 10 (CORP-8). */
+export const TEAM_FORMATS = [
+  '1v1',
+  '2v2',
+  '3v3',
+  '4v4',
+  '5v5',
+  '6v6',
+  '7v7',
+  '8v8',
+  '9v9',
+  '10v10',
+  'ffa',
+] as const;
 export const TeamFormatSchema = z.enum(TEAM_FORMATS);
-
-/**
- * The victory rules a mode pins — `VictoryConfig` MINUS `endsAt`. `endsAt` is an
- * absolute match timestamp, so it belongs to the match, never to shipped content;
- * `.strict()` turns writing it here into a loud validation error instead of a field
- * zod would silently drop, which would leave a mode that reads as configured and
- * isn't (A08 — validate before use, fail-closed). Every field is optional: an
- * omitted one falls back to the victory module's base rule, which is how a preset
- * says "standard rules here".
- */
-export const ModeVictorySchema = z
-  .object({
-    dominationPercent: z.number().gt(0).max(1).optional(),
-    scoreLimit: z.number().positive().optional(),
-    coalitionFactor: z.number().positive().optional(),
-  })
-  .strict();
 
 /**
  * The PvE section of a mode: one common NPC enemy attacking in scheduled waves
@@ -1364,7 +1380,7 @@ export const ModePveSchema = z
     waveFixed: z.array(StartingStackSchema).min(1).optional(),
     /** Boons the run offers between waves (PVR-1.4) — ids from `data.technologies`.
      *
-     *  Reuses the seam `metaGrant` proved: a hidden session technology handed out as
+     *  A boon is a hidden session technology handed out as
      *  `completed`, whose bonuses ride the ordinary technology hooks. No engine code
      *  per boon, and a new one is a JSON entry. Absent ⇒ the run offers nothing, which
      *  is the pre-existing behaviour. */
@@ -1464,6 +1480,24 @@ export const TechnologyRulesSchema = z
   })
   .strict();
 
+/** Цены партии, которые объявляет карта (`MatchMap.pricing`, `util/pricing.ts`):
+ *  множители к цене каталога по ресурсу, к срокам постройки и исследования и к
+ *  стартовому запасу места. Резолюция владельца 2026-10-18 делает корабли, юниты, здания
+ *  и технологии дорогими только в основной игре, а каталог у неё общий с Sector Zero. */
+export const MatchPricingSchema = z
+  .object({
+    cost: z.record(z.string(), z.number().positive()).optional(),
+    groundUnitCost: z.number().positive().optional(),
+    shipCost: z.record(z.string(), z.number().positive()).optional(),
+    hours: z.number().positive().optional(),
+    buildingCost: z.number().positive().optional(),
+    researchCost: z.number().positive().optional(),
+    buildingHours: z.number().positive().optional(),
+    unitHours: z.number().positive().optional(),
+    start: z.record(z.string(), z.number().positive()).optional(),
+  })
+  .strict();
+
 /**
  * A game mode — the named preset of rules a match runs under (docs/game-modes-roadmap.md
  * GM-0.1). A mode is DATA: "3v3 against the Swarm" is a JSON entry plus an optional
@@ -1491,19 +1525,11 @@ export const GameModeDefSchema = z.object({
   trader: ModeTraderSchema.optional(),
 });
 
-/** Session-market rules that belong to CONTENT, not to the mechanic (CONV-9).
- *
- *  `goods` — what may be listed at all. The prototype kept this whitelist as a
- *  `MARKET_GOODS` constant inside its module, which made "what is tradable" a code
- *  change; the core traded any declared resource, which on the prototype's catalog
- *  would have opened credits-for-credits trading. Declaring it here settles both:
- *  a new tradable good is a data edit, and the currency simply isn't on the list.
- *
- *  An EMPTY list means "no whitelist" — every declared resource is tradable. That is
- *  the core's historical behaviour, so catalogs that say nothing keep working. */
+/** An empty goods list allows every declared resource. Older catalogs omit unit price floors. */
 export const MarketDefSchema = z
   .object({
     goods: z.array(z.string()).default([]),
+    minUnitPrices: z.record(z.string(), z.number().finite().min(1)).optional(),
   })
   .strict();
 
@@ -1567,17 +1593,19 @@ export const GameDataSchema = z.object({
   units: z.record(z.string(), UnitDefSchema),
   factions: z.record(z.string(), FactionDefSchema),
   buildings: z.record(z.string(), BuildingDefSchema),
+  /** Integer scoring weights; legacy/custom bundles keep their authored worth. */
+  scoring: ScoringRulesSchema.prefault({}),
   events: z.record(z.string(), EffectRuleSchema),
   sectors: z.record(z.string(), SectorTypeDefSchema).default({}),
   sectorKinds: z.record(z.string(), SectorKindDefSchema).default({}),
   planetTypes: z.record(z.string(), PlanetTypeDefSchema).default({}),
   technologies: z.record(z.string(), TechnologyDefSchema).default({}),
   scientists: z.record(z.string(), ScientistDefSchema).default({}),
+  corporateModules: z.record(z.string(), ModuleDefSchema).optional(),
   modules: z.record(z.string(), ModuleDefSchema).default({}),
   heroes: z.record(z.string(), HeroArchetypeDefSchema).default({}),
   heroAbilities: z.record(z.string(), HeroAbilityDefSchema).default({}),
   heroPassives: z.record(z.string(), HeroPassiveDefSchema).default({}),
-  heroSkillTrees: z.record(z.string(), HeroSkillNodeSchema).default({}),
   heroGrades: z.record(z.string(), HeroGradeDefSchema).default({}),
   /** Лестница звёздности Sector Zero (SZE-0.2). Пусто = мастерская и академия выключены
    *  данными, без флага в коде. */
@@ -1596,6 +1624,7 @@ export const GameDataSchema = z.object({
   /** Случайный промоушен (PERK-3.2). Ноль в любом поле = механики нет вовсе. */
   promotion: PromotionDefSchema.prefault({}),
   market: MarketDefSchema.prefault({}),
+  timeValue: TimeValueDefSchema.prefault({}),
 });
 
 export type MarketDef = z.infer<typeof MarketDefSchema>;
@@ -1628,8 +1657,6 @@ export type HeroAbilityDef = z.infer<typeof HeroAbilityDefSchema>;
 export type HeroShip = z.infer<typeof HeroShipSchema>;
 export type HeroArchetypeDef = z.infer<typeof HeroArchetypeDefSchema>;
 export type HeroPassiveDef = z.infer<typeof HeroPassiveDefSchema>;
-export type HeroSkillNode = z.infer<typeof HeroSkillNodeSchema>;
-export type HeroSkillGrants = z.infer<typeof HeroSkillGrantsSchema>;
 export type TeamFormat = z.infer<typeof TeamFormatSchema>;
 export type ModeVictory = z.infer<typeof ModeVictorySchema>;
 export type ModePve = z.infer<typeof ModePveSchema>;
@@ -1643,8 +1670,8 @@ export type GameData = z.infer<typeof GameDataSchema>;
  *  levels 2..N come from `upgrades`. Out-of-range levels fall back to level 1. */
 export function buildingLevel(def: BuildingDef, level: number): BuildingLevel {
   if (level <= 1) {
-    const { cost, buildTimeHours, produces, upkeep, hp, defenseBonus, radarRange, radarLevel, relayRange, healRate, shipRepair, aaDamage, pointDefense, shuttleBay, buildSlots, issuesGarrison, creditsBonus, buildSpeedBonus } = def;
-    return { cost, buildTimeHours, produces, upkeep, hp, defenseBonus, radarRange, radarLevel, relayRange, healRate, shipRepair, aaDamage, pointDefense, shuttleBay, buildSlots, issuesGarrison, creditsBonus, buildSpeedBonus };
+    const { cost, buildTimeHours, produces, upkeep, hp, defenseBonus, radarRange, radarLevel, relayRange, healRate, shipRepair, aaDamage, pointDefense, shuttleBay, buildSlots, issuesGarrison, creditsBonus, spyDetectBonus, spyKillBonus, spyTurnChance, buildSpeedBonus } = def;
+    return { cost, buildTimeHours, produces, upkeep, hp, defenseBonus, radarRange, radarLevel, relayRange, healRate, shipRepair, aaDamage, pointDefense, shuttleBay, buildSlots, issuesGarrison, creditsBonus, spyDetectBonus, spyKillBonus, spyTurnChance, buildSpeedBonus };
   }
   return def.upgrades[level - 2] ?? buildingLevel(def, 1);
 }

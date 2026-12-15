@@ -1,10 +1,20 @@
+import { materialArt } from './collectionArt';
+import { currencyHtml } from './currencyIcons';
+import { cardRewardLabel } from './heroCardLabels';
 /** Read-only main-game result receipts. Opening this panel never awards value. */
 import type { MetaMatchRewardsView } from '../../packages/protocol/src/metaEconomyView';
 import { t, tData } from '../../localization/runtime';
 import { data } from './gameData';
-import { esc, nfmt } from './format';
+import { displayUnit, esc, nfmt } from './format';
 import { detach } from './detach';
 import { unitTitle } from './dossiers';
+
+const reasonKey = {
+  active: 'end.rewards.reason.active',
+  eliminated: 'end.rewards.reason.eliminated',
+  inactive: 'end.rewards.reason.inactive',
+  'no-contribution': 'end.rewards.reason.no-contribution',
+} as const;
 
 export interface MatchRewardsReader {
   matchId(): string | null;
@@ -16,18 +26,23 @@ export function matchRewardsHtml(
   loading: boolean,
   failed: boolean,
 ): string {
-  const materials = new Map<string, { name: string; quantity: number }>();
+  const materials = new Map<string, { id: string; name: string; quantity: number }>();
   let xp = 0;
   let warrants = 0;
+  let sovereigns = 0;
+  let calculation: NonNullable<MetaMatchRewardsView['receipts'][number]['matchReward']> | undefined;
   const finds: string[] = [];
   const seen = new Set<string>();
+  const awards: MetaMatchRewardsView['receipts'][number][] = [];
   for (const receipt of view?.receipts ?? []) {
     if (seen.has(receipt.id)) continue;
     seen.add(receipt.id);
+    if (receipt.treasury || receipt.corpUnassigned) awards.push(receipt);
     for (const material of receipt.materials ?? []) {
       const key = `${material.materialId}:${material.soulbound}`;
       const name = t(`meta.material.${material.materialId}`);
       const row = materials.get(key) ?? {
+        id: material.materialId,
         name: material.soulbound ? t('end.rewards.personal', { name }) : name,
         quantity: 0,
       };
@@ -36,6 +51,19 @@ export function matchRewardsHtml(
     }
     xp += receipt.seasonXp ?? 0;
     warrants += receipt.warrants ?? 0;
+    sovereigns += receipt.sovereignsGranted ?? 0;
+    calculation ??= receipt.matchReward;
+    const grant = receipt.matchReward?.collectionReward;
+    const card = grant?.skillCard && cardRewardLabel(grant.skillCard);
+    if (card) finds.push(card);
+    if (grant?.pursuitRank) finds.push(tData('Interception Course') + ' · ' + grant.pursuitRank);
+    if (grant?.hero) finds.push(tData(data.heroes[grant.hero]?.name ?? grant.hero) + ' · ' +
+      (grant.copies ? t('collection.copies', { n: grant.copies }) : t('collection.shards', { n: grant.shards })));
+    if (grant?.scientist) finds.push(tData(data.scientists[grant.scientist]?.name ?? grant.scientist) + ' · ' +
+      t('collection.shards', { n: grant.scientistShards ?? 0 }));
+    if (grant?.hull) finds.push(displayUnit(grant.hull) + ' · ' + t('collection.shards', { n: grant.hullShards ?? 0 }));
+    const token = receipt.matchReward?.heroTokens;
+    if (token) finds.push(tData(data.heroes[token.hero]?.name ?? token.hero) + ' · ' + t('hero.star.tokens', { n: token.count }));
     if (receipt.drop) {
       const name =
         receipt.drop.kind === 'hull'
@@ -44,25 +72,59 @@ export function matchRewardsHtml(
       finds.push(t('end.rewards.find', { name }));
     }
   }
-  const row = (name: string, quantity: number) =>
-    `<li><span>${esc(name)}</span><b>+${esc(nfmt(quantity))}</b></li>`;
+  const tile = (name: string, quantity?: number, materialId?: string) =>
+    `<li class="es-reward-tile"><span>${materialId ? materialArt(materialId) : ''}${currencyHtml(name)}</span>${quantity === undefined ? '' : `<b>+${esc(nfmt(quantity))}</b>`}</li>`;
   const rows = [...materials.values()]
     .filter((m) => m.quantity > 0)
-    .map((m) => row(m.name, m.quantity));
-  if (xp > 0) rows.push(row(t('end.rewards.season-xp'), xp));
-  if (warrants > 0) rows.push(row(t('end.rewards.warrants'), warrants));
-  rows.push(...finds.map((name) => `<li><span>${esc(name)}</span></li>`));
+    .map((m) => tile(m.name, m.quantity, m.id));
+  if (xp > 0) rows.push(tile(t('end.rewards.season-xp'), xp));
+  if (warrants > 0) rows.push(tile(t('end.rewards.warrants'), warrants));
+  if (sovereigns > 0) rows.push(tile(t('end.rewards.sovereigns'), sovereigns));
+  rows.push(...finds.map(name => tile(name)));
+  const treasury = awards.map(({ treasury: award, corpUnassigned }) =>
+    award ? `<h3>${esc(t('corp.auto.result', { name: award.name }))}</h3><ul class="es-reward-grid">` +
+      Object.entries(award.amounts).map(([id, n]) => tile(t('meta.material.' + id), n, id)).join('') + '</ul>'
+      : corpUnassigned ? `<p class="es-note">${esc(t('corp.auto.solo'))}</p>` : '').join('');
   const status = failed
     ? t('end.rewards.unavailable')
     : loading && !view
       ? t('end.rewards.loading')
-      : !rows.length
-        ? t('end.rewards.none')
-        : !view?.finalReady
-          ? t('end.rewards.partial')
-          : '';
+      : calculation &&
+          (calculation.reason === 'inactive' || calculation.reason === 'no-contribution')
+        ? t(reasonKey[calculation.reason])
+        : !rows.length && !treasury
+          ? t('end.rewards.none')
+          : !view?.finalReady
+            ? t('end.rewards.partial')
+            : '';
+  const breakdown =
+    calculation && ['active', 'eliminated'].includes(calculation.reason)
+      ? [
+          t(reasonKey[calculation.reason]),
+          t('end.rewards.score-calculation', {
+            score: nfmt(calculation.score),
+            divisor: nfmt(calculation.scoreDivisor),
+            cap: nfmt(calculation.maxSovereigns),
+          }),
+          t('end.rewards.kill-calculation', {
+            base: calculation.baseWarrants,
+            kills: calculation.kills,
+            divisor: calculation.killsPerWarrant,
+            bonus: calculation.killWarrants,
+          }),
+          t('end.rewards.material-calculation', {
+            base: calculation.baseMaterials,
+            points: calculation.veteranPoints,
+            bonus: calculation.veteranMaterials,
+          }),
+          t('end.rewards.module-chance', { chance: Math.round(calculation.moduleChance * 100) }),
+        ]
+          .map((line) => `<p class="es-note">${currencyHtml(line)}</p>`)
+          .join('')
+      : '';
   return (
-    `<section class="es-run es-rewards"><h3>${rows.length ? t('end.rewards.title') : t('supply.title')}</h3><ul>${rows.join('')}</ul>` +
+    `<section class="es-run es-rewards"><h3>${rows.length ? t('end.rewards.title') : t('supply.title')}</h3>${rows.length ? `<ul class="es-reward-grid">${rows.join('')}</ul>` : ''}` +
+    treasury + breakdown +
     (status ? `<p class="es-note" role="status">${esc(status)}</p>` : '') +
     `<p class="es-note">${t('end.rewards.automatic')}</p><button type="button" class="es-btn btn-quiet" data-es="rewards-refresh"${loading ? ' disabled' : ''}>${t('end.rewards.refresh')}</button></section>`
   );

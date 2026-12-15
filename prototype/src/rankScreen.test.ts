@@ -63,10 +63,10 @@ describe('рейтинги — разметка доски', () => {
       rows: [{ rank: 1, name: 'Флот', score: 50, members: 7 }],
     }));
     expect(corps).toContain('7');
-    expect(corps).toContain('вл'); // влияние, а не опыт
+    expect(corps).toContain('<i>рейт</i>'); // рейтинг битв, а не опыт
     const players = boardHtml('players', view());
     expect(players).toContain('оп');
-    expect(players).not.toContain('вл');
+    expect(players).not.toContain('<i>рейт</i>');
   });
 
   it('гость видит ПРИЧИНУ, а не пустую доску: место живёт на аккаунте', () => {
@@ -152,11 +152,11 @@ describe('рейтинги — разговор с сервером', () => {
   });
 });
 
-// Подключение вкладки к хабу живёт в `main.ts`, у которого нет юнит-обвязки —
+// Подключение вкладки к хабу живёт у хаба (`hubScreen.ts`, REFM-220), у которого нет юнит-обвязки —
 // поэтому сканом исходника, как в cmdVisibility.test.ts. Без обновления при входе
 // на вкладку доска показывала бы прошлый снимок (или пустоту при первом открытии).
 describe('рейтинги — подключение вкладки к хабу', () => {
-  const src = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('./hubScreen.ts', import.meta.url), 'utf8');
 
   it('вход на вкладку «Рейтинги» перечитывает доски с сервера', () => {
     // `&& rank`: в архиве площадки экрана нет (`YAG-1.1c`), в остальных сборках он есть всегда.
@@ -166,5 +166,36 @@ describe('рейтинги — подключение вкладки к хабу
   it('панель вкладки — та же, что в разметке хаба', () => {
     expect(src).toContain("root: () => $('hp-rank')");
     expect(src).toContain("rank: 'hp-rank'");
+  });
+});
+
+describe('пьедестал и динамика рейтинга', () => {
+  it('выводит тройку один раз, оставляет равные места и разделяет переходы', () => {
+    const html = boardHtml('players', view({ rows: [
+      { name: 'A', rank: 1, score: 400, change: 8, corpId: 'c1', corpName: 'A&B', emblemId: 'wolf' },
+      { name: 'B', rank: 1, score: 400, change: -1 },
+      { name: 'C', rank: 3, score: 300, change: 0 },
+      { name: 'D', rank: 4, score: 100 },
+    ], me: EMPTY_BOARD.me }));
+    expect(html.match(/ rk-card"/g)).toHaveLength(3);
+    expect(html.match(/data-place="1"/g)).toHaveLength(2);
+    expect(html).not.toContain('rk-podium center');
+    expect(html.match(/data-profile="A"/g)).toHaveLength(1);
+    expect(html).toContain('data-rk-corp="c1"');
+    expect(html).toContain('data-corp-emblem="wolf"');
+    expect(html).toContain('aria-label="A&amp;B"');
+    expect(html).toContain('↑8');
+    expect(html).toContain('↓1');
+    expect(html.match(/class="rk-delta/g)).toHaveLength(2);
+  });
+  it('у корпорации на пьедестале есть герб и ссылка в карточку', () => {
+    const html = boardHtml('corps', view({ rows: [
+      { name: 'Флот', rank: 1, score: 1050, members: 8, corpId: 'c1', emblemId: 'anchor' },
+    ], me: EMPTY_BOARD.me }));
+    expect(html).toContain('data-corp-emblem="anchor"');
+    expect(html).toContain('data-rk-corp="c1"');
+    expect(html).not.toContain('data-profile=');
+    expect(html).not.toContain('rk-delta');
+    expect(html).toContain('type="search"');
   });
 });

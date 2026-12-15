@@ -135,6 +135,19 @@ function headOn(mine: string, theirs: string, target: string | FleetEdge = 'B'):
 }
 
 describe('ROADS-8 — победитель боя на дороге продолжает марш', () => {
+  it.each([{ to: 'B' }, { toEdge: { from: 'D', to: 'B', t: 0.8 } }])(
+    'после перехвата на дороге сохраняет признак атаки до цели %o', (target) => {
+      let s = world();
+      put(s, 'f1', 'p1', 'D', 'brute');
+      put(s, 'g1', 'p2', 'B', 'scout');
+      s = act(s, 'p1', 'fleet.move', { fleetId: 'f1', ...target, attackApproach: true }, 0).state;
+      s = move(s, 'g1', 'p2', 'D', 0).state;
+      const fought = until(s, 15);
+      expect(count(fought.events, 'battle.resolved')).toBe(1);
+      expect(fought.state.fleets.f1?.movement?.attackApproach).toBe(true);
+    },
+  );
+
   it('встреча на полосе: победитель доходит до своей цели', () => {
     // Разведчик гибнет первым залпом — бой начинается и кончается в миг встречи.
     const fought = until(headOn('brute', 'scout'), 15);
@@ -145,6 +158,7 @@ describe('ROADS-8 — победитель боя на дороге продол
     expect(winner.battleId ?? null).toBeNull();
     expect(winner.resume).toBeUndefined(); // запомненный марш израсходован
     expect(winner.movement?.to).toBe('B');
+    expect(winner.movement?.attackApproach).toBeUndefined();
     expect(winner.movement?.departedAt).toBe(15 * HOUR); // с места встречи, без простоя
     // Остаток пути — 150 единиц: мир B на 30-м часу, как и был бы без встречи.
     const home = until(fought.state, 30);

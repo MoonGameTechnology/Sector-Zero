@@ -43,6 +43,7 @@ const kernel = createKernel([movementModule, combatModule, captureOnArrivalModul
 
 function planet(id: string, owner: string | null, x: number, y: number, links: string[]): Planet {
   return {
+    kind: 'asteroid',
     id,
     owner,
     position: { x, y },

@@ -66,7 +66,7 @@ describe('/decisions — контракт общей папки', () => {
     const offenders: string[] = [];
     for (const f of files) {
       for (const spec of importSpecifiers(read(f))) {
-        if (/(^|\/)prototype\//.test(spec)) offenders.push(`${f} → ${spec}`);
+        if (/(^|\/)game-client\//.test(spec)) offenders.push(`${f} → ${spec}`);
       }
     }
     expect(

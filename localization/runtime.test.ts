@@ -8,8 +8,8 @@ import { t, tData, lookup, hasKey, LOCALE } from './runtime';
 
 describe('рантайм локализации — t/lookup/tData', () => {
   it('находит заведённый ключ', () => {
-    expect(lookup('welcome.title')).toBe('VOID DOMINION');
-    expect(t('welcome.title')).toBe('VOID DOMINION');
+    expect(lookup('welcome.title')).toBe('AVERION');
+    expect(t('welcome.title')).toBe('AVERION');
   });
 
   it('подставляет {vars}', () => {

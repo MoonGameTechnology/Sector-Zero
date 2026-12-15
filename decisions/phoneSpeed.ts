@@ -10,6 +10,10 @@
  *    «▶▶▶».
  * 2. **На паузе — «‖» и слово «Пауза»:** множитель на паузе ничего не значит, а одинокий
  *    «‖» легко принять за кнопку, а не за состояние.
+ * 4. **Пауза, которую снимает «Продолжить», — сама кнопка «▶ Продолжить»** (аудит интерфейса
+ *    2026-11-20, пункт 13; решение владельца 2026-11-22): «‖ Пауза» внизу рядом с «▶ Продолжить»
+ *    вверху читались как две разные команды. Одиночная партия на паузе показывает одно
+ *    действие — внизу, под большим пальцем; нажатие продолжает, а не раскрывает ряд.
  * 3. **Темп — по скорости мира, а не по подсветке ряда:** правда о паузе — скорость мира, а
  *    подсветку ряда игра двигает отдельно. Скорость, которой нет в ряду, читается как «▶»:
  *    мир идёт, и кнопка не врёт о паузе.
@@ -28,6 +32,8 @@ export interface SpeedFace {
   readonly mult: string;
   /** Пауза: вместо множителя — слово «Пауза» (правило 2). */
   readonly paused: boolean;
+  /** Кнопка сама продолжает партию: «▶ Продолжить» (правило 4). Нет поля — не продолжает. */
+  readonly resume?: true;
 }
 
 /** Скорости кнопок темпа в ряду; `dev` — только у дев-забега. */
@@ -47,10 +53,12 @@ export function tempoOf(speed: number, rates: TempoRates): Tempo | null {
 
 /**
  * Что написать на кнопке. `tempo` — из `tempoOf` (`null` — скорости нет в ряду, правило 3),
- * `mult` — множитель партии, `null` — множителей нет (забег).
+ * `mult` — множитель партии, `null` — множителей нет (забег). `resumable` — паузу снимает
+ * «Продолжить» одиночной партии (правило 4).
  */
-export function speedFace(tempo: Tempo | null, mult: number | null): SpeedFace {
+export function speedFace(tempo: Tempo | null, mult: number | null, resumable = false): SpeedFace {
   const paused = tempo === 'pause';
+  if (paused && resumable) return { glyph: GLYPH.play, mult: '', paused: false, resume: true };
   const shownMult = !paused && mult !== null && Number.isFinite(mult) && mult > 0;
   return { glyph: GLYPH[tempo ?? 'play'], mult: shownMult ? `×${mult}` : '', paused };
 }

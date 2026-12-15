@@ -2,7 +2,7 @@
  * Соло-драйверы: что клиент делает ЗА мир, пока сервер не играет (REFM-26).
  *
  * В сетевом матче всё это делает сервер — он владеет часами, боем и каждым соперником.
- * В одиночном матче некому, поэтому кадр прототипа сам подталкивает мир: ходы ИИ,
+ * В одиночном матче некому, поэтому кадр одиночной игры сам подталкивает мир: ходы ИИ,
  * авто-штурм, столкновения флотов, авто-отступление и цепочки приказов. Удерживаемый
  * патруль шаттлов (SHU-6.6) в этот список не входит: его поднимает событие ядра.
  *
@@ -18,7 +18,7 @@
  * хозяин отдаёт оба, и драйверы проверяются на настоящем состоянии без DOM.
  */
 import type { Action, Fleet, GameState } from '../../packages/shared-core/src/index';
-import { autoRetreatDue, beaconSentinels, isMineFleet, RELAY_POST_TRAIT, shipsEngaged } from '../../packages/shared-core/src/index';
+import { autoRetreatDue, beaconSentinels, getStance, isMineFleet, RELAY_POST_TRAIT, shipsEngaged } from '../../packages/shared-core/src/index';
 import type { AiProfile } from './ai';
 import type { StewardPosture } from './stewardScreen';
 import { StaggeredAi } from './aiScheduler';
@@ -45,10 +45,12 @@ export const AI_STEP_MS = 2 * HOUR;
  * Ключ памяти проб авто-штурма: «этот флот в этом часе мира, на этой орбите, над
  * миром этого владельца». Проба стоит прогона редьюсера, а цикл гоняется каждый кадр,
  * поэтому обречённую пару «орбита → штурм» запоминаем и не пережимаем; сменился час,
- * орбита или владелец мира — ключ другой, и попытка повторится.
+ * орбита или владелец мира — ключ другой, и попытка повторится. Час — номер часа мира,
+ * а не миг: миг меняется каждый кадр, и с ним память не срабатывала никогда (на FFA-20
+ * к 22-му дню пробы стоили ~90 мс каждого кадра).
  */
 export function autoProbeKey(f: Fleet, now: number, hereOwner: string | null): string {
-  return `${now}|${f.orbit ?? ''}|${f.location ?? ''}|${hereOwner ?? ''}`;
+  return `${Math.floor(now / HOUR)}|${f.orbit ?? ''}|${f.location ?? ''}|${hereOwner ?? ''}`;
 }
 
 /** Что драйверы берут у клиента. Состоянием и путями приказов они не владеют. */
@@ -86,6 +88,8 @@ export interface SoloDrivers {
 export function initSoloDrivers(host: SoloHost): SoloDrivers {
   /** Обречённые пары «орбита → штурм»: id флота → ключ состояния. */
   const probed = new Map<string, string>();
+  /** Пары флотов, которых ядро не свело в бой: пара → ключ (час мира, узел, отношения). */
+  const unclashed = new Map<string, string>();
   const ai = new StaggeredAi<Action[]>(AI_STEP_MS);
 
   /** Свой приказ идёт своим путём, чужой — локально: в сети первый уходит на сервер. */
@@ -155,6 +159,15 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
     // Пост сети Роя (большой ретранслятор) держит связь, а не штурмует мир, где стоит.
     const post = (f: Fleet): boolean =>
       f.units.some((u) => data.units[u.unit]?.traits.includes(RELAY_POST_TRAIT) ?? false);
+    // Кто стоит на каждом узле живыми отрядами, кроме мин, — одним проходом: проверка «есть
+    // ли здесь враг» перебирала все флоты карты на каждый флот у чужого мира.
+    const ownersAt = new Map<string, Set<string>>();
+    for (const g of Object.values(s.fleets)) {
+      if (g.location == null || !g.units.some((u) => u.count > 0) || isMineFleet(g, data)) continue;
+      const owners = ownersAt.get(g.location);
+      if (owners) owners.add(g.owner);
+      else ownersAt.set(g.location, new Set([g.owner]));
+    }
     for (const f of Object.values(s.fleets)) {
       if (f.location == null || f.movement || f.battleId) continue;
       if (sentinels.has(f.id) || post(f) || isMineFleet(f, data)) continue;
@@ -165,10 +178,8 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
       const here = s.planets[f.location];
       if (!here || here.owner === f.owner) continue; // свой мир штурмовать нечего
       // Мина (SM-3.6) захвату не мешает — как и в ядре (`captureOnArrival`).
-      const enemyHere = Object.values(s.fleets).some(
-        (g) => g.owner !== f.owner && g.location === f.location && g.units.some((u) => u.count > 0) &&
-          !isMineFleet(g, data),
-      );
+      const owners = ownersAt.get(f.location);
+      const enemyHere = owners !== undefined && owners.size > (owners.has(f.owner) ? 1 : 0);
       if (enemyHere) continue; // ПОЛИТИКА клиента: дать орбитальному бою утихнуть
       // RULES-1. Выше — только политика; ПРАВИЛА (захватываемая провинция, дипломатия,
       // наличие десанта) называет ядро. Проверяется вся ПАРА «низкая орбита → штурм»:
@@ -200,19 +211,38 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
     const s = host.state();
     const me = host.me();
     const fleets = Object.values(s.fleets);
+    // Пару ищем только среди флотов того же узла: перебор всех пар карты стоил кадру
+    // ~2 мс на FFA-50. Флоты узла идут в порядке карты, поэтому и пары — тем же порядком.
+    const atNode = new Map<string, Fleet[]>();
+    for (const g of fleets) {
+      if (!g.location) continue;
+      const here = atNode.get(g.location);
+      if (here) here.push(g);
+      else atNode.set(g.location, [g]);
+    }
     for (const f of fleets) {
       if (!f.location || f.movement || shipsEngaged(s, f)) continue;
       // Мина (SM-3.6) — не противник в бою: «Атака» по ней — подрыв, и сводить с ней
       // стоящий рядом флот каждый кадр значило бы взрывать его заряд за зарядом.
       if (isMineFleet(f, data)) continue;
-      for (const g of fleets) {
+      for (const g of atNode.get(f.location)!) {
         if (g.id <= f.id) continue; // пара обрабатывается один раз
         if (!g.location || g.movement || shipsEngaged(s, g) || isMineFleet(g, data)) continue;
         if (f.owner === g.owner || f.location !== g.location) continue;
-        // Бой начинается со стороны игрока, если он в паре есть.
-        const myFleet = f.owner === me ? f : g.owner === me ? g : f;
-        const foeFleet = myFleet === f ? g : f;
-        host.applyLocal(engageFleet(myFleet.owner, myFleet.id, foeFleet.id));
+        // The solo fallback may order an opponent to engage, never the human player's fleet.
+        const attacker = f.owner === me ? g : f;
+        const defender = attacker === f ? g : f;
+        // Отказ ядра (чаще всего стороны не во вражде: в FFA все начинают в мире) стоит
+        // прогона редьюсера, а цикл гоняется каждый кадр. Отвергнутую пару не пережимаем:
+        // повтор — в новом часе мира, на другом узле или когда сменились отношения сторон.
+        const pair = `${f.id}|${g.id}`;
+        const key = `${Math.floor(s.time / HOUR)}|${f.location}|${getStance(s, f.owner, g.owner)}`;
+        if (unclashed.get(pair) === key) continue;
+        host.applyLocal(engageFleet(attacker.owner, attacker.id, defender.id));
+        const after = host.state();
+        const engaged = after.fleets[attacker.id];
+        if (!engaged || !shipsEngaged(after, engaged)) unclashed.set(pair, key);
+        else unclashed.delete(pair);
       }
     }
   }
@@ -249,6 +279,7 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
     reset: () => {
       ai.reset(host.state().time);
       probed.clear();
+      unclashed.clear();
     },
   };
 }

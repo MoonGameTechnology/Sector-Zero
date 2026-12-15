@@ -1,5 +1,5 @@
 /**
- * ONB-4 · Codex/help index — makes the prototype's existing reference corpus
+ * ONB-4 · Codex/help index — makes the in-game reference material
  * FINDABLE. The single-article renderer (`codexHtml`/`openCodex` in main.ts)
  * already knows every unit and building; this module builds a flat, searchable
  * index over them plus a small glossary of the genre's tricky terms (async,
@@ -40,6 +40,8 @@ export interface GlossaryArticle {
 
 /** The genre's hard concepts as one-screen articles — the "learn the term" layer. */
 export const GLOSSARY: GlossaryArticle[] = [
+  { id: 'signature', titleKey: 'codex.row.signature', bodyKey: 'production.term.signature', tags: ['signature', 'сигнатура', 'заметность'] },
+  { id: 'radar', titleKey: 'codex.row.radar', bodyKey: 'production.term.radar', tags: ['radar', 'радар', 'обнаружение'] },
   {
     id: 'async',
     titleKey: 'codex.term.async.title',
@@ -134,7 +136,7 @@ export const GLOSSARY: GlossaryArticle[] = [
 
 interface CodexData {
   units: Record<string, { domain?: string; line?: string; traits?: string[] }>;
-  buildings: Record<string, { name: string; produces?: Record<string, number> }>;
+  buildings: Record<string, { name: string; produces?: Record<string, number>; retired?: boolean }>;
 }
 
 /** A stable English label for a unit id ('strike_carrier' → 'strike carrier'). */
@@ -163,6 +165,7 @@ export function buildCodexIndex(
     });
   }
   for (const [id, def] of Object.entries(data.buildings)) {
+    if (def.retired) continue;
     entries.push({
       key: 'b:' + id,
       title: def.name,

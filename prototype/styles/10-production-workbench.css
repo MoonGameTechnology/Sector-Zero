@@ -1,0 +1,547 @@
+/* Shared production/card interaction language. Touch targets remain 44px. */
+:is(#constructor,#heroes) .cnbox {
+  width: min(1100px, 100%);
+  max-height: calc(100dvh - 24px);
+  gap: 6px;
+  padding: 10px;
+  box-sizing: border-box;
+}
+:is(#constructor,#heroes) .cn-head {
+  padding: 0 0 6px;
+  gap: 6px;
+}
+:is(#constructor,#heroes) .cn-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+:is(#constructor,#heroes) .cn-tab {
+  min-height: 44px;
+  padding: 6px 10px;
+  flex: 1 0 auto;
+}
+:is(#constructor,#heroes) #constructorbody {
+  min-height: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+:is(#constructor,#heroes) .cn-grid {
+  gap: 8px;
+  padding: 0;
+}
+:is(#constructor,#heroes) .cn-hulls {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+:is(#constructor,#heroes) .pw-hull-tile {
+  position: relative;
+  min-width: 0;
+  border: 1px solid #264550;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #081c27;
+}
+:is(#constructor,#heroes) .pw-hull-tile .cn-hbtn {
+  width: 100%;
+  margin: 0;
+  padding: 6px 48px 6px 6px;
+  min-height: 70px;
+  border: 0;
+  border-radius: 0;
+}
+:is(#constructor,#heroes) .pw-hull-tile > .pw-info {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+}
+.pw-info {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  padding: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #a1d5dc;
+  cursor: pointer;
+}
+.pw-info svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+.pw-info:focus-visible,
+.pw-info:hover {
+  outline: 2px solid #36d3df;
+  outline-offset: -2px;
+}
+.pw-requirements {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  font-size: var(--fs-caption);
+  color: #f0c879;
+  border-left: 2px solid #c79244;
+  background: #15232a;
+}
+.pw-requirements button {
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid #47606b;
+  border-radius: 6px;
+  color: #8aebf1;
+  background: #0b2731;
+  cursor: pointer;
+  text-align: left;
+}
+.pw-requirements p,
+.pw-requirements .bw-why {
+  margin: 0;
+}
+.pw-order-block {
+  font-size: var(--fs-caption);
+  color: #f0c879;
+}
+.pw-anchor {
+  outline: 2px solid #37d4dd;
+  outline-offset: -2px;
+  scroll-margin: 12px;
+}
+.pw-section {
+  margin: 6px 0;
+  border: 1px solid #305360;
+  border-radius: 10px;
+  padding: 0 10px;
+}
+.pw-section > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+.pw-section > summary:after {
+  content: '›';
+  margin-left: auto;
+  color: #51d8e0;
+}
+.pw-section[open] > summary:after {
+  transform: rotate(90deg);
+}
+.pw-unlock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--fs-body);
+}
+:is(#constructor,#heroes) .pw-bays {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
+  gap: 4px;
+  padding: 6px 0;
+}
+:is(#constructor,#heroes) .pw-bays .cn-bay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+  padding: 6px;
+  gap: 4px;
+  border: 1px solid #3b6570;
+  border-radius: 8px;
+}
+:is(#constructor,#heroes) .pw-bays .cn-bd {
+  display: none;
+}
+:is(#constructor,#heroes) .cn-bay .cn-bn {
+  font-size: var(--fs-caption);
+}
+:is(#constructor,#heroes) .cn-art .cn-callout {
+  display: none;
+}
+:is(#constructor,#heroes) .cn-order {
+  padding: 6px;
+  gap: 6px;
+}
+:is(#constructor,#heroes) .cn-mod {
+  min-width: 0;
+  padding: 6px;
+  gap: 4px;
+}
+:is(#constructor,#heroes) .bw-item {
+  margin: 6px 0;
+  padding: 8px;
+  cursor: default;
+}
+:is(#constructor,#heroes) .bw-ih {
+  gap: 6px;
+}
+:is(#constructor,#heroes) .bw-ih b {
+  font-size: var(--fs-body);
+  flex: 1;
+  min-width: 0;
+}
+:is(#constructor,#heroes) .bw-fx,
+:is(#constructor,#heroes) .bw-foot {
+  margin-top: 4px;
+  font-size: var(--fs-caption);
+}
+:is(#constructor,#heroes) .bw-scroll {
+  overflow: visible;
+  padding: 0;
+}
+:is(#constructor,#heroes) .bw-top {
+  padding: 4px 0;
+}
+:is(#constructor,#heroes) .bw-list {
+  padding: 0;
+}
+@media (max-width: 700px) {
+  :is(#constructor,#heroes) .cnbox {
+    width: 100%;
+    height: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding: 8px;
+  }
+  :is(#constructor,#heroes) .cn-grid {
+    display: flex;
+    flex-direction: column;
+  }
+  :is(#constructor,#heroes) .cn-hulls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :is(#constructor,#heroes) .cn-card,
+  :is(#constructor,#heroes) .cn-side,
+  :is(#constructor,#heroes) .cn-slot {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  :is(#constructor,#heroes) .cn-hull .ship-portrait {
+    max-height: 170px;
+    object-fit: contain;
+  }
+  :is(#constructor,#heroes) .cn-order {
+    flex-shrink: 0;
+    max-height: 35dvh;
+    overflow: auto;
+  }
+  :is(#constructor,#heroes) .bw-ih {
+    flex-wrap: wrap;
+  }
+  :is(#constructor,#heroes) .bw-ih .bw-take {
+    margin-left: auto;
+    min-height: 44px;
+  }
+  :is(#constructor,#heroes) .cn-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  :is(#constructor,#heroes) .cn-tab {
+    min-width: 0;
+    font-size: var(--fs-caption);
+    padding: 4px;
+  }
+  #codex .cxbox {
+    width: calc(100% - 16px);
+    padding: 12px;
+    max-height: calc(100dvh - 24px);
+    overflow: auto;
+    box-sizing: border-box;
+  }
+}
+.module-pictogram {
+  display: inline-flex;
+  vertical-align: middle;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  color: #52d9e7;
+}
+.module-pictogram svg {
+  width: 100%;
+  height: 100%;
+}
+:is(#constructor,#heroes) .pw-flagships {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+:is(#constructor,#heroes) .pw-flagship {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 2px solid transparent;
+  background: #0b222e;
+  color: #c6e5ec;
+  border-radius: 10px;
+  cursor: pointer;
+}
+:is(#constructor,#heroes) .pw-flagship.on {
+  border-color: #42d3e0;
+  background: #12343e;
+}
+.pw-flagship .ship-portrait {
+  width: 100%;
+  max-height: 140px;
+  object-fit: contain;
+}
+.pw-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  font-size: var(--fs-caption);
+}
+.pw-better {
+  color: #5be3ac;
+}
+.pw-worse {
+  color: #ff8c8c;
+}
+:is(#constructor,#heroes) .pw-income {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  font-size: var(--fs-caption);
+  color: #91cbd2;
+}
+.pw-paused {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  background: #0d2630;
+  color: #7acbd2;
+  text-align: left;
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+.pw-job {
+  --close-ink: var(--red);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.pw-job b,
+.pw-job > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.pw-job button:not(.btn-x) {
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  color: #a0cad0;
+}
+.pw-job progress {
+  width: 100%;
+  height: 4px;
+  accent-color: #38d0dc;
+}
+:is(#constructor,#heroes) .hx-bays,
+:is(#constructor,#heroes) .ha-ability-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 6px;
+}
+:is(#constructor,#heroes) .hx-bay,
+:is(#constructor,#heroes) .hx-row {
+  padding: 8px;
+  margin: 0;
+  min-width: 0;
+}
+:is(#constructor,#heroes) .hx-note {
+  font-size: var(--fs-caption);
+  margin: 4px 0;
+}
+
+.module-pictogram.slot-weapon {
+  color: #ffbc73;
+}
+.module-pictogram.slot-defense {
+  color: #79c6f8;
+}
+.module-pictogram.slot-utility {
+  color: #65deb7;
+}
+
+body:not(.hub-open) #codex {
+  z-index: 48;
+}
+#tech {
+  z-index: 49;
+}
+/* Queue receipts stay mounted during workbench repaints; they never intercept a tap. */
+#queue-notice {
+  position: fixed;
+  z-index: 50;
+  top: calc(env(safe-area-inset-top) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  padding: 8px 14px;
+  border: 1px solid var(--line-hi);
+  border-radius: 6px;
+  background: #071b24;
+  color: var(--fg);
+  text-align: center;
+  pointer-events: none;
+}
+:is(#constructor,#heroes) .pw-content {
+  min-width: 0;
+}
+:is(#constructor,#heroes) .cn-tabs.pw-subtabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+:is(#constructor,#heroes) .cn-tabs.pw-subtabs .cn-tab {
+  flex: 1;
+  min-width: 0;
+}
+:is(#constructor,#heroes) .cn-order {
+  max-height: 180px;
+}
+:is(#constructor,#heroes) .cn-oworld:empty {
+  display: none;
+}
+:is(#constructor,#heroes) .cn-plan {
+  width: 100%;
+  margin: 4px 0;
+}
+@media (max-width: 700px) {
+  body.mobile-ui :is(#constructor,#heroes) {
+    padding: 0;
+    bottom: 68px;
+  }
+  body.mobile-ui :is(#constructor,#heroes) .cnbox {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    padding: 8px;
+    border-radius: 0;
+  }
+  body.mobile-ui :is(#constructor,#heroes) #constructorbody {
+    display: block;
+    min-height: 140px;
+    flex: 1 1 0;
+  }
+  body.mobile-ui :is(#constructor,#heroes) .cn-order {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-height: 140px;
+    padding: 6px;
+  }
+  body.mobile-ui :is(#constructor,#heroes) .cn-oprice {
+    font-size: var(--fs-caption);
+  }
+  body.mobile-ui :is(#constructor,#heroes) .cn-ogo {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+  }
+  body.mobile-ui :is(#constructor,#heroes) .cn-build {
+    flex: 1;
+    min-height: 44px;
+  }
+}
+:is(#constructor,#heroes) .cn-hulls {
+  align-items: start;
+}
+:is(#constructor,#heroes) .bw-tabs {
+  display: grid;
+  /* Ширина по слову: длинная «Инфраструктура» берёт место у короткого «Все», а не рвётся
+     посреди слова (аудит интерфейса 2026-11-20). */
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  gap: 3px;
+  overflow: visible;
+}
+:is(#constructor,#heroes) .bw-tab {
+  min-width: 0;
+  padding: 4px;
+  font-size: var(--fs-caption);
+}
+
+.module-pictogram {
+  position: relative;
+}
+.module-pictogram small {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  color: #e1faff;
+  background: #071c26;
+  font-size: var(--fs-caption);
+  line-height: 12px;
+  padding: 0 2px;
+}
+.pw-resource.pw-better .rcost {
+  color: #5be3ac;
+}
+.pw-resource.pw-worse .rcost {
+  color: #ff8c8c;
+}
+
+:is(#constructor,#heroes) .hx-bay[class*='r-'],
+:is(#constructor,#heroes) .hx-row[class*='r-'] {
+  border: 1px solid var(--rar, #355967);
+}
+
+@media (max-width: 600px) {
+  :is(#constructor,#heroes) .cn-tab,
+  :is(#constructor,#heroes) .bw-tab {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-caption);
+    padding: 5px 3px;
+  }
+  :is(#constructor,#heroes) .bw-tab {
+    overflow-wrap: normal;
+  }
+  :is(#constructor,#heroes) .bw-top {
+    display: none;
+  }
+}
+
+:is(#constructor,#heroes) .pw-bays .cn-bay {
+  position: relative;
+}
+:is(#constructor,#heroes) .pw-bays .cn-bay.filled {
+  border-color: var(--rar, var(--line-hi));
+  border-top-width: 3px;
+}
+:is(#constructor,#heroes) .pw-bays .cn-bay.sel {
+  box-shadow: inset 0 0 0 1px var(--cyan);
+}
+:is(#constructor,#heroes) .pw-bays .cn-tx {
+  position: absolute;
+  right: 0;
+  top: 0;
+  min-width: 44px;
+  min-height: 44px;
+}

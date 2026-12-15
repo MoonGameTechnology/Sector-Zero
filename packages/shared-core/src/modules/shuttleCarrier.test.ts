@@ -43,7 +43,7 @@ const data: GameData = parseGameData({
       faction: 'x',
       traits: ['shuttle'],
       // speed 100 единиц карты в час, радиус 180.
-      stats: { attack: 12, defense: 3, speed: 100, hp: 10, strikeRange: 180, fuel: 2, rearmRounds: 2 },
+      stats: { attack: 12, defense: 3, speed: 100, hp: 10, strikeRange: 180 },
     },
   },
   factions: {},
@@ -149,7 +149,7 @@ const ashore = (s: GameState, id = 'HOME'): number => machines(s.planets[id]?.ha
 function load(state: GameState, n: number, fleetId = 'CV'): GameState {
   let s = state;
   for (let i = 1; i <= n; i++) s = apply(s, loadOne(`sq:${i}`, fleetId));
-  return s;
+  return advance(s, 0.5);
 }
 
 /** Перегнать носитель на плацдарм — «вдали от своих миров», как просит кирпич. */
@@ -159,6 +159,38 @@ function deploy(s: GameState): GameState {
 }
 
 describe('носитель — перегрузка челноков (правила 1–2)', () => {
+  it('boarding reserves the squadron and its hold space until exactly half a game hour', () => {
+    const s = world();
+    const started = apply(s, loadOne());
+    expect(aboard(started)).toBe(0);
+    expect(ashore(started)).toBe(3);
+    expect(code(started, loadOne())).toBe('E_FLEET_BUSY');
+    expect(code(started, act('shuttle.strike', { planetId: 'HOME', squadronId: 'sq:1', targetFleetId: 'E1' }))).toBe('E_FLEET_BUSY');
+    const rebase = act('shuttle.relocate', { planetId: 'HOME', squadronId: 'sq:1', toFleetId: 'CV' });
+    expect(apply(s, rebase).fleets.CV!.aircraftLoading).toEqual(started.fleets.CV!.aircraftLoading);
+    expect(started.fleets.CV!.aircraftLoading).toMatchObject([{ count: 1, startAt: 0, doneAt: 1_800_000 }]);
+    const before = kernel.advanceTo(started, { now: 1_799_999, data });
+    if (!before.ok) throw new Error(before.code);
+    expect(aboard(before.state)).toBe(0);
+    const completed = kernel.advanceTo(JSON.parse(JSON.stringify(before.state)), { now: 1_800_000, data });
+    if (!completed.ok) throw new Error(completed.code);
+    expect(aboard(completed.state)).toBe(1);
+    expect(completed.state.fleets.CV!.aircraftLoading).toBeUndefined();
+    expect(completed.events.filter((e) => e.type === 'shuttle.loaded')).toHaveLength(1);
+    const fast = kernel.applyAction(s, loadOne(), { now: 0, data, config: { timeScale: 24 } });
+    if (!fast.ok) throw new Error(fast.code);
+    expect(fast.state.fleets.CV!.aircraftLoading![0]!.doneAt).toBe(75_000);
+  });
+
+  it('losing the berth leaves the squadron in port', () => {
+    const s = apply(world(), loadOne());
+    s.fleets.CV!.location = 'FWD';
+    const cancelled = advance(s, 0.5);
+    expect(aboard(cancelled)).toBe(0);
+    expect(ashore(cancelled)).toBe(3);
+    expect(cancelled.fleets.CV!.aircraftLoading).toBeUndefined();
+  });
+
   it('челноки переходят из порта на борт и обратно', () => {
     let s = load(world(), 2);
     expect(aboard(s)).toBe(2);
@@ -224,20 +256,15 @@ describe('носитель — вылет и возврат (правила 3–
     expect(aboard(s)).toBe(2);
   });
 
-  it('топливо и перезарядка живут у НОСИТЕЛЯ, как у порта', () => {
-    // Грузим три: два уходят в вылеты, третий остаётся на борту — иначе пустой ангар
-    // отобьёт третий приказ раньше топлива (`E_NOT_ENOUGH`), и проверять было бы нечего.
+  it('у НОСИТЕЛЯ нет общего запаса вылетов, как и у порта: взлетают все три эскадры', () => {
+    // Решение владельца 2026-11-17: запас вылетов базы снят.
     let s = deploy(load(world(), 3));
     const strike = (n: number): Action =>
       act('shuttle.strike', { fleetId: 'CV', squadronId: `sq:${n}`, targetFleetId: 'E1' });
     s = apply(s, strike(1));
-    expect(s.fleets.CV?.sortie?.fuel).toBe(1);
     s = apply(s, strike(2));
-    expect(s.fleets.CV?.sortie).toEqual({ fuel: 0, rearming: 2 });
-    expect(code(s, strike(3))).toBe('E_NO_FUEL');
-    s = advance(s, 4); // вылеты вернулись, перезарядка отсчиталась
-    expect(s.fleets.CV?.sortie?.fuel).toBe(2);
     expect(code(s, strike(3))).toBe(null);
+    expect(s.fleets.CV?.sortie).toBeUndefined();
   });
 
   // Своя база в дальности перелёта нашлась бы — эскадра села бы на неё (SHU-6.4,

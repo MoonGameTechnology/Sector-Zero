@@ -20,7 +20,7 @@ import type { Action, GameState } from '../../packages/shared-core/src/index';
 import { runAiSeats } from '../../decisions/runAiSeats';
 import { pirateEncounter } from '../../decisions/pirateEncounter';
 import { objectiveProgress, shownObjectives } from '../../decisions/missionObjectives';
-import { sensorCoverage, playablePlayerIds } from '../../packages/shared-core/src/index';
+import { sensorCoverage, playablePlayerIds, seedRng } from '../../packages/shared-core/src/index';
 import { RUN_SPINE_HOURS, RUN_TAIL_HOURS, RUN_TRAVEL_SPEED } from '../../decisions/runTempo';
 import { freshSectorZeroProgress, prepareSectorZeroRun } from '../../decisions/sectorZeroProgress';
 import type { RunDifficulty } from '../../decisions/runDifficulty';
@@ -298,10 +298,11 @@ describe('pirates teach the first fight on the actual PvE map', () => {
 describe('глава I: простая оборона доходит до вердикта (PVR-2.5)', () => {
   afterEach(disarmRun);
 
-  function defend(difficulty: RunDifficulty): { state: GameState; endedAtHour?: number } {
+  function defend(difficulty: RunDifficulty, seed?: string): { state: GameState; endedAtHour?: number } {
     armRun();
     // Старт — тот, что получает игрок этой сложности (PVR-6.32), а не базовый карты.
     let s: GameState = prepareSectorZeroRun(pveState(data, 0, difficulty), freshSectorZeroProgress(data), data);
+    if (seed !== undefined) s.rng = seedRng(seed);
     const home = 'home_a';
     const apply = (a: Action): void => {
       const out = order(s, a, s.time);
@@ -323,8 +324,8 @@ describe('глава I: простая оборона доходит до вер
       s = advance(s, hour * HOUR).state;
       if (s.match.status === 'ended') return { state: s, endedAtHour: hour };
       const r = s.players.p1!.resources;
-      if ((r.metal ?? 0) >= 55 && (r.credits ?? 0) >= 15) apply(buildUnit('p1', home, 'heavy_infantry', 1));
-      else if ((r.metal ?? 0) >= 15) apply(buildUnit('p1', home, 'militia', 1));
+      if ((r.metal ?? 0) >= 55 && (r.credits ?? 0) >= 15 && (r.food ?? 0) >= 15) apply(buildUnit('p1', home, 'heavy_infantry', 1));
+      else if ((r.metal ?? 0) >= 15 && (r.food ?? 0) >= 5) apply(buildUnit('p1', home, 'militia', 1));
       drivers.runAI();
       drivers.autoEngage();
       drivers.checkFleetClashes();
@@ -332,13 +333,11 @@ describe('глава I: простая оборона доходит до вер
     return { state: s };
   }
 
-  it('против обычного Роя простая оборона выстаивает главу I (PVR-6.32)', () => {
-    // Решение владельца 2026-09-26: на обычном Рое старт главы I — гарнизон дома 6 вместо
-    // 9 и +3 крейсера (`difficultyStart` карты). С базовым стартом эта же оборона падала
-    // на 40-м часу: после PVR-6.28 четыре группы Роя сходились к дому разом (34–37-й час),
-    // и ~73 десантника ломали гарнизон в 24. Флот у дома сбивает часть десанта на орбите.
-    // Обещание «простая оборона проходит главу I» вернулось — но только на обычном Рое.
-    const { state, endedAtHour } = defend('weak');
+  it.each([undefined, 'combat-echelons-alt'])('простая оборона проходит обычный Рой: seed %s', (seed) => {
+    // HP-dependent replies weaken the original opening force. The ordinary
+    // difficulty receives eight cruisers in p1_2 (formerly five); all battle
+    // rules, wave counts and the strong difficulty stay shared/unmodified.
+    const { state, endedAtHour } = defend('weak', seed);
     expect(state.match.reason).toBe('pve-cleared');
     expect(endedAtHour).toBeLessThanOrEqual(RUN_SPINE_HOURS + RUN_TAIL_HOURS);
     expect(state.planets.home_a?.owner).toBe('p1');

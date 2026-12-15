@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 240" fill="none">
+  <defs>
+    <linearGradient id="ribbon" x1="45" y1="18" x2="135" y2="92" gradientUnits="userSpaceOnUse"><stop stop-color="#2a1430"/><stop offset=".48" stop-color="#9a5ab8"/><stop offset=".55" stop-color="#6b3c86"/><stop offset="1" stop-color="#1e0f24"/></linearGradient>
+    <linearGradient id="silver" x1="40" y1="96" x2="140" y2="214" gradientUnits="userSpaceOnUse"><stop stop-color="#f5f8f9"/><stop offset=".25" stop-color="#8d99a2"/><stop offset=".5" stop-color="#e4eaed"/><stop offset=".75" stop-color="#5d6974"/><stop offset="1" stop-color="#c9d2d7"/></linearGradient>
+    <radialGradient id="enamel"><stop stop-color="#3b2a5e"/><stop offset="1" stop-color="#110a22"/></radialGradient>
+    <filter id="shadow" x="-30%" y="-20%" width="160%" height="160%"><feDropShadow dx="0" dy="5" stdDeviation="4" flood-color="#000" flood-opacity=".45"/></filter>
+  </defs>
+  <g filter="url(#shadow)">
+    <path d="M48 14h84v55L90 94 48 69z" fill="url(#ribbon)" stroke="#12081a" stroke-width="3"/>
+    <path d="M86 16h8v76l-8-5z" fill="#35d6e6" opacity=".7"/>
+    <path d="M46 16h88v5H46z" fill="url(#silver)"/>
+    <circle cx="90" cy="153" r="52" fill="url(#silver)" stroke="#eef3f5" stroke-width="1.5"/>
+    <circle cx="90" cy="153" r="42" fill="url(#enamel)" stroke="#4e5a64" stroke-width="3"/>
+    <path d="M58 175c-12-14-12-34 0-48m64 48c12-14 12-34 0-48" stroke="url(#silver)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M90 128l7 15 16 2-12 11 3 16-14-8-14 8 3-16-12-11 16-2z" fill="#35d6e6"/>
+  </g>
+</svg>

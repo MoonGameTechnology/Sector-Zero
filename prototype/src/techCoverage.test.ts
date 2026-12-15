@@ -12,7 +12,6 @@
 // баланс). Пока они сливались в один ноль, нерф по отчёту бил не туда.
 import { describe, expect, it } from 'vitest';
 import { data } from './gameData';
-import { META_TREE } from './meta';
 import { isGrantOnlyTech, researchableTechIds, scientistGatedNodes } from './techCoverage';
 
 const LEADERS = { overseer: { branch: 'command' }, polymath: {} };
@@ -37,16 +36,15 @@ describe('BAL-12 — грант-узлы не входят в дерево се�
   it('на ЖИВЫХ данных каждый грант-узел и правда кем-то выдаётся', () => {
     // Сторож против узла-сироты: `grantOnly` выводит узел из дерева сессии, и если за
     // ним НИКТО не стоит, он молча выпадает из замера, а взять его нельзя вовсе —
-    // отчёт соврёт, а контент окажется мёртвым. Выдающих двое: мета-дерево командира
-    // (`META_TREE`) и пул усилений забега (`data.modes[*].pve.boons`, PVR-1.4).
+    // отчёт соврёт, а контент окажется мёртвым. После удаления дерева командующего
+    // выдающим остался пул усилений забега (`data.modes[*].pve.boons`, PVR-1.4).
     const granted = new Set([
-      ...META_TREE.flatMap((n) => n.tech ?? []),
       ...Object.values(data.modes).flatMap((mode) => mode.pve?.boons ?? []),
     ]);
     const grantOnly = Object.entries(data.technologies)
       .filter(([id, def]) => isGrantOnlyTech(id, def))
       .map(([id]) => id);
-    expect(grantOnly.length).toBeGreaterThan(0);
+    // The main catalog may have no grant-only entries after retiring commander perks.
     for (const id of grantOnly) expect(granted).toContain(id);
   });
 });
@@ -75,7 +73,11 @@ describe('BAL-12 — слой has_scientist в отчёте', () => {
   });
 
   it('достижимый узел несёт своё число исследований', () => {
-    expect(row('in_window')).toMatchObject({ hasLeader: true, outsideWindow: false, researched: 12 });
+    expect(row('in_window')).toMatchObject({
+      hasLeader: true,
+      outsideWindow: false,
+      researched: 12,
+    });
   });
 
   it('`dayGate` за концом окна помечается отдельно — ноль тут НЕ про баланс', () => {
@@ -95,11 +97,39 @@ describe('BAL-12 — слой has_scientist в отчёте', () => {
   });
 
   it('на ЖИВЫХ данных слой читается так, как его описал кирпич', () => {
-    // Сторож: сегодня `has_scientist` стоит ровно на линии «Хранителя», и она за окном
-    // стандартного прогона (14 дней против `dayGate: 15`). Появится второй такой узел
-    // или сдвинется гейт — тест заставит переписать разбор, а не унаследовать его.
+    // Сторож: сегодня `has_scientist` стоит на линии «Хранителя», и она за окном
+    // стандартного прогона (14 дней против `dayGate: 15`), на линии Наместника (BAL-19):
+    // своих ворот дня у неё нет, её держит цепочка за «Имперской канцелярией» (день 12), и
+    // на капстоуне индустрии «Звёздная кузня» (TT-5.2, тоже день 15).
+    // Появится ещё такой узел или сдвинется гейт — тест заставит переписать разбор, а не
+    // унаследовать его.
     const live = scientistGatedNodes(data.technologies, data.scientists, new Map(), 14);
-    expect(live.map((r) => r.id)).toEqual(['ai_stewardship']);
-    expect(live[0]).toMatchObject({ branch: 'command', hasLeader: true, outsideWindow: true });
+    expect(live.map((r) => r.id)).toEqual([
+      'ai_stewardship',
+      'viceroyalties',
+      'military_governorates',
+      'imperial_protectorate',
+      'star_forge_project',
+    ]);
+    for (const [i, branch] of [[0, 'command'], [4, 'industry']] as const) {
+      expect(live[i]).toMatchObject({ branch, scientist: null, hasLeader: true, outsideWindow: true });
+    }
+    for (const row of live.slice(1, 4)) {
+      expect(row).toMatchObject({ branch: null, scientist: 'viceroy', hasLeader: true });
+    }
+  });
+
+  it('узел, запертый на учёного по имени, без этого учёного в каталоге недостижим', () => {
+    const own = {
+      own_line: {
+        dayGate: 0,
+        conditions: [{ type: 'has_scientist' as const, scientist: 'viceroy', minLevel: 1 }],
+      },
+    };
+    const row = (scientists: Record<string, { branch?: string }>) =>
+      scientistGatedNodes(own, scientists, new Map(), 14)[0]!;
+    expect(row({ viceroy: {} }).hasLeader).toBe(true);
+    // Учёный ветки чужую линию не открывает.
+    expect(row({ overseer: { branch: 'command' } }).hasLeader).toBe(false);
   });
 });

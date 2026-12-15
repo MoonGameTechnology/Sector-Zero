@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const MAIN = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+// Установка партии и запуски — у жизненного цикла матча (`matchLifecycle.ts`, REFM-219).
+const LIFE = readFileSync(new URL('./matchLifecycle.ts', import.meta.url), 'utf8');
 // Конец забега засчитывает его владелец (`sectorRun.ts`, REFM-210) и зовёт комиксы хуками.
 const RUN = readFileSync(new URL('./sectorRun.ts', import.meta.url), 'utf8');
 // Меню, вход и комиксы глав — у оболочки Sector Zero (REFM-211); запуск партии — в `main.ts`.
@@ -25,7 +27,7 @@ describe('комиксы глав — проводка', () => {
     // Мимо комикса забег стартует только в дев-забеге (он не пишет профиль) и из самого
     // `launchSectorRun`: объявление + дев-вход + хук запуска, который оболочка зовёт ровно
     // один раз — после комикса.
-    expect(MAIN.match(/\bstartPvEMatch\(/g)).toHaveLength(3);
+    expect(`${MAIN}\n${LIFE}`.match(/\bstartPvEMatch\(/g)).toHaveLength(3);
     expect(MAIN).toContain('startRun: () => startPvEMatch(),');
     expect(MAIN).toContain('startDev: __PLAYER_BUILD__ ? undefined : () => startPvEMatch(true),');
     expect(SHELL.match(/\bgame\.startRun\(/g)).toHaveLength(1);
@@ -64,8 +66,14 @@ describe('комиксы глав — проводка', () => {
     expect(MAIN).toContain('finalScenes: () => playTaskComic(runMissionRows(), runChain()),');
   });
 
-  it('«назад» и Escape закрывают комикс первым — он верхняя ступень лестницы', () => {
-    const ladder = /const BACK_LAYERS: BackLayer\[\] = \[\n\s+\{ id: '([^']+)'/.exec(MAIN)?.[1];
-    expect(ladder).toBe('comic');
+  it('комикс выше обычных экранов, нативный диалог описания выше комикса', () => {
+    const block = MAIN.split('const BACK_LAYERS: BackLayer[] = [')[1]!.split('\n];')[0]!;
+    const native = readFileSync(new URL('./nativeBackLayers.ts', import.meta.url), 'utf8');
+    const ladder = [
+      ...[...native.matchAll(/(?:heroRewardBackLayer\(|\bid: )'([^']+)'/g)].map((m) => m[1]),
+      ...[...block.matchAll(/\{\s*id: '([^']+)'/g)].map((m) => m[1]),
+    ];
+    expect(block.trimStart().startsWith('...NATIVE_BACK_LAYERS,')).toBe(true);
+    expect(ladder.slice(0, 8)).toEqual(['hero-reward', 'match-hero-reward', 'match-description', 'fortress-order', 'defector-offer', 'chat-diplomacy', 'profile-award', 'comic']);
   });
 });

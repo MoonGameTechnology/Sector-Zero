@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   FIRST_BAND_SHARE,
   CELL_WORK,
+  DRAFT_OVERSCAN_SHARE,
   EMPTY_WORK,
+  LIVE_RING_BUDGET,
   MAX_BAKE_BUDGET_MS,
+  MIN_GESTURE_DENSITY,
   MAX_BAKE_PIXELS,
   MAX_STRETCH,
   MIN_BAKE_BUDGET_MS,
@@ -20,6 +23,7 @@ import {
   exposedStrips,
   gridNudge,
   layerTransform,
+  liveRingsShown,
   mapLayerAction,
   onPixelGrid,
   overscanFor,
@@ -48,6 +52,10 @@ function frame(over: Partial<MapLayerFrame>): MapLayerFrame {
     margin: { x: 400, y: 225 },
     scroll: { x: 0, y: 0 },
     settled: false,
+    costly: false,
+    underlay: false,
+    density: 1,
+    draft: false,
     ...over,
   };
 }
@@ -312,6 +320,178 @@ describe('mapLayerView', () => {
     expect(coversScreen({ k: 1, tx: 0, ty: 0 }, 1600, 900, { x: 0, y: 0 }, undefined, 0.1)).toBe(
       false,
     );
+  });
+
+  describe('правило 8: медленное устройство жест перепечкой не останавливает', () => {
+    const zoom = (k: number) => ({ k, tx: 800 * (1 - k), ty: 450 * (1 - k) });
+    const slow = (over: Partial<MapLayerFrame>) => frame({ costly: true, ...over });
+    // Плотный экран: целая выпечка — два пикселя на точку, черновик — один.
+    const dense = (over: Partial<MapLayerFrame>) =>
+      slow({ dpr: 2, density: 2, margin: overscanFor(1600, 900, 2), ...over });
+    const draft = (over: Partial<MapLayerFrame>) => dense({ density: 1, draft: true, ...over });
+
+    it('приближение посреди жеста растягивает выпечку, пока в ней не меньше MIN_GESTURE_DENSITY пикселей на точку', () => {
+      expect(MIN_GESTURE_DENSITY).toBe(0.25);
+      for (const k of [MAX_STRETCH * 1.01, 3, 4, 8]) {
+        expect(mapLayerAction(frame({ dpr: 2, density: 2, transform: zoom(k) }))).toBe('rebake');
+        expect(mapLayerAction(dense({ transform: zoom(k) }))).toBe('show');
+      }
+      // Реже — черновик: растянутая в 15 раз выпечка рассыпалась мозаикой.
+      expect(mapLayerAction(dense({ transform: zoom(8.01) }))).toBe('rebake');
+      expect(mapLayerAction(draft({ transform: zoom(4) }))).toBe('show');
+      expect(mapLayerAction(draft({ transform: zoom(4.01) }))).toBe('rebake');
+      // Экран с плотностью 1 печёт выпечку и черновик одной плотности.
+      expect(mapLayerAction(slow({ transform: zoom(4) }))).toBe('show');
+      expect(mapLayerAction(slow({ transform: zoom(4.01) }))).toBe('rebake');
+    });
+
+    it('в покое растянутая выпечка сменяется новой в фоне', () => {
+      expect(mapLayerAction(frame({ settled: true, transform: zoom(4) }))).toBe('rebake');
+      // Плотность в покое не судится: новая печётся в фоне, а жест её уже не ждёт.
+      expect(mapLayerAction(dense({ settled: true, transform: zoom(7.5) }))).toBe('refresh');
+      expect(mapLayerAction(draft({ settled: true, transform: zoom(3) }))).toBe('refresh');
+      const rest = slow({ settled: true, transform: zoom(4) });
+      expect(mapLayerAction(rest)).toBe('refresh');
+      // Фоновая на текущей камере ближе к ней, чем показанная: её допекают (правило 7).
+      const job = {
+        fresh: true,
+        transform: { k: 1, tx: 0, ty: 0 },
+        margin: rest.margin,
+        final: false,
+      };
+      expect(bakeJobFate(rest, 'refresh', job)).toBe('keep');
+    });
+
+    it('черновик в покое сменяет новая выпечка в фоне, и камера на его сетку не встаёт', () => {
+      expect(mapLayerAction(draft({ settled: true, transform: { k: 1, tx: 37, ty: -21 } }))).toBe(
+        'refresh',
+      );
+      expect(mapLayerAction(draft({ settled: true, transform: { k: 1, tx: 37.5, ty: -21 } }))).toBe(
+        'refresh',
+      );
+      // Целая выпечка на дробном сдвиге встаёт на сетку (правило 4).
+      expect(
+        mapLayerAction(dense({ settled: true, transform: { k: 1, tx: 37.25, ty: -21 } })),
+      ).toBe('snap');
+      expect(mapLayerAction(draft({ transform: { k: 1, tx: 37.25, ty: -21 } }))).toBe('show');
+    });
+
+    it('запас черновика — десятая доля стороны, и бюджет сжимает его, как любой', () => {
+      expect(DRAFT_OVERSCAN_SHARE).toBe(0.1);
+      expect(overscanFor(1600, 900, 1, MAX_BAKE_PIXELS, DRAFT_OVERSCAN_SHARE)).toEqual({
+        x: 160,
+        y: 90,
+      });
+      expect(overscanFor(2560, 1440, 2, MAX_BAKE_PIXELS, DRAFT_OVERSCAN_SHARE)).toEqual({
+        x: 0,
+        y: 0,
+      });
+    });
+
+    it('окно черновика ездит на целые пиксели черновика', () => {
+      const margin = overscanFor(1600, 900, 1, MAX_BAKE_PIXELS, DRAFT_OVERSCAN_SHARE);
+      const tr = { k: 1, tx: margin.x + 20.3, ty: 0 };
+      expect(mapLayerAction(draft({ margin, transform: tr }))).toBe('scroll');
+      expect(recentredScroll(tr, 1)).toEqual({ x: -180, y: 0 });
+      // За край запаса покоя тоже: окно едет, а уже сдвинутое сменяет новая выпечка.
+      expect(mapLayerAction(draft({ margin, settled: true, transform: tr }))).toBe('scroll');
+      const moved = draft({ margin, settled: true, scroll: { x: -180, y: 0 }, transform: tr });
+      expect(mapLayerAction(moved)).toBe('refresh');
+    });
+
+    it('посреди жеста фоновая не дописывается: перепечь сразу — значит испечь черновик', () => {
+      const layer = dense({ transform: zoom(8.5) });
+      expect(mapLayerAction(layer)).toBe('rebake');
+      const job = {
+        fresh: true,
+        transform: zoom(1.5),
+        margin: layer.margin,
+        final: false,
+      };
+      expect(bakeJobFate(layer, 'rebake', job)).toBe('drop');
+      // В покое дописать её оставшиеся полосы дешевле, чем печь всё заново (правило 7).
+      expect(bakeJobFate({ ...layer, settled: true }, 'rebake', job)).toBe('finish');
+      expect(bakeJobFate(frame({ dpr: 2, density: 2, transform: zoom(8.5) }), 'rebake', job)).toBe(
+        'finish',
+      );
+    });
+
+    it('впрок посреди жеста не печётся ничего', () => {
+      expect(mapLayerAction(frame({ transform: zoom(0.79) }))).toBe('refresh');
+      expect(mapLayerAction(slow({ transform: zoom(0.79) }))).toBe('show');
+      const edge = { k: 1.2, tx: 400 * 1.2 - 100, ty: -270 };
+      expect(mapLayerAction(frame({ transform: edge }))).toBe('refresh');
+      expect(mapLayerAction(slow({ transform: edge }))).toBe('show');
+    });
+
+    it('открывшийся край, новое содержимое и прыжок камеры перепекают выпечку сразу', () => {
+      // Отдаление открыло край: пустой край хуже рывка.
+      expect(mapLayerAction(slow({ transform: zoom(0.66) }))).toBe('rebake');
+      expect(mapLayerAction(slow({ settled: true, transform: zoom(0.66) }))).toBe('rebake');
+      expect(mapLayerAction(slow({ transform: zoom(0.4) }))).toBe('rebake');
+      // Растянутая, но ушедшая с экрана: показать нечего.
+      expect(mapLayerAction(slow({ transform: { k: 4, tx: 5000, ty: 0 } }))).toBe('rebake');
+      expect(mapLayerAction(slow({ transform: { k: 1, tx: 2400, ty: 0 } }))).toBe('rebake');
+      expect(mapLayerAction(slow({ fresh: false, transform: zoom(4) }))).toBe('rebake');
+      expect(mapLayerAction(slow({ transform: { k: Number.NaN, tx: 0, ty: 0 } }))).toBe('rebake');
+    });
+
+    it('кольца обзора кадр рисует, только когда их нет в выпечке', () => {
+      expect(liveRingsShown(true, true, 0)).toBe(false);
+      expect(liveRingsShown(true, false, 0)).toBe(false);
+      // В покое — все: они ложатся в готовый кадр один раз.
+      expect(liveRingsShown(false, true, 1675)).toBe(true);
+      // В движении — пока их на экране немного.
+      expect(liveRingsShown(false, false, LIVE_RING_BUDGET)).toBe(true);
+      expect(liveRingsShown(false, false, LIVE_RING_BUDGET + 1)).toBe(false);
+    });
+
+    it('панорама — как на быстром: окно едет, покой встаёт на сетку', () => {
+      expect(mapLayerAction(slow({ transform: { k: 1, tx: 120.25, ty: -80.5 } }))).toBe('show');
+      expect(mapLayerAction(slow({ transform: { k: 1, tx: 420, ty: 0 } }))).toBe('scroll');
+      expect(mapLayerAction(slow({ settled: true, transform: { k: 1, tx: 37.5, ty: -21 } }))).toBe(
+        'snap',
+      );
+    });
+  });
+
+  describe('правило 9: отдаление медленного устройства открывает подложку', () => {
+    const zoom = (k: number) => ({ k, tx: 800 * (1 - k), ty: 450 * (1 - k) });
+    const backed = (over: Partial<MapLayerFrame>) =>
+      frame({ costly: true, underlay: true, ...over });
+
+    it('открытый край посреди жеста закрывает подложка, сколько бы выпечку ни сжало', () => {
+      for (const k of [0.66, 0.4, 1 / 6, 0.02]) {
+        expect(mapLayerAction(frame({ costly: true, transform: zoom(k) }))).toBe('rebake');
+        expect(mapLayerAction(backed({ transform: zoom(k) }))).toBe('show');
+      }
+      // Щипок у края экрана: выпечка ушла вбок, но на экране.
+      expect(mapLayerAction(backed({ transform: { k: 0.5, tx: 1300, ty: 100 } }))).toBe('show');
+    });
+
+    it('в покое выпечку сменяет новая, в фоне', () => {
+      const rest = backed({ settled: true, transform: zoom(0.4) });
+      expect(mapLayerAction(rest)).toBe('refresh');
+      expect(mapLayerAction({ ...rest, underlay: false })).toBe('rebake');
+    });
+
+    it('подложка только у медленного устройства и только свежая', () => {
+      expect(mapLayerAction(frame({ underlay: true, transform: zoom(0.66) }))).toBe('rebake');
+      expect(mapLayerAction(backed({ fresh: false, transform: zoom(0.66) }))).toBe('rebake');
+    });
+
+    it('выпечку, ушедшую с экрана целиком, перепекает прыжок камеры', () => {
+      expect(mapLayerAction(backed({ transform: { k: 4, tx: 5000, ty: 0 } }))).toBe('rebake');
+      expect(mapLayerAction(backed({ transform: { k: 0.5, tx: -1300, ty: 0 } }))).toBe('rebake');
+      expect(mapLayerAction(backed({ transform: { k: 1, tx: 2400, ty: 0 } }))).toBe('rebake');
+    });
+
+    it('покрытый экран — как без подложки', () => {
+      expect(mapLayerAction(backed({ transform: zoom(0.79) }))).toBe('show');
+      expect(mapLayerAction(backed({ settled: true, transform: zoom(0.79) }))).toBe('refresh');
+      expect(mapLayerAction(backed({ dpr: 2, density: 2, transform: zoom(4) }))).toBe('show');
+      expect(mapLayerAction(backed({ transform: { k: 1, tx: 420, ty: 0 } }))).toBe('scroll');
+    });
   });
 
   describe('правило 7: судьба фоновой выпечки', () => {

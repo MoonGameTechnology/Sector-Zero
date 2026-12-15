@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createKernel } from '../kernel/kernel';
 import { armyModule } from './army';
+import { constructionModule } from './construction';
 import { diplomacyModule } from './diplomacy';
 import { movementModule } from './movement';
 import { setMapShare, setStance } from '../state/diplomacy';
@@ -143,17 +144,60 @@ const base = () =>
     fleets: [fleet('F', 'p1', 'A', [['cruiser', 2]])], // capacity 2×2 = 4
   });
 
+describe('ground production receiver', () => {
+  const kernel = createKernel([constructionModule, armyModule]);
+  const rally = (fleetId: string, enabled: boolean): Action => ({
+    ...load(fleetId, 'militia'), type: 'army.rally', payload: { planetId: 'A', fleetId, enabled },
+  });
+  function complete(st: GameState, at: number, unit: string, count: number): GameState {
+    return advanced(kernel, { ...st, scheduled: [...st.scheduled, {
+      id: 'build:' + at, at, seq: st.scheduleSeq, type: 'construction.complete',
+      payload: { kind: 'unit', planetId: 'A', playerId: 'p1', unit, count },
+    }] }, at);
+  }
+
+  it('reserves fresh units up to the remaining capacity and leaves overflow and earlier troops on the planet', () => {
+    const configured = okApply(kernel.applyAction(base(), rally('F', true), ctx)).state;
+    expect(configured.fleets.F?.loading).toBeUndefined();
+    const tanks = complete(configured, 1, 'tank', 2);
+    expect(tanks.fleets.F?.loading).toMatchObject([{ unit: 'tank', count: 1 }]);
+    const troops = complete(tanks, 2, 'militia', 2);
+    expect(troops.fleets.F?.loading).toMatchObject([{ unit: 'tank', count: 1 }, { unit: 'militia', count: 1 }]);
+    expect(troops.fleets.F?.landing).toEqual([]);
+    const full = advanced(kernel, troops, HOUR + 2);
+    expect(full.fleets.F?.landing).toMatchObject([{ unit: 'tank', count: 1 }, { unit: 'militia', count: 1 }]);
+    const overflow = complete(full, HOUR + 3, 'militia', 1);
+    expect(overflow.fleets.F?.loading).toBeUndefined();
+    expect(overflow.planets.A?.garrison).toMatchObject([{ unit: 'militia', count: 6 }, { unit: 'tank', count: 3 }]);
+  });
+
+  it('only accepts an owned fleet at the planet and can switch off even after departure', () => {
+    const st = base();
+    st.fleets.enemy = fleet('enemy', 'p2', 'A');
+    expect(errCode(kernel.applyAction(st, rally('enemy', true), ctx))).toBe('E_NO_FLEET');
+    const on = okApply(kernel.applyAction(st, rally('F', true), ctx)).state;
+    on.fleets.F!.location = 'B';
+    const away = complete(on, 1, 'militia', 1);
+    expect(away.fleets.F?.loading).toBeUndefined();
+    const off = okApply(kernel.applyAction(away, rally('F', false), at(1))).state;
+    off.fleets.F!.location = 'A';
+    const home = complete(off, 2, 'militia', 1);
+    expect(home.fleets.F?.loading).toBeUndefined();
+    expect(home.planets.A?.garrison[0]?.count).toBe(6);
+  });
+});
+
 describe('army module — loading ground army onto fleets', () => {
   it('loads ground army from the garrison into the fleet — after the hour, not at once', () => {
     const kernel = createKernel([armyModule]);
     const r = okApply(kernel.applyAction(base(), load('F', 'militia', 3), ctx));
     // Заказ принят, но трюм ещё пуст, а рота — на месте: она СТОИТ в гарнизоне.
     expect(r.state.fleets.F?.landing ?? []).toEqual([]);
-    expect(r.state.planets.A?.garrison).toEqual([
+    expect(r.state.planets.A?.garrison).toMatchObject([
       { unit: 'militia', count: 4 },
       { unit: 'tank', count: 2 },
     ]);
-    expect(r.state.fleets.F?.loading).toEqual([
+    expect(r.state.fleets.F?.loading).toMatchObject([
       { unit: 'militia', count: 3, from: 'A', startAt: 0, doneAt: HOUR },
     ]);
     expect(r.events.map((e) => e.type)).toContain('army.loading');
@@ -161,8 +205,8 @@ describe('army module — loading ground army onto fleets', () => {
 
     // Час прошёл — вот теперь рота на борту, и заявки больше нет.
     const done = advanced(kernel, r.state, HOUR);
-    expect(done.fleets.F?.landing).toEqual([{ unit: 'militia', count: 3 }]);
-    expect(done.planets.A?.garrison).toEqual([
+    expect(done.fleets.F?.landing).toMatchObject([{ unit: 'militia', count: 3 }]);
+    expect(done.planets.A?.garrison).toMatchObject([
       { unit: 'militia', count: 1 },
       { unit: 'tank', count: 2 },
     ]);
@@ -189,7 +233,7 @@ describe('army module — loading ground army onto fleets', () => {
     });
     const first = okApply(kernel.applyAction(st, load('F', 'militia', 3), ctx)).state;
     // В гарнизоне ЧЕТЫРЕ и все на месте, но три уже обещаны — свободна одна.
-    expect(first.planets.A?.garrison).toEqual([{ unit: 'militia', count: 4 }]);
+    expect(first.planets.A?.garrison).toMatchObject([{ unit: 'militia', count: 4 }]);
     expect(errCode(kernel.applyAction(first, load('G', 'militia', 2, 'p1'), ctx))).toBe('E_NO_ARMY');
     okApply(kernel.applyAction(first, load('G', 'militia', 1, 'p1'), ctx));
   });
@@ -216,7 +260,7 @@ describe('army module — loading ground army onto fleets', () => {
     expect(flight.events.filter((e) => e.type === 'army.load.cancelled').map((e) => e.payload)).toEqual([
       { fleetId: 'F', planetId: 'A', unit: 'militia', count: 3, owner: 'p1' },
     ]);
-    expect(flew.planets.A?.garrison).toEqual([{ unit: 'militia', count: 4 }]); // ничего не пропало
+    expect(flew.planets.A?.garrison).toMatchObject([{ unit: 'militia', count: 4 }]); // ничего не пропало
     okApply(kernel.applyAction(flew, load('G', 'militia', 4), ctx)); // бронь отпустила гарнизон
 
     // И час спустя улетевший ничего не «догружает».
@@ -260,7 +304,7 @@ describe('army module — loading ground army onto fleets', () => {
     // пообещали бы один и тот же отсек.
     expect(errCode(kernel.applyAction(r.state, load('F', 'tank', 1), ctx))).toBe('E_NO_CAPACITY');
     const done = advanced(kernel, r.state, HOUR);
-    expect(done.fleets.F?.landing).toEqual([{ unit: 'tank', count: 4 }]);
+    expect(done.fleets.F?.landing).toMatchObject([{ unit: 'tank', count: 4 }]);
     expect(errCode(kernel.applyAction(done, load('F', 'tank', 1), at(HOUR)))).toBe('E_NO_CAPACITY');
   });
 
@@ -282,7 +326,7 @@ describe('army module — loading ground army onto fleets', () => {
       fleets: [fleet('F', 'p1', 'A', [['dropship', 1]])], // ample capacity
     });
     expect(errCode(kernel.applyAction(st, load('F', 'orbital_aa', 1), ctx))).toBe('E_IMMOBILE');
-    expect(st.planets.A?.garrison).toEqual([{ unit: 'orbital_aa', count: 2 }]); // nothing moved
+    expect(st.planets.A?.garrison).toMatchObject([{ unit: 'orbital_aa', count: 2 }]); // nothing moved
   });
 });
 
@@ -296,8 +340,8 @@ describe('army module — unloading and validation', () => {
     });
     const r = okApply(kernel.applyAction(st, unload('F', 'militia', 2), ctx));
     // Выгрузка идёт час, как погрузка (решение владельца 2026-09-26): до срока войска на борту.
-    expect(r.state.fleets.F?.landing).toEqual([{ unit: 'militia', count: 2 }]);
-    expect(r.state.fleets.F?.unloading).toEqual([
+    expect(r.state.fleets.F?.landing).toMatchObject([{ unit: 'militia', count: 2 }]);
+    expect(r.state.fleets.F?.unloading).toMatchObject([
       { unit: 'militia', count: 2, to: 'A', startAt: 0, doneAt: HOUR },
     ]);
     expect(r.events.map((e) => e.type)).toContain('army.unloading');
@@ -305,7 +349,7 @@ describe('army module — unloading and validation', () => {
     if (!done.ok) throw new Error(done.code);
     expect(done.state.fleets.F?.landing).toEqual([]);
     expect(done.state.fleets.F?.unloading).toBeUndefined();
-    expect(done.state.planets.A?.garrison).toEqual([{ unit: 'militia', count: 3 }]); // 1 + 2 merged
+    expect(done.state.planets.A?.garrison).toMatchObject([{ unit: 'militia', count: 3 }]); // 1 + 2 merged
     expect(done.events.map((e) => e.type)).toContain('army.unloaded');
   });
 
@@ -328,7 +372,7 @@ describe('army module — unloading and validation', () => {
     expect(gone.events.map((e) => e.type)).not.toContain('army.load.cancelled');
     const later = advanced(kernel, gone.state, 2 * HOUR);
     expect(later.planets.A?.garrison).toEqual([]);
-    expect(later.fleets.F?.landing).toEqual([{ unit: 'militia', count: 2 }]);
+    expect(later.fleets.F?.landing).toMatchObject([{ unit: 'militia', count: 2 }]);
   });
 
   it('обещанное выгрузке второй приказ не возьмёт; мир, ставший чужим, десант не принимает', () => {
@@ -344,7 +388,7 @@ describe('army module — unloading and validation', () => {
     lost.planets.A!.owner = 'p2'; // мир взят, пока шла выгрузка
     const later = advanced(kernel, lost, HOUR);
     expect(later.planets.A?.garrison).toEqual([]);
-    expect(later.fleets.F?.landing).toEqual([{ unit: 'militia', count: 2 }]);
+    expect(later.fleets.F?.landing).toMatchObject([{ unit: 'militia', count: 2 }]);
   });
 
   it('rejects unauthorized, busy, or wrong-planet transfers', () => {
@@ -384,6 +428,76 @@ describe('army module — unloading and validation', () => {
     okApply(kernel.applyAction(st, load('F', 'militia', 2), ctx));
     expect(st.planets.A?.garrison[0]).toEqual({ unit: 'militia', count: 4 }); // input untouched
     expect(st.fleets.F?.landing).toEqual([]);
+  });
+});
+
+describe('army — раненые выжившие перевозятся (2026-11-02)', () => {
+  // После боя раны остаются (combat.ts), и старое правило «грузить только здоровых»
+  // запирало выживших на мире без госпиталя. Теперь едет любой стек — как есть.
+  const wounded = {
+    unit: 'militia',
+    count: 4,
+    hp: 40, // половина от 4 × 20
+    modules: ['plate'],
+    battles: 2,
+    damageDealt: 30,
+    promoted: 0.25,
+  };
+  const st = () =>
+    stateWith({
+      players: [player('p1')],
+      planets: [
+        { ...planet('A', 'p1', [['militia', 2]]), garrison: [{ unit: 'militia', count: 2 }, { ...wounded }] },
+        planet('B', 'p1'),
+      ],
+      fleets: [fleet('F', 'p1', 'A', [['dropship', 1]])],
+    });
+
+  it('погрузка берёт раненых: здоровье, оснастка и выслуга едут с ними, раны не размазываются', () => {
+    const kernel = createKernel([armyModule]);
+    const r = okApply(kernel.applyAction(st(), load('F', 'militia', 5), ctx));
+    const done = advanced(kernel, r.state, HOUR);
+    // Целый стек ушёл целым, от раненого — три из четырёх с ¾ пула ран.
+    expect(done.fleets.F?.landing).toMatchObject([
+      { unit: 'militia', count: 2 },
+      { ...wounded, count: 3, hp: 30 },
+    ]);
+    expect(done.planets.A?.garrison).toMatchObject([{ ...wounded, count: 1, hp: 10 }]);
+  });
+
+  it('один раненый стек грузится и высаживается без потерь', () => {
+    const kernel = createKernel([armyModule]);
+    const only = st();
+    only.planets.A!.garrison = [{ ...wounded }];
+    const loaded = advanced(kernel, okApply(kernel.applyAction(only, load('F', 'militia', 4), ctx)).state, HOUR);
+    expect(loaded.fleets.F?.landing).toEqual([wounded]);
+    expect(loaded.planets.A?.garrison).toEqual([]);
+    const ordered = okApply(kernel.applyAction(loaded, unload('F', 'militia', 4), at(HOUR)));
+    const landed = advanced(kernel, ordered.state, 2 * HOUR);
+    expect(landed.planets.A?.garrison).toEqual([wounded]);
+    expect(landed.fleets.F?.landing).toEqual([]);
+  });
+
+  it('игрок выбирает, кого поднимать первыми: раненых или целых', () => {
+    const kernel = createKernel([armyModule]);
+    const first = (f: 'wounded' | 'healthy'): Action => ({ ...load('F', 'militia', 3), payload: { fleetId: 'F', unit: 'militia', count: 3, first: f } });
+    const w = advanced(kernel, okApply(kernel.applyAction(st(), first('wounded'), ctx)).state, HOUR);
+    expect(w.fleets.F?.landing).toEqual([{ ...wounded, count: 3, hp: 30 }]);
+    expect(w.planets.A?.garrison).toMatchObject([{ unit: 'militia', count: 2 }, { ...wounded, count: 1, hp: 10 }]);
+    const hl = advanced(kernel, okApply(kernel.applyAction(st(), first('healthy'), ctx)).state, HOUR);
+    expect(hl.fleets.F?.landing).toEqual([{ unit: 'militia', count: 2 }, { ...wounded, count: 1, hp: 10 }]);
+    expect(hl.planets.A?.garrison).toMatchObject([{ ...wounded, count: 3, hp: 30 }]);
+  });
+
+  it('неизвестная очерёдность отклоняется', () => {
+    const kernel = createKernel([armyModule]);
+    const bad: Action = { ...load('F', 'militia', 1), payload: { fleetId: 'F', unit: 'militia', count: 1, first: 'random' } };
+    expect(errCode(kernel.applyAction(st(), bad, ctx))).toBe('E_BAD_PAYLOAD');
+  });
+
+  it('больше, чем есть во всех стеках, не поднять', () => {
+    const kernel = createKernel([armyModule]);
+    expect(errCode(kernel.applyAction(st(), load('F', 'militia', 7), ctx))).toBe('E_NO_ARMY');
   });
 });
 

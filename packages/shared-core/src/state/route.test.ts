@@ -90,6 +90,20 @@ describe('fleetBaseSpeed — slowest ship, hull-damage drag', () => {
     expect(fleetBaseSpeed(mk([{ unit: 'slow', count: 1, hp: 0.1 }]), speedData)).toBeCloseTo(1.6); // ×0.2 floor
   });
 
+  it('multiplies hull drag by the formation factor, ignoring empty stacks and embarked units', () => {
+    const f = mk([{ unit: 'fast', count: 20, hp: 30 }, { unit: 'slow', count: 0 }], {
+      landing: [{ unit: 'slow', count: 20 }],
+    });
+    expect(fleetBaseSpeed(f, speedData)).toBeCloseTo(5); // 20 speed × 0.5 hull × 0.5 formation
+    expect(fleetBaseSpeed(f, speedData, false)).toBeCloseTo(10); // older pinned match
+  });
+
+  it('preserves campaign wave timing while applying formation speed to ordinary NPC fleets', () => {
+    const crowded = mk([{ unit: 'fast', count: 20 }], { owner: 'swarm' });
+    expect(fleetBaseSpeed(crowded, speedData)).toBe(10);
+    expect(fleetBaseSpeed({ ...crowded, id: 'pve:wave:12' }, speedData)).toBe(20);
+  });
+
   it('a crippled ship drags the whole fleet (min over ships)', () => {
     const f = mk([{ unit: 'fast', count: 1 }, { unit: 'slow', count: 1, hp: 1.5 }]);
     expect(fleetBaseSpeed(f, speedData)).toBeCloseTo(4);

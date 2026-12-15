@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { gameCss } from '../gameSheets.mjs';
 import {
   SpotlightTour,
   frameRects,
@@ -12,6 +10,7 @@ import {
   type SpotlightView,
   type TourResult,
 } from './spotlight';
+import { chipShift } from './spotlight';
 
 /**
  * A fake host: `present` is the set of selectors currently "in the DOM" (each
@@ -29,6 +28,33 @@ function fakeHost(present: Record<string, Rect> = {}) {
 }
 
 const RECT: Rect = { left: 100, top: 100, width: 80, height: 30 };
+
+describe('live tutorial targets', () => {
+  it('re-locates a newly created fleet and keeps waiting when its panel is hidden', () => {
+    const h = fakeHost();
+    let selector: string | null = null;
+    const tour = new SpotlightTour([{ id: 'fleet', target: null, selector: () => selector,
+      copy: 'fleet', advance: { on: 'state', when: () => false }, gate: true }], h.host);
+    tour.start(); expect(h.last()?.target).toBeNull();
+    selector = '#fleet-2'; h.present[selector] = RECT; tour.refresh();
+    expect(h.last()?.target).toEqual(RECT);
+    delete h.present[selector]; tour.refresh();
+    expect(h.last()?.target).toBeNull(); expect(tour.active).toBe(true);
+  });
+  it('tracks camera movement without completing the task and respects missing tap anchors', () => {
+    const h = fakeHost();
+    let rect: Rect | null = RECT;
+    const step: SpotlightStep = { id: 'home', target: null, anchor: () => rect,
+      copy: 'home', advance: { on: 'state', when: () => false } };
+    const tour = new SpotlightTour([step], h.host);
+    tour.start(); rect = { ...RECT, left: 300 }; tour.refresh();
+    expect(h.last()?.target?.left).toBe(300);
+    rect = null; tour.refresh(); expect(tour.active).toBe(true);
+    const end = ender();
+    new SpotlightTour([{ ...step, advance: { on: 'tap' } }], h.host, end.onEnd).start();
+    expect(end.get()?.stopped).toBe(true);
+  });
+});
 
 /** Collects the single `TourResult` a tour ends with (or null if still running). */
 function ender() {
@@ -194,6 +220,31 @@ describe('SpotlightTour — missing target', () => {
     expect(h.last()?.step.id).toBe('c');
   });
 
+  it('focuses a map point before looking for it, so a tap step on it neither skips nor stops', () => {
+    let onScreen = false;
+    const steps: SpotlightStep[] = [
+      { id: 'a', target: '#a', copy: 'A', advance: { on: 'tap' } },
+      {
+        id: 'star',
+        target: null,
+        copy: 'S',
+        advance: { on: 'tap' },
+        anchor: () => (onScreen ? RECT : null),
+        focus: () => {
+          onScreen = true;
+        },
+      },
+    ];
+    const h = fakeHost({ '#a': RECT });
+    const tour = new SpotlightTour(steps, h.host);
+    tour.start();
+    expect(onScreen).toBe(false); // a later step's camera move waits for that step
+    tour.tap();
+    expect(tour.active).toBe(true);
+    expect(h.last()?.step.id).toBe('star');
+    expect(h.last()?.target).toEqual(RECT);
+  });
+
   it('safe-stops on a required step whose target is absent (no throw)', () => {
     const steps: SpotlightStep[] = [
       { id: 'a', target: '#a', copy: 'A', advance: { on: 'tap' } },
@@ -343,10 +394,7 @@ describe('spotlightDom overlay CSS — passthrough must cover the ROOT, not just
   // going passthrough too (children can still opt back in with their own
   // explicit pointer-events:auto, e.g. `.sl-bubble`) actually lets touches reach
   // the map. Pin the CSS text so this exact regression can't silently return.
-  const src = readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '../build.mjs'),
-    'utf8',
-  );
+  const src = gameCss();
 
   it('#spotlight.sl-passthrough itself is pointer-events:none (not just its .sl-dim children)', () => {
     expect(src).toMatch(/#spotlight\.sl-passthrough\s*\{\s*pointer-events\s*:\s*none\s*;?\s*\}/);
@@ -389,6 +437,15 @@ describe('SpotlightTour — этапы учебного полигона (TRN-2)
     expect(e.get()).toBeNull();
   });
 
+  it('возвращённое обучение начинает с заданного шага; лишний номер прижимается к концу', () => {
+    const h = fakeHost();
+    new SpotlightTour(staged, h.host).start(2);
+    expect(h.last()?.step.id).toBe('b1');
+    const far = fakeHost();
+    new SpotlightTour(staged, far.host).start(99);
+    expect(far.last()?.step.id).toBe('c1');
+  });
+
   it('пропуск последнего этапа — конец обучения как пройденного до конца', () => {
     const e = ender();
     const tour = new SpotlightTour(staged, fakeHost().host, e.onEnd);
@@ -427,5 +484,23 @@ describe('SpotlightTour — этапы учебного полигона (TRN-2)
     const tour = new SpotlightTour([{ id: 'x', target: null, copy: 'X', advance: { on: 'tap' } }], h.host);
     tour.start();
     expect(h.last()?.stage).toBeUndefined();
+  });
+});
+
+describe('chipShift — the «Подсказка» button off the target', () => {
+  const chip = { left: 290, top: 112, width: 100, height: 36 };
+  it('stays where the stylesheet puts it when it covers nothing', () => {
+    expect(chipShift(chip, { left: 0, top: 400, width: 380, height: 60 }, 800)).toBeNull();
+  });
+  it('moves above a target it covers, only by its top edge', () => {
+    expect(chipShift(chip, { left: 200, top: 300, width: 180, height: 300 }, 800)).toBeNull();
+    expect(
+      chipShift({ ...chip, top: 600 }, { left: 200, top: 580, width: 180, height: 120 }, 800),
+    ).toBe(580 - 8 - 36);
+  });
+  it('goes below a target with no room above, and stays on screen', () => {
+    // The phone case of the report: the button under the top bar, the target right there.
+    expect(chipShift(chip, { left: 240, top: 20, width: 140, height: 120 }, 800)).toBe(148);
+    expect(chipShift(chip, { left: 0, top: 10, width: 400, height: 790 }, 800)).toBe(764);
   });
 });

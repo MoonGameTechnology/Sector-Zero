@@ -49,6 +49,14 @@ describe('SHU-3.1 — трасса', () => {
     expect(tr?.to).toEqual({ x: 100, y: 0 });
     expect(tr?.at.x).toBeCloseTo(25);
     expect(tr?.machines).toBe(3);
+    expect(tr?.attack).toBe(true);
+  });
+
+  it('только боевая высадка получает цвет атаки, доставка подкрепления — обычный рейс', () => {
+    const cargo = strike({ cargo: [{ unit: 'militia', count: 1 }] });
+    const opts = { me: 'p1', now: 250, basePos };
+    expect(strikeTrails([cargo], { ...opts, hostileLanding: id => id === 'B' })[0]?.attack).toBe(true);
+    expect(strikeTrails([cargo], { ...opts, hostileLanding: () => false })[0]?.attack).toBeUndefined();
   });
 
   it('НОГА «ОБРАТНО» РАЗВЁРНУТА: от точки удара к базе — иначе значок пошёл бы вспять', () => {
@@ -56,6 +64,7 @@ describe('SHU-3.1 — трасса', () => {
     expect(tr?.from).toEqual({ x: 100, y: 0 });
     expect(tr?.to).toEqual({ x: 0, y: 0 });
     expect(tr?.at.x).toBeCloseTo(75);
+    expect(tr?.attack).toBeUndefined();
   });
 
   it('КОНЕЦ У БАЗЫ БЕРЁТСЯ ЖИВОЙ, а не из снимка: носитель ушёл — трасса идёт за ним', () => {

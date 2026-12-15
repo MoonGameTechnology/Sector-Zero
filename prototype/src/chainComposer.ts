@@ -23,6 +23,7 @@ import {
   estimateTravelHours,
   journeyDestination,
   planRoute,
+  fleetProvincePace,
 } from '../../packages/shared-core/src/index';
 import { t, tData } from '../../localization/runtime';
 import { nearestHit } from '../../decisions/pointerPick';
@@ -193,10 +194,13 @@ export function chainTravelH(f: Fleet): (from: string, to: string) => number | n
 /** Маршрут для полилинии цепочки. Граф лейнов статичен всю партию — кэш на матч
  *  (Дейкстра на каждый кадр для каждого шага была бы расточительна). */
 export function chainRoute(from: string, to: string): string[] | null {
+  const s = game.world();
+  const pace = fleetProvincePace(s, game.me(), ctx(s.time).config);
+  if (pace) return planRoute(s, from, to, undefined, undefined, pace);
   const key = `${from}>${to}`;
   let hops = chainRouteCache.get(key);
   if (hops === undefined) {
-    hops = planRoute(game.world(), from, to);
+    hops = planRoute(s, from, to);
     chainRouteCache.set(key, hops);
   }
   return hops;

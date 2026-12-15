@@ -1,4 +1,16 @@
+export * from './leaderboard';
+export * from './cardWheel';
+export * from './webAdConsent';
+export * from './matchPurchases';
+export * from "./training";
+export * from './ava';
+export type * from './corpBattles';
 export * from './corpInfrastructure';
+export * from './corpStyle';
+export * from './corpIdentity';
+export * from './corpRecruitment';
+export * from './corpFounding';
+export * from './news';
 export type * from './metaEconomy';
 export type * from './metaEconomyView';
 export * from './commerce';
@@ -55,8 +67,10 @@ export type ServerErrorCode =
   | 'E_PING_UNSEEN'
   | 'E_PING_BUILD'
   | 'E_PING_RATE'
+  | 'E_CHAT_MUTED'
   | 'E_CHAT_RATE'
   | 'E_CHAT_TARGET'
+  | 'E_UNAVAILABLE'
   | 'E_CHAT_TEXT'
   // ADM-1: администратор снял игрока с места. Приезжает ОТДЕЛЬНЫМ кодом, а не молчаливым
   // закрытием сокета: иначе клиент показал бы «связь потеряна» и вечно переподключался бы
@@ -102,7 +116,7 @@ export interface Ping {
 }
 
 /**
- * Chat message — ephemeral session talk relayed by the room (like pings, never part
+ * Chat message — session talk relayed by the room (like pings, never part
  * of the deterministic GameState). `session` reaches every seat, `coalition` the
  * sender's live allies, `dm` exactly the sender + `to`. The room stamps `id`/`at`
  * and clamps `text`; recipients are decided SERVER-side, like fog — a peer outside
@@ -112,7 +126,19 @@ export type ChatChannel = 'session' | 'coalition' | 'dm';
 export const CHAT_CHANNELS: readonly ChatChannel[] = ['session', 'coalition', 'dm'];
 export const CHAT_TEXT_MAX = 240;
 
+export interface ChatHistoryQuery {
+  channel: ChatChannel;
+  to?: PlayerId;
+  before?: string;
+  /** Response scope assigned by the server. */
+  coalitionId?: string;
+}
+
 export interface ChatMessage {
+  /** Server-assigned coalition at send time, when the match has explicit membership. */
+  coalitionId?: string;
+  /** Original wall clock for the optional real-time chat display. */
+  sentAt?: number;
   /** `chat:<from>:<random>` (server-assigned, opaque). */
   id: string;
   from: PlayerId;
@@ -144,6 +170,7 @@ export type MatchKind = 'pvp' | 'pve';
 
 /** One row of the match browser: a server projection (read-model), not live state. */
 export interface MatchSummary {
+  name?: string;
   matchId: string;
   mapId: string;
   rules: MatchConfig;
@@ -160,6 +187,9 @@ export interface MatchSummary {
   /** Simulation status (NOT the archive flag, which is per-viewer). */
   status: 'ongoing' | 'ended';
   createdAt: number;
+  /** Real UTC milliseconds, independent of the world's simulation clock. */
+  endedAt?: number;
+  archiveExpiresAt?: number;
   /** Entry window (SES-2.3): can a NEW player still claim a free seat here? True when
    *  no window is configured. A closed window keeps the match out of `available` even
    *  if it has free seats (you cannot join it any more — only the seated may return). */
@@ -199,6 +229,7 @@ export interface ClientActionEnvelopeMessage {
 
 export interface ClientPingMessage {
   type: 'ping';
+  foreground?: boolean;
   clientTime?: number;
 }
 
@@ -276,6 +307,7 @@ export type ClientMessage =
   | ClientStartMessage
   | ClientPingPlaceMessage
   | ClientPingClearMessage
+  | ({ type: 'chat.history' } & ChatHistoryQuery)
   | ClientChatSendMessage
   | ClientDesyncMessage
   | ClientPerfMessage;
@@ -294,6 +326,8 @@ export interface LobbyInfo {
  *  (waiting for players, or for the host to press Start); `lobby` carries the
  *  roster + host + started flag for the manual-start lobby screen. Absent ⇒ running. */
 export interface LobbyField {
+  /** Wall milliseconds remaining at send time. Independent of clockScale. */
+  preparationRemainingMs?: number;
   waiting?: boolean;
   lobby?: LobbyInfo;
 }
@@ -306,8 +340,25 @@ export interface HashField {
   hash?: string;
 }
 
+/** Maximum game hours in a single paid queue order. */
+export const MAX_QUEUE_SPEEDUP_HOURS = 1000;
+
+/** Public read-only catalog for this world; never executable code or credentials. */
+export interface MatchRulesCatalog {
+  id: string;
+  version: GameState['version'];
+  data: import('@void/shared-core').GameData;
+  config: MatchConfig;
+  actions: string[];
+  /** Running room-clock milliseconds per wall millisecond, independent of config.timeScale. */
+  clockScale?: number;
+  view?: { fixedResourceCards?: boolean; sessionTrade?: boolean; fleetCombatOrders?: boolean; scoutPassage?: boolean; planetAssaultLanding?: boolean; sequentialUnitOrders?: boolean; fortressDeployCost?: import('@void/shared-core').ResourceBag };
+}
+
 export interface ServerWelcomeMessage extends VisibilityFields, LobbyField, HashField {
   type: 'welcome';
+  chatHistory?: boolean;
+  ruleset?: MatchRulesCatalog;
   matchId: string;
   playerId: PlayerId;
   seq: number;
@@ -390,6 +441,7 @@ export interface ServerPingRemovedMessage {
 /** A chat message this recipient may read (live, or replayed on join). */
 export interface ServerChatMessage {
   type: 'chat.msg';
+  history?: boolean;
   matchId: string;
   message: ChatMessage;
 }
@@ -403,6 +455,7 @@ export type ServerMessage =
   | ServerErrorMessage
   | ServerPingAddedMessage
   | ServerPingRemovedMessage
+  | { type: 'chat.page'; matchId: string; query: ChatHistoryQuery; messages: ChatMessage[]; more: boolean }
   | ServerChatMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -472,9 +525,11 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (decoded.type === 'ping') {
     // Require a FINITE clientTime (like the desync/perf branches) — a NaN/Infinity would
     // ride back in `pong.clientTime` and poison the client's `now - clientTime` RTT math.
-    return typeof decoded.clientTime === 'number' && Number.isFinite(decoded.clientTime)
-      ? { type: 'ping', clientTime: decoded.clientTime }
-      : { type: 'ping' };
+    return {
+      type: 'ping',
+      ...(typeof decoded.clientTime === 'number' && Number.isFinite(decoded.clientTime) ? { clientTime: decoded.clientTime } : {}),
+      ...(typeof decoded.foreground === 'boolean' ? { foreground: decoded.foreground } : {}),
+    };
   }
   if (decoded.type === 'start') {
     return { type: 'start' };
@@ -490,6 +545,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     return typeof decoded.pingId === 'string'
       ? { type: 'ping.clear', pingId: decoded.pingId }
       : { type: 'ping.clear' };
+  }
+  if (decoded.type === 'chat.history' && CHAT_CHANNELS.includes(decoded.channel as ChatChannel) &&
+      (decoded.channel === 'dm' ? typeof decoded.to === 'string' && decoded.to.length <= 128 : decoded.to === undefined) &&
+      (decoded.before === undefined || (typeof decoded.before === 'string' && decoded.before.length <= 200))) {
+    return { type: 'chat.history', channel: decoded.channel as ChatChannel,
+      ...(typeof decoded.to === 'string' ? { to: decoded.to } : {}),
+      ...(typeof decoded.before === 'string' ? { before: decoded.before } : {}) };
   }
   if (decoded.type === 'chat.send' && isChatSend(decoded)) {
     const message: ClientChatSendMessage = {
@@ -534,3 +596,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
 export function serializeServerMessage(message: ServerMessage): string {
   return JSON.stringify(message);
 }
+export {
+  LOGIN_RE, NEW_PASSWORD_MIN, PASSWORD_MAX, MATCH_NAME_MAX, validMatchName, validLogin, validSeatName, validLoginPassword,
+  passwordIssue, blockedPublicName, parseRecoveryEmail, closedInput, sanitizeChatText,
+  containsBlockedLanguage, censorChatText,
+} from './inputPolicy';
+export { loginSkeleton, loginSkeletons, reservedStaffName } from './loginIdentity';
+export * from './privateMatch';
+export * from './matchLikes';
+export * from './accountMail';
+export * from './commanderCollection';
+export { accountLevel } from './accountLevel';
+export type * from './pressMatch';

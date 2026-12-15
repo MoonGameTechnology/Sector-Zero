@@ -18,6 +18,7 @@ import { deepFreeze } from '../util/clone';
 import { setStance } from '../state/diplomacy';
 import { sumUnitStat } from '../util/stacks';
 import { visibleState } from '../state/visibility';
+import { isCorridorEdge } from '../state/corridor';
 
 const data: GameData = parseGameData({
   version: '0.1.0',
@@ -71,12 +72,14 @@ const data: GameData = parseGameData({
       cooldownHours: 12,
       range: 300,
       params: { tier: 1 },
-      // Лестница ступеней (HERO-CORRIDOR-СПЕКА): узел дерева поднимает ступень ТОЙ ЖЕ
-      // способности, а не выдаёт вторую кнопку.
-      tiers: [
-        { skill: 'corridor_sustained', params: { tier: 2 } },
-        { skill: 'corridor_open', params: { tier: 3 } },
-      ],
+    },
+    // Общий коридор (ступень 3): ступень — параметр данных способности.
+    open_corridor: {
+      name: 'Общий коридор',
+      type: 'temp_lane',
+      cooldownHours: 12,
+      range: 300,
+      params: { tier: 3 },
     },
     annihilate: { name: 'Аннигиляция', type: 'annihilate', cooldownHours: 48, range: 500 },
     burst: { name: 'Burst', type: 'test_burst', cooldownHours: 10, cost: { metal: 50 } },
@@ -92,33 +95,8 @@ const data: GameData = parseGameData({
     },
   },
   // HERO-3: an archetype whose ship is a concrete hull (spawn resolves the unit).
-  // Its branch also anchors the HERO-7 skill-tree branch gate.
   heroes: {
     raider: { name: 'Raider', branch: 'transhuman', ship: { unit: 'warship' }, slots: 2 },
-  },
-  // HERO-7 tree: a transhuman root + a costly child, a psionic node, a common node.
-  heroSkillTrees: {
-    neural_lace: { name: 'Neural Lace', branch: 'transhuman', grants: { passive: 'swift' } },
-    overclock: {
-      name: 'Overclock',
-      branch: 'transhuman',
-      requires: ['neural_lace'],
-      cost: { metal: 40 },
-      grants: { ability: 'burst' },
-    },
-    void_gift: { name: 'Void Gift', branch: 'psionic', grants: { ability: 'ghost' } },
-    common_core: { name: 'Core', grants: {} },
-    // Ступени коридора: узлы ничего не «выдают» — они и ЕСТЬ ступень (лестница
-    // описана со стороны способности, `heroAbilities.corridor.tiers`).
-    corridor_sustained: { name: 'Sustained', branch: 'transhuman', requires: ['neural_lace'] },
-    corridor_open: { name: 'Open', branch: 'transhuman', requires: ['corridor_sustained'] },
-    // Fan-in node: BOTH parents must be unlocked (multi-parent requires).
-    synthesis: {
-      name: 'Synthesis',
-      branch: 'transhuman',
-      requires: ['neural_lace', 'overclock'],
-      grants: {},
-    },
   },
   // HPR-1.2: лестница редкости → бюджет НАДЕТЫХ скиллов. Без неё `heroSkillSlots`
   // честно падает на базовый дефолт в один слот, и тест про «у rare их два» врал бы.
@@ -236,18 +214,18 @@ function world(): GameState {
  * The same world where p1's hero CARRIES the corridor ability — the only way to open a
  * corridor since HERO-CORRIDOR-СПЕКА retired the legacy `hero.path.create` action (it
  * read the engine constants while `hero.ability` read the catalogue: two sets of numbers
- * for one corridor). `skills` unlocks ladder steps up front.
+ * for one corridor). `open` gives the hero the shared (tier 3) corridor instead.
  */
-function corridorWorld(skills: string[] = []): GameState {
+function corridorWorld(open = false): GameState {
   const s = world();
   const hero = s.heroes!['hero:p1']!;
-  hero.abilities = ['corridor'];
-  hero.archetype = 'raider'; // transhuman — the branch the ladder nodes belong to
-  if (skills.length > 0) hero.skills = skills;
+  hero.abilities = [open ? 'open_corridor' : 'corridor'];
+  hero.archetype = 'raider';
   return s;
 }
-const corridor = (to: string, seq = 1): Action =>
-  act('hero.ability', 'p1', { heroId: 'hero:p1', abilityId: 'corridor', target: to }, seq);
+const corridor = (to: string, seq = 1, abilityId = 'corridor'): Action =>
+  act('hero.ability', 'p1', { heroId: 'hero:p1', abilityId, target: to }, seq);
+const openCorridor = (to: string, seq = 1): Action => corridor(to, seq, 'open_corridor');
 
 describe('HERO-CORRIDOR — чужой личный коридор в тумане', () => {
   const kernel = createKernel([heroModule, movementModule]);
@@ -268,11 +246,25 @@ describe('HERO-CORRIDOR — чужой личный коридор в туман
   });
 
   it('общий коридор (ступень 3) виден всем: по нему идёт и соперник', () => {
-    const base = corridorWorld(['neural_lace', 'corridor_sustained', 'corridor_open']);
-    const s = okApply(kernel.applyAction(base, corridor('C'), ctx(0))).state;
+    const base = corridorWorld(true);
+    const s = okApply(kernel.applyAction(base, openCorridor('C'), ctx(0))).state;
     const rival = visibleState(s, 'p2', data);
     expect(rival.tempLanes).toHaveLength(1);
     expect(rival.planets.C?.links).toContain('A');
+  });
+
+  it('свой коридор поверх ребра скрытого чужого: ребро остаётся коридорным, как у сервера', () => {
+    // BAL-19: клиент считает лимит управления и запрет стоянки по проекции. Ребро A–C добавил
+    // скрытый коридор p1, поэтому коридор p2 по тому же ребру ребра не добавлял.
+    const s = okApply(kernel.applyAction(corridorWorld(), corridor('C'), ctx(0))).state;
+    const mine = s.tempLanes![0]!;
+    s.tempLanes!.push({ ...mine, id: 'lane:p2', owner: 'p2', heroId: 'hero:p2', from: 'C', to: 'A', addedLink: false });
+    const rival = visibleState(s, 'p2', data);
+    expect(rival.planets.A?.links).toContain('C');
+    expect(rival.tempLanes).toEqual([expect.objectContaining({ id: 'lane:p2', addedLink: true })]);
+    expect(isCorridorEdge(s, 'A', 'C')).toBe(true);
+    expect(isCorridorEdge(rival, 'A', 'C')).toBe(true);
+    expect(s.tempLanes![1]!.addedLink).toBe(false); // мир проекция не трогает
   });
 });
 
@@ -353,6 +345,31 @@ describe('hero — temp public lane (path.create / expire)', () => {
     expect(expired.state.planets.C?.links).not.toContain('A');
     expect(expired.state.topology).toBe(2); // create (1) + expire (2)
     expect(expired.events.map((e) => e.type)).toContain('hero.path.expired');
+  });
+
+  it('the link leaves with the last lane on it, even when the lane that added it closes first', () => {
+    const base = corridorWorld();
+    base.heroes!['hero:p2'] = {
+      id: 'hero:p2',
+      owner: 'p2',
+      location: 'A',
+      cooldowns: {},
+      alive: true,
+      abilities: ['corridor'],
+    };
+    const first = okApply(kernel.applyAction(base, corridor('C'), ctx(0))).state;
+    const over = act('hero.ability', 'p2', { heroId: 'hero:p2', abilityId: 'corridor', target: 'C' }, 2);
+    const both = okApply(kernel.applyAction(first, over, ctx(HOUR))).state;
+    const [added, later] = both.tempLanes!;
+    expect([added!.addedLink, later!.addedLink]).toEqual([true, false]);
+    // p1's lane closes first: p2's still runs over the edge and now holds it.
+    const one = okAdvance(kernel.advanceTo(both, ctx(added!.expiresAt))).state;
+    expect(one.tempLanes).toEqual([expect.objectContaining({ id: later!.id, addedLink: true })]);
+    expect(one.planets.A?.links).toContain('C');
+    const none = okAdvance(kernel.advanceTo(one, ctx(later!.expiresAt))).state;
+    expect(none.tempLanes).toHaveLength(0);
+    expect(none.planets.A?.links).not.toContain('C');
+    expect(none.planets.C?.links).not.toContain('A');
   });
 
   it('on a pre-existing lane the link survives expiry (only owner-added links are withdrawn)', () => {
@@ -440,10 +457,9 @@ describe('hero — temp lane speed bonus (fleet.speed hook)', () => {
 
   it('ОБЩИЙ коридор (ступень 3): враг проезжает, но БЕЗ ускорения', () => {
     const kernel = createKernel([heroModule, movementModule]);
-    // Ступень взята ЧЕСТНО — через дерево навыков героя, а не правкой лейна в тесте.
-    const base = corridorWorld(['neural_lace', 'corridor_sustained', 'corridor_open']);
+    const base = corridorWorld(true);
     base.fleets = { F1: fleet('F1', 'p1', 'A'), E1: fleet('E1', 'p2', 'A') };
-    const laned = okApply(kernel.applyAction(base, corridor('C'), ctx(0)));
+    const laned = okApply(kernel.applyAction(base, openCorridor('C'), ctx(0)));
     expect(laned.state.tempLanes![0]!.tier).toBe(3);
 
     const enemy = okApply(kernel.applyAction(laned.state, act('fleet.move', 'p2', { fleetId: 'E1', to: 'C' }), ctx(0)));
@@ -455,10 +471,10 @@ describe('hero — temp lane speed bonus (fleet.speed hook)', () => {
   // проход врага — принятая цена, проход союзника — сама цель.
   it('ОБЩИЙ коридор пускает СОЮЗНИКА — ради этого ступень и берут', () => {
     const kernel = createKernel([heroModule, movementModule]);
-    const base = corridorWorld(['neural_lace', 'corridor_sustained', 'corridor_open']);
+    const base = corridorWorld(true);
     base.fleets = { F1: fleet('F1', 'p1', 'A'), A1: fleet('A1', 'p2', 'A') };
     setStance(base, 'p1', 'p2', 'alliance');
-    const laned = okApply(kernel.applyAction(base, corridor('C'), ctx(0)));
+    const laned = okApply(kernel.applyAction(base, openCorridor('C'), ctx(0)));
     expect(laned.state.tempLanes![0]!.tier).toBe(3);
 
     const ally = okApply(
@@ -553,54 +569,13 @@ describe('hero — temp lane speed bonus (fleet.speed hook)', () => {
     });
   });
 
-  // HERO-CORRIDOR-СПЕКА. Ступени — это ПРОГРЕССИЯ ОДНОЙ способности: их выдаёт дерево
-  // навыков героя, а не отдельные кнопки в ростере. Лестница описана в данных
-  // (`heroAbilities.corridor.tiers`), поэтому «кому можно ходить» правит каталог, а
-  // не движок.
-  describe('лестница ступеней коридора (дерево навыков)', () => {
+  it('ступень коридора — параметр способности в данных', () => {
     const kernel = createKernel([heroModule]);
-    const tierOf = (skills: string[]): number => {
-      const r = okApply(kernel.applyAction(corridorWorld(skills), corridor('C'), ctx(0)));
-      return r.state.tempLanes![0]!.tier!;
-    };
-
-    it('без узлов — первая ступень; узел поднимает ступень ТОЙ ЖЕ способности', () => {
-      expect(tierOf([])).toBe(1);
-      expect(tierOf(['neural_lace', 'corridor_sustained'])).toBe(2);
-      expect(tierOf(['neural_lace', 'corridor_sustained', 'corridor_open'])).toBe(3);
-      // Ростер не растёт: способность одна, кнопка одна.
-      expect(corridorWorld(['neural_lace', 'corridor_sustained']).heroes!['hero:p1']!.abilities)
-        .toEqual(['corridor']);
-    });
-
-    it('ступень берётся живьём из дерева: разблокировал узел — следующий каст выше', () => {
-      const start = corridorWorld(['neural_lace']);
-      const unlocked = okApply(
-        kernel.applyAction(
-          start,
-          act('hero.skill.unlock', 'p1', { heroId: 'hero:p1', node: 'corridor_sustained' }),
-          ctx(0),
-        ),
-      );
-      const laned = okApply(kernel.applyAction(unlocked.state, corridor('C'), ctx(0)));
-      expect(laned.state.tempLanes![0]!.tier).toBe(2);
-    });
-
-    it('чужие/непройденные узлы ступень не поднимают (fail-secure)', () => {
-      // Узел ЕСТЬ в дереве, но герой его не брал — коридор остаётся личным одноразовым.
-      expect(tierOf(['neural_lace'])).toBe(1);
-      // Ступень 3 без ступени 2 не «перепрыгивается» мимо дерева: `requires` держит
-      // цепочку на входе (`hero.skill.unlock`), а сам список — то, что реально взято.
-      expect(
-        errCode(
-          kernel.applyAction(
-            corridorWorld(['neural_lace']),
-            act('hero.skill.unlock', 'p1', { heroId: 'hero:p1', node: 'corridor_open' }),
-            ctx(0),
-          ),
-        ),
-      ).toBe('E_REQUIRES');
-    });
+    const tier = (open: boolean): number =>
+      okApply(kernel.applyAction(corridorWorld(open), open ? openCorridor('C') : corridor('C'), ctx(0)))
+        .state.tempLanes![0]!.tier!;
+    expect(tier(false)).toBe(1);
+    expect(tier(true)).toBe(3);
   });
 });
 
@@ -649,6 +624,17 @@ describe('hero — planet annihilation (через hero.ability)', () => {
     expect(errCode(kernel.applyAction(dead.state, annihilate('C', 2), ctx(0)))).toBe(
       'E_NOT_DESTRUCTIBLE',
     );
+  });
+
+  it('does not destroy the world of a player at peace or allied (ponytail audit 2026-11-08)', () => {
+    for (const stance of ['peace', 'alliance'] as const) {
+      const st = annihilator();
+      st.diplomacy = { 'p1|p2': stance };
+      expect(errCode(kernel.applyAction(st, annihilate('C'), ctx(0)))).toBe('E_NOT_HOSTILE');
+    }
+    const war = annihilator();
+    war.diplomacy = { 'p1|p2': 'war' };
+    expect(okApply(kernel.applyAction(war, annihilate('C'), ctx(0))).state.planets.C!.owner).toBe(null);
   });
 
   it('rejects a second annihilation while on cooldown', () => {
@@ -932,6 +918,34 @@ const arriveModule: GameModule = {
 };
 
 describe('hero — fleet combat aura (+5%)', () => {
+  it.each(['alive', 'dead', 'missing', 'other-fleet', 'other-owner', 'destroyed'] as const)(
+    'custom flagship buffs its escorts only with a living bound hero: %s', (mode) => {
+      const kernel = createKernel([heroModule, combatModule, arriveModule]);
+      const s = createInitialState({ seed: 'aura', version: { data: '0.1.0', manifest: '1' } });
+      const count = mode === 'destroyed' ? 0 : 1;
+      const st: GameState = {
+        ...s,
+        players: { p1: player('p1'), p2: player('p2') },
+        planets: { P: planet('P', null, 0, 0, [], 'planet') },
+        heroes: mode === 'missing' ? {} : { commander: {
+          id: 'commander', owner: mode === 'other-owner' ? 'p2' : 'p1',
+          fleetId: mode === 'other-fleet' ? 'D' : 'A', alive: mode !== 'dead',
+          location: 'P', cooldowns: {}, flagship: 'warship',
+        } },
+        fleets: {
+          A: { id: 'A', owner: 'p1', location: 'P', movement: null, traits: [], units: [
+            { unit: 'warship', count: 1 }, { unit: 'warship', count, heroId: 'commander' },
+          ] },
+          D: { id: 'D', owner: 'p2', location: 'P', movement: null, traits: [], units: [{ unit: 'warship', count: 1 }] },
+        },
+      };
+      const started = okApply(kernel.applyAction(st, act('arrive', 'p1', { fleetId: 'A' }), ctx(0)));
+      const r = okAdvance(kernel.advanceTo(started.state, ctx(HOUR)));
+      const round = r.events.find(e => e.type === 'combat.round')?.payload as { dmgToDefender: number };
+      expect(round.dmgToDefender).toBeCloseTo(20 * (count + 1) * (mode === 'alive' ? 1.05 : 1), 10);
+    },
+  );
+
   it('a hero-carrying fleet hits 5% harder; a heroless fleet does not', () => {
     const kernel = createKernel([heroModule, combatModule, arriveModule]);
     const s = createInitialState({ seed: 'aura', version: { data: '0.1.0', manifest: '1' } });
@@ -949,7 +963,7 @@ describe('hero — fleet combat aura (+5%)', () => {
     const round = r.events.find((e) => e.type === 'combat.round');
     const p = round?.payload as { dmgToDefender: number; dmgToAttacker: number };
     expect(p.dmgToDefender).toBe(21); // A (attacker, has hero): 20 attack × 1.05
-    expect(p.dmgToAttacker).toBe(20); // D (defender, no hero): 20 defense, unbuffed
+    expect(p.dmgToAttacker).toBeCloseTo(20 * (1 - p.dmgToDefender / 200), 10); // D (defender, no hero): 20 defense, unbuffed
   });
 });
 
@@ -1124,126 +1138,6 @@ describe('hero — manual spawn (HERO-3)', () => {
   });
 });
 
-describe('hero — skill tree (HERO-7)', () => {
-  const kernel = createKernel([heroModule]);
-  const HERO_ID = 'hero:p1';
-
-  /** world() + the hero is a transhuman raider with a treasury. */
-  function skillWorld(): GameState {
-    const st = world();
-    st.heroes![HERO_ID]!.archetype = 'raider'; // branch: transhuman
-    st.players.p1!.resources = { metal: 50 };
-    return st;
-  }
-  const unlock = (node: string, playerId = 'p1', seq = 1) =>
-    act('hero.skill.unlock', playerId, { heroId: HERO_ID, node }, seq);
-
-  it('unlocks a chain: grants land on the instance and feed the HERO-4/5 engines', () => {
-    const root = okApply(kernel.applyAction(skillWorld(), unlock('neural_lace'), ctx(0)));
-    const hero1 = root.state.heroes![HERO_ID]!;
-    expect(hero1.skills).toEqual(['neural_lace']);
-    expect(hero1.passives).toContain('swift'); // granted passive, HERO-5 picks it up
-    expect(root.events.map((e) => e.type)).toContain('hero.skill.unlocked');
-    // The child costs 40 metal and grants the `burst` ability.
-    const child = okApply(kernel.applyAction(root.state, unlock('overclock', 'p1', 2), ctx(1)));
-    const hero2 = child.state.heroes![HERO_ID]!;
-    expect(hero2.skills).toEqual(['neural_lace', 'overclock']);
-    expect(hero2.abilities).toContain('burst');
-    expect(child.state.players.p1?.resources.metal).toBe(10); // 50 − 40
-    // The granted ability passes the HERO-4 equipment gate: casting `burst` now fails
-    // on the unwired effect type (E_NO_EFFECT), NOT on E_NOT_EQUIPPED.
-    expect(
-      errCode(
-        kernel.applyAction(
-          child.state,
-          act('hero.ability', 'p1', { heroId: HERO_ID, abilityId: 'burst' }, 3),
-          ctx(2),
-        ),
-      ),
-    ).toBe('E_INSUFFICIENT'); // burst costs 50 metal, purse is 10 — equipment gate passed
-  });
-
-  it('fail-secure gates: requires / branch / funds / duplicates / unknown / dead / foreign', () => {
-    const st = skillWorld();
-    expect(errCode(kernel.applyAction(st, unlock('overclock'), ctx(0)))).toBe('E_REQUIRES');
-    expect(errCode(kernel.applyAction(st, unlock('void_gift'), ctx(0)))).toBe('E_WRONG_BRANCH');
-    expect(errCode(kernel.applyAction(st, unlock('nothing'), ctx(0)))).toBe('E_NO_NODE');
-    expect(errCode(kernel.applyAction(st, unlock('neural_lace', 'p2'), ctx(0)))).toBe(
-      'E_FORBIDDEN', // p2 tries to skill up p1's hero
-    );
-    expect(
-      errCode(
-        kernel.applyAction(
-          st,
-          act('hero.skill.unlock', 'p1', { heroId: 'nobody', node: 'neural_lace' }),
-          ctx(0),
-        ),
-      ),
-    ).toBe('E_NO_HERO');
-    const poor = skillWorld();
-    poor.players.p1!.resources = {};
-    poor.heroes![HERO_ID]!.skills = ['neural_lace'];
-    expect(errCode(kernel.applyAction(poor, unlock('overclock'), ctx(0)))).toBe('E_INSUFFICIENT');
-    const done = skillWorld();
-    done.heroes![HERO_ID]!.skills = ['neural_lace'];
-    expect(errCode(kernel.applyAction(done, unlock('neural_lace'), ctx(0)))).toBe(
-      'E_ALREADY_UNLOCKED',
-    );
-    const dead = skillWorld();
-    dead.heroes![HERO_ID]!.alive = false;
-    expect(errCode(kernel.applyAction(dead, unlock('neural_lace'), ctx(0)))).toBe('E_HERO_DEAD');
-  });
-
-  it('dedupes a grant the hero already carries and requires ALL parents of a fan-in node', () => {
-    // The hero already carries `burst` (seeded) and has the root unlocked.
-    const st = skillWorld();
-    Object.assign(st.heroes![HERO_ID]!, { skills: ['neural_lace'], abilities: ['burst'] });
-    const r = okApply(kernel.applyAction(st, unlock('overclock'), ctx(0)));
-    const hero = r.state.heroes![HERO_ID]!;
-    expect(hero.abilities?.filter((a) => a === 'burst')).toHaveLength(1); // no duplicate
-    // `synthesis` needs BOTH parents: one of two unlocked → E_REQUIRES, and the
-    // rejected unlock leaves the treasury untouched.
-    expect(errCode(kernel.applyAction(st, unlock('synthesis'), ctx(0)))).toBe('E_REQUIRES');
-    expect(st.players.p1?.resources.metal).toBe(50); // cost charged only on success
-    // With both parents in place the fan-in node opens.
-    const both = okApply(kernel.applyAction(r.state, unlock('synthesis', 'p1', 2), ctx(1)));
-    expect(both.state.heroes![HERO_ID]!.skills).toContain('synthesis');
-  });
-
-  it('AUD-22: узел, чья награда у архетипа со старта, уже изучен — и открывает детей', () => {
-    // Решение владельца 2026-09-24: платить за то, что у героя уже есть, нельзя.
-    const kitData: GameData = {
-      ...data,
-      heroes: { ...data.heroes, raider: { ...data.heroes.raider!, startPassives: ['swift'] } },
-    };
-    const kctx = (now: number): Context => ({ now, data: kitData });
-    const st = skillWorld();
-    expect(errCode(kernel.applyAction(st, unlock('neural_lace'), kctx(0)))).toBe(
-      'E_ALREADY_UNLOCKED',
-    );
-    expect(st.players.p1?.resources.metal).toBe(50); // отказ ничего не стоит
-    // Узел, который требует врождённого, открыт: родитель засчитан как изученный.
-    const child = okApply(kernel.applyAction(st, unlock('overclock'), kctx(0)));
-    expect(child.state.heroes![HERO_ID]!.skills).toEqual(['overclock']);
-    expect(child.state.players.p1?.resources.metal).toBe(10);
-  });
-
-  it('a branchless hero takes only common nodes; an archetype-less hero is branchless', () => {
-    // No archetype ⇒ no branch ⇒ branch nodes are closed…
-    const st = world();
-    expect(
-      errCode(
-        kernel.applyAction(st, act('hero.skill.unlock', 'p1', { heroId: HERO_ID, node: 'neural_lace' }), ctx(0)),
-      ),
-    ).toBe('E_WRONG_BRANCH');
-    // …but a common (branch-free) node is open to everyone.
-    const r = okApply(
-      kernel.applyAction(st, act('hero.skill.unlock', 'p1', { heroId: HERO_ID, node: 'common_core' }), ctx(0)),
-    );
-    expect(r.state.heroes![HERO_ID]!.skills).toEqual(['common_core']);
-  });
-});
-
 describe('hero — data-driven passives (HERO-5)', () => {
   it('heroFleet scope: +10% speed for the ship the hero commands, nobody else', () => {
     const kernel = createKernel([heroModule, movementModule]);
@@ -1317,18 +1211,18 @@ describe('hero — data-driven passives (HERO-5)', () => {
     // Hero at H (200 away): p1's side deals 20 × 1.5 = 30; p2's side stays 20.
     const near = round(base('H'));
     expect(near.dmgToDefender).toBe(30);
-    expect(near.dmgToAttacker).toBe(20);
+    expect(near.dmgToAttacker).toBeCloseTo(20 * (1 - near.dmgToDefender / 200), 10);
     // Hero at X (700 away): out of radius — both sides plain 20.
     const far = round(base('X'));
     expect(far.dmgToDefender).toBe(20);
-    expect(far.dmgToAttacker).toBe(20);
+    expect(far.dmgToAttacker).toBeCloseTo(20 * (1 - far.dmgToDefender / 200), 10);
     // BF-24: the SAME hero as an undeployed reserve (alive undefined) radiates
     // nothing, even in radius — no invulnerable bench buffer.
     const benched = base('H');
     delete benched.heroes!['hero:p1']!.alive;
     const res = round(benched);
     expect(res.dmgToDefender).toBe(20);
-    expect(res.dmgToAttacker).toBe(20);
+    expect(res.dmgToAttacker).toBe(20 * 0.9);
   });
 });
 
@@ -1345,6 +1239,7 @@ describe('hero — death and respawn', () => {
     // wins the fight it has to survive.
     modules: {
       hold: { name: 'Hold', slot: 'utility', tag: 'horizontal', effects: { stats: { cargoCapacity: 6 } }, cost: { metal: 45 } },
+      pod: { name: 'Pod', slot: 'utility', tag: 'horizontal', effects: { stats: { heroRespawnCut: 0.5 } }, cost: { metal: 45 } },
     },
     factions: {},
     buildings: {},
@@ -1375,6 +1270,32 @@ describe('hero — death and respawn', () => {
       },
     };
   }
+
+  it('keeps a Galactic War casualty in reserve after recovery until the player deploys again', () => {
+    const initial = arena();
+    initial.heroes!['hero:p1']!.stars = 1;
+    const start = okApply(kernel.applyAction(initial, act('arrive', 'p1', { fleetId: 'F' }), kctx(0)));
+    const dead = okAdvance(kernel.advanceTo(start.state, kctx(2 * HOUR)));
+    const casualty = dead.state.heroes!['hero:p1']!;
+    expect(casualty.alive).toBe(false);
+    expect(casualty.cooldowns.respawn).toBeGreaterThan(2 * HOUR);
+    expect(dead.state.scheduled.some(e => e.type === 'hero.respawn')).toBe(false);
+    const ready = okAdvance(kernel.advanceTo(dead.state, kctx(30 * HOUR)));
+    expect(ready.state.heroes!['hero:p1']!.fleetId).toBeUndefined();
+  });
+
+  it('a worn revival pod shortens the wait before the hero returns (HPR-1.8.1)', () => {
+    const deathWait = (modules: string[]): number => {
+      const initial = arena();
+      initial.heroes!['hero:p1']!.modules = modules;
+      const start = okApply(kernel.applyAction(initial, act('arrive', 'p1', { fleetId: 'F' }), kctx(0)));
+      const dead = okAdvance(kernel.advanceTo(start.state, kctx(2 * HOUR)));
+      const at = (dead.events.find((e) => e.type === 'hero.died')!.payload as { at: number }).at;
+      return dead.state.heroes!['hero:p1']!.cooldowns.respawn! - at;
+    };
+    expect(deathWait([])).toBe(24 * HOUR);
+    expect(deathWait(['pod'])).toBe(12 * HOUR);
+  });
 
   it('kills the hero, schedules a respawn, then re-forms it at home', () => {
     const started = okApply(kernel.applyAction(arena(), act('arrive', 'p1', { fleetId: 'F' }), kctx(0)));
@@ -1547,17 +1468,23 @@ describe('hero — железо корабля: модули на герое (HP
     expect(errCode(kernel.applyAction(st, install('gun', 2), ctx(0)))).toBe('E_DUP_MODULE');
   });
 
-  it('в поле корабль не переоснащают — развёрнутый герой отказан', () => {
-    const st = docked({ fleetId: 'HF' });
-    st.fleets.HF = {
-      id: 'HF',
-      owner: 'p1',
-      location: 'A',
-      movement: null,
-      traits: [],
-      units: [{ unit: 'hero', count: 1 }],
+  it('в поле корабль переоснащают только в столице (HPR-1.6.1)', () => {
+    const fielded = (home?: string) => {
+      const st = docked({ fleetId: 'HF', ...(home ? { home } : {}) });
+      st.fleets.HF = {
+        id: 'HF',
+        owner: 'p1',
+        location: 'A',
+        movement: null,
+        traits: [],
+        units: [{ unit: 'hero', count: 1 }],
+      };
+      return st;
     };
-    expect(errCode(kernel.applyAction(st, install('gun'), ctx(0)))).toBe('E_HERO_DEPLOYED');
+    expect(errCode(kernel.applyAction(fielded('B'), install('gun'), ctx(0)))).toBe('E_NOT_AT_CAPITAL');
+    // Ступень без цены и срока: смена в столице вступает сразу и перештамповывает корабль.
+    const done = okApply(kernel.applyAction(fielded('A'), install('gun'), ctx(0))).state;
+    expect(done.fleets.HF!.units[0]!.modules).toEqual(['gun']);
   });
 
   it('чужого героя не переоснастить, а без владения модулем — отказ (ARS-3)', () => {
@@ -1650,7 +1577,8 @@ describe('hero — надеваемая пассивка (PVR-6.16)', () => {
   function moving(over: Partial<Hero>): GameState {
     const st = world();
     st.fleets = { F1: fleet('F1', 'p1', 'A') };
-    Object.assign(st.heroes!['hero:p1']!, { fleetId: 'F1', grade: 'rare', ...over });
+    // Столица — там, где стоит флот: смена в поле идёт только в ней (HPR-1.6.1).
+    Object.assign(st.heroes!['hero:p1']!, { fleetId: 'F1', grade: 'rare', home: 'A', ...over });
     return st;
   }
   const eta = (st: GameState): number =>
@@ -1786,5 +1714,57 @@ describe('hero — надеть/снять скилл: владение прот
     expect(errCode(kernel.applyAction(owner(), unequip('corridor'), ctx(0)))).toBe(
       'E_NOT_EQUIPPED',
     );
+  });
+});
+
+describe('hero — навык требует корпус (HPR-1.7.2)', () => {
+  const kernel = createKernel([heroModule]);
+  // The fixture plus one flagship hull and two skills tied to it.
+  const hullData: GameData = {
+    ...data,
+    units: { ...data.units, hero_ram: { ...data.units.hero!, traits: ['hero', 'flagship'] } },
+    heroAbilities: { ...data.heroAbilities, ram: { ...data.heroAbilities.burst!, hulls: ['hero_ram'] } },
+    heroPassives: { ...data.heroPassives, brace: { ...data.heroPassives.rush!, hulls: ['hero_ram'] } },
+  };
+  const at = (now: number): Context => ({ now, data: hullData });
+  function owner(over?: Partial<Hero>): GameState {
+    const st = world();
+    st.players.p1!.arsenal = { hulls: ['hero_ram'], modules: [] };
+    Object.assign(st.heroes!['hero:p1']!, {
+      grade: 'rare', abilities: ['ram', 'burst'], passives: ['brace'], equipped: [], ...over,
+    });
+    return st;
+  }
+  const equip = (abilityId: string): Action =>
+    act('hero.equip', 'p1', { heroId: 'hero:p1', abilityId });
+  const hull = (unit: string): Action =>
+    act('hero.flagship', 'p1', { heroId: 'hero:p1', unit, modules: [] });
+
+  it('надевается только на своём корпусе — и способность, и пассивка', () => {
+    expect(errCode(kernel.applyAction(owner(), equip('ram'), at(0)))).toBe('E_WRONG_HULL');
+    expect(errCode(kernel.applyAction(owner(), equip('brace'), at(0)))).toBe('E_WRONG_HULL');
+    const onRam = owner({ flagship: 'hero_ram' });
+    expect(okApply(kernel.applyAction(onRam, equip('ram'), at(0))).state.heroes!['hero:p1']!.equipped).toEqual(['ram']);
+    expect(okApply(kernel.applyAction(onRam, equip('brace'), at(0))).state.heroes!['hero:p1']!.equipped).toEqual(['brace']);
+  });
+
+  it('смена корпуса снимает неподходящий навык в пул, остальные остаются', () => {
+    const worn = owner({ flagship: 'hero_ram', equipped: ['ram', 'burst'] });
+    const r = okApply(kernel.applyAction(worn, hull('hero'), at(0)));
+    const hero = r.state.heroes!['hero:p1']!;
+    expect(hero.equipped).toEqual(['burst']);
+    expect(hero.abilities).toEqual(['ram', 'burst']);
+    expect(r.events.filter((e) => e.type === 'hero.unequipped').map((e) => (e.payload as { abilityId: string }).abilityId)).toEqual(['ram']);
+    // Back on its hull the skill fits again, and the switch itself touched nothing else.
+    const back = okApply(kernel.applyAction(r.state, hull('hero_ram'), at(0)));
+    expect(back.state.heroes!['hero:p1']!.equipped).toEqual(['burst']);
+    expect(okApply(kernel.applyAction(back.state, equip('ram'), at(0))).state.heroes!['hero:p1']!.equipped).toEqual(['burst', 'ram']);
+  });
+
+  it('старый герой без `equipped` теряет при смене корпуса только неподходящее', () => {
+    const legacy = owner({ flagship: 'hero_ram' });
+    delete legacy.heroes!['hero:p1']!.equipped;
+    const r = okApply(kernel.applyAction(legacy, hull('hero'), at(0)));
+    expect(r.state.heroes!['hero:p1']!.equipped).toEqual(['burst']);
   });
 });

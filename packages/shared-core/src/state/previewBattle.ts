@@ -1,26 +1,23 @@
+import { spendVolley } from '../util/overflow';
+import { fleetLineShare } from '../util/battleLine';
 import type { UnitStack } from './gameState';
 import type { GameData } from '../data/schemas';
 import { damageByClass, damageUnits, MAX_COMBAT_ROUNDS, stackHull } from '../util/combat';
-import {
-  addPools,
-  hasGroundTargets,
-  poolsTotal,
-  splitDealt,
-  targetedVolley,
-  type ClassPools,
-  type FireRole,
-} from '../util/groundTargets';
-import { cappedUnitStat } from '../util/stacks';
-import { volleyShare } from '../util/volley';
+import { splitDealt, targetedVolley } from '../util/groundTargets';
+import { combatSequence } from '../util/combatSequence';
 import { effectiveStats } from '../util/loadout';
 import { deepClone } from '../util/clone';
+import { MS_PER_HOUR } from '../util/time';
+import { divertFortressDamage } from '../util/fortressDamage';
+import type { Planet } from './gameState';
+import { refreshFortressBody } from './fortress';
 
 /**
  * Combat preview — «если атакую — что будет?» (ONB-6 / G4, onboarding-roadmap §ONB-6).
  *
- * A PURE what-if over the combat module's own round engine: the same simultaneous
- * round — aggressor fires `attack`, the standing side answers with `defense` — the
- * same tier-ordered pure damage model (`damageUnits`: front→mid→rear,
+ * A PURE what-if over the combat module's own round engine: the same sequential
+ * exchange — aggressor fires `attack`, the standing side answers with `defense` — the
+ * same echelon damage model (`damageUnits`: 50/30/20, equal shares inside each line,
  * ablative shields first, whole units lost as pools drop), the same stalemate
  * valve. Inputs are never mutated (the sim runs on deep clones); no bus, no
  * schedule, no RNG — combat resolution is fully deterministic.
@@ -99,9 +96,14 @@ function lossesOf(before: readonly UnitStack[], after: UnitStack[]): UnitStack[]
 /** Одна сторона в многостороннем прогнозе: чем она бьёт и кому враждебна. */
 export interface PreviewSideInput {
   units: readonly UnitStack[];
-  /** Роль в ИДУЩЕМ бою: атакующий бьёт `attack`, обороняющийся отвечает `defense`. В
-   *  следующих звеньях цепочки роли раздаёт правило пересцепки (см. {@link previewSides}). */
+  /** Known internal systems of this fortress body, if the side is a fortress. */
+  fortress?: Planet;
+  /** Текущий режим огня; обычные роли следующего звена назначаются заново. */
   role: 'attacker' | 'defender';
+  /** Explicit fire order (false means return fire only) that survives relinking; a captured garrison is new. */
+  attackOrdered?: boolean;
+  /** Known personal deadline, in the same milliseconds as PreviewClock.now. */
+  nextAttackAt?: number;
   /** Владелец — нужен только чтобы спросить вражду; для безымянной дуэли не нужен. */
   owner?: string | null;
   /** Порядок пересцепки после гибели: живой бой обходит выживших флоты по id. Ключи — у
@@ -119,31 +121,33 @@ export interface MultiBattlePreview {
   outcome: 'decided' | 'stalemate';
   /** Раундов во всех звеньях цепочки вместе. */
   roundsEst: number;
+  /** Remaining game hours, when the caller supplied the current match clock. */
+  hoursEst?: number;
   /** В ТОМ ЖЕ порядке, что и вход. */
   sides: BattlePreviewSide[];
 }
+
+export interface PreviewClock { now: number; intervalMs: number }
 
 type Role = PreviewSideInput['role'];
 
 /**
  * ПРОГНОЗ НА N СТОРОН (MSB-6, UIX-6.3) — зеркало живого боя, правило в правило.
  *
- * РАУНД — тот же, что `combat.tick` 3.x. Предраундовый снимок (сперва ВСЕ залпы, потом
- * весь урон), кап линии огня на сторону. Атакующий делит свой `attack` между всеми
- * враждебными живыми (`volleyShare`, MSB-2), а обороняющийся отвечает КАЖДОМУ атакующему,
- * который его бьёт, полным `defense` по нему одному (§0.0 №1, уточнение 2026-09-28). Сам
- * обороняющийся первым не стреляет: двое обороняющихся друг друга не бьют. Часы у всех
- * атакующих общие — разнесённые «В атаку» по времени залпы прогноз сводит в один раунд.
+ * РАУНД — последовательные обмены: атака, потери, ответ выжившей обороны.
+ * Каждый атакующий фиксирует залп по всем целям до ответов. При одинаковых часах
+ * раньше действует раньше вступившая сторона. Перезарядка сохраняется между звеньями;
+ * новый атакующий начинает сразу, а продолжающий атаковать ждёт личного срока.
  *
  * ЦЕПОЧКА (§0.0 №5). Гибель любой стороны закрывает бой, но выжившие тут же сцепляются
  * заново, поэтому прогноз досчитывает все звенья до конца:
  *  · на орбите — как `finishBattle`→`engageFleets`: первый по ключу выживший, у которого
- *    есть враг, нападает; его первый по ключу враг обороняется; все, кто враждебен
- *    кому-нибудь в новом бою, вступают атакующими. Корабли уносят урон в новое звено;
+ *    есть враг, начинает звено со своим первым по ключу врагом; остальные втягиваются
+ *    по вражде. Корабли уносят урон и явно отданные приказы атаки в новое звено;
  *  · на земле (есть сторона `holds`) — как штурм после гибели: мир держит обороняющийся,
- *    враждебные ему берега атакуют. Пал гарнизон — мир берёт первый уцелевший берег этого
- *    звена и уже сам обороняется. Между звеньями наземные стороны возвращаются в покой —
- *    полный корпус и щит у уцелевших стеков, как после любого наземного боя.
+ *    враждебные ему берега продолжают бой. Пал гарнизон — мир берёт
+ *    первый уцелевший берег этого звена и уже сам обороняется. Между звеньями наземные
+ *    стороны сохраняют повреждения корпуса; щит сбрасывается.
  * Цепочку обрывает предохранитель `MAX_COMBAT_ROUNDS` в любом звене (после ничьей никто
  * не сцепляется, CMB-6) или бой, где стрелять некому.
  *
@@ -160,9 +164,11 @@ export function previewSides(
   input: readonly PreviewSideInput[],
   data: GameData,
   hostile?: (a: string | null | undefined, b: string | null | undefined) => boolean,
+  clock?: PreviewClock,
 ): MultiBattlePreview {
   // damageUnits мутирует то, что ему дали, — симуляция идёт по приватным копиям.
   const live = input.map((s) => deepClone(s.units as UnitStack[]).filter((x) => x.count > 0));
+  const structures = input.map((s) => s.fortress ? deepClone(s.fortress) : undefined);
   const up = (i: number): boolean => alive(live[i]!);
   const foes = (i: number, j: number): boolean =>
     i !== j && (hostile ? hostile(input[i]!.owner, input[j]!.owner) : true);
@@ -177,52 +183,44 @@ export function previewSides(
   }
   const ground = input.some((s) => s.holds);
   let holder = input.findIndex((s) => s.holds);
+  const ordered = input.map(side => side.attackOrdered);
+  const start = clock?.now ?? 0;
+  const interval = clock?.intervalMs ?? MS_PER_HOUR;
+  let now = start;
+  const deadlines = input.map(side => Math.max(now, side.nextAttackAt ?? now));
+  const counts = input.map(() => 0);
 
   /** Один раунд звена `link`. Ложь — стрелять некому (никто из атакующих не враг никому). */
-  const round = (link: readonly number[], roles: readonly Role[]): boolean => {
-    const incoming = new Array<number>(input.length).fill(0);
-    // Урон по роду войск — то же правило, что в живом раунде (`util/groundTargets.ts`):
-    // против наземных войск залп считается под состав цели и ложится по родам.
-    const byClass = new Array<ClassPools | undefined>(input.length).fill(undefined);
-    const fire = (from: number, targets: readonly number[], role: FireRole): void => {
-      if (targets.some((j) => hasGroundTargets(live[j]!, data))) {
-        for (const j of targets) {
-          const shot = targetedVolley(live[from]!, live[j]!, data, role);
-          const share = volleyShare(shot.total, targets.length);
-          incoming[j]! += share;
-          const pools = splitDealt(shot.pools, shot.total, share);
-          byClass[j] = byClass[j] ? addPools(byClass[j]!, pools) : pools;
-        }
-        return;
-      }
-      const share = volleyShare(cappedUnitStat(live[from]!, data, role), targets.length);
-      for (const j of targets) incoming[j]! += share;
-    };
-    // Порядок обмена — порядок живого такта: атакующий бьёт, и тут же ему отвечают
-    // обороняющиеся из его врагов. Числа те же при любом порядке; порядок держит
-    // сложение долей бит в бит.
-    let fired = false;
-    for (const i of link) {
-      if (roles[i] !== 'attacker') continue;
-      const targets = link.filter((j) => foes(i, j));
-      if (targets.length === 0) continue;
-      fired = true;
-      fire(i, targets, 'attack');
-      for (const j of targets) if (roles[j] === 'defender') fire(j, [i], 'defense');
-    }
-    if (!fired) return false;
-    for (const i of link) {
-      if (!(incoming[i]! > 0)) continue;
-      const pools = byClass[i];
-      live[i] = pools
-        ? damageByClass(
-            live[i]!,
-            { ...pools, other: pools.other + Math.max(0, incoming[i]! - poolsTotal(pools)) },
-            data,
-          ).survivors
-        : damageUnits(live[i]!, incoming[i]!, data).survivors;
-    }
-    return true;
+  const round = (link: readonly number[], roles: readonly Role[], due: readonly number[]): boolean => {
+    return combatSequence(link, due, up, foes,
+      i => roles[i] === 'defender', (from, targets, role) => {
+        // Тот же залп, что в живом бою (`util/battleExchanges.ts`): снимок долей до первого
+        // урона и перенос остатка с погибших на живых врагов стрелка (`util/overflow.ts`).
+        // Линия флотов державы (MSB-13): доля по числу живых сторон владельца стрелка в
+        // этом звене; у стороны без хозяина — своя, как в бою (`util/battleLine.ts`).
+        const owner = input[from]!.owner;
+        const line = owner == null ? 1
+          : fleetLineShare(link.filter(j => up(j) && input[j]!.owner === owner).length);
+        const shots = new Map(targets.map(i => [i, targetedVolley(live[from]!, live[i]!, data, role, line)]));
+        const shotAt = (i: number) => {
+          let shot = shots.get(i);
+          if (!shot) shots.set(i, (shot = targetedVolley(live[from]!, live[i]!, data, role, line)));
+          return shot;
+        };
+        spendVolley(targets, () => link.filter(j => up(j) && foes(from, j)), legs => legs.map(({ target: i, budget }) => {
+          const shot = shotAt(i);
+          const damage = shot.total * budget;
+          if (!(damage > 0)) return 0;
+          const structure = structures[i];
+          const hullInput = divertFortressDamage(structure, live[i]!, damage, data).hullInput;
+          const laid = structure?.fortress
+            ? damageUnits(live[i]!, hullInput, data)
+            : damageByClass(live[i]!, splitDealt(shot.pools, shot.total, damage), data);
+          live[i] = laid.survivors;
+          if (structure?.fortress) for (const body of live[i]!) refreshFortressBody(structure, body, data);
+          return budget * Math.min(1, laid.unspent / damage);
+        }));
+      });
   };
 
   /** Следующее звено цепочки: участники в порядке сторон нового боя и их роли, либо
@@ -230,13 +228,15 @@ export function previewSides(
   const relink = (last: readonly number[]): [number[], Role[]] | null => {
     const standing = order.filter(up);
     const rolesFor = (defender: number): Role[] =>
-      input.map((_, i) => (i === defender ? 'defender' : 'attacker'));
+      input.map((_, i) => (ordered[i] ?? (i !== defender)) ? 'attacker' : 'defender');
     if (ground) {
       // Мир взят — его держит первый уцелевший берег этого звена (MSB-4, §0.0 №4).
       if (!up(holder)) {
         const captor = standing.find((i) => last.includes(i));
         if (captor === undefined) return null;
         holder = captor;
+        // The captor becomes a new garrison, not the previous attacking beachhead.
+        ordered[holder] = undefined;
       }
       const attackers = standing.filter((i) => foes(i, holder));
       if (attackers.length === 0) return null;
@@ -261,37 +261,47 @@ export function previewSides(
 
   // Звено первое — бой как он есть: все стороны, роли со входа.
   let link = input.map((_, i) => i);
-  let roles: Role[] = input.map((s) => s.role);
+  let roles: Role[] = input.map((s, i) => (ordered[i] ?? (s.role === 'attacker')) ? 'attacker' : 'defender');
   let rounds = 0;
   let stalemate = false;
   for (;;) {
-    let linkRounds = 0;
     while (link.every(up)) {
       rounds += 1;
-      linkRounds += 1;
+      const sources = link.filter(i => roles[i] === 'attacker');
+      if (!sources.some(i => link.some(j => foes(i, j)))) { stalemate = true; break; }
+      now = Math.max(now, Math.min(...sources.map(i => deadlines[i]!)));
+      const due = sources.filter(i => deadlines[i]! <= now)
+        .sort((a, b) => deadlines[a]! - deadlines[b]!);
+      for (const i of due) { counts[i]! += 1; deadlines[i] = now + interval; }
       // Как и у живого предохранителя: счётчик ПРЕВЫШАЕТ кап, сам раунд не считается.
       // Никто никому не враг — бой не идёт вовсе, и крутить его до предохранителя значило
       // бы обещать игроку 240 раундов там, где не будет ни одного (живой такт закрывает
       // такой бой перемирием, CMB-7).
-      if (linkRounds > MAX_COMBAT_ROUNDS || !round(link, roles)) {
+      if (due.some(i => counts[i]! > MAX_COMBAT_ROUNDS)) {
         stalemate = true;
         break;
       }
+      // A peaceful source may be due before hostile ones: its empty tick still
+      // advances its clock, without ending the other participants' battle.
+      round(link, roles, due);
     }
     if (stalemate) break;
-    // Наземный бой отпускает выживших «в покое» (`finishBattle`): частичный корпус и щит
-    // стеков сбрасываются, и новое звено они начинают целыми.
+    // Наземный бой отпускает выживших С РАНАМИ (`finishBattle`, combat 3.10.0): щит стеков
+    // сбрасывается, а корпус — нет. Следующее звено заводится в тот же миг, лечиться
+    // некогда, поэтому новое звено выжившие начинают такими, какими вышли из прошлого.
     if (ground) {
       for (const i of link) {
-        for (const st of live[i]!) {
-          delete st.hp;
-          delete st.shieldHp;
-        }
+        for (const st of live[i]!) delete st.shieldHp;
       }
     }
     const next = relink(link);
     if (!next) break;
+    const priorRoles = roles;
     [link, roles] = next;
+    for (const i of link) {
+      counts[i] = 0; // a casualty is progress: reset the new link's stalemate window
+      if (roles[i] === 'attacker' && priorRoles[i] !== 'attacker') deadlines[i] = now;
+    }
   }
   const survivorCount = live.filter((u) => alive(u)).length;
   const sideOf = (before: readonly UnitStack[], after: UnitStack[]): BattlePreviewSide => {
@@ -302,6 +312,7 @@ export function previewSides(
   return {
     outcome: !stalemate && survivorCount === 1 ? 'decided' : 'stalemate',
     roundsEst: rounds,
+    ...(clock ? { hoursEst: (now - start) / interval } : {}),
     sides: input.map((s, i) => sideOf(s.units, live[i]!)),
   };
 }

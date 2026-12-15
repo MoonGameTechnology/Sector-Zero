@@ -1,7 +1,10 @@
+import { currencyIcon, currencyHtml } from './currencyIcons';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { setLocale, t } from '../../localization/runtime';
 import { newGame } from './game';
 import { data } from './gameData';
+import { fmtStamp } from './diploWindow';
+import { DAY, HOUR } from './time';
 import {
   buildStateFromMap,
   parseMatchMap,
@@ -160,18 +163,29 @@ describe('итоги матча — разметка', () => {
     expect(html).toContain('data-es="board"');
   });
 
+  it('показывает в итогах только игровой день', () => {
+    const s = scored();
+    s.startedAt = DAY;
+    s.match.endedAt = s.startedAt + 104 * DAY + 8.2 * HOUR;
+    const html = endScreenHtml(s, 'p1', endOf(), { ...view, fmtStamp });
+    expect(html).toContain(`${t('end.time')}</dt><dd>День 105</dd>`);
+    expect(html.match(/День 105/g)).toHaveLength(1);
+    expect(html).not.toContain('08:12');
+  });
+
   it('числа берутся из счёта матча, а не досчитываются', () => {
     const html = endScreenHtml(scored(), 'p1', endOf(), view);
-    expect(html).toContain('⬣ 4'); // провинции из снимка
-    expect(html).toContain('⛴ 2');
-    expect(html).toContain('⚔ 7');
+    const v = (label: string, n: number) => `<span class="es-k">${t(label)}</span><b class="es-v">${n}</b>`;
+    expect(html).toContain(v('end.provinces', 4)); // провинции из снимка
+    expect(html).toContain(v('end.fleets', 2));
+    expect(html).toContain(v('end.units', 7));
   });
 
   it('без провинций в счёте берётся запасное значение хоста', () => {
     const s = scored();
     s.match!.scores!.p1 = { total: 10 } as never;
     const html = endScreenHtml(s, 'p1', endOf(), { ...view, worldsFallback: 42 });
-    expect(html).toContain('⬣ 42');
+    expect(html).toContain(`<span class="es-k">${t('end.provinces')}</span><b class="es-v">42</b>`);
   });
 
   it('строка опыта появляется только когда опыт начислен', () => {
@@ -200,6 +214,45 @@ describe('итоги матча — разметка', () => {
     );
     expect(html).toContain('&lt;img');
     expect(html).not.toContain('<img src=x');
+  });
+});
+
+describe('итоги матча — таблица партии (макет 2026-12-02)', () => {
+  it('стороны по очкам, своя строка отмечена, имена экранируются; цвет — как на карте', () => {
+    const s = scored();
+    s.players.p2!.name = '<b>Orion</b>';
+    const html = endScreenHtml(s, 'p1', endOf(), { ...view, color: (seat) => (seat === 'p1' ? '#35d6e6' : '#e5484d') });
+    // Места нет в снимке игроков — строка подписана самим местом, а не пустотой.
+    const shown = (seat: string) => (seat === 'p2' ? '&lt;b&gt;Orion&lt;/b&gt;' : (s.players[seat]?.name ?? seat));
+    const order = ['p2', 'p1', 'p3'].map((seat) => html.indexOf(`<b>${shown(seat)}</b>`));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect(order[0]).toBeLessThan(order[1]!);
+    expect(order[1]).toBeLessThan(order[2]!);
+    expect(html).not.toContain('<b>Orion</b>');
+    expect(html).toContain('<li class="es-tr me"><span class="es-place">2</span>');
+    expect(html).toContain('style="--side:#35d6e6"');
+    expect(html).toContain('es-main nolikes'); // соло: колонки отметок нет
+  });
+
+  it('сетевой матч: колонка отметок — то, что решила панель лайков', () => {
+    const html = endScreenHtml(scored(), 'p1', endOf(), {
+      ...view,
+      commanderName: (seat) => seat === 'p1' ? 'Moksim' : undefined,
+      likes: { hint: '<p class="es-likes-hint">hint</p>', note: 'отказ', cell: (seat) => `<i data-cell="${seat}"></i>` },
+    });
+    expect(html).toContain('<b>Moksim</b>');
+    expect(html).not.toContain('nolikes');
+    for (const seat of ['p1', 'p2', 'p3']) expect(html).toContain(`<i data-cell="${seat}"></i>`);
+    expect(html).toContain('<p class="es-likes-hint">hint</p>');
+    expect(html).toContain('<p class="es-note" role="status">отказ</p>');
+  });
+
+  it('одна сторона — таблицы нет, окно узкое', () => {
+    const s = scored();
+    s.match!.scores = { p1: { total: 5 } } as never;
+    const html = endScreenHtml(s, 'p1', endOf(), view);
+    expect(html).not.toContain('es-table');
+    expect(html.startsWith('<div class="es-box">')).toBe(true);
   });
 });
 
@@ -287,22 +340,36 @@ describe('итоги матча — уход', () => {
 });
 
 describe('итог забега Sector Zero — без счёта и места (решение владельца 2026-09-24)', () => {
-  it('у забега нет строки «Итоговый счёт» с местом — у обычной партии она есть', () => {
+  it('у забега нет места, очков и таблицы партии — у обычной партии они есть', () => {
     const run = endScreenHtml(scored(), 'p1', endOf({ runReward: 7 }), view);
-    expect(run).not.toContain('Итоговый счёт');
-    expect(run).not.toContain('-е место из');
+    expect(run).not.toContain(t('end.rank'));
+    expect(run).not.toContain('es-table');
     const match = endScreenHtml(scored(), 'p1', endOf(), view);
-    expect(match).toContain('Итоговый счёт');
-    expect(match).toContain('2-е место из 3');
+    expect(match).toContain(`<dt class="es-kick">${t('end.rank')}</dt><dd>2<small> / 3</small></dd>`);
+    expect(match).toContain(`<dt class="es-kick">${t('end.points')}</dt><dd>120</dd>`);
+    expect(match).toContain('es-table');
   });
 });
 
 describe('итог учебного полигона (§14)', () => {
   it('без счёта, места и опыта; «ещё раз» — повтор обучения', () => {
     const html = endScreenHtml(scored(), 'p1', endOf({ training: true }), view);
-    expect(html).not.toContain('Итоговый счёт');
-    expect(html).toContain('опыт и награды профиля не начисляются');
+    expect(html).not.toContain(t('end.rank'));
+    expect(html).not.toContain('es-table');
+    expect(html).toContain(t('training.end.reward-taken'));
     expect(html).toContain('Повторить обучение');
+  });
+
+  it('первая победа показывает стартовый пакет, поражение — за что он выдаётся (§14.7)', () => {
+    const won = endScreenHtml(
+      scored(),
+      'p1',
+      endOf({ training: true, trainingReward: { research: 3, warrants: 20 } }),
+      view,
+    );
+    expect(won).toContain(currencyHtml(t('training.end.reward', { n: 3, m: 20 })));
+    const lost = endScreenHtml(scored(), 'p1', endOf({ training: true, won: false }), view);
+    expect(lost).toContain(t('training.end.none'));
   });
 });
 
@@ -316,29 +383,23 @@ describe('боевой счёт в итогах (PVR-6.20)', () => {
       tally: { p1: { lost: 12, destroyed: 87 }, p2: { lost: 1, destroyed: 2 } },
     };
     const html = endScreenHtml(s, 'p1', endOf({ runReward: 7 }), view);
-    expect(html).toContain(`<span class="es-k">${t('end.lost')}</span><span class="es-v">☠ 12</span>`);
-    expect(html).toContain(`<span class="es-k">${t('end.destroyed')}</span><span class="es-v">✹ 87</span>`);
+    expect(html).toContain(`<span class="es-k">${t('end.lost')}</span><b class="es-v">12</b>`);
+    expect(html).toContain(`<span class="es-k">${t('end.destroyed')}</span><b class="es-v">87</b>`);
   });
 
   it('счёта ещё нет — нули, а не пустое место', () => {
     const s = scored();
     s.pve = { waveNumber: 1, totalWaves: 10, npcPlayerId: 'p3' };
     const html = endScreenHtml(s, 'p1', endOf({ runReward: 7 }), view);
-    expect(html).toContain('☠ 0');
-    expect(html).toContain('✹ 0');
+    expect(html).toContain(`<span class="es-k">${t('end.lost')}</span><b class="es-v">0</b>`);
+    expect(html).toContain(`<span class="es-k">${t('end.destroyed')}</span><b class="es-v">0</b>`);
   });
 
   it('не PvE — строк счёта нет', () => {
     const html = endScreenHtml(scored(), 'p1', endOf(), view);
     expect(html).not.toContain(t('end.lost'));
     expect(html).not.toContain(t('end.destroyed'));
-    expect(html).toContain('<div class="es-grid">');
-  });
-
-  it('шесть клеток — сетка в три колонки, чтобы кнопки итогов не ушли под край', () => {
-    const s = scored();
-    s.pve = { waveNumber: 1, totalWaves: 10, npcPlayerId: 'p3' };
-    expect(endScreenHtml(s, 'p1', endOf({ runReward: 7 }), view)).toContain('<div class="es-grid tri">');
+    expect(html).toContain('<ul class="es-stats">');
   });
 });
 
@@ -368,7 +429,7 @@ describe('итог забега Sector Zero — по частям (PVR-5.4)', ()
     expect(html).toContain(`<span>${t('sector-zero.end.victory')}</span><b>+4</b>`);
     expect(html).toContain('✓ Сбор материалов');
     expect(html).toContain('✗ Разведка: опознать 14 провинций');
-    expect(html).toContain('+17 данных экспедиций · +85 ⌖');
+    expect(html).toContain(`+17 данных экспедиций · +85 ${currencyIcon('warrants')}`);
     expect(html).toContain('откроется новых задач: 2');
   });
 
@@ -386,8 +447,8 @@ describe('итог забега Sector Zero — по частям (PVR-5.4)', ()
 
   it('уничтоженные враги — своей строкой в Варрантах, и при поражении тоже (2026-09-25)', () => {
     const html = runSummaryHtml({ ...summary, won: false, base: 1, kills: 23, killWarrants: 23, warrants: 28 });
-    expect(html).toContain(`<span>${t('sector-zero.end.kills', { n: 23 })}</span><b>+23 ⌖</b>`);
-    expect(html).toContain('+28 ⌖'); // в сумме Варрантов — вместе с ними
+    expect(html).toContain(`<span>${t('sector-zero.end.kills', { n: 23 })}</span><b>+23 ${currencyIcon('warrants')}</b>`);
+    expect(html).toContain(`+28 ${currencyIcon('warrants')}`); // в сумме Варрантов — вместе с ними
     // Ноль уничтоженных — строки нет, как у медалей: «+0» ничего не сообщает.
     expect(runSummaryHtml({ ...summary, kills: 0, killWarrants: 0 })).not.toContain(t('sector-zero.end.kills', { n: 0 }));
     // Убитые до первой волны не платят (PVR-6.38) — и строки о них нет: число стоит в сетке ✹.
@@ -405,12 +466,12 @@ describe('итог забега Sector Zero — по частям (PVR-5.4)', ()
     expect(html).toContain('data-es="replay"');
     expect(html).toContain('Сыграть главу снова');
     // Главная одна (UIX-11.2): при повторе главы «подготовка» — вторичная.
-    expect(html).toContain('class="es-btn wide btn-main" data-es="replay"');
-    expect(html).toContain('class="es-btn btn-second" data-es="again"');
+    expect(html).toContain('class="es-btn wide btn-main btn-cut" data-es="replay"');
+    expect(html).toContain('class="es-btn btn-second btn-cut" data-es="again"');
     const bare = endScreenHtml(scored(), 'p1', endOf({ runReward: 17 }), { net: false, worldsFallback: 0, fmtStamp: () => '' });
     expect(bare).not.toContain('es-run');
     expect(bare).not.toContain('data-es="replay"');
-    expect(bare).toContain('class="es-btn btn-main" data-es="again"');
+    expect(bare).toContain('class="es-btn btn-main btn-cut" data-es="again"');
   });
 });
 
@@ -464,7 +525,7 @@ describe('×2 к награде забега на экране итогов (YAG
   it('кнопка стоит под наградой и называет и ролик, и сколько придёт', () => {
     const html = endScreenHtml(scored(), 'p1', ranEnd(), { ...view, double: offer });
     expect(html).toContain('data-es="double"');
-    expect(html).toContain('Удвоить за рекламу: +7 данных · +35 ⌖');
+    expect(html).toContain(`Удвоить за рекламу: +7 данных · +35 ${currencyIcon('warrants')}`);
     const at = html.indexOf('data-es="double"');
     expect(at).toBeGreaterThan(html.indexOf('es-total'));
     expect(at).toBeLessThan(html.indexOf('es-acts'));
@@ -499,7 +560,7 @@ describe('×2 к награде забега на экране итогов (YAG
     w.api.render();
     expect(d.applied()).toBe(1);
     expect(w.ov.html()).not.toContain('data-es="double"');
-    expect(w.ov.html()).toContain('Награда удвоена: +7 данных · +35 ⌖.');
+    expect(w.ov.html()).toContain(`Награда удвоена: +7 данных · +35 ${currencyIcon('warrants')}.`);
   });
 
   it('закрыл раньше или рекламы нет — ничего не начислено, причина названа', async () => {

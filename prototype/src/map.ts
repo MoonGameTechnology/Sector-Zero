@@ -1,5 +1,5 @@
 /**
- * The prototype's sector-type registry and the generated match map — a rotationally
+ * The game client's sector-type registry and the generated match map — a rotationally
  * symmetric «wheel» of ten 36° sectors around a shared hub, wired by an index
  * template so every start position maps onto every other one (BAL-1; the long
  * rationale sits above `HUB`). Extracted from `game.ts` (REFP-2): the block depended only on `data`
@@ -36,7 +36,7 @@ export interface SectorType {
    *  building — the core's permissive default. Mirrors `sectorKinds.allowedBuildings`. */
   allowedBuildings?: string[];
 }
-/** The prototype's UI delta per sector kind: display name, `data.sectors` terrain
+/** The game client's UI delta per sector kind: display name, `data.sectors` terrain
  *  mapping and map colour. It carries NO build roster: the roster is a game rule, and a
  *  rule the client alone knows is not enforced at all. The asteroid's "starfort only"
  *  lived here for exactly that reason and the server accepted anything on an asteroid
@@ -55,6 +55,17 @@ const SECTOR_TYPE_UI: Record<string, SectorTypeUi> = {
   asteroid: { name: 'Asteroid Field', core: 'asteroid_field', color: '#d6a645' },
   asteroid_cluster: { name: 'Dense Asteroid Cluster', core: 'asteroid_cluster', color: '#c98a3a' },
   rift: { name: 'Spatial Rift', core: 'empty_space', color: '#7a4a8f' },
+  // The plasma ring round the Abyss black hole (ffa-50): impassable like a rift, hot in colour.
+  accretion_disk: { name: 'Accretion Disk', core: 'empty_space', color: '#ff9a4a' },
+  // A star: its own province, impassable; its class is the province's terrain (owner 2026-11-17).
+  star: { name: 'Star', core: 'empty_space', color: '#ffd36a' },
+  // A star's ring, of its class (owner 2026-11-18/19): impassable, like the Abyss's disk.
+  corona: { name: 'Corona', core: 'empty_space', color: '#ffd36a' },
+  dust_shell: { name: 'Dust Shell', core: 'empty_space', color: '#ff6f4f' },
+  stellar_wind: { name: 'Stellar Wind', core: 'empty_space', color: '#8fc0ff' },
+  planetary_nebula: { name: 'Planetary Nebula', core: 'empty_space', color: '#7ff0d0' },
+  pulsar_wind: { name: 'Pulsar Wind', core: 'empty_space', color: '#8ff0ff' },
+  circumbinary_disk: { name: 'Circumbinary Disk', core: 'empty_space', color: '#ffe7a8' },
   empty: { name: 'Empty Space', core: 'empty_space', color: '#46606e' },
   // new terrains — each maps to a core `data.sectors` entry for its speed/HP bonus
   ion_storm: { name: 'Ion Storm', core: 'ion_storm', color: '#6fe3ff' },
@@ -78,7 +89,7 @@ const SECTOR_TYPE_UI: Record<string, SectorTypeUi> = {
 
 /** SECTOR_TYPES = UI delta + gameplay flags DERIVED from `data.sectorKinds` via the
  *  core's own resolution (permissive default for kinds the data doesn't list) — one
- *  source of truth for capturable/buildable/orbit, so the prototype can't drift from
+ *  source of truth for capturable/buildable/orbit, so the client can't drift from
  *  what the kernel actually enforces. `allowedBuildings` is the same mirror and gates
  *  nothing on its own: since MIG-10 the build buttons ask `decisions/buildGate.ts`, which
  *  reads the core helpers directly. It survives for the parity test that pins this

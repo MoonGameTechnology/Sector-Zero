@@ -19,9 +19,11 @@ import {
   estimateTravelHours,
   identifiedNodes,
   hoursToMs,
+  fleetHoldFree,
   portDisabled,
   squadronPatrol,
   squadronReach,
+  squadronRefueling,
   STEWARD_LOSS_LIMIT,
   type GameState,
   type Action,
@@ -31,7 +33,7 @@ import {
   type Squadron,
   type UnitStack,
 } from '../../packages/shared-core/src/index';
-import { findHealthyStack, sumUnitStat } from '../../packages/shared-core/src/util/stacks';
+import { unitCount } from '../../packages/shared-core/src/util/stacks';
 import { garrisonUnderAssault } from '../../packages/shared-core/src/util/fleet';
 import {
   act,
@@ -73,6 +75,14 @@ const liftable = (unit: string): boolean => {
  *  With no other haven the wing STANDS instead — a fight beats eternal transit. */
 const EVAC_RETURN_COOLDOWN_H = 12;
 
+function lastLogged(log: readonly StewardLogEntry[] | undefined, node: string): string | undefined {
+  if (!log) return undefined;
+  for (let i = log.length - 1; i >= 0; i--) {
+    if (log[i]!.node === node) return log[i]!.kind;
+  }
+  return undefined;
+}
+
 /**
  * One guard-duty tick of the Steward for a delegated seat (posture «Оборона»,
  * ST-3.2 / steward-roadmap §ST-3): for every owned world a VISIBLE hostile
@@ -93,6 +103,7 @@ export function stewardGuardOrders(
   state: GameState,
   ai: string,
   posture: StewardPosture = 'defend',
+  reserved?: Set<string>,
 ): Action[] {
   const out: Action[] = [];
   const c = ctx(state.time);
@@ -104,16 +115,8 @@ export function stewardGuardOrders(
   // per EPISODE: skipped while the node's latest journal line already says the
   // same thing. The journal lives in state, so the check survives the stateless
   // re-tick; any different entry for the node reopens the episode.
-  const lastLogged = (node: string): string | undefined => {
-    const log = state.players[ai]?.stewardLog;
-    if (!log) return undefined;
-    for (let i = log.length - 1; i >= 0; i--) {
-      if (log[i]!.node === node) return log[i]!.kind;
-    }
-    return undefined;
-  };
   const noteOnce = (entry: StewardLogEntry): void => {
-    if (entry.node !== undefined && lastLogged(entry.node) === entry.kind) return;
+    if (entry.node !== undefined && lastLogged(state.players[ai]?.stewardLog, entry.node) === entry.kind) return;
     report.push(entry);
   };
   const identified = identifiedNodes(state, ai, data);
@@ -137,17 +140,15 @@ export function stewardGuardOrders(
   const tasked = new Set<string>();
   const idleOwn = (f: Fleet): boolean =>
     f.owner === ai && f.location != null && !f.movement && !f.battleId && !tasked.has(f.id);
-  // Свободный трюм = грузоподъёмность кораблей минус уже погруженный десант.
-  // Раньше это считал `fleetCargoFree` из division.ts, потому что трюм делили с
-  // дивизиями; после H4-REVERT делить не с кем — остаётся одна вычитание.
-  // too — a transport already ferrying a formation must not be over-filled.
-  const freeHold = (f: Fleet): number =>
-    sumUnitStat(f.units, data, 'cargoCapacity') - sumUnitStat(f.landing ?? [], data, 'cargoSize');
+  // Ground troops share the hold with loading claims and shuttle squadrons,
+  // including squadrons away on a sortie. Use the same capacity as army.load.
+  const freeHold = (f: Fleet): number => fleetHoldFree(state, f, data);
 
   for (const p of mine) {
     const threats = threatsOf(p.id);
     if (threats.length === 0) continue;
     const docked = Object.values(state.fleets).filter((f) => idleOwn(f) && f.location === p.id);
+    for (const fleet of docked) reserved?.add(fleet.id);
     const defenders: UnitStack[] = [...docked.flatMap((f) => f.units), ...p.garrison];
     if (!defenders.some((s) => s.count > 0)) continue; // nothing here to save
     const attackers: UnitStack[] = threats.flatMap((t) => {
@@ -331,16 +332,14 @@ export function stewardGuardOrders(
     }
     const assaulted = garrisonUnderAssault(state, p.id);
     // What the garrison still holds after the loads planned below (state is
-    // read-only). Counted EXACTLY as `army.load` will resolve it — via
-    // findHealthyStack: only a full-health, default-loadout stack embarks.
-    // Battle-worn troops cannot be lifted (they hold the line; hospitals mend
-    // them) — planning them would bounce off E_NO_ARMY and, worse, mark the
-    // garrison as handled so no ferry would come for anyone.
+    // read-only). Counted EXACTLY as `army.load` will resolve it: every stack of
+    // the type embarks, battle-worn ones too (wounds ride along, 2026-11-02).
+    // Counting fewer would strand the wounded; counting more would bounce off
+    // E_NO_ARMY and mark the garrison as handled so no ferry would come.
     const left = new Map<string, number>();
     for (const s of p.garrison) {
       if (s.count <= 0 || !liftable(s.unit) || left.has(s.unit)) continue;
-      const healthy = findHealthyStack(p.garrison, s.unit);
-      if (!healthy) continue;
+      const total = unitCount(p.garrison, s.unit);
       // Обещанное идущими подъёмами (CARGO-1) стоит в гарнизоне, но уже занято: без
       // вычитания второй паром спланировал бы ту же роту и получил бы `E_NO_ARMY`.
       let claimed = 0;
@@ -349,7 +348,7 @@ export function stewardGuardOrders(
           if (c.from === p.id && c.unit === s.unit) claimed += c.count;
         }
       }
-      left.set(s.unit, Math.max(0, healthy.count - claimed));
+      left.set(s.unit, Math.max(0, total - claimed));
     }
     // Docked fleets fly out — lifting what garrison fits their holds first.
     // ПОГРУЗКА ЗАНИМАЕТ ЧАС (CARGO-1), поэтому «погрузить и улететь одним тиком»
@@ -469,8 +468,8 @@ export function stewardGuardOrders(
   }
   // Патрульная вахта (ST-3.3, только «Активная оборона»; с SHU-6.6 — патруль вместо
   // дежурного вылета): над каждым СВОИМ миром, который ещё не держит патруль, Хранитель
-  // поднимает удерживаемый патруль первой эскадрой, которая умеет висеть. Дальше её
-  // поднимает снова само ядро после каждой перезарядки. Приказ уходит, только когда ядро
+  // поднимает удерживаемый патруль первой заправленной эскадрой, которая умеет висеть.
+  // Дальше её поднимает снова само ядро после каждой заправки. Приказ уходит, только когда ядро
   // его примет: иначе журнал утром соврал бы «патруль поставлен», а отказ повторялся бы
   // каждый тик. Корабли-базы Хранитель не трогает: они идут с флотом, а вахта — у миров.
   if (posture === 'active_defend') {
@@ -479,9 +478,11 @@ export function stewardGuardOrders(
       const base = { kind: 'planet', id: planet.id } as const;
       if (holdsPatrol(state.strikes, planet.hangar, base, ai)) continue; // уже держит
       const port = planetHangar(planet, data);
-      // Топливо, перезарядка и целый порт — та же готовность базы, что у приказа.
+      // Целый порт и заправленная эскадра — та же готовность, что у приказа.
       if (!port || port.blocked !== null || portDisabled(planet, data)) continue;
-      const squad = port.squadrons.find(canHoldPatrol);
+      const squad = port.squadrons.find(
+        (sq) => canHoldPatrol(sq) && !squadronRefueling(sq, state.time),
+      );
       if (!squad) continue;
       out.push(patrolShuttle(ai, { planetId: planet.id }, squad.id, planet.position, true));
       report.push({ at: state.time, kind: 'watch', node: planet.id });
@@ -490,6 +491,8 @@ export function stewardGuardOrders(
   // The SITREP stamp rides LAST: it narrates the orders above. Applied through
   // the same kernel path (steward.report — server-driver-only, gate refuses it
   // from the wire), so the journal lands in state and survives the night.
-  if (report.length > 0) out.push(act(ai, 'steward.report', { entries: report }));
+  if (report.length > 0 && state.players[ai]?.steward)
+    out.push(act(ai, 'steward.report', { entries: report }));
+  if (reserved) for (const id of tasked) reserved.add(id);
   return out;
 }

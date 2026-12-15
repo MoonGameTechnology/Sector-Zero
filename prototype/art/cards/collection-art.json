@@ -1,0 +1,10 @@
+{
+  "source": "OpenAI ImageGen, original illustrations generated for Averion, 2026-12-03",
+  "processing": "Cells cropped and resampled individually, sRGB WebP, opaque unless marked alpha. Cell order is defined in game-client/src/collectionArt.ts.",
+  "atlases": [
+    { "file": "ship-modules.webp", "columns": 6, "rows": 5, "cellPixels": 120, "used": 27, "technical_checks_passed": true },
+    { "file": "hero-skills.webp", "columns": 7, "rows": 7, "cellPixels": 96, "used": 45, "technical_checks_passed": true },
+    { "file": "scientists.webp", "columns": 4, "rows": 2, "cellPixels": 224, "used": 8, "technical_checks_passed": true },
+    { "file": "materials.webp", "columns": 4, "rows": 2, "cellPixels": 224, "used": 8, "alpha": true, "source": "OpenAI ImageGen, original Averion inventory artwork, 2026-12-13", "license": "Original project art, no third-party inputs", "technical_checks_passed": true }
+  ]
+}

@@ -22,19 +22,31 @@
 /** Плоская карта одной локали: ключ → готовый текст. */
 export type Messages = Record<string, string>;
 
-export type LocaleId = 'ru' | 'en';
+export type LocaleId = 'ru' | 'en' | 'de' | 'pl' | 'es' | 'ko' | 'ja' | 'zh';
 
 /** Язык-источник: его текст показывается, когда в выбранной локали ключа нет. */
 export const DEFAULT_LOCALE: LocaleId = 'ru';
+
+/** Язык первого запуска, пока игрок не выбрал язык в настройках. */
+export const INITIAL_LOCALE: LocaleId = 'en';
 
 /** Список языков — литералом, а не из таблицы текстов: этот модуль обязан оставаться
  *  лёгким (его читает и клиент, который качает РОВНО ОДНУ локаль — LOC-6), поэтому
  *  импортировать отсюда `ru.ts`/`en.ts` нельзя. Синхронность с реальными файлами
  *  держит тест `bundles.test.ts`. */
-export const LOCALE_IDS: LocaleId[] = ['ru', 'en'];
+export const LOCALE_IDS: LocaleId[] = ['ru', 'en', 'de', 'pl', 'es', 'ko', 'ja', 'zh'];
 
 /** Подпись языка в переключателе — на самом языке, не в переводе. */
-export const LOCALE_LABEL: Record<LocaleId, string> = { ru: 'Русский', en: 'English' };
+export const LOCALE_LABEL: Record<LocaleId, string> = {
+  ru: 'Русский',
+  en: 'English',
+  de: 'Deutsch',
+  pl: 'Polski',
+  es: 'Español',
+  ko: '한국어',
+  ja: '日本語',
+  zh: '简体中文',
+};
 
 export const isLocaleId = (v: unknown): v is LocaleId =>
   typeof v === 'string' && (LOCALE_IDS as string[]).includes(v);

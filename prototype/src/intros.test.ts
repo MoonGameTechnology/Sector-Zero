@@ -79,6 +79,14 @@ describe('resolveIntro — shown once', () => {
     expect(r.seen).toContain('tech'); // but recorded, so it stays quiet forever
   });
 
+  it('a newer mechanic (patrol, hospital) shows to a veteran too, once', () => {
+    for (const id of ['patrol', 'hospital']) {
+      const r = resolveIntro([], id, { veteran: true });
+      expect(r.card?.id).toBe(id);
+      expect(resolveIntro(r.seen, id, { veteran: true }).card).toBeNull();
+    }
+  });
+
   it('every intro is a card with copy and a unique id', () => {
     const ids = INTROS.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);

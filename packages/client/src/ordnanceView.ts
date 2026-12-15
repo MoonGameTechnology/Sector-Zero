@@ -1,4 +1,5 @@
 import type { GameState } from '@void/shared-core';
+import { drawFlightFormation } from './flightFormation';
 import { drawMineShape } from './mineShape';
 
 /** Input MUST be the server projection or visibleOrdnance, never unfiltered state. */
@@ -31,41 +32,81 @@ export function drawOrdnance(
   g.restore();
 }
 
+// Hull profiles in screen pixels, nose to the right. The outline always carries the owner colour.
+type MissileHull = { accent: string; points: ReadonlyArray<readonly [number, number]> };
+const MISSILE_HULLS: Readonly<Record<string, MissileHull>> = {
+  cruise_missile: {
+    accent: '#63e2ed',
+    points: [[11, 0], [2, -2], [-6, -5], [-5, -1], [-7, 0], [-5, 1], [-6, 5], [2, 2]],
+  },
+  shard_missile: {
+    accent: '#ffbd59',
+    points: [[10, 0], [-1, -2], [3, -6], [-7, -4], [-5, 0], [-7, 4], [3, 6], [-1, 2]],
+  },
+  nuclear_missile: {
+    accent: '#e9a2ff',
+    points: [[9, 0], [6, -4], [0, -5], [-7, -4], [-8, -2], [-8, 2], [-7, 4], [0, 5], [6, 4]],
+  },
+};
+const MINE_ROCKET: MissileHull = { accent: '#f3e2be', points: [[9, 0], [-5, -3], [-3, 0], [-5, 3]] };
+
 /**
- * A flying missile (SM-3.7b) is a fleet but not a ship: an arrow along its course and a
- * dashed line to the point it flies at — no hull and no ship count. `at` and `to` are
- * screen points, `color` is its owner's; `label`, when given, is written above it.
+ * Draw the missile’s profile along its course and a dashed line to its target.
+ * Both positions use screen coordinates. The outline identifies its owner.
  */
 export function drawMissile(
   g: CanvasRenderingContext2D,
   at: { x: number; y: number },
   to: { x: number; y: number },
   color: string,
+  unit: string | undefined,
   label?: string,
+  count = 1,
+  drawPath?: () => void,
 ): void {
   g.save();
   g.strokeStyle = color;
   g.fillStyle = color;
   g.lineWidth = 1.4;
-  g.setLineDash([3, 4]);
-  g.beginPath();
-  g.moveTo(at.x, at.y);
-  g.lineTo(to.x, to.y);
-  g.stroke();
+  if (drawPath) drawPath();
+  else {
+    g.setLineDash([3, 4]);
+    g.beginPath();
+    g.moveTo(at.x, at.y);
+    g.lineTo(to.x, to.y);
+    g.stroke();
+  }
   g.setLineDash([]);
   g.translate(at.x, at.y);
   g.rotate(Math.atan2(to.y - at.y, to.x - at.x));
-  g.beginPath();
-  g.moveTo(9, 0);
-  g.lineTo(-5, -3);
-  g.lineTo(-3, 0);
-  g.lineTo(-5, 3);
-  g.closePath();
-  g.fill();
-  g.beginPath();
-  g.moveTo(-6, 0);
-  g.lineTo(-13, 0);
-  g.stroke();
+  const hull = (unit && MISSILE_HULLS[unit]) || MINE_ROCKET;
+  drawFlightFormation(g, count, () => {
+    g.beginPath();
+    g.moveTo(-6, 0);
+    g.lineTo(-14, 0);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(hull.points[0]![0], hull.points[0]![1]);
+    for (let i = 1; i < hull.points.length; i++) {
+      const [x, y] = hull.points[i]!;
+      g.lineTo(x, y);
+    }
+    g.closePath();
+    g.fillStyle = '#182633';
+    g.fill();
+    g.stroke();
+    g.strokeStyle = hull.accent;
+    g.lineWidth = 2;
+    g.beginPath();
+    if (unit === 'nuclear_missile') {
+      g.moveTo(-2, -4);
+      g.lineTo(-2, 4);
+    } else {
+      g.moveTo(-3, 0);
+      g.lineTo(4, 0);
+    }
+    g.stroke();
+  });
   g.restore();
   if (label) {
     g.save();

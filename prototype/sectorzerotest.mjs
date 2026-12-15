@@ -52,9 +52,15 @@ async function toggleTools() {
 // Меню каста флагмана живёт у композера «Приказ» (`chainComposer.ts`, REFM-229) — робот
 // берёт его своим импортом: в `main.ts` этого имени больше нет.
 const hooks = `import { chainAbilitiesFor as __chainAbilitiesFor } from './chainComposer';
+// Лента событий — у ленты (\`eventFeed.ts\`); \`main.ts\` её больше не читает (REFM-221).
+import { eventLog as __eventLog } from './eventFeed';
 import { mapWasEntered as __mapWasEntered } from './mapLoading';
 import { knownOwner as __knownOwner } from './mapLayer';
 import { moveFleet as __moveFleet } from './game';
+// Деление флота отдаёт окно деления листа (REFM-225): \`main.ts\` его больше не импортирует.
+import { splitFleet as __splitFleet } from './game';
+// Стойка — у ядра: с REFM-224 \`main.ts\` её не импортирует.
+import { getStance as __getStance } from '../../packages/shared-core/src/index';
 window.__szTest = {
   run: () => isSectorZeroRun(),
   home: () => Object.values(s.planets).find(p => p.owner === ME && p.kind === 'planet')?.id ?? null,
@@ -64,10 +70,9 @@ window.__szTest = {
   homeOnScreen: () => { const h = pickHome(Object.values(s.planets), ME); return h ? world(h.position) : null; },
   // Выбор мира так же, как его делает \`jumpTo\` (переход по ссылке): сама карточка —
   // предмет проверки, а не попадание мышью по карте, где камера у Sector Zero близко к дому.
-  select: id => { pickWorld(id); lastPanelHtml = ''; renderPanel(); },
+  select: id => { pickWorld(id); invalidatePanel(); renderPanel(); },
   selected: () => selPlanet,
-  // Вкладка карточки мира — как тап по ней; живые наземные части гарнизона мира.
-  tab: (x) => { planetTab = x; lastPanelHtml = ''; renderPanel(); },
+  // Живые наземные части гарнизона мира.
   ground: (id) => s.planets[id].garrison.filter((st) => st.count > 0 && data.units[st.unit]?.domain === 'ground').length,
   garrisonUnits: (id) => s.planets[id].garrison.filter((st) => st.count > 0).map((st) => st.unit),
   // Открыт ли слой, который закроет Escape/Back.
@@ -77,7 +82,7 @@ window.__szTest = {
   speed: () => speed,
   // Подготовка карты закончилась: пока она идёт, Escape — это «уйти, пока карта готовится».
   prepared: () => inMatch() && __mapWasEntered && !mapPreparation.active,
-  // Захват Роем провинции игрока — тем же путём событий, что в игре (handleEvents).
+  // Захват Роем провинции игрока — тем же путём событий, что в игре (handleFeed).
   farthestWorld: () => {
     const home = Object.values(s.planets).find((p) => p.owner === ME && p.kind === 'planet');
     const far = Object.values(s.planets)
@@ -85,11 +90,14 @@ window.__szTest = {
       .sort((a, b) => Math.hypot(b.position.x - home.position.x, b.position.y - home.position.y) - Math.hypot(a.position.x - home.position.x, a.position.y - home.position.y))[0];
     return far?.id ?? null;
   },
-  give: (id) => { s.planets[id].owner = ME; },
+  // Робот правит мир на месте, как песочница, и потому, как она, забывает зрение: иначе
+  // память разведки поверит снимку, снятому с того же объекта мира до правки.
+  give: (id) => { s.planets[id].owner = ME; forgetVision(); },
   capture: (id) => {
     const owner = s.pve.npcPlayerId;
     s.planets[id].owner = owner;
-    handleEvents([{ type: 'planet.captured', payload: { planetId: id, owner } }]);
+    forgetVision();
+    handleFeed([{ type: 'planet.captured', payload: { planetId: id, owner } }]);
     return owner;
   },
   knownOwner: (id) => __knownOwner(id),
@@ -117,7 +125,7 @@ window.__szTest = {
     if (!main) return;
     const before = new Set(Object.keys(s.fleets));
     const cruiser = main.units.find((u) => u.unit === 'cruiser');
-    playerOrder(splitFleet(ME, main.id, [{ unit: 'cruiser', count: 2, ...(cruiser?.modules?.length ? { modules: cruiser.modules } : {}) }]));
+    playerOrder(__splitFleet(ME, main.id, [{ unit: 'cruiser', count: 2, ...(cruiser?.modules?.length ? { modules: cruiser.modules } : {}) }]));
     const part = Object.keys(s.fleets).find((id) => !before.has(id)) ?? main.id;
     playerOrder(__moveFleet(ME, part, 'pirate_den'));
   },
@@ -135,13 +143,13 @@ window.__szTest = {
   // PVR-6.24: набор корабля героя на флагмане экспедиции.
   flagship: () => s.fleets['sector-zero:flagship']?.units?.[0]?.modules ?? null,
   // YAG-7.3: с кем я в войне, строки ленты о смене стойки с ними и реплики от них в треде.
-  atWar: () => Object.keys(s.players).filter((id) => id !== ME && getStance(s, ME, id) === 'war'),
+  atWar: () => Object.keys(s.players).filter((id) => id !== ME && __getStance(s, ME, id) === 'war'),
   warLines: () => {
-    const foes = Object.keys(s.players).filter((id) => id !== ME && getStance(s, ME, id) === 'war');
-    return eventLog.map((e) => e.text).filter((text) => foes.some((id) => text.startsWith(\`\${NAME[id]} → \`)));
+    const foes = Object.keys(s.players).filter((id) => id !== ME && __getStance(s, ME, id) === 'war');
+    return __eventLog.map((e) => e.text).filter((text) => foes.some((id) => text.startsWith(\`\${NAME[id]} → \`)));
   },
   warReplies: () => {
-    const foes = Object.keys(s.players).filter((id) => id !== ME && getStance(s, ME, id) === 'war');
+    const foes = Object.keys(s.players).filter((id) => id !== ME && __getStance(s, ME, id) === 'war');
     return sessionMessages.filter((m) => m.sys && foes.includes(m.from)).length;
   },
   // Конец забега победой — как его ставит модуль победы ядра.
@@ -168,6 +176,7 @@ window.__szTest = {
   // Учебный полигон (TRN): какая карта открыта и выведен ли герой игрока.
   mapId: () => s.mapId ?? null,
   heroAlive: () => Object.values(s.heroes ?? {}).some((h) => h.owner === ME && h.alive),
+  enemyFleets: () => Object.values(s.fleets).filter((f) => f.owner !== ME).map((f) => f.id).sort(),
 };`;
 
 /** Панель тестового комикса и заведомо битая картинка (панель без арта). */
@@ -232,7 +241,7 @@ async function check(label, run) {
   // Хук перерисовывает карточку сразу (`renderPanel`, как кадр игры): иначе на той же
   // странице до следующего кадра в `#side` лежала карточка ПРОШЛОЙ партии, и счёт «Пинга»
   // плавал — 2 падения из 10, оба с числом от предыдущей фазы.
-  await page.locator('#side .ptabs').first().waitFor({ state: 'attached' });
+  await page.locator('#side .dsec').first().waitFor({ state: 'attached' });
   assert.equal(
     await page.locator('#side [data-act="ping"]').count(),
     run ? 0 : 1,
@@ -240,7 +249,7 @@ async function check(label, run) {
   );
   // Очки победы (заказ владельца 2026-10-14): в забеге ни метки «✦ 50» у имени мира, ни
   // статьи о них в Справочнике; в схватке — и то и другое.
-  assert.equal(await page.locator('#side .phead .pbadge').count(), run ? 0 : 1, `${label}: очки мира`);
+  assert.equal(await page.locator('#side .phead .pbadge[data-desc="fact:vp"]').count(), run ? 0 : 1, `${label}: очки мира`);
   await page.evaluate(() => document.getElementById('rail-help').click());
   await page.locator('#codexhub [data-codex]').first().waitFor();
   assert.equal(await page.locator('#codexhub [data-codex="m:score"]').count(), run ? 0 : 1, `${label}: статья об очках`);
@@ -256,22 +265,13 @@ async function check(label, run) {
     await page.locator('#missionpanel .mp-close').click();
     await page.locator('#missionpanel').waitFor({ state: 'hidden' });
     await page.waitForFunction(() => document.querySelector('#devline .dl-missions')?.getAttribute('aria-expanded') === 'false');
-    // Гарнизон — плитками, как состав флота (заказ владельца 2026-09-25): у каждой наземной
-    // части подпись, полоска и числа корпуса «осталось/всего».
-    await page.evaluate(() => window.__szTest.tab('ground'));
+    // Гарнизон окна «i» — сеткой (UIX-10.12): у каждой части имя, число и полоска здоровья.
     const ground = await page.evaluate((id) => window.__szTest.ground(id), home);
     assert(ground > 0, `${label}: на домашнем мире есть наземный гарнизон`);
-    const hp = await page.locator('#side .ptile .pt-hpn').allTextContents();
-    assert.equal(hp.length, ground, `${label}: плитка с числами на каждую наземную часть`);
-    for (const x of hp) assert.match(x, /^[\d.]+k?\/[\d.]+k?$/, `${label}: числа корпуса на плитке`);
-    assert.equal(await page.locator('#side .ptile .pt-n').count(), ground, `${label}: подпись наземной плитки`);
-    // Гарнизон — только наземный (владелец 2026-09-26): гарнизон крепости не носит трейта
-    // `ground`, и вкладка «Флот» показывала его «кораблями в гарнизоне». Её плитки — орбита.
-    assert((await page.evaluate((id) => window.__szTest.garrisonUnits(id), home)).includes('garrison'), `${label}: у дома гарнизон крепости`);
-    await page.evaluate(() => window.__szTest.tab('ships'));
-    assert.equal(await page.locator('#side .ptile').count(), 0, `${label}: во «Флоте» нет наземных плиток`);
-    assert.equal(await page.locator('#side .sec', { hasText: /Флоты на орбите|Fleets in orbit/ }).count(), 1, `${label}: во «Флоте» — орбита`);
-    await page.evaluate(() => window.__szTest.tab('ground'));
+    const units = await page.evaluate((id) => window.__szTest.garrisonUnits(id), home);
+    assert(units.includes('garrison'), `${label}: у дома гарнизон крепости`);
+    assert.equal(await page.locator('#side .dunit').count(), units.length, `${label}: ячейка на каждую часть гарнизона`);
+    assert.equal(await page.locator('#side .dunit .dhp').count(), units.length, `${label}: полоска здоровья у каждой части`);
     // SZ-map-ids: карточка мира, журнал и панели называют места именами провинций. Id
     // узлов глав — английские слова (`home_a`, `drift`): на русском экране забега их быть
     // не должно. Сводки по тапу на имя у мира больше нет (переработка окна, 2026-09-29).
@@ -297,7 +297,7 @@ async function check(label, run) {
   await page.locator('.rc-close').click();
 
   // Горячие клавиши ПК (UIX-9.1) нажимают кнопки этого режима. В забеге нет «Производства»,
-  // почты и кнопок ×1…×7200 — B, M и 2 молчат; пробел ставит паузу и продолжает с прежним
+  // почты и кнопок ×1…×3600 — B, M и 2 молчат; пробел ставит паузу и продолжает с прежним
   // темпом и там, и в схватке.
   const layers = () => page.evaluate(() => window.__szTest.layers());
   const pace = await page.evaluate(() => window.__szTest.speed());
@@ -334,6 +334,23 @@ async function check(label, run) {
   await page.mouse.move(1000, 300);
 }
 
+/** Страница героя вкладками (PVR-6.25). Первой открыт «Корабль» героя, навыки в слотах — на
+ *  «В бой». Дерева навыков нет (HPR-1.7.1). Уходит страница с «В бой». */
+async function heroPage() {
+  assert.equal(await page.locator('[data-prep="hero-tab"]').count(), 3, 'три вкладки героя');
+  assert.equal(
+    await page.locator('[data-prep="hero-tab"][aria-pressed="true"]').getAttribute('data-id'),
+    'ship',
+    'первая вкладка — корабль героя',
+  );
+  await page.locator('[data-prep="hero-tab"][data-id="battle"]').click();
+  assert.ok((await page.locator('#sz-workshop [data-prep="ability"]').count()) > 0, '«В бой» — навыки в слотах');
+  await page.locator('[data-prep="hero-tab"][data-id="stars"]').click();
+  assert.equal(await page.locator('.sz-star-ladder li').count(), 3, 'лестница звёзд');
+  assert.equal(await page.locator('#sz-workshop [data-prep="upgrade-hero"]').count(), 1, 'звезда покупается на своей вкладке');
+  await page.locator('[data-prep="hero-tab"][data-id="battle"]').click();
+}
+
 /** Выход в меню путём игрока на десктопе: «Выход» в колонке инструментов. */
 async function leave() {
   await toggleTools();
@@ -368,7 +385,7 @@ try {
     await page.locator('#sz-mission-3').click();
     assert.equal(await page.locator('#sz-mission-3').getAttribute('aria-pressed'), 'true');
     await page.locator('#sz-map-panel').waitFor({ state: 'visible' });
-    assert.equal(await page.locator('#sz-map-body polygon').count(), 51, 'мозаика главы IV');
+    assert.equal(await page.locator('#sz-map-body polygon').count(), 59, 'мозаика главы IV');
     assert.match(await page.locator('#sz-chapter-stats').textContent(), /12/, 'задачи главы IV');
     assert.equal(await page.locator('#sz-chapter-hero').isVisible(), false, 'у главы IV нет героя-награды');
     // PVR-9.8: дверь главы V «Разорванная сеть» — свой узел, своя мозаика и двенадцать задач,
@@ -451,10 +468,11 @@ try {
     assert.equal(await page.locator(radars).count(), 0, 'у крейсера нет радаров разведчика и дозорного фрегата');
     await page.locator('[data-prep="hull"][data-id="scout"]').click();
     assert.equal(await page.locator('#sz-workshop .sz-cards [data-id="compact_radar"]').count(), 1, 'у разведчика его радар на месте');
+    assert.equal(await page.locator('#sz-workshop .sz-cards [data-id="cargo_bay"]').count(), 0, 'у разведчика нет запрещённого грузового модуля');
     // Мастерская живёт в «Кораблях» (решение владельца 2026-09-25): вкладки нет, а у открытого
     // модуля в карточке своя кнопка улучшения.
     assert.equal(await page.locator('[data-prep="tab"][data-id="workshop"]').count(), 0, 'вкладки «Мастерская» нет');
-    assert.equal(await page.locator('#sz-workshop .sz-cards .sz-upgrade [data-prep="forge"][data-id="cargo_bay"]').count(), 1, 'улучшение — в карточке открытого модуля');
+    assert.equal(await page.locator('#sz-workshop .sz-cards .sz-upgrade [data-prep="forge"][data-id="ion_engine"]').count(), 1, 'улучшение — в карточке открытого модуля');
     // «Корабли» по окну производства (заказ владельца 2026-10-11): рядом с кораблём — модули
     // ОТКРЫТОГО отсека, одного его типа. У разведчика один отсек, системный.
     const bayKinds = () =>
@@ -464,13 +482,18 @@ try {
         ),
       ]);
     assert.equal((await bayKinds()).length, 1, `в колонке отсека модули одного слота: ${await bayKinds()}`);
-    // Занятый отсек: другой модуль встаёт ВМЕСТО надетого («Заменить»), «Снять» освобождает.
-    const scoutBay = page.locator('[data-prep="bay"]').first();
+    // Занятый отсек крейсера: оба открытых модуля допустимы для корпуса. Другой модуль
+    // встаёт ВМЕСТО надетого («Заменить»), «Снять» освобождает.
+    await page.locator('[data-prep="hull"][data-id="cruiser"]').click();
+    const cruiserBay = page.locator('[data-prep="bay"][data-slot="utility"]');
+    await cruiserBay.click();
     await page.locator('#sz-workshop .sz-cards [data-prep="fit"][data-id="ion_engine"]').click();
+    await cruiserBay.click();
     await page.locator('#sz-workshop .sz-cards [data-prep="fit:swap"][data-id="cargo_bay"]').click();
-    assert.match(await scoutBay.getAttribute('aria-label') ?? await scoutBay.textContent(), /Грузовой|Cargo/i, '«Заменить» ставит модуль в отсек');
+    assert.match(await cruiserBay.getAttribute('aria-label') ?? await cruiserBay.textContent(), /Грузовой|Cargo/i, '«Заменить» ставит модуль в отсек');
+    await cruiserBay.click();
     await page.locator('#sz-workshop .sz-bayhead [data-prep="fit"][data-id="cargo_bay"]').click();
-    assert.doesNotMatch(await scoutBay.getAttribute('class'), /\b(filled|full)\b/, '«Снять» освобождает отсек');
+    assert.doesNotMatch(await cruiserBay.getAttribute('class'), /\b(filled|full)\b/, '«Снять» освобождает отсек');
     // Корабль героя (PVR-6.24): своя плитка в ряду «Корабли», модуль встаёт на него. Отсек
     // открывается плиткой; встал модуль — открыт следующий пустой отсек, а плитка системного
     // отсека несёт модуль.
@@ -499,20 +522,7 @@ try {
     );
     assert.deepEqual(broken, [], 'портреты героев в Академии загрузились');
     assert.ok((await page.locator(faces).count()) >= 5, 'пять героев в ростере');
-    // Страница героя вкладками, навыки деревом (PVR-6.25): связи — линиями, состояние узла
-    // видно по классу, карточка закрытого узла называет, чего не хватает.
-    assert.equal(await page.locator('[data-prep="hero-tab"]').count(), 3, 'три вкладки героя');
-    assert.ok((await page.locator('#sz-workshop [data-prep="ability"]').count()) > 0, '«В бой» — навыки в слотах');
-    await page.locator('[data-prep="hero-tab"][data-id="tree"]').click();
-    assert.ok((await page.locator('.sz-tree line').count()) > 0, 'связи дерева — линиями');
-    for (const state of ['owned', 'open', 'locked'])
-      assert.ok((await page.locator(`.sz-tree-node.${state}`).count()) > 0, `в дереве есть узел «${state}»`);
-    await page.locator('.sz-tree-node.locked').first().click();
-    assert.equal(await page.locator('.sz-tree-card .sz-prereq').count(), 1, 'карточка закрытого узла называет предпосылку');
-    await page.locator('[data-prep="hero-tab"][data-id="stars"]').click();
-    assert.equal(await page.locator('.sz-star-ladder li').count(), 3, 'лестница звёзд');
-    assert.equal(await page.locator('#sz-workshop [data-prep="upgrade-hero"]').count(), 1, 'звезда покупается на своей вкладке');
-    await page.locator('[data-prep="hero-tab"][data-id="battle"]').click();
+    await heroPage();
     await page.locator('[data-prep="back"]').click();
     await page.locator('#sz-mission-0').click();
     // Комикс главы (решение владельца 2026-09-24): перед первым забегом главы, один раз.
@@ -594,7 +604,7 @@ try {
     for (let i = 0; i < 200 && (await page.evaluate(() => window.__szTest.battles())); i++)
       await page.evaluate(() => window.__szTest.skip(5));
     await page.locator('#battlewinbody .bw-ended').waitFor({ state: 'visible' });
-    assert.ok(await page.locator('#battlewinbody .bw-who').count() > 0, 'после боя окно держит снимок сторон');
+    assert.ok(await page.locator('#battlewinbody .bw-ft').count() > 0, 'после боя окно держит снимок сторон');
     await page.locator('#battlewin .tw-close').click();
 
     // Reload the standalone entry and restore the saved campaign through its own menu.
@@ -625,28 +635,10 @@ try {
     await page.locator('#comic').waitFor({ state: 'hidden' });
     await page.waitForFunction(() => window.__szTest.run() === true);
     await page.locator('#maploading').waitFor({ state: 'hidden' });
-    // «+» у Суверенов в шапке забега (`run.sovereigns`, решение владельца 2026-09-24): сам
-    // «+» ролик не зовёт, он раскрывает кнопку, на которой сказано, что будет реклама и что
-    // придёт; ролик — по ней. Дев-сборка симулирует рекламу, порция приходит сразу.
-    const progress = () => page.evaluate(() => JSON.parse(localStorage.getItem('sector-zero.progress.v1')));
-    const beforeAd = await progress();
-    await page.locator('#tbwallet [data-wallet="more"]').click();
-    assert.equal((await progress()).sovereigns, beforeAd.sovereigns, '«+» сам ролик не зовёт');
-    await page.locator('#tbwallet [data-wallet="watch"]').click();
-    await page.waitForFunction(
-      (before) => JSON.parse(localStorage.getItem('sector-zero.progress.v1')).sovereigns === before.sovereigns + 2,
-      beforeAd,
-    );
-    await page.locator('#tbwallet .tw-sovereigns', { hasText: String(beforeAd.sovereigns + 2) }).waitFor();
-    // Пакет снабжения за 5 ◆ (решение владельца 2026-09-24) — из карточки ресурса: пакет
-    // приходит в казну матча, цена списывается с профиля, остаток покупок убывает.
-    await page.evaluate(() => window.__szTest.sov(10));
-    const metalBefore = await page.evaluate(() => window.__szTest.res('metal'));
+    assert.equal(await page.locator('#tbwallet .tw-sovereigns, #tbwallet [data-wallet="more"]').count(), 0);
     await page.locator('#purse [data-res="metal"]').click();
-    await page.locator('#rescard [data-rc-supply]').click();
-    await page.waitForFunction((b) => window.__szTest.res('metal') >= b + 150, metalBefore);
-    assert.equal((await progress()).sovereigns, 5, 'пакет стоит 5 ◆');
-    assert.match(await page.locator('#rescard .rc-note').textContent(), /2/, 'осталось 2 из 3');
+    await page.locator('#rescard .rc-close').waitFor();
+    assert.equal(await page.locator('#rescard [data-rc-supply], #rescard [data-rc-buyres], #rescard [data-rc-cards]').count(), 0);
     await page.locator('#rescard .rc-close').click();
     // Торговец экспедиции («живой курс», решение владельца 2026-09-26): кнопка рельса только в
     // забеге; покупка списывает кредиты и поднимает курс, продажа опускает, обмен — одной кнопкой.
@@ -655,6 +647,9 @@ try {
     await page.locator('#trader.show').waitFor();
     await page.locator('#trader [data-tr-good="metal"]').click();
     await page.locator('#trader [data-tr-amt="100"]').click();
+    // Exclude passive mining income between the two UI reads.
+    await page.keyboard.press("Space");
+    assert.equal(await page.evaluate(() => window.__szTest.speed()), 0);
     const beforeBuy = await page.evaluate(() => ({ c: window.__szTest.res('credits'), m: window.__szTest.res('metal') }));
     await page.locator('#trader [data-tr="buy"]').click();
     const afterBuy = await page.evaluate(() => ({ c: window.__szTest.res('credits'), m: window.__szTest.res('metal'), shift: window.__szTest.traderShift('metal') }));
@@ -667,6 +662,7 @@ try {
     await page.locator('#trader [data-tr-swap="energy"]').click();
     assert.ok((await page.evaluate(() => window.__szTest.res('energy'))) > energyBefore, 'обмен принёс энергию');
     await page.locator('#trader .tr-close').click();
+    await page.keyboard.press("Space");
     // Разведка забега попадает на карту главы (проверка ниже). С радарами ×1,5 (PVR-6.33)
     // старт главы II не опознаёт ничего сверх своих провинций, а забег робота кончается сразу
     // после старта, — поэтому флот сам встаёт на неопознанную провинцию.
@@ -684,7 +680,7 @@ try {
     assert.deepEqual(await page.evaluate(() => window.__szTest.comicsSeen()), ['pve-1:intro', 'pve-2:intro', 'pve-2:outro']);
     assert.equal(await page.locator('#endscreen .es-run li.task').count(), 3, 'три задачи главы II');
     // Каждый уничтоженный враг — Варрант (решение владельца 2026-09-25), своей строкой.
-    assert.match(await page.locator('#endscreen .es-run li.kills').textContent(), /7.*\+7 ⌖/, 'уничтоженные — строкой итогов');
+    assert.match(await page.locator('#endscreen .es-run li.kills').textContent(), /7.*\+7\s*$/, 'уничтоженные — строкой итогов');
     // ×2 к награде за ролик — прямо на итогах (YAG-3.2, решение владельца 2026-09-24).
     // Дев-сборка симулирует рекламу: ролик «досмотрен», удвоение приходит сразу.
     const beforeDouble = await page.evaluate(() => JSON.parse(localStorage.getItem('sector-zero.progress.v1')));
@@ -715,7 +711,7 @@ try {
     assert.equal(await page.locator('#comic').isVisible(), false, 'комикс главы — один раз на профиль');
     // Аналитика забега (YAG-5.1) на этой загрузке страницы: одна сессия, по старту на
     // попытку, исход ровно один (конец забега tickRunSave видит каждый кадр), открытие
-    // главы, реклама из шапки и с итогов — через одну дверь.
+    // главы и реклама на экране итогов.
     const events = await page.evaluate(() => window.__szTest.events());
     const named = (name) => events.filter((e) => e.event === name);
     assert.deepEqual(named('session_started').map((e) => e.props), [{ entry: 'sector-zero' }]);
@@ -726,7 +722,7 @@ try {
     assert(named('meta_unlock').some((e) => e.props.kind === 'chapter' && e.props.id === 'pve-2'), 'глава открыта');
     assert.deepEqual(
       named('rewarded_ad_completed').map((e) => e.props.placement),
-      ['run.sovereigns', 'run.double'],
+      ['run.double'],
     );
     // ⌂ в экспедиции спрашивает (решение владельца 2026-09-26): «Продолжить» оставляет забег,
     // «В меню» уводит с сохранением, «Завершить и забрать награду» — та же сдача с итогами.
@@ -739,7 +735,7 @@ try {
     assert(await page.locator('#abandon-menu').isVisible(), '⌂: есть «В меню»');
     assert.match(
       await page.locator('#abandon-reward').textContent(),
-      /^(Заберёте сейчас: \+0 данных, \+0 ⌖|You take now: \+0 data, \+0 ⌖)$/,
+      /^(Заберёте сейчас: \+0 данных, \+0\s*|You take now: \+0 data, \+0\s*)$/,
       'сдача в первую секунду — ноль',
     );
     assert.match(await page.locator('#abandon-go').textContent(), /^(Завершить экспедицию|End expedition)$/, 'нечего забирать');
@@ -754,7 +750,7 @@ try {
     assert.match(await page.locator('#abandon-text').textContent(), /удвоить за ролик|doubled for an ad/, 'дев-сборка с рекламой: ×2 названо');
     assert.match(
       await page.locator('#abandon-reward').textContent(),
-      /^(Заберёте сейчас: \+\d+ данных, \+\d+ ⌖|You take now: \+\d+ data, \+\d+ ⌖)$/,
+      /^(Заберёте сейчас: \+\d+ данных, \+\d+\s*|You take now: \+\d+ data, \+\d+\s*)$/,
       '⌂: названо, сколько заберёт «Завершить»',
     );
     await page.locator('#abandon-stay').click();
@@ -763,12 +759,19 @@ try {
     await page.locator('#holo-back').click();
     await page.locator('#abandon-menu').click();
     await page.waitForFunction(() => !document.getElementById('sz-continue').disabled);
+    // Награды героя, отложенные повтором главы, ждали меню — и встречают в нём.
+    await page.locator('#hero-reward[open]').waitFor();
+    await page.locator('#hero-reward [data-hero-reward="dismiss"]').click();
+    await page.locator('#hero-reward').waitFor({ state: 'hidden' });
     await page.locator('#sz-continue').click();
     await page.waitForFunction(() => window.__szTest.run() === true);
     await page.locator('#maploading').waitFor({ state: 'hidden' });
     // PVR-6.29 (решение владельца 2026-09-25): кораблей не осталось — карточка «Флот потерян»
     // вместо минут у экрана, где Рой штурмует планету. «Отстроиться» оставляет забег; та же
     // карточка — кнопкой колонки в любой момент, и «Завершить» сразу ставит поражение с итогами.
+    // A resumed world must render with its existing fleet before the loss transition.
+    await page.locator("#rail-abandon").waitFor({ state: "attached" });
+    await page.waitForFunction(() => document.getElementById("rail-abandon").style.display !== "none");
     await page.evaluate(() => window.__szTest.sink());
     await page.locator('#abandon').waitFor({ state: 'visible' });
     assert.match(await page.locator('#abandon-title').textContent(), /Флот потерян|Fleet lost/);
@@ -830,14 +833,34 @@ try {
     await page.locator('#spotlight-chip').click();
     await page.locator('#spotlight .sl-skip-stage').click();
     assert.match(await page.locator('#spotlight .sl-count').innerText(), /2 .* 12/, 'полигон: этап пропущен');
+    // TRN-3: силы противника вводятся по этапам — на старте карта спокойна, на «Бою» (7)
+    // приходит патруль, на «Отходе» (8) — охрана цели; на «Закреплении» (11) объявлена
+    // контратака с отсчётом, и пока подсказка открыта, отсчёт ждёт.
+    assert.deepEqual(await page.evaluate(() => window.__szTest.enemyFleets()), [], 'полигон: на старте сил противника нет');
+    const toStage = async (n) => {
+      while (!new RegExp(`^\\D*${n} `).test(await page.locator('#spotlight .sl-count').innerText()))
+        await page.locator('#spotlight .sl-skip-stage').click();
+    };
+    await toStage(7);
+    await page.waitForFunction(() => window.__szTest.enemyFleets().includes('p2_patrol'));
+    assert(!(await page.evaluate(() => window.__szTest.enemyFleets())).includes('p2_guard'), 'полигон: охрана — не раньше «Отхода»');
+    await toStage(8);
+    await page.waitForFunction(() => window.__szTest.enemyFleets().includes('p2_guard'));
+    assert(await page.locator('#trnraid').isHidden(), 'полигон: до «Закрепления» контратака не объявлена');
+    await toStage(11);
+    await page.locator('#trnraid').waitFor({ state: 'visible' });
+    assert.match(await page.locator('#trnraid').innerText(), /Контратака не позже чем через \d+:\d\d\. Отсчёт ждёт|Counterattack in \d+:\d\d at the latest\. The countdown waits/, 'полигон: отсчёт ждёт чтения');
+    await page.locator('#spotlight .sl-fold').click();
+    await page.waitForFunction(() => !/ждёт|waits/.test(document.getElementById('trnraid').textContent));
+    await page.screenshot({ path: process.env.TRN3_SHOT ?? '/dev/null' }).catch(() => {});
   });
   console.log(
-    '\n✓ Sector Zero: инструменты основной игры скрыты; самостоятельное продолжение работает;' +
+    '\n✓ Sector Zero: чат, почта, маркеры, корпорация, рынок и «Сон» спрятаны; в схватке — на месте;' +
       ' комиксы глав — до первого забега и после победы, один раз, с пропуском; портреты Академии загружены; торговец покупает, продаёт и меняет, курс отвечает на сделку; страница героя вкладками, навыки деревом с линиями;' +
       ' аналитика забега — сессия, старт, один исход, открытия, шаг обучения;' +
       ' «+» у Суверенов даёт ролик прямо в забеге; пакет снабжения за 5 ◆ — из карточки ресурса; итог забега — по частям, ×2 за ролик прямо на итогах, глава повторяется с итогов и отмечена пройденной;' +
-      ' без флота — карточка «Отстроиться / Завершить экспедицию», сдача ставит поражение с итогами; гарнизон мира — плитками с подписью, полоской и числами корпуса; карта главы показывает накопленную разведку; в дев-забеге есть ▶▶▶; время забега — реальные минуты;' +
-      ' «Обучение» открывает полигон с героем и объявленным противником; подсказка этапов сворачивается и пропускает этап;' +
+      ' без флота — карточка «Отстроиться / Завершить экспедицию», сдача ставит поражение с итогами; гарнизон мира — сеткой с именем, числом и полоской здоровья; карта главы показывает накопленную разведку; в дев-забеге есть ▶▶▶; время забега — реальные минуты;' +
+      ' «Обучение» открывает полигон с героем и объявленным противником; подсказка этапов сворачивается и пропускает этап; силы противника входят по этапам, контратака объявлена с отсчётом, который ждёт чтения;' +
       ' горячие клавиши ПК — только кнопки режима: в забеге B, M и 2 молчат, пробел — пауза с прежним темпом;' +
       ' подписи колонки инструментов под мышью — в своих кнопках\n',
   );

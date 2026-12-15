@@ -2,8 +2,11 @@ import type { Fleet, GameState, PlanetId } from './gameState';
 import type { GameData } from '../data/schemas';
 import type { Context } from '../action/types';
 import { hoursToMs, travelSpeedFactorOf } from '../action/types';
+import { isCampaignWave } from '../util/pveStaging';
+import { unitFormation } from '../util/stacks';
 import { effectiveStats } from '../util/loadout';
-import { bypassFork, halfRoadLength, passRoadLength } from './roads';
+import { bypassFork, forkTAtStart, halfRoadLength, passRoadLength } from './roads';
+import { fleetProvincePace, routeTravelLength, type ProvincePace } from './territoryTravel';
 
 /**
  * Routing + travel-time over the lane graph (map-roadmap.md). The single source
@@ -29,21 +32,32 @@ export function distance(a: { x: number; y: number }, b: { x: number; y: number 
  * otherwise (gameState.ts §30-32) — so the penalty bites once a ship carries hull
  * damage outside a battle.
  */
-export function fleetBaseSpeed(fleet: Fleet, data: GameData): number {
+export function fleetHullSpeed(fleet: Fleet, data: GameData, fullHealth = false): number {
   let speed = Infinity;
   for (const stack of fleet.units) {
     const def = data.units[stack.unit];
-    if (!def) continue;
+    if (!def || stack.count <= 0) continue;
     const eff = effectiveStats(def, stack, data);
     let s = eff.speed ?? 0;
     const maxHp = stack.count * (eff.hp ?? 0);
-    if (stack.hp !== undefined && maxHp > 0) {
+    if (!fullHealth && stack.hp !== undefined && maxHp > 0) {
       const frac = stack.hp / maxHp;
       if (frac < 0.3) s *= Math.max(0.2, frac / 0.3); // limp below 30% hull
     }
     speed = Math.min(speed, s);
   }
   return Number.isFinite(speed) ? speed : 0;
+}
+
+/** Scripted campaign waves keep the transit timetable used by their chapter's victory condition. */
+export function formationAffectsTravel(fleet: Fleet, enabled = true): boolean {
+  return enabled && !isCampaignWave(fleet.id);
+}
+
+/** Slowest surviving hull after damage, then the per-fleet formation penalty. */
+export function fleetBaseSpeed(fleet: Fleet, data: GameData, formationTravelPenalty = true): number {
+  const hull = fleetHullSpeed(fleet, data);
+  return formationAffectsTravel(fleet, formationTravelPenalty) ? hull * unitFormation(fleet.units, data).efficiency : hull;
 }
 
 /**
@@ -53,7 +67,7 @@ export function fleetBaseSpeed(fleet: Fleet, data: GameData): number {
  * divide by — an estimate that skipped the factor would misreport every ETA by all of it.
  */
 export function fleetTravelSpeed(fleet: Fleet, rules: Pick<Context, 'data' | 'config'>): number {
-  return fleetBaseSpeed(fleet, rules.data) * travelSpeedFactorOf(rules);
+  return fleetBaseSpeed(fleet, rules.data, rules.config?.formationTravelPenalty) * travelSpeedFactorOf(rules);
 }
 
 /**
@@ -92,6 +106,7 @@ export function planRoute(
   // спрашивается на каждом шаге релаксации, поэтому маршрут ОБХОДИТ закрытое ребро,
   // а не упирается в него. Чист и детерминирован, как и `blocked`.
   blockedEdge?: (from: PlanetId, to: PlanetId) => boolean,
+  pace?: ProvincePace,
 ): PlanetId[] | null {
   if (fromId === toId) {
     return [];
@@ -192,7 +207,8 @@ export function planRoute(
       if (blockedEdge !== undefined && blockedEdge(uNode, v)) {
         continue; // HERO-CORRIDOR: чужой личный коридор — ребра для нас нет
       }
-      const nd = best + leaveCost(uNode, uFrom, v) + enterCost(v, uNode);
+      const nd = best + leaveCost(uNode, uFrom, v) / (pace?.(uNode) ?? 1)
+        + enterCost(v, uNode) / (pace?.(v) ?? 1);
       const cur = dist.get(vk);
       if (cur === undefined || nd < cur) {
         dist.set(vk, nd);
@@ -202,7 +218,7 @@ export function planRoute(
         // The destination's world: a forked province still owes the road in from its
         // crossing (it was not paid on entering). Keyed through the sink so the
         // cheapest ARRIVAL wins, not the cheapest entry.
-        const total = nd + (forked(v) ? halfRoadLength(state, v, uNode) : 0);
+        const total = nd + (forked(v) ? halfRoadLength(state, v, uNode) / (pace?.(v) ?? 1) : 0);
         const sink = dist.get(SINK);
         if (sink === undefined || total < sink) {
           dist.set(SINK, total);
@@ -285,7 +301,8 @@ export function estimateTravelHours(
   toId: PlanetId,
   fleet: Fleet,
 ): number | null {
-  const route = planRoute(state, fromId, toId);
+  const pace = fleetProvincePace(state, fleet.owner, rules.config);
+  const route = planRoute(state, fromId, toId, undefined, undefined, pace);
   if (!route || route.length === 0) {
     return null;
   }
@@ -293,7 +310,7 @@ export function estimateTravelHours(
   if (speed <= 0) {
     return null;
   }
-  return routeDistance(state, fromId, route) / speed;
+  return (pace ? routeTravelLength(state, fromId, route, pace) : routeDistance(state, fromId, route)) / speed;
 }
 
 /** The node a fleet's CURRENT journey ends at — the one reading of
@@ -323,5 +340,17 @@ export function journeyEtaMs(
   if (!mv.path || mv.path.length === 0) return mv.arrivesAt;
   const speed = fleetTravelSpeed(fleet, ctx);
   if (speed <= 0) return mv.arrivesAt;
-  return mv.arrivesAt + hoursToMs(ctx, routeDistance(state, mv.to, mv.path, mv.from) / speed);
+  const pace = fleetProvincePace(state, fleet.owner, ctx.config);
+  const length = pace ? remainingRouteTravelLength(state, mv, pace) : routeDistance(state, mv.to, mv.path, mv.from);
+  return mv.arrivesAt + hoursToMs(ctx, length / speed);
+}
+
+/** Weighted travel after the scheduled leg, including a final lane stop. */
+export function remainingRouteTravelLength(
+  state: GameState, mv: NonNullable<Fleet['movement']>, pace: ProvincePace,
+): number {
+  const next = mv.path?.[0];
+  if (!next) return 0;
+  const startT = (mv.endT ?? 1) < 1 ? forkTAtStart(state, mv.to, next) : 0;
+  return routeTravelLength(state, mv.to, mv.path!, pace, startT, mv.parkT);
 }

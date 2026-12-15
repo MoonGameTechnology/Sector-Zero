@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { actionButton, block, cardHeader, pcols, tabButton, unitRows } from './panelKit';
+import { TIGHT_DOT, actionButton, block, cardHeader, pcols, tabButton, unitRows } from './panelKit';
 
 const view = (unit: string) => ({
   icon: `<i>${unit}</i>`,
@@ -63,12 +63,21 @@ describe('панель — шапка карточки', () => {
     const airy = cardHeader('#0ff', 'X', 'a · b · c');
     const tight = cardHeader('#0ff', 'X', 'a · b · c', { compact: true });
     expect(airy).toContain('a · b · c');
-    expect(tight).toContain('a·b·c');
+    expect(tight).toContain(['a', 'b', 'c'].join(TIGHT_DOT));
   });
 
   it('имя становится кнопкой только когда карточка передала действие', () => {
     expect(cardHeader('#0ff', 'X', 's', { titleAct: 'fleetinfo' })).toContain('ptitle-btn');
     expect(cardHeader('#0ff', 'X', 's')).not.toContain('ptitle-btn');
+  });
+
+  it('живой хвост подписи идёт разметкой после подписи и сжимается вместе с ней', () => {
+    const live = ' · ⤓ <span class="pn-timer" data-at="5">…</span>';
+    const airy = cardHeader('#0ff', 'X', 'a · <b>', { subLive: live });
+    expect(airy).toContain(`<span>a · &lt;b&gt;${live}</span>`);
+    const tight = cardHeader('#0ff', 'X', 'a · b', { compact: true, subLive: live });
+    expect(tight).toContain(`<span>a${TIGHT_DOT}b${TIGHT_DOT}⤓ <span class="pn-timer" data-at="5">…</span></span>`);
+    expect(cardHeader('#0ff', 'X', 's')).toContain('<span>s</span>');
   });
 
   it('имя и подпись экранируются', () => {
@@ -84,8 +93,10 @@ describe('панель — вкладки', () => {
     expect(tabButton('units', 'Войска', 0, false)).toContain('class="ptab"');
   });
 
-  it('счётчик показывается даже нулевым — пустая вкладка это тоже факт', () => {
-    expect(tabButton('units', 'Войска', 0, false)).toContain('<b>0</b>');
+  it('ноль не пишется: у пустой вкладки только имя', () => {
+    expect(tabButton('units', 'Войска', 0, false)).not.toContain('<b>');
+    expect(tabButton('units', 'Войска', 0, false)).toContain('>Войска</button>');
+    expect(tabButton('units', 'Войска', 2, false)).toContain('Войска<b>2</b>');
   });
 
   it('вкладка несёт своё имя в аргументе и экранирует его', () => {

@@ -339,7 +339,6 @@
 .sz-card p { margin: 0 0 18px; color: #b0c7ce; font-size: 12px; line-height: 1.65; }
 .sz-card button { margin-top: auto; width: 100%; }
 .sz-card-type { color: #81adb3; font-size: 12px; font-weight: 600; line-height: 1.5; }
-.sz-card p.sz-prereq { color: #d2b98b; }
 /* Карточка предмета (PVR-6.4). Редкость — это РАМКА: обводка и полоса сверху её цвета,
    а не заливка — так фиолетовый «мифический» не путается с фиолетовой фишкой Варрантов.
    Надетый модуль отмечен отдельно — светлым контуром поверх рамки редкости. */
@@ -480,28 +479,9 @@
 /* Страница героя вкладками (PVR-6.25): «В бой», «Развитие», «Звёзды» — ряд под шапкой. */
 .sz-subtabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: -14px 0 18px; }
 #sz-workshop .sz-subtabs button { padding: 8px 4px; font-size: 13px; }
-/* Дерево навыков: клетка — глубина × порядок (`skillTreeLayout`), шаг клетки — здесь.
-   Линии — SVG в клетках под узлами; центр кружка — на 0.4 высоты клетки (`TREE_NODE_Y`). */
-.sz-tree-wrap { overflow-x: auto; margin: 4px 0 16px; scrollbar-width: thin; }
-.sz-tree { position: relative; --px: 124px; --py: 88px; width: calc(var(--cols) * var(--px)); height: calc(var(--rows) * var(--py)); }
-.sz-tree svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.sz-tree line { stroke: #2b4a54; stroke-width: 2; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
-.sz-tree line.lit { stroke: #58d6cf; stroke-dasharray: none; }
-#sz-workshop .sz-tree-node { position: absolute; left: calc(var(--c) * var(--px)); top: calc(var(--r) * var(--py)); width: var(--px); height: var(--py); min-height: 0; padding: calc(var(--py) * .4 - 20px) 4px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; color: #b9d4d8; }
-.sz-tree-node i { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font: 700 16px/1 system-ui, sans-serif; border: 2px solid #3b5a63; background: #081821; }
-.sz-tree-node span { font-size: 12px; line-height: 1.2; text-align: center; max-width: 100%; overflow: hidden; overflow-wrap: break-word; hyphens: auto; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.sz-tree-node.owned i { background: #185257; border-color: #6fe3d6; color: #e2fbf7; }
-.sz-tree-node.open i { border-color: var(--cur-data); color: var(--cur-data); box-shadow: 0 0 10px color-mix(in srgb, var(--cur-data) 35%, transparent); }
-.sz-tree-node.locked i { border-style: dashed; font-size: 13px; filter: grayscale(1); opacity: .55; }
-.sz-tree-node.locked span { color: #6c8790; }
-.sz-tree-node.selected i { outline: 2px solid #e1f4f4; outline-offset: 3px; }
-#sz-workshop .sz-tree-node:hover i { border-color: #8bc8c8; }
-/* Выбор узла — рамкой у кружка, а не заливкой клетки общего `button.selected`. */
-#sz-workshop .sz-tree-node.selected { background: none; }
-/* Карточка выбранного узла: на широком экране — справа от дерева, рядом с тем, что выбрали. */
+/* Карточка выбранного узла: на широком экране — справа от плиток, рядом с тем, что выбрали. */
 @media (min-width: 761px) {
   .sz-tree-page { display: grid; grid-template-columns: max-content minmax(260px, 440px); gap: 28px; align-items: start; }
-  .sz-tree-page .sz-tree-wrap { margin: 0; }
 }
 /* «Звёзды»: лестница — взятые горят, следующая выделена рамкой. */
 .sz-star-ladder { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 6px; }
@@ -563,13 +543,6 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
   .sz-hero > .sz-crest { width: 44px; height: 44px; font-size: 18px; margin: 8px 6px; }
   .sz-roster .sz-face { width: 72px; }
   .sz-hero > .sz-face { width: 96px; }
-  /* Дерево на телефоне — лентой, как корпуса (UIX-15.4): колонка шире самого длинного слова
-     подписи в 12 px («Манёвренность» — 90–99 px, смотря по шрифту), и слово не рвётся
-     посередине; четвёртая колонка выглядывает из-за края и зовёт листать. */
-  .sz-tree-wrap { margin-inline: -22px; padding-inline: 22px; }
-  .sz-tree { --px: 100px; --py: 90px; }
-  #sz-workshop .sz-tree-node { padding-inline: 0; }
-  .sz-tree-node span { font-size: 12px; }
 }
 @media (max-height: 660px) and (min-width: 761px) {
   .sz-main { padding: 26px 0; gap: 40px; }
@@ -660,3 +633,15 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 .sz-cloud-account:has(> :not([hidden])) { padding: 10px 0; }
 .sz-cloud-account p { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--sf-dim); }
 .sz-cloud-account button { min-height: 44px; padding: 8px 12px; background: var(--sf-card); color: var(--sf-text); border: 1px solid var(--sf-edge); border-radius: 7px; cursor: pointer; }
+
+/* Арсенал героя: плитки оснащения, корабль без дублирования ростера. */
+.ha-equipped { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px; }
+#sz-workshop .ha-skill { min-height: 130px; display: flex; flex-direction: column; gap: 10px; align-items: stretch; text-align: left; overflow-wrap: anywhere; }
+.ha-skill > i, .ha-empty > i { font-size: 32px; font-style: normal; color: var(--sf-accent, #83ddcc); }
+.ha-skill small { color: var(--sf-dim, #9bb9b9); }
+#sz-workshop .ha-skill[aria-pressed=true] { border-color: var(--sf-accent); box-shadow: inset 0 0 0 1px var(--sf-accent); }
+.ha-skill.locked { opacity: .7; }
+.ha-empty { display: grid; place-content: center; text-align: center; gap: 12px; border: 1px dashed #6c969a; border-radius: 12px; min-height: 130px; }
+#sz-workshop .ha-ship-grid { grid-template-columns: minmax(0, 1fr); }
+#sz-workshop .sz-subtabs:has([data-id=ship]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1000px) { #sz-workshop .ha-ship-grid.sz-g3 { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); } }

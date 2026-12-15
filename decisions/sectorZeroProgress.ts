@@ -9,6 +9,19 @@ import { dailyOffers } from './sectorZeroShop';
 import { addHeroTokens, heroStarCost, heroTokenUse, rollHeroTokens } from './heroTokens';
 import { emptySwarmCodex, learnSwarm, parseSwarmCodex, type SwarmCodex } from './swarmCodex';
 import {
+  lastRunWarrants,
+  newSectorHero,
+  own,
+  SHOP_AD_REFRESHES_PER_DAY,
+  WARRANTS_PER_REWARD,
+} from './sectorZeroRules';
+export {
+  lastRunWarrants,
+  newSectorHero,
+  SHOP_AD_REFRESHES_PER_DAY,
+  WARRANTS_PER_REWARD,
+};
+import {
   addLoot,
   moduleLadder,
   profileRarity,
@@ -27,7 +40,6 @@ import {
 import {
   canEquip,
   hashState,
-  knownSkillNodes,
   moduleAllowed,
   starsOf,
   rarityOf,
@@ -45,7 +57,6 @@ import {
 
 export interface SectorHero {
   level: number;
-  skills: string[];
   equipped: string[];
   /** Модули КОРАБЛЯ героя (PVR-6.24, решение владельца 2026-09-25): свой набор у каждого
    *  героя, в забег едет набор выбранного. Нет поля — корабль голый, как до PVR-6.24. */
@@ -117,6 +128,9 @@ export interface SectorZeroProgress {
   objectivesDone: Record<string, string[]>;
   /** Главы, выигранные хоть раз (id карты): отметка «пройдена» на маршруте глав. */
   chaptersWon: string[];
+  /** Стартовый пакет учебного полигона уже выдан (§14.7): пакет платится один раз на
+   *  профиль, повтор обучения его не повторяет. Нет поля — ещё не выдан. */
+  trainingRewarded?: true;
   /** Комиксы глав, уже показанные этому профилю (`pve-1:intro`, `pve-1:outro`) — каждый
    *  один раз (`decisions/chapterComics.ts`). В профиле, а не в браузере: отметка едет с
    *  профилем через облако, и на новом устройстве комикс второй раз не всплывёт. */
@@ -183,8 +197,8 @@ export interface ProfileShelf {
   heroTokens?: Record<string, number>;
   /** Звёзды кораблей, чьих корпусов нет в каталоге этой версии: за них заплачено. */
   hullStars?: Record<string, ShipSlot[]>;
-  /** Навыки ЗНАКОМЫХ героев, которые каталог не принял: узел другой версии или его
-   *  предпосылка. `герой → id узлов`. */
+  /** Купленные узлы дерева героя. Дерево убрано (HPR-1.7.1, владелец 2026-12-07), но
+   *  за узлы заплачено, поэтому профиль хранит их здесь. `герой → id узлов`. */
   skills?: Record<string, string[]>;
 }
 type ShelfRecordField = Exclude<keyof ProfileShelf, 'modules'>;
@@ -245,11 +259,6 @@ export function forgeLadderOf(data: GameData): RarityLadder {
   return data.sectorZeroStars;
 }
 
-/** Множитель награды за забег, переведённый в Варранты (§2 роадмапа экономики: вторая
- *  половина награды). **v0**: забег с четырьмя волнами и победой даёт 40 ⌖, первая звезда
- *  стоит 20, полная лестница одного модуля — 695. Числа калибруются телеметрией. */
-export const WARRANTS_PER_REWARD = 5;
-
 /**
  * Данные за победу в забеге — сверх данных за волны. Было «1 за сам забег + 3 за победу»,
  * но единица за сам забег платила и экспедиции, сданной в первую секунду, и начать →
@@ -257,6 +266,10 @@ export const WARRANTS_PER_REWARD = 5;
  * победу: победный забег платит те же `10 + 4 = 14`, проигранный — ровно пришедшие волны.
  */
 export const RUN_WIN_BONUS = 4;
+/** Стартовый пакет учебного полигона (§14.7, заказ владельца 2026-10-25): за первую победу
+ *  на полигоне, один раз на профиль. Данных — ровно на одно открытие модуля, Варрантов — на
+ *  первую звезду: «одно осмысленное открытие или улучшение», но не арсенал. **v0**. */
+export const TRAINING_REWARD = { research: MODULE_UNLOCK_COST, warrants: 20 } as const;
 /** Варранты за каждого уничтоженного врага (решение владельца 2026-09-25: «проигрывать —
  *  нормально, каждая экспедиция должна что-то приносить»). Платит и поражение: счёт
  *  уничтоженных ведёт ядро (`PveState.tally`, PVR-6.20). **v0** — калибруется телеметрией. */
@@ -265,13 +278,6 @@ export const WARRANTS_PER_KILL = 1;
 function runKills(state: GameState, player: string): number {
   const destroyed = state.pve?.tally?.[player]?.destroyed;
   return typeof destroyed === 'number' && Number.isSafeInteger(destroyed) && destroyed > 0 ? destroyed : 0;
-}
-/** Варранты последнего засчитанного забега — вся сумма, с уничтоженными. Итог без разбивки
- *  (засчитан до неё) — по старому правилу, от данных. */
-export function lastRunWarrants(progress: SectorZeroProgress): number {
-  return progress.lastRun?.attempt === progress.settledThrough
-    ? progress.lastRun.warrants
-    : progress.lastReward * WARRANTS_PER_REWARD;
 }
 
 /**
@@ -344,19 +350,6 @@ export function freshSectorZeroProgress(data: GameData, seed = ''): SectorZeroPr
   };
 }
 
-/** Герой, только что пришедший в отряд: первая ступень, без навыков, с одной стартовой
- *  способностью (призывы — не в счёт). Один рецепт на все пути прихода: стартовый герой,
- *  покупка за данные и награда за главу (`heroRecruits.ts`). */
-export function newSectorHero(id: string, data: GameData): SectorHero {
-  return {
-    level: 1,
-    skills: [],
-    equipped: (data.heroes[id]?.startAbilities ?? [])
-      .filter((key) => !data.heroAbilities[key]?.type.startsWith('spawn_'))
-      .slice(0, 1),
-  };
-}
-
 export function sectorHeroGrade(hero: SectorHero): string {
   return GRADES[hero.level - 1] ?? 'common';
 }
@@ -422,28 +415,14 @@ function heroShipFits(id: string, hero: SectorHero, fitted: readonly string[], m
   if (!def) return false;
   return canEquip(unit, { ...def, slots: sectorHeroShipSlots(id, hero, data) }, [...fitted], module, data).ok;
 }
-export function sectorHeroAbilities(id: string, hero: SectorHero, data: GameData): string[] {
-  const ids = [...(data.heroes[id]?.startAbilities ?? [])];
-  for (const skill of hero.skills) {
-    const ability = data.heroSkillTrees[skill]?.grants.ability;
-    if (ability) ids.push(ability);
-  }
-  return [...new Set(ids)].filter((key) => data.heroAbilities[key]);
+export function sectorHeroAbilities(id: string, data: GameData): string[] {
+  return [...new Set(data.heroes[id]?.startAbilities ?? [])].filter((key) => data.heroAbilities[key]);
 }
-/** Что можно надеть в слоты героя (PVR-6.16): его способности и НАДЕВАЕМЫЕ пассивки —
- *  стартовые и из узлов дерева. Постоянная пассивка сюда не входит: она работает всегда. */
-export function sectorHeroSlotItems(id: string, hero: SectorHero, data: GameData): string[] {
-  const passives = [
-    ...(data.heroes[id]?.startPassives ?? []),
-    ...hero.skills.flatMap((skill) => {
-      const grants = data.heroSkillTrees[skill]?.grants;
-      return [
-        ...(grants?.passive !== undefined ? [grants.passive] : []),
-        ...(grants?.passives ?? []),
-      ];
-    }),
-  ].filter((p) => data.heroPassives[p]?.slotted);
-  return [...new Set([...sectorHeroAbilities(id, hero, data), ...passives])];
+/** Что можно надеть в слоты героя (PVR-6.16): его способности и НАДЕВАЕМЫЕ стартовые
+ *  пассивки. Постоянная пассивка сюда не входит: она работает всегда. */
+export function sectorHeroSlotItems(id: string, data: GameData): string[] {
+  const passives = (data.heroes[id]?.startPassives ?? []).filter((p) => data.heroPassives[p]?.slotted);
+  return [...new Set([...sectorHeroAbilities(id, data), ...passives])];
 }
 /** Имя и описание предмета слота — способности или надеваемой пассивки. */
 export function sectorSlotItem(
@@ -453,87 +432,6 @@ export function sectorSlotItem(
   const passive = data.heroPassives[id];
   return data.heroAbilities[id] ?? (passive?.slotted ? passive : undefined);
 }
-export function sectorSkillCost(id: string, data: GameData): number {
-  // Branch roots cost two; every prerequisite step adds two. Catalog trees are DAGs.
-  const depth = (key: string, seen: Set<string>): number => {
-    if (seen.has(key)) return 0;
-    const node = data.heroSkillTrees[key];
-    return node
-      ? 1 + Math.max(0, ...node.requires.map((r) => depth(r, new Set([...seen, key]))))
-      : 0;
-  };
-  return 2 * depth(id, new Set());
-}
-/** Может ли ВЫБРАННЫЙ герой изучить узел прямо сейчас: ветка его, узел не изучен,
- *  предпосылки взяты. Правила каталога, и деньги их не отменяют — поэтому проверка
- *  вынесена сюда, а не продублирована в магазине второй копией. */
-export function sectorSkillLegal(
-  progress: SectorZeroProgress,
-  id: string,
-  data: GameData,
-): boolean {
-  const hero = own(progress.heroes, progress.selectedHero);
-  return hero !== undefined && skillLearnable(progress.selectedHero, hero.skills, id, data);
-}
-
-/** Карточка узла в Академии: изучен ли (куплен или врождён, AUD-22) и каких предпосылок
- *  не хватает. Та же правда, что у покупки, — иначе экран повесил бы цену на узел, который
- *  у героя уже есть, или замок на тот, что покупается. */
-export function sectorSkillCard(
-  heroId: string,
-  hero: SectorHero,
-  id: string,
-  data: GameData,
-): { owned: boolean; missing: string[] } {
-  const known = knownSkillNodes(hero.skills, heroId, data);
-  const requires = data.heroSkillTrees[id]?.requires ?? [];
-  return { owned: known.has(id), missing: requires.filter((r) => !known.has(r)) };
-}
-
-/**
- * Одно правило «можно изучить» для Академии, магазина и чтения профиля. Изученным
- * считается и купленный узел, и ВРОЖДЁННЫЙ — тот, чья награда у архетипа со старта
- * (AUD-22, решение владельца 2026-09-24): его не продают, а узлы за ним открыты. Набор
- * известных узлов считает ядро (`knownSkillNodes`), тот же, что в `hero.skill.unlock`.
- */
-function skillLearnable(
-  heroId: string,
-  skills: readonly string[],
-  id: string,
-  data: GameData,
-): boolean {
-  const node = own(data.heroSkillTrees, id);
-  if (!node || !sectorSkillOpenTo(node, heroId, data)) return false;
-  const known = knownSkillNodes(skills, heroId, data);
-  return !known.has(id) && node.requires.every((r) => known.has(r));
-}
-
-/**
- * Узел открыт герою? Правило ровно то же, что в ядре (`hero.skill.unlock`): узел БЕЗ
- * ветки — общий и доступен любому, узел с веткой — только своей.
- *
- * Здесь раньше стояло строгое равенство `node.branch === def.branch`, и оно тихо
- * расходилось с ядром: безветочный узел (`undefined !== 'transhuman'`) в подготовке
- * Sector Zero НЕ покупался, хотя на настоящей карте то же ядро его пускало. Восемь из
- * девятнадцати узлов каталога были общими — то есть треть дерева на экране подготовки
- * была недостижима, и выглядело это как «узла просто нет».
- *
- * Парковка веток (HERO-11) сделала дефект невидимым: сейчас обе стороны `undefined`, и
- * строгое равенство случайно даёт верный ответ. Именно поэтому правило приведено к
- * ядерному СЕЙЧАС, а не «когда понадобится»: иначе распарковка вернула бы вместе с
- * ветками и эту дыру, и искать её пришлось бы заново.
- */
-export function sectorSkillOpenTo(
-  node: { branch?: string },
-  archetype: string | undefined,
-  data: GameData,
-): boolean {
-  return (
-    node.branch === undefined ||
-    node.branch === (archetype !== undefined ? data.heroes[archetype]?.branch : undefined)
-  );
-}
-
 /**
  * Корпуса, которые игрок забега реально СТРОИТ (PVR-6.2). Раньше сюда шёл любой
  * космический юнит со слотами — и в подготовке лежали матка Роя и пушки крепости.
@@ -547,19 +445,17 @@ export function sectorHullIds(data: GameData): string[] {
     const def = data.units[id]!;
     return (
       def.domain === 'space' &&
-      id !== 'hero' &&
+      !def.traits.includes('hero') && // корабли героя, родной и флагманские, — не корпуса забега
       // Челнок без слотов модулей — тоже корпус забега: десантный челнок модулей не несёт,
       // и без этой оговорки подготовка его прятала (замечание владельца 2026-09-26).
       (Object.values(def.slots).some((n) => n > 0) || def.traits.includes('shuttle')) &&
       !def.traits.includes('issued') &&
+      // Ракета — расходник, не корпус: звёзд и отсеков у неё нет (missiles-roadmap).
+      !def.traits.includes('missile') &&
       !factionOnly.has(id)
     );
   });
 }
-
-/** Сколько раз в сутки витрину можно обновить за ролик — резолюция владельца (§0.7
- *  роадмапа экономики): «1 раз в сутки + 1 раз за рекламу». */
-export const SHOP_AD_REFRESHES_PER_DAY = 1;
 
 /**
  * Модули, которые игрок забега может хоть куда-то ПОСТАВИТЬ (PVR-6.5). Список подготовки
@@ -636,6 +532,8 @@ export type SectorProgressAction =
   | { kind: 'refresh-shop' }
   | { kind: 'ad-sovereigns' }
   | { kind: 'double-reward' }
+  /** Стартовый пакет за первую победу на учебном полигоне ({@link TRAINING_REWARD}). */
+  | { kind: 'training-reward' }
   /** Ремонт флота в забеге: списать цену за `hull` недостающего корпуса. Сам ремонт
    *  делает ядро (`fleet.premiumRepair`) — хост зовёт его, только если списание прошло. */
   | { kind: 'premium-repair'; hull: number }
@@ -656,7 +554,6 @@ export type SectorProgressAction =
   | { kind: 'unlock-hero'; id: string }
   | { kind: 'select-hero'; id: string }
   | { kind: 'upgrade-hero'; id: string }
-  | { kind: 'skill'; hero: string; id: string }
   | { kind: 'ability'; hero: string; id: string };
 
 /** Invalid or unaffordable choices leave the profile intact. Selection is free;
@@ -734,6 +631,13 @@ export function changeSectorZeroProgress(
       next.warrants += lastRunWarrants(next);
       next.doubledThrough = next.settledThrough;
       break;
+    case 'training-reward':
+      // Один раз на профиль: повтор полигона пакет не повторяет (§14.7).
+      if (next.trainingRewarded) return null;
+      next.research += TRAINING_REWARD.research;
+      next.warrants += TRAINING_REWARD.warrants;
+      next.trainingRewarded = true;
+      break;
     case 'premium-repair': {
       const price = sovereignRepairCost(action.hull);
       if (price <= 0 || next.sovereigns < price) return null;
@@ -790,11 +694,6 @@ export function changeSectorZeroProgress(
           const tier = offer.grants as Rarity;
           if (tier === 'simple' || !RARITIES.includes(tier)) return null;
           next.blueprints[tier] = (next.blueprints[tier] ?? 0) + 1;
-          break;
-        }
-        case 'skill': {
-          if (!sectorSkillLegal(next, offer.grants, data)) return null;
-          next.heroes[next.selectedHero]!.skills.push(offer.grants);
           break;
         }
         case 'hero-tokens':
@@ -881,22 +780,11 @@ export function changeSectorZeroProgress(
       hero.level++;
       break;
     }
-    case 'skill': {
-      const hero = own(next.heroes, action.hero);
-      if (
-        !hero ||
-        !skillLearnable(action.hero, hero.skills, action.id, data) ||
-        !pay(sectorSkillCost(action.id, data))
-      )
-        return null;
-      hero.skills.push(action.id);
-      break;
-    }
     case 'ability': {
       const hero = own(next.heroes, action.hero);
       if (
         !hero ||
-        !sectorHeroSlotItems(action.hero, hero, data).includes(action.id) ||
+        !sectorHeroSlotItems(action.hero, data).includes(action.id) ||
         data.heroAbilities[action.id]?.type.startsWith('spawn_')
       )
         return null;
@@ -910,20 +798,6 @@ export function changeSectorZeroProgress(
     }
   }
   return next;
-}
-
-/**
- * Запись таблицы по id — только СОБСТВЕННЫЙ ключ (AUD-30). `data.modules['constructor']`
- * находит не запись каталога, а наследство `Object.prototype`, и профиль из `localStorage`
- * или облака принимал такие «модули» и «героев»: «Новый забег» падал на
- * `selectedHero: "constructor"`, Мастерская — на модуле `constructor`, а действие с id
- * `__proto__` дописывало поле прямо в `Object.prototype` — все объекты игры получали
- * `level: NaN`. `hasOwnProperty.call`, а не `Object.hasOwn`: клиент идёт и в старые WebView.
- */
-function own<T>(table: Readonly<Record<string, T>>, id: unknown): T | undefined {
-  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(table, id)
-    ? table[id]
-    : undefined;
 }
 
 /** Объект-словарь из хранилища или пустой: массив и примитив словарём не считаются. */
@@ -1038,6 +912,7 @@ export function parseSectorZeroProgress(
       if (list.length > 0 && chapter !== '__proto__') fresh.objectivesDone[chapter] = list;
     }
     fresh.chaptersWon = strings(p.chaptersWon);
+    if (p.trainingRewarded === true) fresh.trainingRewarded = true;
     fresh.comicsSeen = strings(p.comicsSeen).filter((id) => COMIC_ID.test(id));
     for (const [chapter, ids] of Object.entries(p.chapterScouted ?? {})) {
       const list = strings(ids);
@@ -1128,13 +1003,14 @@ export function parseSectorZeroProgress(
     const shelvedSkills = record(shelved.skills);
     for (const [id, raw] of merged('heroes')) {
       if (!raw || typeof raw !== 'object') continue;
-      const value = raw as Partial<Record<keyof SectorHero, unknown>>;
+      const value = raw as Partial<Record<keyof SectorHero | 'skills', unknown>>;
       const level = Math.max(1, Math.min(3, counter(value.level, 1)));
-      const candidates = [...new Set([...strings(value.skills), ...strings(own(shelvedSkills, id))])];
+      // Узлы убранного дерева (HPR-1.7.1) — на полку: за них заплачено данными.
+      const bought = [...new Set([...strings(value.skills), ...strings(own(shelvedSkills, id))])];
+      if (bought.length > 0) shelve('skills', id, bought);
       if (!own(data.heroes, id)) {
         shelve('heroes', id, {
           level,
-          skills: candidates,
           equipped: strings(value.equipped),
           ...(value.ship !== undefined ? { ship: strings(value.ship) } : {}),
         });
@@ -1142,18 +1018,8 @@ export function parseSectorZeroProgress(
       }
       // Босса в профиле быть не может (PVR-4.7): такая запись — подмена, и она отбрасывается.
       if (data.heroes[id]!.boss) continue;
-      const hero: SectorHero = { level, skills: [], equipped: [] };
-      // Repeat in catalog-independent order so valid prerequisites survive JSON key order.
-      for (let pass = 0; pass < candidates.length; pass++)
-        for (const skill of candidates)
-          if (skillLearnable(id, hero.skills, skill, data)) hero.skills.push(skill);
-      // Не принятые навыки — на полку (AUD-31): узел другой версии, его предпосылка или
-      // ветка, которой у героя сейчас нет. Кроме тех, что герой и так знает — врождённых
-      // (AUD-22): их не покупают, и полка их не держит.
-      const known = knownSkillNodes(hero.skills, id, data);
-      const left = candidates.filter((skill) => !known.has(skill));
-      if (left.length > 0) shelve('skills', id, left);
-      const owned = sectorHeroSlotItems(id, hero, data);
+      const hero: SectorHero = { level, equipped: [] };
+      const owned = sectorHeroSlotItems(id, data);
       hero.equipped = strings(value.equipped)
         .filter((a) => owned.includes(a) && !data.heroAbilities[a]?.type.startsWith('spawn_'))
         .slice(0, sectorHeroSlots(hero, data));
@@ -1384,7 +1250,6 @@ export function settleSectorZeroRun(
   };
 }
 
-
 /** Флагман экспедиции со своим набором (PVR-6.24): звёзды и редкость модулей — тем же
  *  снимком, что у стартового флота. Пустой набор — поле стека не заводится вовсе. */
 function flagshipStack(
@@ -1463,29 +1328,14 @@ export function prepareSectorZeroRun(
     cooldowns: {},
     alive: true,
     fleetId,
-    skills: [...selected.skills],
-    abilities: sectorHeroAbilities(progress.selectedHero, selected, data),
+    abilities: sectorHeroAbilities(progress.selectedHero, data),
     equipped: [...selected.equipped],
     // Набор корабля героя (PVR-6.24): с ним корабль и ВОЗРОДИТСЯ после гибели (`heroShipStack`).
     ...(selected.ship?.length ? { modules: [...selected.ship] } : {}),
     // Отсеки за звёзды героя едут тем же снимком: ядро считает их в отсеках корабля
     // (`heroModuleSlots`), и набор из подготовки — не «лишний» и после гибели встаёт обратно.
     ...(starSlots ? { moduleSlots: starSlots } : {}),
-    passives: [
-      ...new Set([
-        ...def.startPassives,
-        // Узел даёт пассивку одиночной (`passive`) или списком (`passives`, «Мастерство
-        // обломков» — две сразу). Список здесь раньше не читался, и такой узел в забег не
-        // привозил ничего (AUD-22).
-        ...selected.skills.flatMap((skill) => {
-          const grants = data.heroSkillTrees[skill]?.grants;
-          return [
-            ...(grants?.passive !== undefined ? [grants.passive] : []),
-            ...(grants?.passives ?? []),
-          ];
-        }),
-      ]),
-    ],
+    passives: [...new Set(def.startPassives)],
   };
   next.heroes ??= {};
   // Map-defined player heroes are replaced by the chosen expedition hero.

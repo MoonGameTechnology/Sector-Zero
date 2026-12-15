@@ -1,10 +1,24 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { MAP_IDS, mapPreset, mapNodesFromState, scoreLimitFor } from './mapCatalog';
+import { AVA_MAP_IDS, isAvaMap, MAP_IDS, mapPreset, mapNodesFromState, refreshNodeSectors, scoreLimitFor } from './mapCatalog';
+import { data } from './gameData';
 import { newGame, networkSeats } from './matchSetup';
-import { laneRoadLength } from '../../packages/shared-core/src/index';
+import { effectiveVictoryRules, laneRoadLength, parseMatchMap, visibleState, type GameState } from '../../packages/shared-core/src/index';
 import { regionKey } from '../../decisions/regionName';
 import { ru } from '../../localization/ru';
 import { en } from '../../localization/en';
+
+/** Province kinds no lane enters (`data/sectorKinds.json`): stars, holes and their rings. */
+const CLOSED = new Set(
+  Object.entries(
+    JSON.parse(readFileSync(new URL('../../data/sectorKinds.json', import.meta.url), 'utf8')) as Record<
+      string,
+      { traversable?: boolean }
+    >,
+  )
+    .filter(([, k]) => k.traversable === false)
+    .map(([kind]) => kind),
+);
 
 describe('Frontier 50', () => {
   it('keeps 50 starts two provinces apart, three provinces inside the rim, and bases buffered', () => {
@@ -69,7 +83,7 @@ describe('Frontier 50', () => {
   });
 
   it('offers duel, FFA for 4, 20 and 50, 2v2 and 3v3 but preserves existing 100-seat snapshots', () => {
-    expect(MAP_IDS).toEqual(['duel-1', 'ffa-4', 'team-2v2', 'team-3v3', 'ffa-20', 'ffa-50']);
+    expect(MAP_IDS).toEqual(['duel-1', 'ffa-4', 'team-2v2', 'team-3v3', 'ffa-14', 'ffa-20', 'ffa-50']);
     const old = newGame({ mapId: 'frontier-100', seats: networkSeats('ffa', 'frontier-100') });
     expect(Object.keys(old.planets)).toHaveLength(1675);
     expect(mapPreset('frontier-100').starts).toHaveLength(100);
@@ -82,6 +96,35 @@ describe('Frontier 50', () => {
     expect(mapPreset().starts).toHaveLength(10);
     expect(newGame().mapId).toBe('nexus');
     expect(() => mapPreset('missing')).toThrow('E_UNKNOWN_MAP');
+  });
+});
+
+// CORP-5: битву корпораций сервер заводит на карте из пула AvA, и клиент обязан её знать —
+// иначе в списке партий вместо названия стоит id карты, а полоса очков считает до чужого порога.
+describe('corporation battle maps (CORP-5, CORP-8)', () => {
+  it('knows every map the server picks for a battle: a published map with its own threshold', () => {
+    const catalog = JSON.parse(
+      readFileSync(new URL('../../data/avaFormats.json', import.meta.url), 'utf8'),
+    ) as { formats: Array<{ maps: Array<{ id: string }> }> };
+    const picked = [...new Set(catalog.formats.flatMap((f) => f.maps.map((m) => m.id)))].sort();
+    expect(picked).toEqual(['ffa-20', 'team-2v2', 'team-3v3']);
+    for (const mapId of picked) expect(MAP_IDS).toContain(mapId);
+  });
+
+  it('still knows the authored AvA maps a battle raised before CORP-8 is played on', () => {
+    const dir = new URL('../../data/maps/', import.meta.url);
+    const picked = readdirSync(dir)
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => parseMatchMap(JSON.parse(readFileSync(new URL(name, dir), 'utf8'))))
+      .filter((map) => map.avaEligible)
+      .map((map) => map.id)
+      .sort();
+    expect([...AVA_MAP_IDS].sort()).toEqual(picked);
+    for (const mapId of AVA_MAP_IDS) {
+      expect(isAvaMap(mapId)).toBe(true);
+      expect(scoreLimitFor({ mapId })).toBe(effectiveVictoryRules().scoreLimit);
+    }
+    expect(isAvaMap('duel-1')).toBe(false);
   });
 });
 
@@ -145,11 +188,16 @@ describe('published match maps', () => {
     };
     expect(new Set(map.starts.map((start) => profile(start, 2))).size).toBe(map.starts.length);
     expect(map.map!.paths).toBeUndefined(); // All lanes come from the real mosaic.
-    expect(map.nodes.every((n) => n.sector !== 'empty')).toBe(true);
+    // Both keep open space between their star systems (owner 2026-11-19: «мало пустого
+    // космического пространства», then «И ФФА на 4 тоже придумай и сделай»).
+    expect(map.nodes.some((n) => n.sector === 'empty')).toBe(true);
     const openingLengths: number[] = [];
+    // Stars and their rings are closed provinces (no lanes): every OTHER province is reachable.
+    const passable = map.nodes.filter((n) => n.links.length > 0).length;
+    expect(nodes.size - passable).toBe(map.nodes.filter((n) => CLOSED.has(n.sector)).length);
     for (const start of map.starts) {
       const d = distances(start);
-      expect(d.size).toBe(nodes.size);
+      expect(d.size).toBe(passable);
       const worlds = nodes.get(start)!.links.filter((n) => nodes.get(n)!.sector === 'planet');
       expect(worlds).toHaveLength(2);
       for (const world of worlds) {
@@ -173,8 +221,9 @@ describe('published match maps', () => {
     }
     // No single province is the only connection between two parts of either map.
     for (const blocked of nodes.keys()) {
-      const start = map.nodes.find((n) => n.id !== blocked)!.id;
-      expect(distances(start, blocked).size).toBe(nodes.size - 1);
+      if (nodes.get(blocked)!.links.length === 0) continue;
+      const start = map.nodes.find((n) => n.id !== blocked && n.links.length > 0)!.id;
+      expect(distances(start, blocked).size).toBe(passable - 1);
     }
     if (id === 'ffa-4')
       expect(networkSeats('ffa', id).every((s) => s.team === undefined)).toBe(true);
@@ -193,5 +242,32 @@ describe('published match maps', () => {
     // Opening worlds stay temperate; the rest of the map shows other world types.
     expect(new Set(sectors.map((s) => s.planetType).filter((t) => t && t !== 'terran')).size)
       .toBeGreaterThanOrEqual(id === 'duel-1' ? 2 : 8);
+  });
+});
+
+describe('узел, узнанный после входа в сетевую партию', () => {
+  // Находка партии 84596298: геометрия строится по первому снимку, мир под туманом встаёт в
+  // неё пустой точкой и остаётся ею после разведки — сфера разведанного мира не появляется.
+  const full = newGame({ mapId: 'ffa-20', seats: networkSeats('ffa', 'ffa-20') });
+  const fogged = (): GameState => JSON.parse(JSON.stringify(visibleState(full, 'p1', data))) as GameState;
+  const nodes = mapNodesFromState(fogged());
+  const sectorOf = Object.fromEntries(nodes.map((n) => [n.id, n.sector]));
+  const hidden = nodes.filter((n) => n.sector === 'empty' && (full.planets[n.id]?.kind ?? 'empty') !== 'empty');
+
+  it('получает тип и вид планеты из снимка после разведки', () => {
+    expect(hidden.length).toBeGreaterThan(1);
+    const [scouted] = hidden;
+    const truth = full.planets[scouted!.id]!;
+    const later = fogged();
+    later.planets[scouted!.id] = { ...later.planets[scouted!.id]!, kind: truth.kind, planetType: truth.planetType };
+    expect(refreshNodeSectors(nodes, sectorOf, later)).toBe(true);
+    expect(scouted!.sector).toBe(truth.kind);
+    expect(sectorOf[scouted!.id]).toBe(truth.kind);
+    expect(scouted!.type).toBe(truth.planetType);
+    // мир, о котором снимок молчит, туман не раскрывает: он остаётся пустой точкой
+    expect(hidden.slice(1).every((n) => n.sector === 'empty')).toBe(true);
+    // и уже узнанный тип не забывается, когда следующий снимок о мире молчит
+    expect(refreshNodeSectors(nodes, sectorOf, fogged())).toBe(false);
+    expect(scouted!.sector).toBe(truth.kind);
   });
 });

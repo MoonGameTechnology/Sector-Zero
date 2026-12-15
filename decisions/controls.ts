@@ -59,6 +59,7 @@ export const CONTROLS: readonly ControlRow[] = [
     keys: 'controls.key-production.keys',
     does: 'controls.key-production.does',
   },
+  { id: 'key-heroes', device: 'pc', keys: 'controls.key-heroes.keys', does: 'controls.key-heroes.does' },
   {
     id: 'key-events',
     device: 'pc',
@@ -72,6 +73,14 @@ export const CONTROLS: readonly ControlRow[] = [
     does: 'controls.key-messages.does',
   },
   { id: 'key-help', device: 'pc', keys: 'controls.key-help.keys', does: 'controls.key-help.does' },
+  {
+    id: 'key-aviation',
+    device: 'pc',
+    keys: 'controls.key-aviation.keys',
+    does: 'controls.key-aviation.does',
+  },
+  { id: 'key-spies', device: 'pc', keys: 'controls.key-spies.keys', does: 'controls.key-spies.does' },
+  { id: 'key-pinned', device: 'pc', keys: 'controls.key-pinned.keys', does: 'controls.key-pinned.does' },
   {
     id: 'quick-build',
     device: 'pc',
