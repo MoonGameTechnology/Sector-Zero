@@ -21,6 +21,7 @@ import type { Action, Fleet, GameState } from '../../packages/shared-core/src/in
 import { autoRetreatDue, beaconSentinels, getStance, isMineFleet, RELAY_POST_TRAIT, shipsEngaged } from '../../packages/shared-core/src/index';
 import type { AiProfile } from './ai';
 import type { StewardPosture } from './stewardScreen';
+import { preparingSiege } from './aiTurn/swarm';
 import { StaggeredAi } from './aiScheduler';
 import { aiOrderSlices } from './aiOrderSlices';
 import {
@@ -67,6 +68,8 @@ export interface SoloHost {
   playerOrder(a: Action): void;
   /** Опт-ин авто-штурма для своего флота (CC-2). Чужие штурмуют всегда. */
   autoAssault(fleetId: string): boolean;
+  /** Diagnostic only. Match the precise accepted pair even across scheduler slices. */
+  onSwarmPair?(leftOrderId: string, rightOrderId: string): void;
 }
 
 export interface SoloDrivers {
@@ -121,7 +124,7 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
       const profile = host.aiSeats().get(seat);
       const posture = policy.startsWith('steward:') ? policy.slice('steward:'.length) : 'expand';
       return aiOrderSlices(
-        aiOrders(host.state(), seat, posture as StewardPosture | 'expand', profile ?? 'weak'),
+        aiOrders(host.state(), seat, posture as StewardPosture | 'expand', profile ?? 'weak', host.onSwarmPair),
       );
     };
     // Планирование за кадр — ОДНО (оно и стоит дорого, ~2 мс), а порции построенного
@@ -182,7 +185,10 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
       // Чужие всегда давят цикл захвата; свой флот — только если игрок сам включил
       // авто-штурм (CC-2), иначе штурмами он распоряжается руками.
       if (mine && !host.autoAssault(f.id)) continue;
-      const here = s.planets[f.location];
+      // Другой флот в этом же кадре мог уже занять пустой мир или начать
+      // высадку. Обе команды проверяем на результате предыдущих приказов.
+      const live = host.state();
+      const here = live.planets[f.location];
       if (!here || here.owner === f.owner) continue; // свой мир штурмовать нечего
       // Мина (SM-3.6) захвату не мешает — как и в ядре (`captureOnArrival`).
       const owners = ownersAt.get(f.location);
@@ -193,12 +199,14 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
       // штурм нелегален с дальней орбиты, поэтому проба идёт по состоянию ПОСЛЕ
       // орбиты (черновик — живой мир не трогается). Иначе применилась бы половина
       // обречённой пары: орбита проходит, штурм отбивается.
-      const key = autoProbeKey(f, s.time, here.owner);
+      if (!mine && live.swarmColony?.owner === f.owner && host.aiSeats().get(f.owner) === 'strong' &&
+          preparingSiege(live, f, here)) continue;
+      const key = autoProbeKey(f, live.time, here.owner);
       if (probed.get(f.id) === key) continue;
       const needOrbit = f.orbit !== 'near';
-      const step = needOrbit ? order(s, orbitFleet(f.owner, f.id, 'near'), s.time) : null;
+      const step = needOrbit ? order(live, orbitFleet(f.owner, f.id, 'near'), live.time) : null;
       if (step?.error) continue;
-      const probe = step ? step.state : s;
+      const probe = step ? step.state : live;
       if (canOrder(probe, assaultFleet(f.owner, f.id)) !== null) {
         probed.set(f.id, key); // обречён в этом часе мира — не пережимать каждый кадр
         continue;

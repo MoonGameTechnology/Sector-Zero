@@ -568,6 +568,7 @@ try {
     );
     await page.setViewportSize({ width: 1280, height: 800 });
     await check('Sector Zero', true);
+    assert.equal(await page.locator('#swarm-dossier .swarm-biology').count(), 0, 'до первой победы биология скрыта');
     // YAG-7.3: Рой объявляет войну на старте штурма, а в ленте забега об этом строки нет —
     // «Экспедиция начата — Рой уже идёт» говорит то же. Реплика в треде дипломатии остаётся.
     await page.waitForFunction(() => window.__szTest.atWar().length > 0);
@@ -709,6 +710,14 @@ try {
     );
     await page.locator('#maploading').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#comic').isVisible(), false, 'комикс главы — один раз на профиль');
+    // The existing victory fixture above unlocks biology. Verify the actual
+    // dossier after replay, including the two new forms in the player's locale.
+    const biology = page.locator('#swarm-dossier .swarm-biology');
+    await biology.locator('summary').waitFor({ state: 'visible' });
+    await biology.locator('summary').click();
+    assert.match(await biology.innerText(), /Пробивные шипы|Piercing Spines/);
+    assert.match(await biology.innerText(), /Осадный бур|Siege Borer/);
+    await biology.locator('summary').click();
     // Аналитика забега (YAG-5.1) на этой загрузке страницы: одна сессия, по старту на
     // попытку, исход ровно один (конец забега tickRunSave видит каждый кадр), открытие
     // главы и реклама на экране итогов.

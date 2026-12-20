@@ -38,7 +38,7 @@ import { allyCaptiveOrders } from '../../decisions/captive';
 import { openTurn, type AiProfile } from './aiTurn/turn';
 import { consolidateFleets, expansionMoves, retreatLosingFleets } from './aiTurn/fleets';
 import { heavyContacts, nursery } from '../../packages/shared-core/src/util/swarmColony';
-import { swarmPincer } from '../../decisions/swarmPincer';
+import { campaignOrders } from './aiTurn/swarm';
 import { declareWarOnLeader } from './aiTurn/war';
 import { finishTurn } from './aiTurn/finish';
 import { openHome } from './aiTurn/home';
@@ -125,8 +125,9 @@ export function aiOrders(
   ai: string,
   posture: StewardPosture | 'expand' | 'settle' = 'expand',
   profile: AiProfile = 'weak',
+  onPair?: (left: string, right: string) => void,
 ): Action[] {
-  return keepLandings(full, decideOrders(full, ai, posture, profile));
+  return keepLandings(full, decideOrders(full, ai, posture, profile, onPair));
 }
 
 /**
@@ -150,6 +151,7 @@ function decideOrders(
   ai: string,
   posture: StewardPosture | 'expand' | 'settle',
   profile: AiProfile,
+  onPair?: (left: string, right: string) => void,
 ): Action[] {
   const state = provincesOnly(full);
   if (state.players[ai]?.npc === 'neutral') return allySeatOrders(state, ai, posture, profile);
@@ -201,13 +203,9 @@ function decideOrders(
   const callouts = beaconCallouts(state, ai, new Set([...net.held, ...counter.held]));
   const held = new Set(pinned);
   for (const c of callouts) held.add(c.fleetId);
-  const pincer = profile === 'strong' && state.swarmColony
-    ? swarmPincer(state, data, held)
-    : undefined;
-  for (const id of pincer?.held ?? []) held.add(id);
+  const operations = colony ? campaignOrders(state, profile, held, net.spare ?? [], onPair) : [];
   const out = baseAiOrders(state, ai, posture, profile, state.swarmColony ? held : pinned);
   const netOrders = [
-    ...(pincer?.moves ?? []).map((m) => moveFleet(ai, m.fleetId, m.to)),
     ...muster.moves
       .filter((m) => !counter.held.has(m.fleetId))
       .map((m) => moveFleet(ai, m.fleetId, m.to)),
@@ -218,7 +216,7 @@ function decideOrders(
       b.unit ? buildUnit(ai, b.planetId, b.unit, 1) : buildBuilding(ai, b.planetId, b.building!),
     ),
   ];
-  if (held.size === 0) return [...out, ...netOrders, ...adapt];
+  if (held.size === 0) return [...operations, ...out, ...netOrders, ...adapt];
   // Приказ касается флота, если называет его хоть в одном поле: слияние несёт `from` и
   // `into`, а не `fleetId`. Пропусти фильтр слияния — и главный флот Роя, проходя через
   // маяк, вбирал бы дозорного в себя (или сливался в него) и замирал там навсегда.
@@ -227,6 +225,7 @@ function decideOrders(
     return [p?.fleetId, p?.from, p?.into].some((id) => typeof id === 'string' && held.has(id));
   };
   return [
+    ...operations,
     ...out.filter((a) => !touchesHeld(a)),
     ...callouts.map((c) => moveFleet(ai, c.fleetId, c.to)),
     ...netOrders,
@@ -316,7 +315,7 @@ function baseAiOrders(
     if (skilled && warFooting && !bot.settling) shuttleSorties(bot, home);
     launchHomeFleet(bot, home);
   }
-  if (skilled && pl) heroOrders(bot, pl);
+  if (skilled && pl && state.swarmColony?.owner !== ai) heroOrders(bot, pl);
   if (pl && !state.swarmColony) marketOrders(bot, pl);
   return finishTurn(bot);
 }

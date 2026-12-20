@@ -5,6 +5,8 @@ import { moduleAllowed } from '../util/loadout';
 import { addUnits } from '../util/stacks';
 import { fleetHoldFree } from '../state/shuttle';
 
+import { broodReserve } from '../util/swarmColony';
+
 const CYCLE = 'fleet.brood.cycle';
 interface Cycle {
   fleetId: string;
@@ -90,7 +92,7 @@ export const fleetBroodModule: GameModule = {
   // 1.1.0 — PVR-4.7: `brood.count` — organisms per hull and cycle.
   // 1.2.0 — no growth while the fleet is landing an assault (Codex review on #1409).
   // 1.3.0 — the hold is shared with shuttles in the hangar and out on a strike (SHU-5.1).
-  version: '1.3.0',
+  version: '1.4.0',
   setup(api) {
     api.on('time.advanced', (_event, h) => seed(h));
     api.on('pve.wave.spawned', (_event, h) => seed(h));
@@ -122,6 +124,11 @@ export const fleetBroodModule: GameModule = {
               count,
               Math.max(0, Math.floor((player.resources[resource] ?? 0) / amount)),
             );
+        }
+        const cost = unit.cost.biomass ?? 0;
+        if (count > 0 && cost > 0 && h.state.swarmColony?.owner === fleet.owner && h.ctx.config?.pveBoss) {
+          const freeBiomass = (player.resources.biomass ?? 0) - broodReserve(h.state, h.ctx.data, h.ctx.now);
+          count = Math.min(count, Math.max(0, Math.floor(freeBiomass / cost)));
         }
         if (count > 0) {
           for (const [resource, amount] of Object.entries(unit.cost)) {

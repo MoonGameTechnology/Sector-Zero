@@ -241,6 +241,18 @@ describe('соло-драйверы — авто-штурм', () => {
     expect(h.mine.map((a) => a.type)).toEqual(['fleet.orbit', 'fleet.assault']);
   });
 
+  it('первый флот занял пустой мир — второй в том же кадре не дублирует штурм', () => {
+    const { s, fleetId, loc } = readyToStorm();
+    s.planets[loc]!.garrison = [];
+    s.fleets.wing = { ...structuredClone(s.fleets[fleetId]!), id: 'wing' };
+    const h = harness({}, s);
+    h.autoOn.add(fleetId);
+    h.autoOn.add('wing');
+    h.api.autoEngage();
+    expect(h.state().planets[loc]!.owner).toBe('p1');
+    expect(h.mine.map((a) => a.type)).toEqual(['fleet.orbit', 'fleet.assault']);
+  });
+
   /** Тот же флот, но над ЧУЖИМ миром, с которым нет войны: ядро пускает на орбиту и
    *  отвергает штурм — ровно та обречённая пара, ради которой проба идёт по состоянию
    *  ПОСЛЕ орбиты. */

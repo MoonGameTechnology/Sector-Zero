@@ -60,7 +60,7 @@ describe('game data schema (docs/architecture.md §2)', () => {
 
   it('validates the shipped data bundle', () => {
     const data = parseGameData(loadShippedBundle());
-    expect(data.version).toBe('0.1.117');
+    expect(data.version).toBe('0.1.118');
     for (const [id, hull] of Object.entries(data.units)) {
       if (hull.traits.includes('recon')) expect(hull.orbitalBombardment, id).toBe(false);
     }

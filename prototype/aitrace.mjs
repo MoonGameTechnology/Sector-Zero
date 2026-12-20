@@ -19,6 +19,7 @@ if (!OUT) {
 const res = await build({
   stdin: {
     contents:
+      "export { freshSectorZeroProgress, prepareSectorZeroRun } from './decisions/sectorZeroProgress.ts';\n" +
       "export * from './prototype/src/game.ts';\n" +
       "export { pveState, pveModeId, PVE_MISSION_COUNT } from './packages/client/src/gameData.ts';\n",
     resolveDir: process.cwd(),
@@ -39,6 +40,7 @@ const {
   aiOrders,
   HOUR,
   DAY,
+  freshSectorZeroProgress, prepareSectorZeroRun, setMatchPveBoss,
   pveState,
   pveModeId,
   PVE_MISSION_COUNT,
@@ -57,7 +59,9 @@ for (let m = 0; m < PVE_MISSION_COUNT; m++)
 const short = (h) => h.digest('hex').slice(0, 16);
 
 function run(c) {
-  let state = pveState(data, c.pve);
+  let state = prepareSectorZeroRun(pveState(data, c.pve, 'strong'),
+    freshSectorZeroProgress(data, 'ai-trace'), data);
+  setMatchPveBoss(true);
   setMatchMode(pveModeId(c.pve));
   setMatchTravelSpeed(5);
   setMatchVeteranPower(true);

@@ -24,6 +24,7 @@ export const STAT_KEY: Record<string, string> = {
   radarPulseRange: 'module-cycle.range',
   pointDefense: 'stat.point-defense',
   siegeDamage: 'stat.siege',
+  heavyAttack: 'stat.attack-heavy',
   shuttleDamage: 'stat.air-damage',
   cloak: 'stat.cloak',
   heroRespawnCut: 'stat.respawn-cut',

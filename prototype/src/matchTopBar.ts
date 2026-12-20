@@ -342,7 +342,7 @@ export function renderTopBar(missions: MissionRow[]): void {
   const waveHtml =
     wave.kind === 'none'
       ? ''
-      : `<span class="dl-wave">${t('hud.wave', { n: wave.kind === 'waves' ? wave.wave : wave.total, m: wave.total })}` +
+      : `<span class="dl-wave">${t(s.pve?.skippedWave === s.pve?.waveNumber ? 'hud.wave.skipped' : 'hud.wave', { n: wave.kind === 'waves' ? wave.wave : wave.total, m: wave.total })}` +
         ` · ${
           wave.kind === 'cleared'
             ? t('hud.wave.done')

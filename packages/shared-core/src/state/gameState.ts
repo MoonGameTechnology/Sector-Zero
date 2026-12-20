@@ -1195,8 +1195,14 @@ export interface GameState {
     synapses: PlanetId[];
     /** Pending reports only enter memory at battle resolution. */
     heavyHits?: Record<BattleId, FleetId[]>;
+    contactHits?: Record<BattleId, FleetId[]>;
+    /** A rendezvous is a commitment, not an order to reveal the target. */
+    operation?: { target: PlanetId; left: FleetId; right: FleetId; a: PlanetId; b: PlanetId;
+      until: number; relay?: FleetId; post?: PlanetId; scout?: FleetId };
+    regroupAt?: number;
+    breaches?: Record<FleetId, { target: PlanetId; until: number }>;
     armoredSite?: PlanetId;
-    brood?: { wave: number; site: PlanetId; groups: number; planned: number; armored: boolean; landers: number };
+    brood?: { wave: number; site: PlanetId; groups: number; planned: number; armored: boolean; landers: number; spines?: boolean };
   };
   /** PVR-4.2: память Роя — что против него ФАКТИЧЕСКИ применили в завершённых
    *  столкновениях. Появляется только с первым зачтённым наблюдением, поэтому матч
@@ -1346,6 +1352,8 @@ export interface SwarmMemory {
 
 /** PvE wave progress (`pveModule`, docs/pve-team-modes-roadmap.md Фаза 3). */
 export interface PveState {
+  /** Public result of the last cycle, without exposing colony finances. */
+  skippedWave?: number;
   /** Waves that have already landed. 0 until the first one fires. */
   waveNumber: number;
   /** Waves this match must survive, copied from the mode's `pve.waves` at seed —

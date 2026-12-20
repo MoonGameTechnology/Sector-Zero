@@ -187,9 +187,11 @@ export function retreatLosingFleets(bot: AiTurn): void {
     ref.kind === 'fleet' && ref.fleetId === fleetId;
   for (const f of Object.values(state.fleets)) {
     if (f.owner !== ai || f.battleId == null) continue;
-    // A brood with an assault force holds the orbit for its landing party.
-    // Once empty, it can retreat and regroup as usual.
-    if (state.swarmColony?.owner === ai && f.landing?.length) continue;
+    // An active landing is committed. A valuable carrier with troops still
+    // aboard can evacuate from a losing battle, except over the hive itself.
+    if (state.swarmColony?.owner === ai && f.landing?.length &&
+        (f.assaultLanding || f.location === state.swarmColony.heart ||
+         !f.units.some(u => u.unit === 'swarm_brood_mother'))) continue;
     const battle: Battle | undefined = state.battles[f.battleId];
     if (!battle) continue;
     // Отступить может только ОРБИТАЛЬНАЯ сторона: сошедший на грунт десант ядро не
