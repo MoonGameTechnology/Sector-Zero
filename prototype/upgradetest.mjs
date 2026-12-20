@@ -59,6 +59,14 @@ try {
       assert.equal(resumed[field], old[field], field);
     assert.equal(resumed.state.seed, old.state.seed);
     assert.deepEqual(resumed.state.fleets['sector-zero:flagship'].units, old.state.fleets['sector-zero:flagship'].units);
+    if (phone) {
+      await next.setViewportSize({ width: 320, height: 568 });
+      await next.waitForFunction(() => {
+        const timer = document.querySelector('#devline .dl-wave .dl-short');
+        const bounds = timer?.getBoundingClientRect();
+        return bounds && bounds.width > 0 && bounds.left >= 0 && bounds.right <= 320 - 14;
+      });
+    }
     assert.deepEqual(errors, []);
     console.log('Resume passed', mission + 1, width, locale, old.state.time, resumed.state.time);
     await context.close();

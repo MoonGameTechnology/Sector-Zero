@@ -101,6 +101,18 @@ describe('economy of a fresh Sector Zero run, without paid supply', () => {
     expect(probe.supplyUsed).toBe(0);
   });
 
+  it('chapter II can be won on a fresh profile by defending home and taking Dust Reach', () => {
+    const probe = measureRunEconomy(1, 'weak', 'defense', true, {
+      fleetId: 'p1_1', target: 'dust_reach', hour: 24,
+    });
+    expect(probe.sortieAccepted).toBe(true);
+    expect(probe.targetHeld).toBe(true);
+    expect(probe.built.heavy_infantry).toBeGreaterThan(0);
+    expect(probe.result).toBe('pve-cleared');
+    expect(probe.winner).toBe('p1');
+    expect(probe.supplyUsed).toBe(0);
+  });
+
   it('an industrial opening sustains ship replacements after the starter chips run out', () => {
     const probe = measureRunEconomy(1, 'weak', 'fleet', false);
     expect(probe.built.cruiser).toBeGreaterThan(4);

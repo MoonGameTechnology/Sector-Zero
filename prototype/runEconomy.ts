@@ -13,7 +13,7 @@ import { netIncome } from './src/economy';
 import { pveState, pveModeId } from '../packages/client/src/gameData';
 import { freshSectorZeroProgress, prepareSectorZeroRun } from '../decisions/sectorZeroProgress';
 import { RUN_TRAVEL_SPEED, RUN_SPINE_HOURS, RUN_TAIL_HOURS } from '../decisions/runTempo';
-import { buildBuilding, buildUnit, mergeFleet } from '../decisions/actions';
+import { buildBuilding, buildUnit, mergeFleet, moveFleet } from '../decisions/actions';
 import { initSoloDrivers } from './src/soloDrivers';
 import { runAiSeats } from '../decisions/runAiSeats';
 import type { RunDifficulty } from '../decisions/runDifficulty';
@@ -28,6 +28,7 @@ export function measureRunEconomy(
   difficulty: RunDifficulty,
   policy: EconomyPolicy,
   liveAI = true,
+  sortie?: { fleetId: string; target: string; hour: number },
 ) {
   setMatchMode(pveModeId(mission));
   setMatchTravelSpeed(RUN_TRAVEL_SPEED);
@@ -79,9 +80,12 @@ export function measureRunEconomy(
         arrears: [...(state.players.p1!.arrears ?? [])],
       });
     sample(0);
+    // Keep a player-selected expedition fleet separate from the home guard.
+    let sortieAccepted = false;
+    let targetHeld = false;
     if (policy === 'defense') {
       for (const f of Object.values(state.fleets))
-        if (f.owner === 'p1' && f.id !== 'sector-zero:flagship')
+        if (f.owner === 'p1' && f.id !== 'sector-zero:flagship' && f.id !== sortie?.fleetId)
           apply(mergeFleet('p1', f.id, 'sector-zero:flagship'));
       apply(buildBuilding('p1', home.id, 'barracks'));
     }
@@ -124,6 +128,11 @@ export function measureRunEconomy(
         if ((bag.credits ?? 0) > Math.max(50, -(flow.credits ?? 0) * 6))
           apply(buildUnit('p1', home.id, 'cruiser'));
       }
+      if (sortie) {
+        if (hour === sortie.hour)
+          sortieAccepted = apply(moveFleet('p1', sortie.fleetId, sortie.target));
+        if (sortieAccepted && state.planets[sortie.target]?.owner === 'p1') targetHeld = true;
+      }
       if (liveAI) {
         drivers.runAI();
         drivers.autoEngage();
@@ -135,6 +144,7 @@ export function measureRunEconomy(
       difficulty,
       policy,
       liveAI,
+      ...(sortie ? { sortieAccepted, targetHeld } : {}),
       built,
       spent,
       debtHours,

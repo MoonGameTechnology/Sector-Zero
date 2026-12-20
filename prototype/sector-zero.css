@@ -597,6 +597,15 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 .sz-album-card.locked b { color: #4f646c; font-size: 28px; font-weight: 400; }
 .sz-album-empty { margin: 0; padding: 10px; border: 1px dashed #3a4a52; border-radius: 9px; color: #9fb6bc; font-size: 12px; }
 
+/* The status row fades over the final 14px. Keep the wave countdown and
+   missions before optional alliance chips even at 320px in portrait. */
+@media (max-width: 430px) {
+  body.mobile-ui #devline { gap: clamp(4px, 10vw - 28px, 10px); padding-left: 6px; }
+  body.mobile-ui #devline :is(#hero-chip, #clock, .dl-missions, .dl-wave) { order: -1; }
+  body.mobile-ui #devline :is(.dl-missions, .dl-wave) { margin-left: 0; padding-inline: 5px; }
+  body.mobile-ui #devline .dl-wave { background-color: rgba(52, 18, 19, .9); }
+}
+
 /* Комикс главы (prototype/src/comicPlayer.ts): панель за панелью. Панель вписывается в
    экран целиком (contain), подпись — текст локали под ней. Только проявление:
    масштабирование обрезало края принятых страниц внутри overflow:hidden. */
