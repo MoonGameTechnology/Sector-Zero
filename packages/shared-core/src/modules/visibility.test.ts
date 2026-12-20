@@ -41,6 +41,16 @@ function baseState(): GameState {
 }
 
 describe('visibilityModule (fog-of-war memory, variant B)', () => {
+  it('saves the destruction marker on identified worlds only', () => {
+    const s = baseState();
+    for (const id of ['B', 'C']) Object.assign(s.planets[id]!, { kind: 'dead_world', annihilated: true, owner: null });
+    const result = createKernel([visibilityModule]).advanceTo(s, ctx(10));
+    if (!result.ok) throw new Error(result.code);
+    const memory = result.state.fog?.p1;
+    expect(memory?.B?.annihilated).toBe(true);
+    expect(memory?.C).toBeUndefined();
+  });
+
   it('remembers the political owner at first border contact, before the fleet enters or identifies the world', () => {
     const kernel = createKernel([visibilityModule]);
     const step = (s: GameState, t: number) => {

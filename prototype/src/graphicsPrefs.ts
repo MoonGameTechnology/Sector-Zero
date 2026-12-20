@@ -17,6 +17,7 @@
 import { mapSharp, motionLive } from '../../decisions/mapSharpness';
 import { frameRateOf, type FrameRate } from '../../decisions/frameRate';
 import { readBool, readChoice, readNum, readRaw, writeBool, writeRaw } from './prefs';
+import { BORDER_STYLES, type BorderStyle } from './borderStyle';
 import { breath, type Breath } from './pulseFx';
 
 /**
@@ -39,6 +40,14 @@ function systemCoarsePointer(): boolean {
     return false;
   }
 }
+const savedBorder = readRaw('void.borderStyle');
+let borders = BORDER_STYLES.find((style) => style === savedBorder) ?? 'classic';
+export const borderStyle = (): BorderStyle => borders;
+export function setBorderStyle(style: BorderStyle): void {
+  borders = style;
+  writeRaw('void.borderStyle', style);
+}
+
 let glowFx = readBool('void.glowFx', defaultGlowFx(systemCoarsePointer()));
 export const glowOn = (): boolean => glowFx;
 export function setGlowFx(v: boolean): void {

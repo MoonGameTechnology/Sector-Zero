@@ -552,6 +552,15 @@ describe('заперто технологией — строка предлаг�
     expect(units).toContain('st-tech');
   });
 
+  it('не предлагает изучить или заказать флагманы в обычном каталоге верфи', () => {
+    const s = mainGame();
+    const heroes = ['hero', 'hero_assault', 'hero_bastion', 'hero_raider'];
+    const out = unitScreenHtml(s, 'p1', home(s), [...heroes, 'frigate'], probe(s), lockText);
+    for (const id of heroes) expect(out).not.toContain(`data-unit-info="${id}"`);
+    expect(out).toContain('data-unit-info="frigate"');
+    expect(out).toContain('data-bw-tech="frigate_design"');
+  });
+
   it('ПАРИТЕТ С ЯДРОМ: предложенная технология и правда снимает отказ', () => {
     const s = mainGame();
     const pid = home(s);

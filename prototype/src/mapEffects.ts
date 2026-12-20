@@ -16,8 +16,12 @@ import { rgba } from '../../packages/client/src/holoDraw';
 import { toBake } from '../../decisions/mapLayerView';
 import { LANDING_FLASH_MS, landingBurst } from '../../decisions/troopTransferEffects';
 import { AA_SHOTS_MAX, capShots } from './fireEffects';
+import { fleetAnchor } from './fleetGeometry';
+import { fleetSeen } from './mapFog';
+import type { ArmorHit } from './defenseFireArt';
 import type { DefenseSound } from './sound';
 import { clearMapOutcomes } from './mapOutcomes';
+import { hasInterceptBurst, interceptLock } from './missileBursts';
 import { drawFlakShot } from './drawFlakShot';
 import { FLAK_LIFE_MS, INTERCEPT_ARRIVAL, type FlakTier } from './flakTiers';
 import { fadeOf, flashDone, flashProgress, growRadius, noticeRing, waveRadius } from './flashFx';
@@ -53,6 +57,10 @@ export interface FlakShot {
   // расходится только вид (`flakTiers.ts`), поэтому второй копии этого блока не заводим.
   tier: FlakTier;
   destroyed?: boolean;
+  sourceFleetId?: string;
+  targetFleetId?: string;
+  hit?: ArmorHit;
+  sharedCharge?: boolean;
   audioPhase?: 'launch' | 'impact';
 }
 
@@ -91,8 +99,21 @@ export function flashMines(node: string, position: { x: number; y: number } | un
   mineFlashes.set(node, { at: performance.now(), position });
 }
 
-/** orbital-AA flak (H2): a dashed ground-to-orbit tracer with a burst at the
- *  target end, fading out — a fleet under AA fire no longer melts silently. */
+// Follow only the visible orbital icon at the event's node. Never drag a shot to
+// a later position of a moving fleet or update its endpoint through fog.
+function shotPoint(point: FlakShot['to'], id?: string) {
+  if (id) {
+    const s = game.world();
+    const f = s.fleets[id];
+    const center = f?.location && s.planets[f.location]?.position;
+    if (f && !f.movement && center && center.x === point.x && center.y === point.y && fleetSeen(f)) {
+      const anchor = fleetAnchor(f);
+      if (anchor) return anchor;
+    }
+  }
+  return world(point);
+}
+
 export function drawFlak(): void {
   const cx = game.ctx();
   if (aaShots.length) {
@@ -105,8 +126,8 @@ export function drawFlak(): void {
         aaShots.splice(i, 1);
         continue;
       }
-      const a = world(shot.from);
-      const b = world(shot.to);
+      const a = shotPoint(shot.from, shot.sourceFleetId);
+      const b = shotPoint(shot.to, shot.targetFleetId);
       if (!visible(a, 160) && !visible(b, 160)) continue;
       const k = flashProgress(nowMs, shot.at, FLAK_LIFE_MS);
       if (!shot.audioPhase && (shot.tier === 'pointDefense' || shot.tier === 'missileDefense')) {
@@ -117,8 +138,12 @@ export function drawFlak(): void {
         shot.audioPhase = 'impact';
         game.sound('interceptorHit');
       }
-      drawFlakShot(cx, shot.tier, a, b, k, fxBlur, shot.destroyed);
-
+      if (shot.tier === 'missileDefense' && shot.destroyed && k >= INTERCEPT_ARRIVAL && hasInterceptBurst(shot.to))
+        continue;
+      const lock = shot.tier === 'missileDefense' && shot.destroyed ? interceptLock(shot.to, nowMs) : undefined;
+      drawFlakShot(cx, shot.tier, a, b, k, fxBlur, {
+        destroyed: shot.destroyed, hit: shot.hit, sharedCharge: shot.sharedCharge, lock, rich: aaShots.length <= 8,
+      });
     }
     cx.restore();
   }

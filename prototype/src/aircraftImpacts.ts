@@ -5,7 +5,8 @@ import { fleetAnchor, strikeWorldPos } from './fleetGeometry';
 import { data } from './gameData';
 import { motionOn } from './graphicsPrefs';
 import { unworld, visible, world } from './mapCamera';
-import { fleetSeen, known } from './mapFog';
+import { PD_TRAVEL_MS } from './flakTiers';
+import { fleetKnown, fleetSeen, known } from './mapFog';
 import { patrolPose } from './patrolPose';
 import type { StrikeTrail } from './strikeTrail';
 import { unitShape } from './unitGlyphs';
@@ -17,16 +18,28 @@ interface Cue extends WingHit {
   at: number;
 }
 const cues: Cue[] = [];
+// The gun and the loss share the same displayed patrol position and clock.
+const contacts = new WeakMap<DomainEvent, { impact: Point; at: number }>();
+export function defenseContact(event: DomainEvent) { return contacts.get(event); }
 const drawn = new Map<string, { wing: StrikeTrail; heading: number; faction?: string }>();
+
+// Foreign patrols carry no strike id. Match only a unique visible station and owner.
+const patrols = new Map<string, (Point & { heading: number }) | null>();
+const stationKey = (owner: string, p: Point) => owner + ':' + p.x + ':' + p.y;
+export function resetSeenPatrols(): void { patrols.clear(); }
+export function rememberSeenPatrol(owner: string, at: Point, pose: Point & { heading: number }): void {
+  const key = stationKey(owner, at);
+  patrols.set(key, patrols.has(key) ? null : pose);
+}
 
 export function resetDrawnWings(): void { drawn.clear(); }
 export function rememberDrawnWing(wing: StrikeTrail, heading: number, faction?: string): void {
   drawn.set(wing.id, { wing, heading, faction });
 }
-export function clearAircraftImpacts(): void { cues.length = 0; drawn.clear(); }
+export function clearAircraftImpacts(): void { cues.length = 0; drawn.clear(); resetSeenPatrols(); }
 
 interface Hit {
-  damage: number; downed: number; impact?: Point; strikeId: string;
+  fleetId?: string; damage: number; downed: number; impact?: Point; strikeId: string;
   owner?: string; targetOwner?: string; targetId?: string;
 }
 function replyOrigin(s: GameState, me: string, id: string, encounters: Map<string, Point>): Point | null {
@@ -66,7 +79,8 @@ export function receiveAircraftImpacts(s: GameState, me: string, events: DomainE
     const last = mine ? drawn.get(p.strikeId) : undefined;
     const radius = last?.wing.patrolRadius;
     const onStation = radius && last.wing.at.x === impact.x && last.wing.at.y === impact.y;
-    const pose = onStation ? patrolPose(world(impact), impact, radius, at) : null;
+    const patrol = !mine && p.targetOwner ? patrols.get(stationKey(p.targetOwner, impact)) : null;
+    const pose = onStation ? patrolPose(world(impact), impact, radius, at) : patrol;
     const point = pose ? unworld(pose) : impact;
     const origin = reply && p.targetId ? replyOrigin(s, me, p.targetId, encounters) : null;
     encounters.set(p.strikeId, point);
@@ -75,7 +89,13 @@ export function receiveAircraftImpacts(s: GameState, me: string, events: DomainE
     remaining.set(p.strikeId, count - downed);
     const shapes = last ? Array.from({ length: Math.min(MAX_LOSS_GLYPHS, downed) },
       (_, i) => wingShape(last.wing.units, count - i - 1, last.faction)) : [];
-    cues.push({ impact: point, origin, at, heading: pose?.heading ?? last?.heading ?? 0, count, downed, shapes });
+    const gun = event.type === 'pd.fired' && p.fleetId && s.fleets[p.fleetId];
+    const traced = gun && (gun.owner === me || fleetKnown(gun)) && motionOn();
+    if (traced) contacts.set(event, { impact: point, at });
+    cues.push({
+      impact: point, origin, at: traced ? at + PD_TRAVEL_MS : at,
+      heading: pose?.heading ?? last?.heading ?? 0, count, downed, shapes,
+    });
     if (cues.length > 32) cues.shift();
   }
 }
@@ -83,7 +103,7 @@ export function receiveAircraftImpacts(s: GameState, me: string, events: DomainE
 export function drawAircraftImpacts(ctx: CanvasRenderingContext2D, now: number): void {
   for (let i = cues.length - 1; i >= 0; i--) {
     const cue = cues[i]!;
-    const t = Math.max(0, now - cue.at) / WING_HIT_MS;
+    const t = (now - cue.at) / WING_HIT_MS;
     if (t >= 1) { cues.splice(i, 1); continue; }
     const to = world(cue.impact);
     if (!visible(to, 90)) continue;

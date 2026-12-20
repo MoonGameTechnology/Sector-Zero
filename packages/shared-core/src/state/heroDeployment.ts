@@ -30,7 +30,7 @@ export function heroActiveCap(state: GameState, owner: PlayerId, data: GameData)
 export function activeHeroCount(state: GameState, owner: PlayerId): number {
   return Object.values(state.heroes ?? {}).filter(
     (hero) =>
-      hero.owner === owner &&
+      hero.owner === owner && hero.stars !== 0 &&
       (hero.mobilization !== undefined ||
         (hero.alive !== false &&
           hero.fleetId !== undefined &&

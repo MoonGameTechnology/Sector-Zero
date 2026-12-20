@@ -36,6 +36,7 @@ import {
   guidedAim,
   missileFlightStep,
   missileReportContext,
+  reportMissileBurst,
   retargetMissile,
   scheduleMissileStep,
   spawnMissile,
@@ -408,8 +409,11 @@ function missileDefenseShot(
   // Only the defender and an attacker who can identify the firing position may see the trace.
   const observed = !missile.flight?.blindLaunch && isVisibleTo(h.state, missile.owner, source, h.ctx.data);
   h.emit('missileDefense.fired', {
+    ...('fleetId' in source ? { sourceFleetId: source.fleetId } : {}),
     owner, playerId: observed ? missile.owner : owner, fromPoint: { ...from }, toPoint: { ...to }, destroyed,
   });
+  if (destroyed)
+    reportMissileBurst(h, missile, to, 'intercept', new Set([missile.owner, owner]));
 }
 
 /** Finite volleys along the flight, with the same reload pool as shuttle PD. They wear down
@@ -510,6 +514,7 @@ function blastFleets(
   to: RoadPoint,
   radius: number,
   warhead: number,
+  witnesses: Set<string>,
 ): void {
   const mine = missileModule(missile, h.ctx.data) !== null;
   for (const fleet of Object.values(h.state.fleets).sort((a, b) => (a.id < b.id ? -1 : 1))) {
@@ -529,6 +534,7 @@ function blastFleets(
       defender: fleet.owner,
       defenderFleet: fleet.id,
     });
+    witnesses.add(fleet.owner);
     h.emit('rocketMine.hit', {
       owner: missile.owner,
       playerId: fleet.owner,
@@ -588,8 +594,14 @@ export const rocketMinesModule: GameModule = {
   //        отметкой, пока он не дальше радиуса радара мины с запасом от точки пуска, иначе
   //        промах (`missile.missed`). Полёт и попадание общие с ракетой из ангара
   //        (`util/missileFlight.ts`); ракета по миру бьёт и его здания.
-  version: '3.7.0',
+  version: '3.7.1',
   setup(api) {
+    api.on('fleet.merged', (event, h) => {
+      const { from, into } = event.payload as { from: string; into: string };
+      for (const guidance of Object.values(h.state.ordnance?.guidance ?? {})) {
+        if (guidance.fleetId === from) guidance.fleetId = into;
+      }
+    });
     api.onAction('fleet.deployRocketMine', (action, h) => {
       const p = action.payload as { fleetId?: string; mode?: string } | null;
       if (typeof p?.fleetId !== 'string' || (p.mode !== 'any' && p.mode !== 'confirmed'))
@@ -837,12 +849,20 @@ export const rocketMinesModule: GameModule = {
       // Off the map first: the terminal point defense below hits a missile that is gone.
       endMissile(h, missile);
       if (!def || intercepted(h, missile, planetId)) return;
-      blastFleets(h, missile, to, def.blastRadius, warhead ?? def.damage);
+      // One flash per observer, even if several of their fleets and the planet
+      // were hit together. A guided hit must not locate a target lost under fog.
+      const witnesses = new Set<string>();
+      if (!guidance?.fleetId || !aim ||
+          isVisibleTo(h.state, missile.owner, { fleetId: guidance.fleetId }, h.ctx.data))
+        witnesses.add(missile.owner);
+      blastFleets(h, missile, to, def.blastRadius, warhead ?? def.damage, witnesses);
       if (planetId !== undefined) {
         const owner = h.state.planets[planetId]?.owner;
         if (fl.blindLaunch && owner) engageMissileTarget(h, missile.owner, owner, 'missile.impact');
+        if (owner && getStance(h.state, missile.owner, owner) === 'war') witnesses.add(owner);
         strikePlanet(h, missile.owner, planetId, (warhead ?? def.damage) * (def.structureMultiplier ?? 1));
       }
+      reportMissileBurst(h, missile, to, 'impact', witnesses);
       h.emit('rocketMine.detonated', { owner: missile.owner, missileId });
     });
     // Movement, loss or transfer invalidates installation permanently, even if the

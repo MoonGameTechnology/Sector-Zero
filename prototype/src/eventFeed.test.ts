@@ -607,6 +607,23 @@ describe('REFM-230 — двери игры', () => {
     expect(shot!.to).not.toEqual(shot!.from);
   });
 
+  it('делит импульс одной батареи и сохраняет адресата огня ПРО', async () => {
+    const { feed, env } = await boot();
+    const battery = { planetId: 'A', tier: 'orbital' };
+    const interceptor = { owner: 'p2', sourceFleetId: 'F1', fromPoint: { x: 0, y: 0 }, toPoint: { x: 4, y: 6 } };
+    feed.handleEvents([
+      ev('aa.fired', { ...battery, fleetId: 'F1' }),
+      ev('aa.fired', { ...battery, fleetId: 'gone' }),
+      ev('missileDefense.fired', { ...interceptor, playerId: 'p1' }),
+      ev('missileDefense.fired', { ...interceptor, playerId: 'p3' }),
+    ]);
+    expect(env.shots).toMatchObject([
+      { tier: 'orbital', targetFleetId: 'F1', sharedCharge: false },
+      { tier: 'orbital', sharedCharge: true },
+      { tier: 'missileDefense', sourceFleetId: 'F1', to: interceptor.toPoint },
+    ]);
+  });
+
   it('мины: жертве и хозяину поля — своя строка и вспышка, постороннему — ничего', async () => {
     const { feed, env, lines } = await boot();
     const pos = { x: 5, y: 5 };

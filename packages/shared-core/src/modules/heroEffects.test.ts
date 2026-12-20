@@ -18,7 +18,7 @@ import {
   type Player,
 } from '../state/gameState';
 import { parseGameData, type GameData } from '../data/schemas';
-import { identifiedNodes } from '../state/visibility';
+import { identifiedNodes, visibleState } from '../state/visibility';
 import type { Action, AdvanceResult, ApplyResult, Context } from '../action/types';
 
 const data: GameData = parseGameData({
@@ -192,6 +192,10 @@ describe('heroEffects — recall (the first hero.effect.<type> capability provid
         abilities: [id], equipped: [id], skillRanks: { [id]: rank },
       } });
       state.planets.FAR!.position.x = distance;
+      if (id === 'annihilate') {
+        state.planets.HOME!.owner = 'p2';
+        state.capital = {};
+      }
       return kernel.applyAction(state, act('hero.ability', 'p1', {
         heroId: 'hero:p1:1', abilityId: id, target: 'HOME',
       }), context);
@@ -252,7 +256,7 @@ describe('heroEffects — recall (the first hero.effect.<type> capability provid
       }
     });
   });
-  it('updates the visible target position, preserves the last course on contact loss and accepts a manual stop', () => {
+  it('marks without moving and restores a timed bonus only on explicit attacks against the marked hulls', () => {
     const k = createKernel([heroModule, heroEffectsModule, movementModule]);
     const state = world({ hero: { abilities: ['pursuit'], pursuitRank: 4 } });
     state.planets.HOME!.links = ['FAR'];
@@ -266,20 +270,39 @@ describe('heroEffects — recall (the first hero.effect.<type> capability provid
     const normal = okApply(k.applyAction(state, act('fleet.move', 'p1', { fleetId: 'f1', to: 'HOME' }), ctx(0))).state;
     const cast = okApply(k.applyAction(state, order, ctx(0))).state;
     const plainTime = normal.fleets.f1!.movement!.arrivesAt;
-    expect(cast.fleets.f1!.movement!.arrivesAt).toBeCloseTo(plainTime / 1.2, -1);
-    expect(cast.heroes!['hero:p1:1']!.pursuit).toMatchObject({ goal: { to: 'HOME' }, until: 24 * HOUR });
-    const stop = okApply(k.applyAction(cast, act('fleet.stop', 'p1', { fleetId: 'f1' }, 2), ctx(1000))).state;
-    expect(stop.heroes!['hero:p1:1']!.pursuit).toBeUndefined();
-    const moving = structuredClone(cast);
+    const attack = act('fleet.move', 'p1', { fleetId: 'f1', to: 'FAR', follow: 'foe', attackApproach: true }, 2);
+    expect(cast.fleets.f1!.movement).toBeNull();
+    expect(cast.heroes!['hero:p1:1']!.pursuit).toMatchObject({ target: 'foe', until: 24 * HOUR });
+    expect(cast.fleets.foe!.units[0]!.marks).toHaveLength(1);
+    expect(state.fleets.foe!.units[0]!.marks).toBeUndefined();
+    const flight = okApply(k.applyAction(cast, attack, ctx(0))).state;
+    expect(flight.fleets.f1!.movement!.arrivesAt).toBeCloseTo(plainTime / 1.2, -1);
+    expect(flight.fleets.f1!.movement!.to).toBe('HOME'); // stale client destination ignored
+    const stop = okApply(k.applyAction(flight, act('fleet.stop', 'p1', { fleetId: 'f1' }, 3), ctx(1000))).state;
+    expect(stop.fleets.f1!.follow).toBeUndefined();
+    expect(stop.heroes!['hero:p1:1']!.pursuit?.until).toBe(24 * HOUR);
+    expect(errCode(k.applyAction(stop, order, ctx(1000)))).toBe('E_COOLDOWN');
+    const moving = okApply(k.applyAction(stop, { ...attack, id: 'again' }, ctx(1000))).state;
+    expect(moving.fleets.f1!.movement!.arrivesAt).toBeCloseTo(1000 + (1 - stop.fleets.f1!.edge!.t) * plainTime / 1.2, -1);
     moving.fleets.foe!.location = null;
     moving.fleets.foe!.movement = { from: 'FAR', to: 'HOME', departedAt: 0, arrivesAt: HOUR };
-    const tracked = okAdvance(k.advanceTo(moving, ctx(HOUR / 12))).state;
-    expect(tracked.heroes!['hero:p1:1']!.pursuit?.goal).toEqual({ toEdge: { from: 'FAR', to: 'HOME', t: 1 / 12 } });
+    const tracked = okAdvance(k.advanceTo(JSON.parse(JSON.stringify(moving)), ctx(HOUR / 12 + 1000))).state;
+    expect(tracked.fleets.f1!.follow?.goal).toEqual({ toEdge: { from: 'FAR', to: 'HOME', t: (HOUR / 12 + 1000) / HOUR } });
     const lost = structuredClone(tracked);
     delete lost.fleets.foe;
-    const final = okAdvance(k.advanceTo(lost, ctx(HOUR / 6))).state;
-    expect(final.heroes!['hero:p1:1']!.pursuit).toBeUndefined();
+    const final = okAdvance(k.advanceTo(lost, ctx(HOUR / 6 + 1000))).state;
+    expect(final.fleets.f1!.follow).toBeUndefined();
     expect(final.fleets.f1!.movement?.parkT).toBeCloseTo(1 / 12);
+    const hidden = structuredClone(cast);
+    hidden.planets.HOME!.owner = 'p2';
+    hidden.sight = { world: 1, fleet: 1, radarScale: 1 };
+    const view = visibleState(hidden, 'p1', data);
+    expect(view.fleets.foe!.markedUntil).toBe(24 * HOUR);
+    expect(view.fleets.foe!.units[0]!.marks).toBeUndefined();
+    expect(visibleState(hidden, 'p2', data).fleets.foe!.units[0]!.marks).toBeUndefined();
+    const expired = okAdvance(k.advanceTo(hidden, ctx(24 * HOUR))).state;
+    expect(expired.fleets.foe!.units[0]!.marks).toBeUndefined();
+    expect(visibleState(expired, 'p1', data).fleets.foe).toBeUndefined();
   });
 
   const cast = (seq = 1) => act('hero.ability', 'p1', { heroId: 'hero:p1:1', abilityId: 'recall' }, seq);

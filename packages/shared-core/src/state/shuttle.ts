@@ -12,6 +12,7 @@
 import type { Fleet, GameState, Planet, Squadron, UnitStack } from './gameState';
 import type { GameData } from '../data/schemas';
 import { buildingLevel } from '../data/schemas';
+import { effectiveStats } from '../util/loadout';
 import { addUnits, sumUnitStat } from '../util/stacks';
 
 /** The shuttle-trait ship stacks aboard a fleet — what a carrier launches as a
@@ -242,15 +243,27 @@ export function hangarUsed(host: { hangar?: Squadron[] }): number {
   return (host.hangar ?? []).reduce((n, sq) => n + squadronSize(sq), 0);
 }
 
+/** Вылет хранит один остаток урона. В его прочность входят и корпус, и щит каждого борта. */
+export function airframeDurability(stack: UnitStack, data: GameData): number {
+  const def = data.units[stack.unit];
+  if (!def) return 1;
+  const stats = effectiveStats(def, stack, data);
+  return Math.max(1, stats.hp ?? 1) + Math.max(0, stats.shield ?? 0);
+}
+
+export function squadronDurability(units: readonly UnitStack[], data: GameData): number {
+  return units.reduce((total, stack) => total + stack.count * airframeDurability(stack, data), 0);
+}
+
 /**
- * Доля живого корпуса эскадры или вылета (SHU-5.7): `1 − damage / Σ корпусов`. Подбитые
+ * Доля живого корпуса эскадры или вылета (SHU-5.7): `1 − damage / Σ прочности`. Подбитые
  * машины летят медленнее и бьют слабее ровно в этой доле, а побитый десантный челнок
  * высаживает бойца с тем же процентом здоровья (резолюция владельца 2026-09-26). Урон —
  * общий пул соединения, поэтому и доля одна на всё соединение. Нет урона — 1.
  */
 export function hullShare(units: readonly UnitStack[], damage: number | undefined, data: GameData): number {
   if (!damage || damage <= 0) return 1;
-  const full = sumUnitStat(units, data, 'hp');
+  const full = squadronDurability(units, data);
   return full > 0 ? Math.max(0, 1 - damage / full) : 1;
 }
 

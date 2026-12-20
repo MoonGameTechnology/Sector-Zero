@@ -19,6 +19,7 @@ jobs:
       - run: pnpm check
       - run: pnpm smoke:browser:install
       - run: pnpm smoke:all
+      - run: pnpm smoke:chapters
       - run: pnpm check:cloudflare
       - run: pnpm smoke:cloudflare
       - run: node scripts/package-release.mjs

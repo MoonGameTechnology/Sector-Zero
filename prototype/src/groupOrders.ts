@@ -112,10 +112,12 @@ interface AssaultDeparture {
 }
 
 /** Приказ группе, отложенный до ответа на запрос войны. */
+type FollowTarget = string | import('../../packages/shared-core/src/state/radarGoal').RadarAddress;
 export interface WarPrompt {
   fleetIds: string[];
   destId: string;
   attackApproach?: boolean;
+  follow?: FollowTarget;
   edge?: { from: string; to: string; t: number };
   blockers: string[];
   /** PC ШТУРМ command: confirm → the moved fleets also assault on arrival; the
@@ -134,7 +136,7 @@ interface LoadPrompt {
   fleetIds: string[];
   /** Флоты с идущей погрузкой или выгрузкой — им «после погрузки» ставит план. */
   busy: string[];
-  order: DeferredOrder | { kind: 'edge'; attackApproach?: boolean; edge: { from: string; to: string; t: number } };
+  order: DeferredOrder | { kind: 'edge'; attackApproach?: boolean; follow?: FollowTarget; edge: { from: string; to: string; t: number } };
   minutesLeft: number;
   /** Кто-то из занятых высаживает десант штурмом — окно говорит о высадке. */
   landing: boolean;
@@ -450,17 +452,18 @@ export function tryMoveEdgeGroup(
   edge: { from: string; to: string; t: number },
   askLoading = true,
   attackApproach = false,
+  follow?: FollowTarget,
 ): void {
   const ME = game.me();
-  if (askLoading && stageLoadPrompt(fleetIds, { kind: 'edge', edge, ...(attackApproach && { attackApproach }) })) return;
+  if (askLoading && stageLoadPrompt(fleetIds, { kind: 'edge', edge, ...(attackApproach && { attackApproach }), ...(follow && { follow }) })) return;
   // Марш упирается в ОБА конца лейна (`warOrders.ts`, REFM-59), а не только в «куда».
   const blockers = collectBlockers(fleetIds, id => courseBlockers(game.world(), id, { toEdge: edge }, ctx(game.world().time).config, scoutPassageEnabled() ? data : undefined));
   if (blockers.length) {
-    warPrompt = { fleetIds: [...fleetIds], destId: edge.to, edge, blockers, ...(attackApproach && { attackApproach }) };
+    warPrompt = { fleetIds: [...fleetIds], destId: edge.to, edge, blockers, ...(attackApproach && { attackApproach }), ...(follow && { follow }) };
     renderWarPrompt();
     return;
   }
-  for (const id of fleetIds) playerOrder(moveFleetEdge(ME, id, edge, attackApproach));
+  for (const id of fleetIds) playerOrder(moveFleetEdge(ME, id, edge, attackApproach, follow));
 }
 /** Confirm the staged move: declare war on each blocker (opens the lanes), then issue
  *  the held move for every fleet. War-first ordering means the routes are clear when
@@ -494,7 +497,7 @@ export function confirmWarPrompt(): void {
     if (step.kind === 'declare-war') { if (!playerOrder(declareWar(ME, step.on))) return; }
     else if (step.kind === 'assault') dispatchAssault([...step.fleetIds], step.destId, wp.assaultDeparture);
     else if (step.kind === 'move-edge')
-      for (const id of step.fleetIds) playerOrder(moveFleetEdge(ME, id, step.edge, wp.attackApproach));
+      for (const id of step.fleetIds) playerOrder(moveFleetEdge(ME, id, step.edge, wp.attackApproach, wp.follow));
     else for (const id of step.fleetIds) playerOrder(moveFleet(ME, id, step.destId));
   }
   if (blockers.length) game.note(t('log.war.declared'));
@@ -549,7 +552,7 @@ export function confirmLoadPrompt(choice: 'after' | 'now'): void {
     if (!ids.length) return;
   }
   const o = lp.order;
-  if (o.kind === 'edge') tryMoveEdgeGroup(ids, o.edge, false, o.attackApproach);
+  if (o.kind === 'edge') tryMoveEdgeGroup(ids, o.edge, false, o.attackApproach, o.follow);
   else tryMoveGroup(ids, o.to, false);
 }
 

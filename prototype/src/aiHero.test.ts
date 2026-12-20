@@ -283,7 +283,9 @@ describe('AI-BAL-8 — способности (`hero.ability`)', () => {
     const ravager = heroesOf(s, 'p2').find(
       (x) => (x.abilities ?? []).includes('annihilate'),
     )!;
-    const target = homeOf(s, 'p1');
+    const target = Object.values(s.planets).find(p => p.kind === 'planet' &&
+      !Object.values(s.capital ?? {}).includes(p.id))!.id;
+    s.planets[target]!.owner = 'p1';
     const staged: GameState = {
       ...withHero(s, ravager.id, { alive: true, fleetId: 'f:siege', location: target }),
       diplomacy: { ...(s.diplomacy ?? {}), 'p1|p2': 'war' },
@@ -309,6 +311,9 @@ describe('AI-BAL-8 — способности (`hero.ability`)', () => {
     const shot = casts.find((c) => data.heroAbilities[c.abilityId]!.type === 'annihilate');
     expect(shot).toBeDefined();
     expect(shot!.target).toBe(target);
+    const protectedWorld = { ...staged, capital: { p1: target } };
+    expect(payloads<{ abilityId: string }>(orders(protectedWorld), 'hero.ability')
+      .some(c => c.abilityId === 'annihilate')).toBe(false);
 
     // …а тот же герой над тем же миром БЕЗ осады не стреляет: мир, который берут,
     // разрушать незачем.

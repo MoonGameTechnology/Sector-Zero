@@ -107,7 +107,10 @@ describe('personal attack clocks', () => {
     const shot = kernel.advanceTo(orbital, { now: hour, data: shieldData });
     if (!shot.ok) throw Error(shot.code);
     expect(shot.events.find(e => e.type === 'combat.round')?.payload).toMatchObject({
-      sides: [{ impact: { shield: true, hull: false, lost: 0 } }, { impact: { shield: true, hull: false, lost: 0 } }],
+      sides: [
+        { sourceIndex: 1, impact: { shield: true, hull: false, lost: 0 } },
+        { sourceIndex: 0, impact: { shield: true, hull: false, lost: 0 } },
+      ],
     });
     const ground = fixture(true);
     ground.planets.P!.garrison[0]!.hp = 1;
@@ -115,6 +118,17 @@ describe('personal attack clocks', () => {
     expect(round?.payload).toMatchObject({ sides: [
       { impact: { lost: 0 } }, { impact: { shield: false, hull: true, lost: 1 } },
     ] });
+  });
+  it('only stamps the side actually hit by the first of two staggered attacks', () => {
+    const command = attack(fixture(), 'b', hour / 2);
+    if (!command.ok) throw Error(command.code);
+    const early = advance(kernel, command.state, hour - 1);
+    expect(early.events.some(e => e.type === 'combat.round')).toBe(false);
+    const shot = advance(kernel, early.state, hour);
+    const report = shot.events.find(e => e.type === 'combat.round')!.payload as {
+      sides: { sourceIndex?: number }[];
+    };
+    expect(report.sides.map(side => side.sourceIndex)).toEqual([undefined, 0]);
   });
   it.each([false, true])(
     'defense has no clock; switching starts its own cycle (ground=%s)',

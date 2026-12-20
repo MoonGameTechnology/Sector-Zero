@@ -560,6 +560,36 @@ describe('REFM-235 — туман', () => {
     expect(sphereOf().args.slice(1, 3)).toEqual(frozen);
   });
 
+  it('«Раскол» сменяет сферу на обломки только после аннигиляции', async () => {
+    const { env, worlds, frame, next, asSector, patchPlanet, node, at, prefs } = await boot();
+    const { receiveMapOutcomes, clearMapOutcomes } = await import('./mapOutcomes');
+    prefs.setMotion(true);
+    prefs.setGlowFx(false);
+    const id = next.id;
+    asSector(id, 'dead_world');
+    patchPlanet(id, { kind: 'dead_world', owner: null, buildings: [], garrison: [] });
+    const center = at(node(id));
+    const event = (cause: string) => ({ type: 'planet.destroyed', payload: { planetId: id, by: 'p2', cause } });
+    const draw = (ms: number) => {
+      frame.calls.length = 0;
+      worlds.drawWorlds(ms, LOD());
+      return frame.calls.some(c => c.name === 'stroke' && c.stroke === '#ffb94b');
+    };
+    const start = performance.now();
+    receiveMapOutcomes(env.world, 'p1', [event('devour')]);
+    expect(draw(start + 450)).toBe(false);
+    receiveMapOutcomes(env.world, 'p1', [event('annihilate')]);
+    const cast = performance.now();
+    expect(draw(cast + 430)).toBe(true);
+    expect(call(frame.calls, 'translate', center.x, center.y)).toBeTruthy();
+    expect(draw(cast + 1080)).toBe(true);
+    expect(draw(cast + 2400)).toBe(false);
+    expect(frame.calls.some(c => c.name === 'drawImage' && c.args[1] === -54)).toBe(true);
+    receiveMapOutcomes(env.world, 'p1', [event('annihilate')]);
+    clearMapOutcomes();
+    expect(draw(performance.now() + 430)).toBe(false);
+  });
+
   it('помнимый тихий сектор без гарнизона пишет только «старые данные»', async () => {
     const { worlds, env, fog, frame, node, at, name, asSector, patchPlanet, t } = await boot();
     const dark = env.nodes.find((n) => !fog.known(n.id) && n.sector === 'planet')!;
@@ -568,8 +598,8 @@ describe('REFM-235 — туман', () => {
     fog.rememberScan([dark.id]);
     const c = at(node(dark.id));
     worlds.drawWorlds(0, LOD());
-    expect(call(frame.calls, 'fillText', name(dark.id), c.x + 13 + 12, c.y - 1)).toBeTruthy();
-    expect(call(frame.calls, 'fillText', t('map.fog.old'), c.x + 13 + 12, c.y + 11)?.alpha).toBeCloseTo(STALE_ALPHA);
+    expect(call(frame.calls, 'fillText', name(dark.id), c.x + 51, c.y - 1)).toBeTruthy();
+    expect(call(frame.calls, 'fillText', t('map.fog.old'), c.x + 51, c.y + 11)?.alpha).toBeCloseTo(STALE_ALPHA);
   });
 });
 
@@ -661,10 +691,8 @@ describe('REFM-235 — искусство секторов', () => {
     const r0 = 5 + 2 * Math.sin(0.7 * 3.7);
     expect(call(frame.calls, 'moveTo', c.x + Math.cos(0.7) * r0, c.y + Math.sin(0.7) * r0)).toBeTruthy();
     draw('dead_world');
-    const rim = arcAt(frame.calls, c, R * 0.8)!;
-    expect([rim.stroke, rim.dash]).toEqual([rgba(kc('dead_world'), 0.6), [4, 4]]);
-    expect(call(frame.calls, 'moveTo', c.x - R * 0.45, c.y - R * 0.45)?.stroke).toBe(rgba(kc('dead_world'), 0.45));
-    expect(arcAt(frame.calls, c, 2)?.fill).toBe(rgba(kc('dead_world'), 0.5 + 0.2 * p));
+    expect(call(frame.calls, 'translate', c.x, c.y)).toBeTruthy();
+    expect(frame.calls.some(k => k.name === 'drawImage' && k.args[1] === -54)).toBe(true);
     draw('wormhole');
     const hex = polyPoints(c.x, c.y, R * 0.7, 6, Math.PI / 6);
     // Незнакомого типа в данных нет — знак красится цветом владельца.
@@ -846,5 +874,73 @@ describe('REFM-235 — засветка развёртки', () => {
     camera.setView({ scale: 1, x: 0, y: 0 });
     worlds.drawSweepAfterglow(LOD());
     expect(glows()).toBeGreaterThan(0);
+  });
+});
+
+describe('Мёртвый мир — пояс обломков', () => {
+  it('двигает весь пояс перед плитами и за ними и оставляет разлёт без кольца', async () => {
+    await boot();
+    const { paintDeadWorld } = await import('./deadWorldArt');
+    function draw(time: number, red = false) {
+      const frame = fakeCanvas();
+      paintDeadWorld(frame.ctx, { x: 0, y: 0 }, 1, red, undefined, time, undefined, { k: 1, tx: 0, ty: 0 }, 0);
+      const at = frame.calls.findIndex(c => c.name === 'drawImage' && c.args[1] === -54);
+      expect(at).toBeGreaterThan(0);
+      const chips = (calls: Call[]) => calls.filter(c => c.name === 'fillRect' || c.name === 'drawImage').map(c => c.args);
+      return [chips(frame.calls.slice(0, at)), chips(frame.calls.slice(at + 1))];
+    }
+    const start = draw(1);
+    expect(start.flat()).toHaveLength(99);
+    for (const half of start) expect(half.length).toBeGreaterThan(40);
+    expect(draw(1)).toEqual(start);
+    const later = draw(6);
+    expect(later.flat()).toHaveLength(99);
+    expect(later[0]).not.toEqual(start[0]);
+    expect(later[1]).not.toEqual(start[1]);
+    expect(draw(6, true)).toEqual([[], []]);
+    expect(draw(0)).toEqual([[], []]); // на остановленных часах обе половины уже в спрайте
+  });
+
+  it('следует часам карты, остаётся статичным при отключении движения и в памяти разведки', async () => {
+    const { env, worlds, frame, next, asSector, patchPlanet, prefs, fog } = await boot();
+    const art = await import('./deadWorldArt');
+    const paint = vi.spyOn(art, 'paintDeadWorld');
+    const dark = env.nodes.find(n => !fog.known(n.id) && n.sector === 'planet')!;
+    try {
+      for (const id of [next.id, dark.id]) {
+        asSector(id, 'dead_world');
+        patchPlanet(id, { kind: 'dead_world', owner: null, buildings: [], garrison: [] });
+      }
+      fog.rememberScan([dark.id]);
+      for (const motion of [true, false]) {
+        paint.mockClear();
+        frame.calls.length = 0;
+        prefs.setMotion(motion);
+        env.clock = 6700;
+        worlds.drawWorlds(9100, LOD());
+        const times = paint.mock.calls.map(args => args[5]);
+        expect(times).toContain(0);
+        expect(times.includes(6.7)).toBe(motion);
+      }
+    } finally {
+      paint.mockRestore();
+    }
+  });
+
+  it('на крупном зуме сохраняет и камни, и пыль рядом с миром, с отсечением по границе', async () => {
+    await boot();
+    const { paintDeadWorld } = await import('./deadWorldArt');
+    const frame = fakeCanvas();
+    paintDeadWorld(frame.ctx, { x: 12, y: 8 }, 1.4, false, undefined, 2,
+      [[-500, -500], [500, -500], [500, 500], [-500, 500]], { k: 2, tx: 12, ty: 8 }, 0);
+    const clip = frame.calls.findIndex(c => c.name === 'clip');
+    expect(clip).toBeGreaterThan(0);
+    expect(frame.named('lineTo')[0]!.args).toEqual([-1000, -1000]);
+    const cloud = frame.calls.slice(clip + 1, frame.calls.findIndex(c => c.name === 'rotate' && c.args[0] === -0.43));
+    expect(cloud.filter(c => c.name === 'fillRect').length).toBeGreaterThan(90);
+    const rocks = cloud.filter(c => c.name === 'translate');
+    expect(rocks.length).toBeGreaterThan(30);
+    expect(rocks.every(c => Math.hypot(Number(c.args[0]), Number(c.args[1])) <= 1.4 * 93)).toBe(true);
+    expect(frame.props.globalAlpha).toBe(1);
   });
 });

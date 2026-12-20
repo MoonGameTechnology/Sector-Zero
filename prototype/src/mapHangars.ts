@@ -7,8 +7,8 @@ import { hangarBadges, type BadgeHit, type HangarBadge } from '../../decisions/h
 import { data } from './game';
 import { fleetHangar, planetHangar, type HangarView } from './hangarPanel';
 import { selSquadron } from './interaction';
-import { visible, world } from './mapCamera';
-import { fleetBadgeBox } from './mapFleets';
+import { visible, world, viewWidth } from './mapCamera';
+import { fleetBadgeBox } from './fleetBadges';
 import { worldName } from './planetName';
 import { drawSpyMarks } from './mapSpies';
 import { artScale } from './semanticZoom';
@@ -106,7 +106,7 @@ function drawBaseBadges(lod: MapLod): void {
     const box = fleetBadgeBox(f.id);
     const view = box && fleetHangar(f, data, s);
     if (!box || !view) continue;
-    drawRow(cx, f.id, view, s.time, box.x + box.w + 3, box.y + box.h / 2);
+    drawRow(cx, f.id, view, s.time, box.x + box.w + 4, box.cy, box);
   }
   cx.restore();
 }
@@ -118,9 +118,23 @@ function drawRow(
   now: number,
   x: number,
   y: number,
+  carrier?: NonNullable<ReturnType<typeof fleetBadgeBox>>,
 ): void {
   const row: HangarHit[] = [];
-  for (const badge of hangarBadges(view.squadrons, view.blocked, now, data)) {
+  const badges = hangarBadges(view.squadrons, view.blocked, now, data);
+  if (carrier) {
+    // Keep launch shortcuts on the outside of the tether. When there is no
+    // horizontal room, stack the row above or below the badge, away from its ship.
+    cx.font = BADGE_FONT;
+    const width = badges.reduce((w, b) => w + chipWidth(cx, b) + 4, 0) - 4;
+    const left = carrier.x - width - 4;
+    if (carrier.ship.x > carrier.cx && left >= 2) x = left;
+    else if (carrier.ship.x > carrier.cx || x + width > viewWidth() - 2) {
+      x = Math.max(2, Math.min(viewWidth() - width - 2, carrier.cx - width/2));
+      y = carrier.ship.y > carrier.cy ? carrier.y - 12 : carrier.y + carrier.h + 12;
+    }
+  }
+  for (const badge of badges) {
     const hit = chip(cx, badge, x, y);
     hits.push(hit);
     row.push(hit);
@@ -149,13 +163,19 @@ function drawRocketIcon(cx: CanvasRenderingContext2D, x: number, y: number): voi
   cx.restore();
 }
 
+function chipWidth(cx: CanvasRenderingContext2D, badge: HangarBadge): number {
+  const count = String(badge.squadronIds.length);
+  const label = badge.kind === 'missile' ? count : '◇ ' + count;
+  return (badge.kind === 'missile' ? 16 : 0) + cx.measureText(label).width + (badge.ready ? 10 : 18);
+}
+
 function chip(cx: CanvasRenderingContext2D, badge: HangarBadge, x: number, y: number): HangarHit {
   cx.font = BADGE_FONT;
   const missile = badge.kind === 'missile';
   const count = badge.squadronIds.length;
   const text = missile ? String(count) : `◇ ${count}`;
   const iconWidth = missile ? 16 : 0;
-  const w = iconWidth + cx.measureText(text).width + (badge.ready ? 10 : 18);
+  const w = chipWidth(cx, badge);
   const h = 16;
   const picked = selSquadron !== null && badge.squadronIds.includes(selSquadron);
   const col = badge.ready ? (missile ? '#ffbd69' : READY) : WAIT;

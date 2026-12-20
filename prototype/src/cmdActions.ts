@@ -20,7 +20,10 @@ import { laneRoad, pointAlong, shipsEngaged } from '../../packages/shared-core/s
 import { prepareArmy } from '../../decisions/actions';
 import { t } from '../../localization/runtime';
 import { assaultTargetOk } from '../../decisions/aimTargets';
-import { fleetCombatOrdersEnabled } from './matchRulesCatalog';
+import { radarGoal, type RadarAddress } from '../../packages/shared-core/src/state/radarGoal';
+import { isMineFleet } from '../../packages/shared-core/src/state/minefields';
+import { signalAt, signalPoint } from './mapRadar';
+import { fleetPursuitEnabled, fleetCombatOrdersEnabled } from './matchRulesCatalog';
 import { engageOrders } from '../../decisions/engageOrders';
 import {
   chainMode,
@@ -153,6 +156,10 @@ export function stageMobileTarget(order: MobileOrderKind, target: MobileOrderTar
 export function mobileTargetAvailable(target: MobileOrderTarget, order: MobileOrderKind): boolean {
   const s = game.world();
   const ME = game.me();
+  if (target.kind === 'signal') {
+    const point = signalPoint(target.address);
+    return order === 'engage' && !!point && !!signalAt(point.x, point.y, 1);
+  }
   if (target.kind === 'lane')
     return order === 'move' && !!s.planets[target.from]?.links?.includes(target.to);
   if (target.kind === 'planet') {
@@ -181,14 +188,24 @@ export function mobileDraftPoint(): { x: number; y: number } | null {
       const road = laneRoad(s, target.from, target.to);
       return road ? world(pointAlong(road, target.t)) : null;
     },
+    signalPoint,
   );
 }
 
 /** Подпись цели черновика в полоске приказа. */
 export function mobileTargetLabel(target: MobileOrderTarget): string {
+  if (target.kind === 'signal') return t('hud.mobile.signal');
   if (target.kind === 'planet') return game.placeName(target.id);
   if (target.kind === 'fleet') return game.fleetTitleOf(target.id);
   return t('hud.mobile.lane', { from: game.placeName(target.from), to: game.placeName(target.to) });
+}
+
+export function engageSignal(address: RadarAddress): void {
+  if (!fleetPursuitEnabled()) return;
+  const goal = radarGoal(game.world(), address);
+  const ids = selectedFleetIds();
+  if ('toEdge' in goal) tryMoveEdgeGroup(ids, goal.toEdge, true, true, address);
+  else for (const id of ids) playerOrder(moveFleet(game.me(), id, goal.to, true, address));
 }
 
 /** Same existing engage/march actions for mouse and confirmed phone targeting. Кому какой
@@ -206,10 +223,11 @@ export function engageTarget(target: Fleet): void {
     const accepted = playerOrder(engageFleet(ME, id, target.id));
     if (accepted && !individual) break;
   }
-  for (const id of plan.march) playerOrder(moveFleet(ME, id, target.location!, true));
+  const follow = fleetPursuitEnabled() && !isMineFleet(target, data) ? target.id : undefined;
+  for (const id of plan.march) playerOrder(moveFleet(ME, id, target.location!, true, follow));
   if (plan.adrift) {
     const point = fleetLanePoint(target);
-    if (point) tryMoveEdgeGroup(fleets.map(f => f.id), point, true, true);
+    if (point) tryMoveEdgeGroup(fleets.map(f => f.id), point, true, true, follow);
     else game.note(t('hint.engage-in-flight'));
   }
 }
@@ -240,6 +258,7 @@ function sendMobileOrder(): void {
   if (order === 'move' && target.kind === 'planet') tryMoveGroup(ids, target.id);
   else if (order === 'move' && target.kind === 'lane') tryMoveEdgeGroup(ids, target);
   else if (order === 'assault' && target.kind === 'planet') tryAssaultGroup(ids, target.id);
+  else if (order === 'engage' && target.kind === 'signal') engageSignal(target.address);
   else if (order === 'engage' && target.kind === 'fleet') engageTarget(s.fleets[target.id]!);
   else if (order === 'merge' && target.kind === 'fleet') orderMerge(ids, target.id);
 }
@@ -278,7 +297,7 @@ export function onCommandClick(ev: Event): void {
     game.openMineFleet(ids[0]!);
   } else if (cmd === 'engage') {
     toggle('engageAim'); // arm / disarm the attack order
-    if (engageAim && !MOBILE) game.note(t('hint.pick-engage'));
+    if (engageAim && !MOBILE) game.note(fleetPursuitEnabled() ? t('hint.pick-contact') : t('hint.pick-engage'));
   } else if (cmd === 'move') {
     toggle('aiming'); // arm / disarm the move order
     // Подсказка только на тач: там один палец занят прицелом, и жест камеры надо

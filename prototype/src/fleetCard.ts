@@ -443,12 +443,7 @@ function fleetSummaryHtml(f: Fleet): string {
   rows.push(
     `<div class="row">⚡ ${t('side.summary.speed')}: <b>${summarySpeed > 0 ? Math.round(summarySpeed) : '—'}</b>${mults.length ? ` <span class="dim">${mults.join(' · ')}</span>` : ''} <span class="dim">· ${t('side.summary.speed.note')}</span></div>`,
   );
-  if (f.owner === ME)
-    rows.push(fleetHoldsHtml(fleetHolds(f, data, fleetAloftPlaces(s, f, data))));
-  else if (sm.cargo)
-    rows.push(
-      `<div class="row">📦 ${t('side.summary.cargo')}: <b>${sm.cargo.used}/${sm.cargo.cap}</b></div>`,
-    );
+  rows.push(fleetHoldsHtml(s, f, data, ME));
   if (sm.radar > 0)
     rows.push(`<div class="row">📡 ${t('side.summary.radar')}: <b>${sm.radar}</b></div>`);
   // UI-RES2: содержание флота — теми же чипами, что цена и выработка; суффикс «/д»
@@ -545,7 +540,7 @@ export function fleetPanelHtml(f: Fleet): string {
       h += `<div class="row hullrow" data-desc="stat:shield"${tap('shield')}><span class="hico">◈</span><span class="hbar sh"><i style="width:${hullPct(sm.shield)}%"></i></span><b${tone(mods?.incoming.tone)}${key}>${kfmt(sm.shield.cur)}/${kfmt(sm.shield.max)}</b></div>`;
   }
   if (f.owner === ME)
-    h += fleetHoldsHtml(fleetHolds(f, data, fleetAloftPlaces(s, f, data)));
+    h += fleetHoldsHtml(s, f, data, ME);
   h += fleetMinesRowHtml(f) + fleetRadarRowHtml(f, s, ME, data);
   // Aggregate combat weight — БОЕВОЙ вес, как его считает ядро: effectiveStats +
   // доля корпуса и эффективность состава. Скорость — базовая скорость флота (мин по
@@ -1037,7 +1032,7 @@ function fleetConsoleHtml(f: Fleet): string {
   );
   const troopsIn = troopsInputFor(f.id);
   let land =
-    fleetHoldsHtml(fleetHolds(f, data, fleetAloftPlaces(s, f, data))) +
+    fleetHoldsHtml(s, f, data, ME) +
     troopTableHtml(rows, ownWorld) +
     fleetHangarHtml(f, true) +
     (troopsIn

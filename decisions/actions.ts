@@ -18,6 +18,7 @@
  * уникальным в пределах ОДНОЙ загрузки клиента. Это не решение и не правило мира —
  * пространство имён для id, поэтому у каждой сборки оно своё и сходиться им не нужно.
  */
+import type { RadarAddress } from '../packages/shared-core/src/state/radarGoal';
 import type { TreatyCommand, EmbargoChange } from '../packages/shared-core/src/state/treaties';
 import {
   getStance,
@@ -41,8 +42,8 @@ export const act = (playerId: string, type: string, payload: unknown): Action =>
   issuedAt: 0,
 });
 
-export const moveFleet = (playerId: string, fleetId: string, to: string, attackApproach = false) =>
-  act(playerId, 'fleet.move', { fleetId, to, ...(attackApproach && { attackApproach: true }) });
+export const moveFleet = (playerId: string, fleetId: string, to: string, attackApproach = false, follow?: string | RadarAddress) =>
+  act(playerId, 'fleet.move', { fleetId, to, ...(follow && { follow }), ...(attackApproach && { attackApproach: true }) });
 /** March to a continuous point ON a lane (Bytro-style): the army routes to the
  *  road and parks at fraction `t` along (`from`,`to`) instead of at a node. */
 export const moveFleetEdge = (
@@ -50,7 +51,8 @@ export const moveFleetEdge = (
   fleetId: string,
   edge: { from: string; to: string; t: number },
   attackApproach = false,
-) => act(playerId, 'fleet.move', { fleetId, toEdge: edge, ...(attackApproach && { attackApproach: true }) });
+  follow?: string | RadarAddress,
+) => act(playerId, 'fleet.move', { fleetId, toEdge: edge, ...(follow && { follow }), ...(attackApproach && { attackApproach: true }) });
 export const stopFleet = (playerId: string, fleetId: string) =>
   act(playerId, 'fleet.stop', { fleetId });
 // A single orbit (GDD §7.4): the only value is 'near' — "enter orbit".
@@ -221,7 +223,7 @@ export const mergeFleet = (playerId: string, from: string, into: string) =>
 export const splitFleet = (
   playerId: string,
   fleetId: string,
-  take: Array<{ unit: string; modules?: string[]; count: number }>,
+  take: Array<{ unit: string; modules?: string[]; moduleKey?: string; count: number }>,
   takeLanding?: Array<{ unit: string; count: number }>,
 ) => act(playerId, 'fleet.split', { fleetId, take, ...(takeLanding ? { takeLanding } : {}) });
 export const buildBuilding = (playerId: string, planetId: string, building: string) =>

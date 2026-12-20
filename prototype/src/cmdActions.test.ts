@@ -274,7 +274,7 @@ describe('REFM-227 — нажатия ряда', () => {
     select(fleet.id);
     press('engage');
     expect(inter.engageAim).toBe(true);
-    expect(env.notes).toEqual([t('hint.pick-engage')]);
+    expect(env.notes).toEqual([t('hint.pick-contact')]);
     press('move');
     expect([inter.engageAim, inter.aiming]).toEqual([false, true]);
   });
@@ -741,7 +741,7 @@ describe('REFM-227 — мобильный черновик приказа', () =
 });
 
 describe('REFM-227 — бой по выбранной цели', () => {
-  it('у цели бой получает один флот, дальние идут маршем; для цели в пути фиксируется точка', async () => {
+  it('у цели бой получает один флот, дальние идут маршем; дальний приказ хранит выбранный флот', async () => {
     const { ca, game, env, home, fleet, select, put } = await boot();
     const enemy = Object.values(env.world.fleets).find((f) => f.owner === 'p2')!;
     put({ ...enemy, location: home.id });
@@ -755,8 +755,8 @@ describe('REFM-227 — бой по выбранной цели', () => {
     expect(engaged()).toEqual(
       [game.engageFleet('p1', fleet.id, enemy.id), game.engageFleet('p1', 'y', enemy.id)].map(bare),
     );
-    expect(orders()).toContainEqual(bare(game.moveFleet('p1', 'x', home.id, true)));
-    expect(orders()).not.toContainEqual(bare(game.moveFleet('p1', 'y', home.id, true)));
+    expect(orders()).toContainEqual(bare(game.moveFleet('p1', 'x', home.id, true, enemy.id)));
+    expect(orders()).not.toContainEqual(bare(game.moveFleet('p1', 'y', home.id, true, enemy.id)));
     // В войне каждый выбранный флот у цели получает собственный приказ открыть огонь.
     // Стойку ставим прямо в мир: объявление войны приказом само завязало бы бой у цели.
     env.world = {
@@ -773,7 +773,7 @@ describe('REFM-227 — бой по выбранной цели', () => {
     ca.engageTarget({ ...enemy, location: null, movement: {
       from: home.id, to, departedAt: -100, arrivesAt: 100,
     } });
-    expect(orders()).toContainEqual(bare(game.moveFleetEdge('p1', fleet.id, { from: home.id, to, t: 0.5 }, true)));
+    expect(orders()).toContainEqual(bare(game.moveFleetEdge('p1', fleet.id, { from: home.id, to, t: 0.5 }, true, enemy.id)));
     // Неизвестная позиция: приказа нет.
     sent.length = 0;
     ca.engageTarget({ ...env.world.fleets[enemy.id]!, location: null });

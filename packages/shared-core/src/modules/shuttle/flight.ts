@@ -1,5 +1,5 @@
 /** Челноки: вылет и его исход — мощь удара, высадка, перелёт, посадка, ракеты и мины. Разрезан из `../shuttle.ts` (SLIM). */
-import { missileReportContext } from '../../util/missileFlight';
+import { missileReportContext, reportMissileBurst } from '../../util/missileFlight';
 import {
   type BaseView,
   type Flyer,
@@ -650,9 +650,12 @@ export function launchFlight(
  * объявляет своя строка, обеим сторонам — как перехват ПРО (`rocketMine.intercepted`):
  * `owner` — хозяин челноков, как у прочих событий `shuttle.*`, `playerId` — хозяин ракеты.
  */
-function downMissile(h: HandlerContext, strike: ShuttleStrike, missileId: string): void {
+function downMissile(h: HandlerContext, strike: ShuttleStrike, missileId: string, unit: string | undefined): void {
   const missile = h.state.fleets[missileId];
   if (!missile || missile.units.length > 0) return;
+  const point = fleetPositionAt(h.state, missile, h.ctx.now);
+  if (point)
+    reportMissileBurst(h, missile, point, 'shuttle', new Set([missile.owner, strike.owner]), unit);
   delete h.state.fleets[missileId];
   h.emit('fleet.destroyed', { fleetId: missileId, owner: missile.owner, spent: true });
   h.emit('shuttle.missileDowned', { owner: strike.owner, playerId: missile.owner, missileId });
@@ -683,8 +686,9 @@ export function hitMissile(h: HandlerContext, strike: ShuttleStrike, missile: Fl
     location: '',
     damage: dealt,
   });
+  const unit = missile.units[0]?.unit;
   applyDamageToSide(h, { kind: 'fleet', fleetId: missile.id }, dealt, h.ctx.data, '', undefined, undefined, strike.owner);
-  downMissile(h, strike, missile.id);
+  downMissile(h, strike, missile.id, unit);
 }
 
 /**

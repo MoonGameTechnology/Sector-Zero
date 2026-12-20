@@ -1,7 +1,9 @@
 import { runClockText } from '../../decisions/runClock';
 import { networkClockScale } from './matchRulesCatalog';
 import { runClockShown } from './format';
-import { viewWidth } from './mapCamera';
+import { insets, viewWidth } from './mapCamera';
+import { paintDecoyLabel, type DecoyTag } from './heroDecoyArt';
+import { paintScanLabel, type ScanTag } from './heroScanTimer';
 
 /** A course label uses the same clocks as the displayed flight, including match speed. */
 export function flightEta(leftMs: number): string {
@@ -10,12 +12,23 @@ export function flightEta(leftMs: number): string {
   return text.padStart(5, '0');
 }
 
+export function abilityEta(leftMs: number): string {
+  const time = flightEta(leftMs);
+  return time.length === 5 ? '0:' + time : time;
+}
+
 type FlightTag = { at: { x: number; y: number }; colour: string } & (
   | { name: string; count: number; eta?: string }
   | { name?: never; count?: never; eta: string }
 );
 type Box = { left: number; right: number; top: number; bottom: number };
 const tags: FlightTag[] = [];
+const scans: ScanTag[] = [];
+const decoys: DecoyTag[] = [];
+
+export function queueDecoyLabel(tag: DecoyTag): void { decoys.push(tag); }
+
+export function queueScanLabel(tag: ScanTag): void { scans.push(tag); }
 const occupied: Box[] = [];
 
 export function queueFlightTag(tag: FlightTag): void { tags.push(tag); }
@@ -23,12 +36,12 @@ export function queueFlightTag(tag: FlightTag): void { tags.push(tag); }
 /** Worlds are painted between the flights and their labels. Reserve the marker,
  * name and subtitle so a short flight near its launch world stays readable. */
 export function reserveFlightLabelSpace(ctx: CanvasRenderingContext2D, text: string, x: number, y: number): void {
-  if (tags.length) occupied.push({ left: x - 30, right: x + ctx.measureText(text).width + 3,
+  if (tags.length || scans.length || decoys.length) occupied.push({ left: x - 30, right: x + ctx.measureText(text).width + 3,
     top: y - 14, bottom: y + 17 });
 }
 
 export function reserveFlightBadge(x: number, y: number, w: number, h: number): void {
-  if (tags.length) occupied.push({ left: x - 2, right: x + w + 2, top: y - 2, bottom: y + h + 2 });
+  if (tags.length || scans.length || decoys.length) occupied.push({ left: x - 2, right: x + w + 2, top: y - 2, bottom: y + h + 2 });
 }
 
 function drawTag(ctx: CanvasRenderingContext2D, { at, name, count = 1, colour, eta }: FlightTag): void {
@@ -91,6 +104,13 @@ function drawTag(ctx: CanvasRenderingContext2D, { at, name, count = 1, colour, e
 
 export function drawFlightTags(ctx: CanvasRenderingContext2D): void {
   for (const tag of tags) drawTag(ctx, tag);
+  if (scans.length || decoys.length) {
+    const bounds = { ...insets(), left: 0, right: viewWidth() };
+    for (const tag of scans) paintScanLabel(ctx, tag, bounds, occupied);
+    for (const tag of decoys) paintDecoyLabel(ctx, tag, bounds, occupied);
+    scans.length = 0;
+    decoys.length = 0;
+  }
   tags.length = 0;
   occupied.length = 0;
 }

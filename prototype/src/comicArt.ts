@@ -44,43 +44,43 @@ import pve6Outro1 from '../art/comics/pve-6/outro-1.webp';
 export const CHAPTER_COMICS: ComicRegistry = {
   // «Протокол допуска» — перед учебным полигоном.
   'training-1': {
-    intro: [{ image: training1Intro1 }],
-    outro: [{ image: training1Outro1 }],
+    intro: [{ image: training1Intro1, captions: ['sector-zero.scene.training1-intro1'] }],
+    outro: [{ image: training1Outro1, captions: ['sector-zero.scene.training1-outro1'] }],
   },
   'pve-1': {
     // Инструктаж — перед первой экспедицией.
-    intro: [{ image: pve1Intro1 }],
+    intro: [{ image: pve1Intro1, captions: ['sector-zero.scene.pve1-intro1'] }],
     // Отлёт с учёным — когда задача спасения впервые выполнена.
-    task: [{ image: pve1Task1 }],
+    task: [{ image: pve1Task1, captions: ['sector-zero.scene.pve1-task1'] }],
     // Утверждённая архивная запись подходит обоим состояниям колонии.
-    echo: [{ image: pve1EchoRecord1 }],
-    'echo-record': [{ image: pve1EchoRecord1 }],
-    outro: [{ image: pve1Outro1 }],
+    echo: [{ image: pve1EchoRecord1, captions: ['sector-zero.scene.pve1-echo-record1'] }],
+    'echo-record': [{ image: pve1EchoRecord1, captions: ['sector-zero.scene.pve1-echo-record1'] }],
+    outro: [{ image: pve1Outro1, captions: ['sector-zero.scene.pve1-outro1'] }],
   },
-  'pve-2': { intro: [{ image: pve2Intro1 }], outro: [{ image: pve2Outro1 }] },
-  'pve-3': { intro: [{ image: pve3Intro1 }], outro: [{ image: pve3Outro1 }] },
+  'pve-2': { intro: [{ image: pve2Intro1, captions: ['sector-zero.scene.pve2-intro1'] }], outro: [{ image: pve2Outro1, captions: ['sector-zero.scene.pve2-outro1'] }] },
+  'pve-3': { intro: [{ image: pve3Intro1, captions: ['sector-zero.scene.pve3-intro1'] }], outro: [{ image: pve3Outro1, captions: ['sector-zero.scene.pve3-outro1'] }] },
   'pve-4': {
-    intro: [{ image: pve4Intro1 }],
-    task: [{ image: pve4Task1 }],
-    outro: [{ image: pve4Outro1 }],
+    intro: [{ image: pve4Intro1, captions: ['sector-zero.scene.pve4-intro1'] }],
+    task: [{ image: pve4Task1, captions: ['sector-zero.scene.pve4-task1'] }],
+    outro: [{ image: pve4Outro1, captions: ['sector-zero.scene.pve4-outro1'] }],
   },
   // Глава V (§7.7): «Связь прервана» и «Голос Единения» — по событиям главы.
   'pve-5': {
-    intro: [{ image: pve5Intro1 }],
+    intro: [{ image: pve5Intro1, captions: ['sector-zero.scene.pve5-intro1'] }],
     // Первый разрыв сети Роя — факт мира `net.cut` (`storyFacts`, §7.7).
-    network: [{ image: pve5Network1 }],
+    network: [{ image: pve5Network1, captions: ['sector-zero.scene.pve5-network1'] }],
     // Доставка пленного: разговор и его кинематографическое продолжение в колонии.
     // Чтение не засчитывает контакт или договор: задача «Другой ответ» ещё не реализована.
-    captive: [{ image: pve5Captive1 }, { image: pve5Captive2 }, { image: pve5Captive3 }],
-    outro: [{ image: pve5Outro1 }],
+    captive: [{ image: pve5Captive1, captions: ['sector-zero.scene.pve5-captive1'] }, { image: pve5Captive2, captions: ['sector-zero.scene.pve5-captive2'] }, { image: pve5Captive3, captions: ['sector-zero.scene.pve5-captive3'] }],
+    outro: [{ image: pve5Outro1, captions: ['sector-zero.scene.pve5-outro1'] }],
   },
   // Глава VI (§8.9–8.10): «Последний приют» и «Мы пришли за людьми» — по событиям главы,
   // эпилог Учёного — только после победы.
   'pve-6': {
-    intro: [{ image: pve6Intro1 }],
-    refuge: [{ image: pve6Refuge1 }],
-    rescued: [{ image: pve6Rescued1 }],
-    outro: [{ image: pve6Outro1 }],
+    intro: [{ image: pve6Intro1, captions: ['sector-zero.scene.pve6-intro1'] }],
+    refuge: [{ image: pve6Refuge1, captions: ['sector-zero.scene.pve6-refuge1'] }],
+    rescued: [{ image: pve6Rescued1, captions: ['sector-zero.scene.pve6-rescued1'] }],
+    outro: [{ image: pve6Outro1, captions: ['sector-zero.scene.pve6-outro1'] }],
   },
 };
 

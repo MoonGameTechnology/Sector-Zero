@@ -38,6 +38,8 @@ import {
   type MapLayerGeometry,
 } from './mapLayer';
 import { ownerColor } from './mapPalette';
+import { borderStyle } from './graphicsPrefs';
+import { frontierPainter, frontierKey } from './provinceBorderArt';
 
 /** Что слою живых границ нужно от игры. */
 export interface BorderLayerHost {
@@ -124,7 +126,7 @@ export function blitBorderLayer(detail: number, borders: ClassifiedBorders): boo
   // the map's own units, and a new bake under the same camera keeps the layer.
   const glass = [(f.x - at.x) / at.a, (f.y - at.y) / at.a, f.width / at.a, f.height / at.a];
   // A still clock lets the layer hold the few borders the frame strokes otherwise (rule 5).
-  const held = `${VW}x${VH}:${DPR}|${glass.map((v) => v.toPrecision(9)).join(',')}|${tints}|${game.still()}`;
+  const held = `${VW}x${VH}:${DPR}|${glass.map((v) => v.toPrecision(9)).join(',')}|${tints}|${game.still()}|${frontierKey()}`;
   const framed: MapProjection = { a: at.a * mapView.k, x: at.x * mapView.k + mapView.tx, y: at.y * mapView.k + mapView.ty };
   const level = livingLevel(geo);
   const rest = mapSettled && mapView.k === 1;
@@ -267,7 +269,8 @@ function borderBands(borders: ClassifiedBorders, detail: number, geo: MapLayerGe
   };
   for (const segs of borders.ownedFront.values()) count(segs);
   if (detail > 0) count(borders.neutralEdge);
-  return layerHolds(total, game.still()) ? bandEdges(work, LIVING_BANDS) : [];
+  // Share the extra strokes across frames even when there are few visible edges.
+  return layerHolds(total, game.still() || borderStyle() !== 'classic') ? bandEdges(work, LIVING_BANDS) : [];
 }
 
 /** Repaint `rect` (device px) of {@link borderLayer} at the hologram's time now, in the
@@ -322,6 +325,9 @@ function strokeBordersIn(
   const p = geo.place;
   const place = { scale: p.scale * k, x: (p.x * tr.k + tr.tx) / scale, y: (p.y * tr.k + tr.ty) / scale };
   const box = { x: rect.x / s, y: rect.y / s, width: rect.width / s, height: rect.height / s };
-  drawLivingBorders(g, borders, palette, frame, hologramTime, box, place);
+  const painter = frontierPainter(g, borders, palette, place, {
+    x0: box.x, y0: box.y, x1: box.x + box.width, y1: box.y + box.height,
+  }, hologramTime);
+  drawLivingBorders(g, borders, palette, frame, hologramTime, box, place, painter);
   g.restore();
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createInitialState,
+  moduleValueKey,
   MS_PER_DAY,
   MS_PER_HOUR,
   type Fleet,
@@ -1225,7 +1226,11 @@ describe('resolveSplit', () => {
       steps: [
         {
           type: 'fleet.split',
-          payload: { fleetId: 'f1', take: [{ unit: 'frigate', count: 1, modules: ['railgun'] }] },
+          payload: {
+            fleetId: 'f1', take: [{
+              unit: 'frigate', count: 1, modules: ['railgun'], moduleKey: moduleValueKey({ modules: ['railgun'] }),
+            }],
+          },
         },
       ],
     });

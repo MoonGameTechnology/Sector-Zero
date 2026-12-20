@@ -1,4 +1,6 @@
-import type { GameModule, HandlerContext } from '../kernel/module';
+import { acquire, follow, registerFollow } from './movement/follow';
+import type { RadarAddress } from '../state/radarGoal';
+import type { GameModule, HandlerContext, ModuleSetupApi } from '../kernel/module';
 import type {
   Fleet,
   FleetEdge,
@@ -37,14 +39,9 @@ export type FleetCourse = (
 // флот летит своим кратчайшим путём до последнего мира перед ней и встаёт там, вместо отказа.
 // Граница прямо у старта — отказ, как без флага: лететь некуда.
 
-function cancelPursuit(h: HandlerContext, fleetId: string): void {
-  for (const hero of Object.values(h.state.heroes ?? {})) {
-    if (hero.pursuit?.fleetId === fleetId) delete hero.pursuit;
-  }
-}
-
 /** A target a `fleet.move` can aim at: a node, or a continuous point on a lane. */
 interface MovePayload {
+  follow?: string | RadarAddress;
   attackApproach?: true;
   fleetId: string;
   /** Destination node. */
@@ -513,6 +510,45 @@ export function courseBlockers(
   return [...owners];
 }
 
+function registerStop(api: ModuleSetupApi): void {
+  api.onAction('fleet.stop', (action, h) => {
+    const { fleetId } = action.payload as { fleetId?: string };
+    if (typeof fleetId !== 'string') {
+      return h.reject('E_BAD_PAYLOAD');
+    }
+    const fleet = h.state.fleets[fleetId];
+    // Absent OR not-yours → one opaque code, so a client can't enumerate ids to
+    // confirm fog-hidden enemy fleets exist (A06 — reject-code side-channel).
+    if (!fleet || fleet.owner !== action.playerId) {
+      return h.reject('E_NO_FLEET');
+    }
+    delete fleet.follow;
+    delete fleet.mergeInto;
+    const mv = fleet.movement;
+    if (fleet.battleId && fleet.resume?.ordered) {
+      delete fleet.resume;
+      return;
+    }
+    if (!mv || fleet.battleId) {
+      return h.reject('E_FLEET_BUSY'); // not under way (or in a battle) → nothing to halt
+    }
+    // HERO-CORRIDOR: остановка ПОСРЕДИ коридора запрещена тем же правилом, что и
+    // парковка цели «Курса» (targetsOf): коридор — прыжок, середины у него нет, а
+    // флот, вставший на коридорном ребре, после закрытия коридора остался бы стоять
+    // на ребре, которого в графе больше нет. Код тот же — с точки зрения игрока
+    // «здесь дороги нет»; вошёл в коридор — доезжай.
+    if (isCorridorEdge(h.state, mv.from, mv.to)) {
+      return h.reject('E_NOT_A_LANE');
+    }
+    // Park the fleet at its CURRENT continuous position on the lane — not at the
+    // next node: the shared leg interpolation, clamped to the lane interior.
+    const edge = parkOnLeg(fleet, mv, h.ctx.now);
+    // The leg's scheduled arrival is now stale; the arrival handler ignores it
+    // (its `departedAt` no longer matches this fleet's movement).
+    h.emit('fleet.parked', { fleetId, edge });
+  });
+}
+
 /**
  * Movement — a base module (docs/modulesystem.md). Turns the intent `fleet.move`
  * into a real-time journey along the lane graph: it routes with Dijkstra and
@@ -531,7 +567,7 @@ export const movementModule: GameModule = {
   // 1.7.0 — a fleet mid-landing may take a course; leaving cancels the landing.
   // 1.9.0 — `fleet.paceChanged` re-times the current leg (forced march switched in flight).
   // 1.10.0 — RALLY-2: `fleet.course` may stop at a known closed border (`stopAtBorder`).
-  version: '1.17.0',
+  version: '1.19.0',
   setup(api) {
     // Closure-scoped cache, shared across actions; keyed by `state.topology` so a
     // hero temp lane mutating `links` invalidates stale routes (see RouteCache).
@@ -557,6 +593,7 @@ export const movementModule: GameModule = {
       playerId: PlayerId,
       stopAtBorder = false,
       allowAfterBattle = false,
+      correction = false,
     ): string | null => {
       // A player can queue a course while pinned in battle. A landing does not hold the fleet (owner,
       // 2026-11-01: «отмена высадки — так же, как с погрузкой»): departure is the cancel
@@ -635,6 +672,7 @@ export const movementModule: GameModule = {
         return 'E_FLEET_IMMOBILE';
       }
       if (!fleet.movement) return null; // discovery at departure may already cancel the order
+      if (correction) return null; // Same order. Only fleet.leg needs a fresh collision window.
       h.emit('fleet.departed', {
         fleetId: fleet.id,
         from: origin,
@@ -654,8 +692,28 @@ export const movementModule: GameModule = {
       const { fleetId, playerId } = args;
       const fleet = h.state.fleets[fleetId];
       if (!fleet || fleet.owner !== playerId) return 'E_NO_FLEET';
-      return setCourse(h, fleet, args, playerId, args.stopAtBorder === true);
+      const previous = fleet.follow;
+      if (!args.attackApproach) delete fleet.follow;
+      const error = setCourse(h, fleet, args, playerId, args.stopAtBorder === true);
+      if (error && previous) fleet.follow = previous;
+      return error;
     });
+
+    registerFollow(api, (h, hunter, goal) => {
+      // Only a branching signal needs comparison. Measure reachable lane length
+      // from the hunter's current point, including any required diplomatic detour.
+      const copy = { ...hunter };
+      if (copy.movement) parkOnLeg(copy, copy.movement, h.ctx.now);
+      const aim = { fleetId: copy.id, ...goal };
+      if ('to' in goal && copy.location === goal.to) return 0;
+      const plan = planJourney(h.state, routes, copy, aim);
+      if (!plan) return Infinity;
+      if ('error' in plan) return plan.error === 'E_SAME_LOCATION' ? 0 : Infinity;
+      const legal = rightOfWayPlan(h.state, routes, copy, aim, copy.owner, plan, false, undefined, isReconFleet(copy, h.ctx.data));
+      if (typeof legal === 'string') return Infinity;
+      const { fromId, hops, startT, parkT } = legal.plan;
+      return routeTravelLength(h.state, fromId, hops, undefined, startT, parkT);
+    }, (h, f, goal) => setCourse(h, f, { fleetId: f.id, ...goal, attackApproach: true }, f.owner, false, false, true));
 
     api.onAction('fleet.move', (action, h) => {
       const payload = action.payload as Partial<MovePayload>;
@@ -668,46 +726,22 @@ export const movementModule: GameModule = {
       if (!fleet || fleet.owner !== action.playerId) {
         return h.reject('E_NO_FLEET');
       }
-      cancelPursuit(h, fleet.id);
-      const err = setCourse(h, fleet, payload as MovePayload, action.playerId, false, true);
+      delete fleet.follow;
+      delete fleet.mergeInto;
+      let aim = payload as MovePayload;
+      if (payload.follow !== undefined) {
+        if (payload.attackApproach !== true) return h.reject('E_BAD_PAYLOAD');
+        const contact = acquire(h, fleet, payload.follow);
+        if (!contact) return h.reject('E_NO_FLEET');
+        // A forged or stale waypoint cannot steer a boosted fleet elsewhere.
+        aim = { fleetId: fleet.id, ...contact.goal, attackApproach: true };
+        follow(h, fleet, contact);
+      }
+      const err = setCourse(h, fleet, aim, action.playerId, false, true);
       if (err !== null) return h.reject(err);
     });
 
-    api.onAction('fleet.stop', (action, h) => {
-      const { fleetId } = action.payload as { fleetId?: string };
-      if (typeof fleetId !== 'string') {
-        return h.reject('E_BAD_PAYLOAD');
-      }
-      const fleet = h.state.fleets[fleetId];
-      // Absent OR not-yours → one opaque code, so a client can't enumerate ids to
-      // confirm fog-hidden enemy fleets exist (A06 — reject-code side-channel).
-      if (!fleet || fleet.owner !== action.playerId) {
-        return h.reject('E_NO_FLEET');
-      }
-      cancelPursuit(h, fleet.id);
-      const mv = fleet.movement;
-      if (fleet.battleId && fleet.resume?.ordered) {
-        delete fleet.resume;
-        return;
-      }
-      if (!mv || fleet.battleId) {
-        return h.reject('E_FLEET_BUSY'); // not under way (or in a battle) → nothing to halt
-      }
-      // HERO-CORRIDOR: остановка ПОСРЕДИ коридора запрещена тем же правилом, что и
-      // парковка цели «Курса» (targetsOf): коридор — прыжок, середины у него нет, а
-      // флот, вставший на коридорном ребре, после закрытия коридора остался бы стоять
-      // на ребре, которого в графе больше нет. Код тот же — с точки зрения игрока
-      // «здесь дороги нет»; вошёл в коридор — доезжай.
-      if (isCorridorEdge(h.state, mv.from, mv.to)) {
-        return h.reject('E_NOT_A_LANE');
-      }
-      // Park the fleet at its CURRENT continuous position on the lane — not at the
-      // next node: the shared leg interpolation, clamped to the lane interior.
-      const edge = parkOnLeg(fleet, mv, h.ctx.now);
-      // The leg's scheduled arrival is now stale; the arrival handler ignores it
-      // (its `departedAt` no longer matches this fleet's movement).
-      h.emit('fleet.parked', { fleetId, edge });
-    });
+    registerStop(api);
 
     // Split under way: each half flies the rest of its leg at its own speed.
     api.on('fleet.split', (event, h) => {
@@ -815,16 +849,16 @@ export const movementModule: GameModule = {
       fleet.movement = null;
 
       if (remaining.length === 0) {
-        h.emit('fleet.arrived', { fleetId, at }); // final destination (a node)
+        h.emit('fleet.arrived', { fleetId, at, from: mv.from }); // final destination (a node)
       } else if (haltAtBorder(h, fleet, at, remaining[0]!, legEndT(h.state, at, remaining[0]!, remaining[1], 0, parkT))) {
         // FOG-LEAK: the road on crosses a closed border — the journey ends HERE, so this
         // world is an arrival (collisions, capture, merges), not a transit.
-        h.emit('fleet.arrived', { fleetId, at });
+        h.emit('fleet.arrived', { fleetId, at, from: mv.from });
       } else {
         // Intermediate hop: announce for collision checks, then continue. If a
         // collision starts a battle, it nulls this fleet's movement and this
         // next leg's scheduled arrival is ignored.
-        h.emit('fleet.transit', { fleetId, at });
+        h.emit('fleet.transit', { fleetId, at, from: mv.from });
         if (!fleet.battleId && !beginLeg(h, fleet, at, remaining, 0, parkT, mv.attackApproach)) {
           h.emit('fleet.stranded', { fleetId, at });
         }

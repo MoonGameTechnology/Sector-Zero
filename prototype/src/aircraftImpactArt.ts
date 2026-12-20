@@ -33,7 +33,7 @@ export function paintWingHit(g: CanvasRenderingContext2D, hit: WingHit, from: Po
     g.stroke();
   }
   const age = (t - (from && motion ? 0.22 : 0)) / (from && motion ? 0.78 : 1);
-  if (age >= 0) {
+  if (age >= 0 || (hit.downed && !from)) {
     g.translate(to.x, to.y);
     g.rotate(hit.heading);
     const glyphs = Math.min(MAX_LOSS_GLYPHS, Math.max(1, hit.downed));
@@ -48,11 +48,12 @@ export function paintWingHit(g: CanvasRenderingContext2D, hit: WingHit, from: Po
         g.rotate(Math.PI / 2);
         g.scale(part.scale * 0.68, part.scale * 0.68);
         g.translate(-12, -12);
-        g.fillStyle = '#ffa454';
+        g.fillStyle = age < 0 ? '#ff615c' : '#ffa454';
         g.strokeStyle = '#fff0bd';
         drawShipShape(g, hit.shapes[i] ?? 'fighter', false);
         g.restore();
       }
+      if (age < 0) { g.restore(); continue; }
       g.strokeStyle = hit.downed ? '#ffad57' : '#ffe4aa';
       g.lineWidth = 1.4;
       for (let j = 0; j < (hit.downed ? 5 : 3); j++) {

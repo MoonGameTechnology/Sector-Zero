@@ -256,7 +256,7 @@ function polyMeets(
   );
 }
 
-function segmentMeets(
+export function segmentMeets(
   sg: BorderSegment,
   view: TerritoryView,
   pad: number,
@@ -372,8 +372,8 @@ function strokeRuns(
 }
 
 /** Stroke classified borders: same-owner inner hairlines, neutral divisions and glowing
- *  owner frontiers. The political STYLES live here and only here, so the baked
- *  map and the living border cannot drift apart in colour or weight.
+ *  owner frontiers. The baked and live layers use the same classic strokes. Only the
+ *  owner frontier can be replaced by a painter using the layer's point projection.
  *
  *  `at` moves every point (omit — they stay put), `keep` drops a segment before it costs
  *  anything (omit — all are drawn). Each class is laid out once as polylines and stroked
@@ -384,6 +384,7 @@ export function strokeBorders(
   palette: Pick<TerritoryPalette, 'ownerColor' | 'hideOwnedInner' | 'provinceDetail'>,
   at?: BorderProjection,
   keep?: (seg: BorderSegment) => boolean,
+  paintFrontiers?: (project: BorderProjection) => void,
 ): void {
   const detail = palette.provinceDetail ?? 1;
   const { ownedFront, ownedInner, neutralEdge } = borders;
@@ -395,6 +396,11 @@ export function strokeBorders(
       strokeRuns(g, 0, layRuns(segs, at, keep, 0), rgba(palette.ownerColor(owner), 0.3 * detail), 0.65); // inner hairlines
   }
   if (detail > 0) strokeRuns(g, 0, layRuns(neutralEdge, at, keep, 0), rgba('#5fb0c5', 0.55 * detail), 0.75);
+  if (paintFrontiers && at) {
+    paintFrontiers(at);
+    g.restore();
+    return;
+  }
   // Every owner's frontier is laid out before any is stroked: all the glows go under all the
   // crisp lines, so where two frontiers meet neither glow veils the other's line.
   const fronts: Array<[string, number, number]> = [];
@@ -417,6 +423,8 @@ export type BorderSegment = [number, number, number, number];
 export interface ClassifiedBorders {
   /** Empire frontiers, per owner — the glowing outer border (each side glows). */
   ownedFront: Map<string, BorderSegment[]>;
+  /** Map rim segments complete a clip mask only. They are never frontier strokes. */
+  ownedRim?: Map<string, BorderSegment[]>;
   /** Same-owner province divisions, per owner — faint inner hairlines, deduped
    *  (`idx < t` keeps one of the two coincident edges). */
   ownedInner: Map<string, BorderSegment[]>;
@@ -439,6 +447,7 @@ export function classifyBorders(
   seeds: readonly TerritorySeed[],
 ): ClassifiedBorders {
   const ownedFront = new Map<string, BorderSegment[]>();
+  const ownedRim = new Map<string, BorderSegment[]>();
   const ownedInner = new Map<string, BorderSegment[]>();
   const neutralEdge: BorderSegment[] = [];
   const bucket = (m: Map<string, BorderSegment[]>, key: string): BorderSegment[] => {
@@ -451,11 +460,12 @@ export function classifyBorders(
     const m = poly.length;
     for (let k = 0; k < m; k++) {
       const t = tags[k]!;
-      if (t === BOUNDARY) continue; // the map's own edge, see above
       const p0 = poly[k]!;
       const p1 = poly[(k + 1) % m]!;
       const seg: BorderSegment = [p0[0], p0[1], p1[0], p1[1]];
-      if (owner !== null && seeds[t]!.owner === owner) {
+      if (t === BOUNDARY) {
+        if (owner !== null) bucket(ownedRim, owner).push(seg);
+      } else if (owner !== null && seeds[t]!.owner === owner) {
         if (idx < t) bucket(ownedInner, owner).push(seg); // same empire, draw once
       } else if (owner !== null) {
         bucket(ownedFront, owner).push(seg); // empire frontier (each side glows)
@@ -464,5 +474,5 @@ export function classifyBorders(
       }
     }
   }
-  return { ownedFront, ownedInner, neutralEdge };
+  return { ownedFront, ownedRim, ownedInner, neutralEdge };
 }

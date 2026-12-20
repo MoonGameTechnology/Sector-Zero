@@ -34,6 +34,7 @@ function idleAt(h: HandlerContext, f: Fleet, at: string): boolean {
     !f.battleId &&
     !f.assaultLanding &&
     !f.mergeInto &&
+    !f.follow &&
     !h.state.orders?.[f.id] &&
     !emplacedFleet(h, f) &&
     !isMineFleet(f, h.ctx.data)
@@ -44,7 +45,7 @@ export const autoMergeModule: GameModule = {
   id: 'auto-merge',
   // 1.0.1: merged fleets retain bombardment and auto-assault orders.
   // 1.0.2: слияние сохраняет часы кораблей и поздний срок залпа (`inheritFleetClocks`).
-  version: '1.0.2',
+  version: '1.0.3',
   setup(api) {
     api.on('fleet.arrived', (event, h) => {
       const p = event.payload as { fleetId?: unknown; at?: unknown };

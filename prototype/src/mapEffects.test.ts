@@ -16,7 +16,7 @@ import { rgba } from '../../packages/client/src/holoDraw';
 import { toBake } from '../../decisions/mapLayerView';
 import { LANDING_FLASH_MS, landingBurst } from '../../decisions/troopTransferEffects';
 import { AA_SHOTS_MAX } from './fireEffects';
-import { FLAK_LIFE_MS, flakBurstRadius, flakDashOffset, flakLook, type FlakTier } from './flakTiers';
+import { FLAK_LIFE_MS, INTERCEPT_ARRIVAL, flakBurstRadius, flakDashOffset, flakLook, type FlakTier } from './flakTiers';
 import { fadeOf, growRadius, noticeRing, waveRadius } from './flashFx';
 
 interface Call {
@@ -104,6 +104,7 @@ async function boot() {
   camera.frameMap(nodes);
   camera.setView({ scale: 1, x: 0, y: 0 });
   const palette = await import('./mapPalette');
+  vi.spyOn(palette, 'blitGlow').mockImplementation(() => {});
   palette.initMapPalette({ world: () => env.world, me: () => 'p1', ctx: () => frame.ctx, dpr: () => 1 } as never);
   const fx = await import('./mapEffects');
   const sound = vi.fn();
@@ -133,7 +134,7 @@ describe('REFM-234 — залпы огня', () => {
     for (const [tier, destroyed] of [['pointDefense', false], ['missileDefense', false], ['missileDefense', true]] as const) {
       fx.addFlak({ tier, from: home.position, to: next.position, at: env.now, destroyed });
       fx.drawFlak(); fx.drawFlak();
-      env.now += 400;
+      env.now += FLAK_LIFE_MS * INTERCEPT_ARRIVAL + 1;
       fx.drawFlak(); fx.drawFlak();
       fx.clearFlak();
     }
@@ -145,19 +146,79 @@ describe('REFM-234 — залпы огня', () => {
   it.each([false, true])('ПРО сначала летит и только потом вспыхивает; кольцо при уничтожении=%s', async destroyed => {
     const { fx, env, frame, home, next } = await boot();
     fx.addFlak({ tier: 'missileDefense', from: home.position, to: next.position, at: env.now, destroyed });
-    env.now += 100;
+    const arrival = INTERCEPT_ARRIVAL * FLAK_LIFE_MS;
+    env.now += arrival * 0.75;
     fx.drawFlak();
-    expect(frame.named('stroke')).toHaveLength(1);
-    expect(frame.named('arc')).toHaveLength(0);
+    // Four lock arcs and a curved trail before contact, no detonation.
+    expect(frame.named('arc').filter(c => c.args[2] === 13)).toHaveLength(4);
+    expect(frame.named('lineTo').length).toBeGreaterThan(10);
     frame.calls.length = 0;
-    env.now += 350;
+    env.now += arrival * 0.25 + 30;
     fx.drawFlak();
-    expect(frame.named('arc')).toHaveLength(destroyed ? 2 : 1);
+    expect(frame.named('arc').filter(c => (c.args[2] as number) > 5)).toHaveLength(destroyed ? 1 : 0);
+  });
+
+  it('ПВО чередует две точки выстрела, ПКО заряжается и выпускает два кольца', async () => {
+    const { fx, env, frame, home, next } = await boot();
+    const shot = { from: home.position, to: next.position, at: env.now };
+    fx.addFlak({ ...shot, tier: 'pointDefense' });
+    env.now += 120;
+    fx.drawFlak();
+    const heads = frame.named('stroke').filter(c => c.stroke === '#ecfff7' && c.width === 1.42);
+    expect(heads).toHaveLength(3);
+    fx.clearFlak();
+    frame.calls.length = 0;
+    fx.addFlak({ ...shot, tier: 'orbital', at: env.now });
+    env.now += 105;
+    fx.drawFlak();
+    expect(frame.named('arc').some(c => c.args[2] === 15)).toBe(true);
+    expect(frame.named('ellipse')).toHaveLength(0);
+    frame.calls.length = 0;
+    env.now += 270;
+    fx.drawFlak();
+    expect(frame.named('ellipse')).toHaveLength(3);
+  });
+
+  it('ПКО следует за значком на орбите, но не за скрытым или ушедшим флотом', async () => {
+    const { fx, env, frame, home, next, at } = await boot();
+    const f = Object.values(env.world.fleets)[0]!;
+    f.location = home.id;
+    f.movement = null;
+    const visible = vi.spyOn(await import('./mapFog'), 'fleetSeen').mockReturnValue(true);
+    const anchor = vi.spyOn(await import('./fleetGeometry'), 'fleetAnchor');
+    const center = at(home.position);
+    fx.addFlak({ from: home.position, to: home.position, targetFleetId: f.id, tier: 'orbital', at: env.now, hit: 'shield' });
+    env.now += 480;
+    for (const dy of [21, 33]) {
+      anchor.mockReturnValue({ x: center.x, y: center.y + dy, ang: 0 });
+      frame.calls.length = 0;
+      fx.drawFlak();
+      expect(frame.named('arc').find(c => c.stroke === '#6ac9ff')?.args.slice(0, 2)).toEqual([center.x, center.y + dy]);
+      env.now += 20;
+    }
+    anchor.mockClear();
+    visible.mockReturnValue(false);
+    fx.drawFlak();
+    visible.mockReturnValue(true);
+    f.location = next.id;
+    fx.drawFlak();
+    expect(anchor).not.toHaveBeenCalled();
+  });
+
+  it('при отключённом движении остаётся только короткая отметка залпа', async () => {
+    const { fx, env, frame, home, next } = await boot();
+    (await import('./graphicsPrefs')).setMotion(false);
+    fx.addFlak({ from: home.position, to: next.position, at: env.now, tier: 'orbital' });
+    env.now += 105;
+    fx.drawFlak();
+    expect(frame.named('ellipse')).toHaveLength(0);
+    expect(frame.named('arc')).toHaveLength(1);
+    expect(frame.named('lineTo')).toHaveLength(0);
   });
 
   it('залп: трасса от источника к цели видом своего тира и вспышка у цели; погасший уходит из очереди', async () => {
     const { fx, env, frame, home, next, at } = await boot();
-    for (const tier of ['orbital', 'close', 'intercept', 'pointDefense', 'strike'] as FlakTier[]) {
+    for (const tier of ['close', 'intercept', 'strike'] as FlakTier[]) {
       frame.calls.length = 0;
       fx.addFlak({ from: { ...home.position }, to: { ...next.position }, at: env.now, tier });
       env.now += FLAK_LIFE_MS / 2; // середина жизни
@@ -187,7 +248,7 @@ describe('REFM-234 — залпы огня', () => {
     fx.drawFlak();
     expect(frame.named('stroke')).toHaveLength(0);
     expect(fx.aaShots).toHaveLength(1);
-    fx.addFlak({ from: FAR, to: { ...home.position }, at: env.now, tier: 'orbital' });
+    fx.addFlak({ from: FAR, to: { ...home.position }, at: env.now, tier: 'close' });
     fx.drawFlak();
     expect(frame.named('stroke')).toHaveLength(1);
   });

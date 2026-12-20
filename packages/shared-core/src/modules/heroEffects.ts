@@ -15,70 +15,53 @@ import { castPursuit, registerPursuit } from './hero/pursuit';
 import { hoursToMs } from '../action/types';
 import type { GameModule, HandlerContext } from '../kernel/module';
 import type { PlanetId } from '../state/gameState';
-import { heroNode } from '../state/heroes';
+import { auraRecipientPosition, heroCapital, heroPosition } from '../state/heroes';
+import { trulyClosed, knownClosed } from '../state/rightOfWay';
 import { distance } from '../state/route';
 import { isAllied, isHostile, type DamageHookArgs } from '../util/combat';
 import type { HeroEffect } from './hero';
 
 const num = (v: unknown): number => (typeof v === 'number' ? v : 0);
 
-/**
- * `recall` — instantly bring the hero's ship home to its capital (`Hero.home`, the
- * respawn anchor). A teleport by design: it bypasses travel (like spawn/respawn, which
- * also set a fleet's node directly). Range-0 / untargeted; the 24h cooldown is the cost.
- */
-const recall: HeroEffect = ({ heroId, hero, owner }, h) => {
-  const fleetId = hero.fleetId;
-  const fleet = fleetId !== undefined ? h.state.fleets[fleetId] : undefined;
-  if (!fleet) return h.reject('E_HERO_NOT_DEPLOYED'); // nothing to recall (a reserve hero)
-  // Can't warp a ship out of an active fight — that would need combat-side surgery.
-  if (fleet.battleId != null && h.state.battles[fleet.battleId]) {
-    return h.reject('E_FLEET_BUSY');
+
+/** Instant travel skips the road, not the departure and arrival rules. A hidden
+ * closed border must not disclose its owner in a map prompt. */
+function relocate(args: Parameters<HeroEffect>[0], h: HandlerContext, to: PlanetId, event: 'hero.jumped' | 'hero.recalled') {
+  const { hero, heroId, owner } = args;
+  const fleet = hero.fleetId ? h.state.fleets[hero.fleetId] : undefined;
+  if (!fleet || fleet.owner !== owner) return h.reject('E_HERO_NOT_DEPLOYED');
+  if (fleet.battleId && h.state.battles[fleet.battleId]) return h.reject('E_FLEET_BUSY');
+  if (fleet.location === to && !fleet.movement && !fleet.edge) return h.reject('E_SAME_LOCATION');
+  if (trulyClosed(h.state, owner, to)) {
+    return h.reject(knownClosed(h.state, owner, to) ? 'E_NO_RIGHT_OF_WAY' : 'E_WRONG_SECTOR');
   }
-  const home = hero.home;
-  if (home === undefined || !h.state.planets[home]) return h.reject('E_NO_CAPITAL');
-  // Already parked idle at the capital → no-op; reject so the cooldown isn't wasted.
-  if (fleet.location === home && fleet.movement == null && fleet.edge == null) {
-    return h.reject('E_SAME_LOCATION');
-  }
-  fleet.location = home;
+  const fleetId = fleet.id;
+  const from = fleet.location ?? fleet.movement?.from ?? fleet.edge?.from ?? null;
+  delete fleet.follow;
+  delete fleet.resume;
+  delete fleet.mergeInto;
+  delete fleet.bombardNextAt;
+  fleet.bombarding = false;
+  fleet.location = to;
   fleet.movement = null;
-  fleet.edge = null; // clear any parked-on-lane state (edge is only valid while unlocated)
-  hero.location = home; // the hero's node memory follows its ship (HERO-2)
-  h.emit('hero.recalled', { owner, heroId, fleetId, to: home });
+  fleet.edge = null;
+  fleet.orbit = 'near';
+  hero.location = to;
+  h.emit('fleet.departed', { fleetId, from, to, path: [to] });
+  h.emit(event, { owner, heroId, fleetId, to });
+  h.emit('fleet.arrived', { fleetId, at: to });
+}
+
+const recall: HeroEffect = (args, h) => {
+  const home = heroCapital(h.state, args.hero);
+  if (!home) return h.reject('E_NO_CAPITAL');
+  relocate(args, h, home, 'hero.recalled');
 };
 
-/**
- * `jump` — instantly move the hero's ship (and everything it carries) to a node the
- * dispatcher already validated as in-range. `recall` with a target, and deliberately
- * nothing more: the generic gate has proven `target` exists and lies within the
- * ability's `range` of the hero's node, so the only work here is the transfer plus the
- * two refusals a teleport must keep — you cannot warp out of a fight, and warping onto
- * the spot you already idle on would burn the cooldown for nothing.
- *
- * Ranged (`range > 0` in the catalogue), untargetable otherwise; the long cooldown is
- * the cost. It jumps THROUGH fog on purpose: no other ability asks whether the player
- * can see its target, and adding that question here would need a second, per-viewer
- * notion of "visible" inside the reducer, which the core does not have.
- */
-const jump: HeroEffect = ({ heroId, hero, owner, target }, h) => {
-  // The range gate guarantees a valid in-range node for a ranged ability; guard anyway.
-  if (typeof target !== 'string' || !h.state.planets[target]) return h.reject('E_BAD_PAYLOAD');
-  const fleetId = hero.fleetId;
-  const fleet = fleetId !== undefined ? h.state.fleets[fleetId] : undefined;
-  if (!fleet) return h.reject('E_HERO_NOT_DEPLOYED'); // nothing to move (a reserve hero)
-  if (fleet.battleId != null && h.state.battles[fleet.battleId]) {
-    return h.reject('E_FLEET_BUSY');
-  }
-  // Already parked idle on the target → no-op; reject so the cooldown isn't wasted.
-  if (fleet.location === target && fleet.movement == null && fleet.edge == null) {
-    return h.reject('E_SAME_LOCATION');
-  }
-  fleet.location = target;
-  fleet.movement = null;
-  fleet.edge = null; // clear any parked-on-lane state (edge is only valid while unlocated)
-  hero.location = target; // the hero's node memory follows its ship (HERO-2)
-  h.emit('hero.jumped', { owner, heroId, fleetId, to: target });
+const jump: HeroEffect = (args, h) => {
+  const to = args.target;
+  if (typeof to !== 'string' || !h.state.planets[to]) return h.reject('E_BAD_PAYLOAD');
+  relocate(args, h, to, 'hero.jumped');
 };
 
 /**
@@ -144,11 +127,11 @@ const aura: HeroEffect = ({ heroId, hero, params, owner }, h) => {
  *  HERO-5 `passiveBonus` but for the time-boxed `hero.effect.aura` buffs (`until > now`,
  *  hero within the aura's `radius` of the battle node). Deterministic (insertion order,
  *  addition); expired auras and hero-less matches contribute nothing. */
-function auraBonus(h: HandlerContext, owner: string, at: PlanetId, side: 'attack' | 'defense'): number {
+function auraBonus(h: HandlerContext, owner: string, at: PlanetId, fleetId: string, side: 'attack' | 'defense'): number {
   const heroes = h.state.heroes;
   if (heroes === undefined) return 0;
-  const here = h.state.planets[at]?.position;
-  if (here === undefined) return 0;
+  const here = auraRecipientPosition(h.state, at, h.ctx.now, fleetId);
+  if (!here) return 0;
   const now = h.ctx.now;
   let total = 0;
   // Deployed heroes with an aura only, mirroring passiveBonus (bughunt BF-24) — picked
@@ -163,8 +146,8 @@ function auraBonus(h: HandlerContext, owner: string, at: PlanetId, side: 'attack
   for (const id of casting.sort()) {
     const hero = heroes[id]!;
     const auras = hero.activeAuras!;
-    const node = h.state.planets[heroNode(h.state, hero)]?.position;
-    if (node === undefined) continue;
+    const node = heroPosition(h.state, hero, now);
+    if (!node) continue;
     const d = distance(node, here);
     for (const a of auras) {
       if ((a.defensive ? 'defense' : 'attack') === side && a.until > now && d <= a.radius) total += a.bonus;
@@ -262,7 +245,7 @@ function revealZoneFactor(h: HandlerContext, taking: string, at: PlanetId): numb
 
 export const heroEffectsModule: GameModule = {
   id: 'heroEffects',
-  version: '1.5.0', // Legendary interception course.
+  version: '1.7.0', // Interception is activated separately from attack orders.
   setup(api) {
     registerPursuit(api);
     api.provideCapability<HeroEffect>('hero.effect.pursuit', castPursuit);
@@ -276,12 +259,12 @@ export const heroEffectsModule: GameModule = {
     api.hook<number>('combat.damage.parallel', (points, args, h) => {
       const { attacker, attackerFleet, location } = (args ?? {}) as DamageHookArgs;
       if (!attackerFleet || !attacker || !location) return points;
-      return points + auraBonus(h, attacker, location, 'attack');
+      return points + auraBonus(h, attacker, location, attackerFleet, 'attack');
     });
     api.hook<number>('combat.mitigation', (points, args, h) => {
       const { defender, defenderFleet, location } = (args ?? {}) as DamageHookArgs;
       if (!defenderFleet || !defender || !location) return points;
-      return points + auraBonus(h, defender, location, 'defense');
+      return points + auraBonus(h, defender, location, defenderFleet, 'defense');
     });
 
     // PSI-LADDER → `combat.damage`, keyed off the side TAKING the hit (`args.defender`)

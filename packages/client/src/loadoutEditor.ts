@@ -23,6 +23,7 @@ import type {
 import {
   canEquip,
   effectiveStats,
+  stackRadarRange,
   loadoutBays,
   loadoutCost,
   matchCost,
@@ -262,20 +263,17 @@ function buildModel(
   const base = effectiveStats(def, {}, data);
   // Stars and raised rarity multiply the modules' own contribution, exactly as on the built
   // stack (the core stamps the same snapshot on it), so the preview is what the ship carries.
-  const eff = effectiveStats(
-    def,
-    {
-      modules,
-      ...(boosts.moduleStars ? { moduleStars: { ...boosts.moduleStars } } : {}),
-      ...(boosts.moduleRarity ? { moduleRarity: { ...boosts.moduleRarity } } : {}),
-    },
-    data,
-  );
+  const stack = {
+    modules,
+    ...(boosts.moduleStars ? { moduleStars: { ...boosts.moduleStars } } : {}),
+    ...(boosts.moduleRarity ? { moduleRarity: { ...boosts.moduleRarity } } : {}),
+  };
+  const eff = effectiveStats(def, stack, data);
   const preview: LoadoutStatLine[] = [];
   for (const stat of PREVIEW_STATS) {
     if (def.domain === 'ground' && stat === 'speed') continue;
-    const b = base[stat] ?? 0;
-    const e = eff[stat] ?? 0;
+    const b = stat === 'radarRange' ? stackRadarRange(def, {}, data) : base[stat] ?? 0;
+    const e = stat === 'radarRange' ? stackRadarRange(def, stack, data) : eff[stat] ?? 0;
     if (ALWAYS_SHOWN.has(stat) || b !== 0 || e !== b) {
       preview.push({ stat, label: STAT_LABELS[stat] ?? stat, base: b, effective: e, delta: e - b });
     }

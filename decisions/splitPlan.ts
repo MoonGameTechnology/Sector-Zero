@@ -33,6 +33,11 @@
  *    перегруз, как бросить десант. Без них кнопка горела, а сервер отвечал отказом.
  */
 
+import type { GameData } from '../packages/shared-core/src/data/schemas';
+import { effectiveStats } from '../packages/shared-core/src/util/loadout';
+import { loadoutKey, moduleValueKey } from '../packages/shared-core/src/util/stacks';
+import type { UnitStack } from '../packages/shared-core/src/state/unitStack';
+
 /** Стопка кораблей одного типа в составе флота. */
 export interface UnitStackLike {
   unit: string;
@@ -91,14 +96,12 @@ export function canConfirm(takeTotal: number, total: number): boolean {
 
 // --- Стеки как адреса отбора (FSPLIT-1/2) -----------------------------------------
 
-/** Канонический ключ лоадаута: набор, а не список (порядок модулей ничего не значит). */
-export function loadoutKey(modules?: readonly string[]): string {
-  if (!modules || modules.length === 0) return '';
-  return [...modules].sort().join(',');
-}
+export { loadoutKey };
+
+type ModuleSnapshot = Pick<UnitStack, 'moduleStars' | 'moduleRarity'>;
 
 /** Строка отбора: конкретный стек флота — корабли или десант в трюме. */
-export interface SplitSlot {
+export interface SplitSlot extends ModuleSnapshot {
   /** Адрес строки: `юнит|лоадаут`. Совпадающие стеки складываются в один слот. */
   key: string;
   unit: string;
@@ -110,7 +113,7 @@ export interface SplitSlot {
 }
 
 /** Стопка с лоадаутом — то, из чего состоит живой флот. */
-export interface LoadoutStackLike extends UnitStackLike {
+export interface LoadoutStackLike extends UnitStackLike, ModuleSnapshot {
   modules?: readonly string[];
   heroId?: string;
 }
@@ -125,22 +128,35 @@ export function splitSlots(
 ): SplitSlot[] {
   const out: SplitSlot[] = [];
   const at = new Map<string, SplitSlot>();
-  const add = (kind: 'ship' | 'landing', unit: string, count: number, modules?: readonly string[], heroId?: string) => {
-    const key = `${kind}:${unit}|${loadoutKey(modules)}${heroId ? `|hero:${heroId}` : ''}`;
+  const add = (kind: 'ship' | 'landing', { unit, count, modules, heroId, moduleStars, moduleRarity }: LoadoutStackLike) => {
+    const gear: Pick<SplitSlot, 'modules' | 'moduleStars' | 'moduleRarity'> = {};
+    if (modules?.length) gear.modules = [...modules];
+    if (moduleStars) gear.moduleStars = moduleStars;
+    if (moduleRarity) gear.moduleRarity = moduleRarity;
+    const graded = modules?.some(id => moduleStars?.[id] || moduleRarity?.[id]);
+    const equipment = graded ? moduleValueKey(gear) : loadoutKey(modules);
+    const key = `${kind}:${unit}|${equipment}${heroId ? `|hero:${heroId}` : ''}`;
     const seen = at.get(key);
     if (seen) {
       seen.have += count;
       return;
     }
-    const slot: SplitSlot = { key, unit, have: count, kind };
-    if (modules && modules.length > 0) slot.modules = [...modules];
+    const slot: SplitSlot = { key, unit, have: count, kind, ...gear };
     if (kind === 'ship' && (heroId || fixed(unit))) slot.fixed = true;
     at.set(key, slot);
     out.push(slot);
   };
-  for (const st of units) add('ship', st.unit, st.count, st.modules, st.heroId);
-  for (const st of landing) add('landing', st.unit, st.count);
+  for (const st of units) add('ship', st);
+  for (const st of landing) add('landing', { unit: st.unit, count: st.count });
   return out;
+}
+
+/** Пустой массив выбирает голый корпус. Без modules старые приказы выбирают любой. */
+export function splitShipTake(slot: SplitSlot, count: number) {
+  return {
+    unit: slot.unit, count, modules: [...(slot.modules ?? [])],
+    ...(slot.modules?.length ? { moduleKey: moduleValueKey(slot) } : {}),
+  };
 }
 
 /** Пересчёт отбора под живые слоты (правило 1): исчезнувший стек уходит и из отбора. */
@@ -193,7 +209,7 @@ export interface CargoSplit {
 export function cargoSplit(
   slots: readonly SplitSlot[],
   take: Readonly<Record<string, number>>,
-  capacity: (unit: string, modules?: readonly string[]) => number,
+  capacity: (unit: string, modules: readonly string[] | undefined, slot: SplitSlot) => number,
   size: (unit: string) => number,
   keptMachines = 0,
 ): CargoSplit {
@@ -205,8 +221,9 @@ export function cargoSplit(
     const tk = clampTake(take[slot.key] ?? 0, takeable(slot));
     const stay = slot.have - tk;
     if (slot.kind === 'ship') {
-      takenCapacity += tk * capacity(slot.unit, slot.modules);
-      keptCapacity += stay * capacity(slot.unit, slot.modules);
+      const places = capacity(slot.unit, slot.modules, slot);
+      takenCapacity += tk * places;
+      keptCapacity += stay * places;
     } else {
       takenUsed += tk * size(slot.unit);
       keptUsed += stay * size(slot.unit);
@@ -220,6 +237,19 @@ export function cargoSplit(
     keptMachines,
     fits: takenUsed <= takenCapacity && keptUsed <= keptCapacity,
   };
+}
+
+/** Оба клиента проверяют трюм по снимку оснащения корабля, включая прокачку. */
+export function fleetSplitCargo(
+  slots: readonly SplitSlot[],
+  take: Readonly<Record<string, number>>,
+  data: GameData,
+  keptMachines: number,
+): CargoSplit {
+  return cargoSplit(slots, take, (unit, _modules, slot) => {
+    const def = data.units[unit];
+    return def ? effectiveStats(def, slot, data).cargoCapacity ?? 0 : 0;
+  }, unit => data.units[unit]?.stats.cargoSize ?? 1, keptMachines);
 }
 
 /** Можно ли подтверждать раскол: корабли делятся честно (правила 3–4) И десант влезает

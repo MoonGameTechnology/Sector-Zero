@@ -60,7 +60,7 @@ export function splitDialogLives(i: SplitLifeInput): boolean {
 }
 
 /** Одна строка отбора: сколько есть, сколько уводим, сколько останется (правило 5). */
-export interface SplitRow {
+export interface SplitRow extends Pick<SplitSlot, 'moduleStars' | 'moduleRarity'> {
   /** Адрес строки — ключ стека, а не имя типа (правило 5). */
   key: string;
   unit: string;
@@ -84,6 +84,8 @@ export function splitRows(
       key: slot.key,
       unit: slot.unit,
       ...(slot.modules ? { modules: [...slot.modules] } : {}),
+      ...(slot.moduleStars ? { moduleStars: slot.moduleStars } : {}),
+      ...(slot.moduleRarity ? { moduleRarity: slot.moduleRarity } : {}),
       kind: slot.kind,
       have: slot.have,
       take: tk,
@@ -115,7 +117,12 @@ function rowHtml(r: SplitRow, hooks: SplitDialogHooks): string {
   const mods =
     r.modules && r.modules.length > 0
       ? `<span class="smods">${r.modules
-          .map((m) => `<span class="smod">${esc(hooks.moduleName(m))}</span>`)
+          .map((m) => {
+            const stars = r.moduleStars?.[m];
+            const rarity = r.moduleRarity?.[m];
+            const grade = rarity ? ` · ${t(`rarity.${rarity}`)}` : '';
+            return `<span class="smod">${esc(hooks.moduleName(m) + (stars ? ` ★${stars}` : '') + grade)}</span>`;
+          })
           .join('')}</span>`
       : '';
   if (r.fixed) {

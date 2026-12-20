@@ -20,7 +20,8 @@ export function haloText(cx: CanvasRenderingContext2D, text: string, x: number, 
   cx.fillText(text, x, y);
 }
 
-export function drawWorldLabel(cx: CanvasRenderingContext2D, id: string, text: string, x: number, y: number): void {
+export function drawWorldLabel(cx: CanvasRenderingContext2D, id: string, text: string, x: number, y: number, centered = false): void {
+  if (centered) x -= cx.measureText(text).width / 2;
   haloText(cx, text, x, y);
   reserveFlightLabelSpace(cx, text, x, y);
   if (strikeAim?.missile) aimLabels.push({ id, x, y, width: cx.measureText(text).width });

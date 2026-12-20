@@ -36,7 +36,7 @@ import { combatantKey, shipsEngaged } from '../state/battle';
 import { orderBattleAttack } from '../util/battleClocks';
 import { isHostile, ownFleet } from '../util/combat';
 import { fleetForOrder, garrisonUnderAssault, nextFleetSeq } from '../util/fleet';
-import { sumUnitStat, takeFromStacks, loadoutKey } from '../util/stacks';
+import { sumUnitStat, takeFromStacks, loadoutKey, moduleValueKey } from '../util/stacks';
 import { emplacedFleet, fuseFleets, inheritFleetClocks } from '../util/fleetMerge';
 import { hangarSize, strikesReserved, aircraftLoadingPlaces } from '../state/shuttle';
 import { isMineFleet, isMissileFleet } from '../state/minefields';
@@ -44,9 +44,11 @@ import { isVisibleTo } from '../state/visibility';
 import type { BattlePullIn } from './combat';
 
 /** Split selection addresses a hull and optional loadout; hero identity is checked separately. */
-function splitMatches(stack: UnitStack, unit: string, modules?: readonly string[]): boolean {
+type SplitRequest = { unit: string; count: number; modules?: string[]; moduleKey?: string };
+function splitMatches(stack: UnitStack, { unit, modules, moduleKey }: SplitRequest): boolean {
   return stack.unit === unit &&
-    (modules === undefined || loadoutKey(stack.modules) === loadoutKey(modules));
+    (modules === undefined || loadoutKey(stack.modules) === loadoutKey(modules)) &&
+    (moduleKey === undefined || moduleValueKey(stack) === moduleKey);
 }
 
 function engageDuringBattle(h: HandlerContext, action: Action, fleet: Fleet, target: Fleet): void {
@@ -79,7 +81,7 @@ export const fleetOpsModule: GameModule = {
   // 1.14.1: merged fleets retain bombardment, its reload clock and auto-assault.
   // 1.15.1: раскол и слияние сохраняют часы кораблей (задержку щитов, перезарядку ПРО,
   //         срыв поля); из двух сроков залпа обстрела остаётся поздний.
-  version: '1.16.0',
+  version: '1.16.1',
   setup(api) {
     // Scramble a planet's garrison into a mobile fleet: ships → fleet.units,
     // liftable ground troops → fleet.landing (bounded by the ships' summed
@@ -318,7 +320,7 @@ export const fleetOpsModule: GameModule = {
     api.onAction('fleet.split', (action, h) => {
       const payload = action.payload as {
         fleetId?: string;
-        take?: Array<{ unit?: string; count?: number; modules?: unknown }>;
+        take?: Array<{ unit?: string; count?: number; modules?: unknown; moduleKey?: string }>;
         takeLanding?: Array<{ unit?: string; count?: number }>;
       };
       if (typeof payload?.fleetId !== 'string' || !Array.isArray(payload.take)) {
@@ -342,7 +344,7 @@ export const fleetOpsModule: GameModule = {
       // в любой момент»): отделённая часть продолжает тот же участок курса — ниже.
       // Ключ отбора — «юнит + лоадаут»: два стека одного корпуса с разной начинкой
       // адресуются по отдельности, а запись без `modules` берёт по-старому, любой.
-      const want = new Map<string, { unit: string; modules?: string[]; count: number }>();
+      const want = new Map<string, SplitRequest>();
       for (const t of payload.take) {
         if (typeof t?.unit !== 'string' || typeof t?.count !== 'number' || t.count <= 0) {
           return h.reject('E_BAD_PAYLOAD');
@@ -360,23 +362,29 @@ export const fleetOpsModule: GameModule = {
         if (h.ctx.data.units[t.unit]?.traits.includes('hero')) {
           return h.reject('E_HERO_UNIT');
         }
-        const key = `${t.unit}\u0000${modules === undefined ? '*' : loadoutKey(modules)}`;
-        const prev = want.get(key);
-        const count = (prev?.count ?? 0) + Math.floor(t.count);
-        want.set(key, { unit: t.unit, ...(modules ? { modules } : {}), count });
+        // A key only selects an existing snapshot. Never accept stats from the caller.
+        if (t.moduleKey !== undefined && (typeof t.moduleKey !== 'string' || !modules)) {
+          return h.reject('E_BAD_PAYLOAD');
+        }
+        const key = JSON.stringify([t.unit, modules && loadoutKey(modules), t.moduleKey]);
+        const count = (want.get(key)?.count ?? 0) + Math.floor(t.count);
+        want.set(key, { unit: t.unit, ...(modules ? { modules } : {}), count,
+          ...(t.moduleKey !== undefined ? { moduleKey: t.moduleKey } : {}) });
       }
-      const have = (unit: string, modules?: readonly string[]) =>
-        fleet.units
-          .filter(st => !st.heroId && splitMatches(st, unit, modules))
-          .reduce((a, st) => a + st.count, 0);
-      let takeTotal = 0;
+      // Take once from a copy. Both capacity checks and the committed fleets use the
+      // exact same stacks, including stars, rarity and proportional combat pools.
+      const kept = fleet.units.map(st => ({ ...st }));
+      const taken: UnitStack[] = [];
       for (const w of want.values()) {
-        if (w.count > have(w.unit, w.modules)) {
-          const touchesHero = fleet.units.some(st => st.heroId && splitMatches(st, w.unit, w.modules));
+        const candidates = kept.filter(st => !st.heroId && splitMatches(st, w));
+        const part = takeFromStacks(candidates, w.unit, w.count);
+        if (part.reduce((sum, st) => sum + st.count, 0) < w.count) {
+          const touchesHero = kept.some(st => st.heroId && splitMatches(st, w));
           return h.reject(touchesHero ? 'E_HERO_UNIT' : 'E_NOT_ENOUGH');
         }
-        takeTotal += w.count;
+        taken.push(...part);
       }
+      const takeTotal = taken.reduce((a, st) => a + st.count, 0);
       const shipsTotal = fleet.units.reduce((a, st) => a + st.count, 0);
       if (takeTotal <= 0) {
         return h.reject('E_SPLIT_EMPTY');
@@ -393,74 +401,23 @@ export const fleetOpsModule: GameModule = {
         }
         wantLanding.set(t.unit, (wantLanding.get(t.unit) ?? 0) + Math.floor(t.count));
       }
-      const landing = fleet.landing ?? [];
+      const landing = (fleet.landing ?? []).map(st => ({ ...st }));
+      const takenLanding: UnitStack[] = [];
       for (const [unit, n] of wantLanding) {
-        const aboard = landing.filter((st) => st.unit === unit).reduce((a, st) => a + st.count, 0);
-        if (n > aboard) return h.reject('E_NO_ARMY');
+        const troops = takeFromStacks(landing, unit, n);
+        if (troops.reduce((sum, st) => sum + st.count, 0) < n) return h.reject('E_NO_ARMY');
+        takenLanding.push(...troops);
       }
-      // Обе половины обязаны увезти свой десант: вместимость даёт КОРПУС, поэтому увод
-      // транспортов без войск — такой же перегруз, как заказ войск без транспортов.
-      // Считается до мутации, по будущим составам (`army.load` энфорсит ровно это же).
       const cargoOf = (stacks: readonly UnitStack[]) => sumUnitStat(stacks, h.ctx.data, 'cargoSize');
       const capacityOf = (stacks: readonly UnitStack[]) =>
         sumUnitStat(stacks, h.ctx.data, 'cargoCapacity');
-      const takenShipsPreview: UnitStack[] = [];
-      for (const w of want.values()) {
-        takenShipsPreview.push({ unit: w.unit, count: w.count, ...(w.modules ? { modules: w.modules } : {}) });
-      }
-      const takenLandingPreview: UnitStack[] = [...wantLanding].map(([unit, count]) => ({
-        unit,
-        count,
-      }));
-      const keptShipsPreview: UnitStack[] = fleet.units.map((st) => ({ ...st }));
-      for (const w of want.values()) {
-        let left = w.count;
-        for (const st of keptShipsPreview) {
-          if (left <= 0) break;
-          if (st.heroId || !splitMatches(st, w.unit, w.modules)) continue;
-          const move = Math.min(st.count, left);
-          st.count -= move;
-          left -= move;
-        }
-        // Записи «любой лоадаут» и «этот лоадаут» могут указывать на одни корабли: каждая
-        // по отдельности проходит проверку наличия выше, но вместе их не хватает. Без этого
-        // отказа превью трюма считало бы один корпус дважды.
-        if (left > 0) return h.reject('E_NOT_ENOUGH');
-      }
-      const keptLandingPreview: UnitStack[] = landing.map((st) => ({ ...st }));
-      for (const [unit, n] of wantLanding) {
-        let left = n;
-        for (const st of keptLandingPreview) {
-          if (left <= 0) break;
-          if (st.unit !== unit) continue;
-          const move = Math.min(st.count, left);
-          st.count -= move;
-          left -= move;
-        }
-      }
-      if (cargoOf(takenLandingPreview) > capacityOf(takenShipsPreview)) {
-        return h.reject('E_NO_CAPACITY');
-      }
-      // Шаттлы едут в том же трюме (SHU-5.1) и остаются с флотом, который сохраняет
-      // имя, — вместе с местами эскадр, ушедших в вылет: садиться они будут сюда же.
       const keptShuttles =
         hangarSize(fleet, h.ctx.data) + strikesReserved(h.state, fleet.id, h.ctx.data) + aircraftLoadingPlaces(fleet);
-      if (cargoOf(keptLandingPreview) + keptShuttles > capacityOf(keptShipsPreview)) {
+      if (cargoOf(takenLanding) > capacityOf(taken) || cargoOf(landing) + keptShuttles > capacityOf(kept)) {
         return h.reject('E_NO_CAPACITY');
       }
-
-      let taken: UnitStack[] = [];
-      for (const w of want.values()) {
-        taken = taken.concat(takeFromStacks(fleet.units.filter(st => !st.heroId), w.unit, w.count, w.modules));
-      }
-      fleet.units = fleet.units.filter((st) => st.count > 0);
-      let takenLanding: UnitStack[] = [];
-      if (wantLanding.size > 0) {
-        for (const [unit, n] of wantLanding) {
-          takenLanding = takenLanding.concat(takeFromStacks(landing, unit, n));
-        }
-        fleet.landing = landing.filter((st) => st.count > 0);
-      }
+      fleet.units = kept.filter(st => st.count > 0);
+      if (wantLanding.size > 0) fleet.landing = landing.filter(st => st.count > 0);
       const seq = nextFleetSeq(h.state);
       const id = `fleet:${action.playerId}:${h.ctx.now}:${seq}`;
       // ЗДЕСЬ БЫЛА ветка «крыло» (SQ-1.1): отделённым челнокам выставлялся `homeBase`,

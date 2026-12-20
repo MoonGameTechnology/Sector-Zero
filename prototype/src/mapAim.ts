@@ -15,6 +15,8 @@ import { rankedHeroAbility } from '../../packages/shared-core/src/util/heroCardS
  * циклом. Рисовалки зовёт кадр `renderMap()`; список целей «Атаки» и базы перелёта нужны и
  * нажатию, `main.ts` отдаёт их `mapInput.ts`.
  */
+import { radarGoal } from '../../packages/shared-core/src/state/radarGoal';
+import { signalAt, signalPoint } from './mapRadar';
 import { attackPathColor, strokeAttackPath } from './attackPath';
 import { fleetCombatOrdersEnabled } from './matchRulesCatalog';
 import type { ClosedSky, Fleet, GameState, ShuttleStrike, Squadron, StrikeBase } from '../../packages/shared-core/src/index';
@@ -255,9 +257,7 @@ export function drawCastAim(): void {
   const def = data.heroAbilities[heroAim.abilityId];
   if (!hero || !def) return;
   const fleet = hero.fleetId ? s.fleets[hero.fleetId] : undefined;
-  // Круг досягаемости — от ТОЧКИ ОТСЧЁТА, а не от кружащей модельки: ядро меряет
-  // `E_OUT_OF_RANGE` от позиции узла, и граница обязана совпадать с той, по которой
-  // придёт отказ (иначе прицел врёт на радиус орбитального кольца, и каждый кадр иначе).
+  // Как в ядре, берём узел на орбите и фактическую позицию на дороге.
   const origin = fleet ? fleetOriginPx(fleet) : null;
   if (!origin) return;
   const reach = abilityRange(rankedHeroAbility(heroAim.abilityId, def, hero.skillRanks));
@@ -407,7 +407,13 @@ export function drawAimPreview(now: number) {
         tapRadius('fleet', tapByTouch),
         nearestHit(MAP, (n) => world(n), pointer.x, pointer.y, tapRadius('node', tapByTouch))?.id ?? null,
       );
-  if (engageAim && !foeAim) return;
+  const signal = engageAim && !foeAim
+    ? MOBILE ? (staged?.kind === 'signal' ? staged.address : undefined)
+      : signalAt(pointer.x, pointer.y, tapRadius('fleet', tapByTouch), now)
+    : undefined;
+  if (engageAim && !foeAim && !signal) return;
+  const contact = signal && radarGoal(s, signal);
+  const dot = signal && signalPoint(signal);
   // Prefer a node target; if none is near, aim at the closest point ON a lane —
   // the army will route to that road and park there (Bytro continuous order).
   // Радиус захвата узла — `tapPriority.ts` (REFM-125, правило 5), поиск ближайшего —
@@ -415,7 +421,7 @@ export function drawAimPreview(now: number) {
   // стояла своя копия тех же чисел (30 пальцем, 24 мышью), и разъедься она с тапом —
   // превью рисовало бы путь, которого отпускание не отправит, причём молча.
   const rAim = tapRadius('node', tapByTouch);
-  const hit = foeAim
+  const hit = contact ? ('to' in contact ? MAP.find(n => n.id === contact.to) ?? null : null) : foeAim
     ? (foeAim.location ? MAP.find((n) => n.id === foeAim.location) ?? null : null)
     : MOBILE
       ? (staged?.kind === 'planet' ? MAP.find((n) => n.id === staged.id) : null)
@@ -426,14 +432,14 @@ export function drawAimPreview(now: number) {
   // дороги (дорога ищется, только если узла рядом НЕТ), остриё падает на сам палец, путь
   // идёт по МАРШРУТУ через центры провинций, а не прямой, и без маршрута всё равно
   // дотягивается до острия — иначе не рисуется ничего, и игрок читает это как «не взведено».
-  const laneTarget = foeAim
+  const laneTarget = contact ? ('toEdge' in contact && dot ? { ...contact.toEdge, ...dot } : null) : foeAim
     ? null
     : MOBILE
       ? (mobileDraft?.target.kind === 'lane' ? { ...mobileDraft.target, ...pointer } : null)
       : laneSought(targetId) ? nearestLanePoint(pointer.x, pointer.y) : null;
   if (laneTarget) target = { x: laneTarget.x, y: laneTarget.y };
   const tip = foeAim ? { x: foeAim.x, y: foeAim.y } : aimTip(target, pointer);
-  const attack = !!foeAim || assaultAim;
+  const attack = !!foeAim || !!signal || assaultAim;
   const ink = attack ? HOSTILE : LOCK;
   cx.save();
   cx.strokeStyle = attack ? attackPathColor(now) : rgba(ink, 0.6);

@@ -121,13 +121,25 @@ export function sectorHeroArsenalHtml(
   /** «В бой»: что герой возьмёт в экспедицию — навыки и пассивки в слотах. */
   function battlePage(hero: SectorHero, slots: number): string {
     const data = h.data;
-    let out = `<h3>${t('sector-zero.prep.abilities')} · ${hero.equipped.length}/${slots}</h3><div class="sz-cards ha-equipped">`;
+    // Innate effects are active without taking an equipment slot. Slotted
+    // passives (e.g. Ballistic Model) belong among the selectable skills below.
+    let out = '';
+    for (const id of data.heroes[heroId]!.startPassives) {
+      const passive = data.heroPassives[id];
+      if (!passive || passive.slotted) continue;
+      out += `<section class="ha-innate"><b>${esc(t('arsenal.heroes.skills'))} · ${esc(tData(passive.name))}</b><p>${esc(t(passive.description ?? ''))}</p></section>`;
+    }
+    out += `<h3>${t('sector-zero.prep.abilities')} · ${hero.equipped.length}/${slots}</h3><div class="sz-cards ha-equipped">`;
     // В слоты идут способности и надеваемые пассивки (PVR-6.16) — один список, один бюджет.
     for (const id of sectorHeroSlotItems(heroId, data)) {
       if (data.heroAbilities[id]?.type.startsWith('spawn_')) continue;
       const item = sectorSlotItem(id, data)!;
       const equipped = hero.equipped.includes(id);
-      out += `<article class="sz-card ha-skill${equipped ? ' selected' : ''}"><i aria-hidden="true">${collectionArt('skill', id) || '✦'}</i><h3>${esc(tData(item.name))}</h3><p>${esc(t(item.description ?? ''))}</p>${button('ability', id, t(equipped ? 'hero.slot.remove' : 'hero.slot.equip'), !equipped && hero.equipped.length >= slots, equipped)}</article>`;
+      const hours = data.heroAbilities[id]?.cooldownHours;
+      const cooldown = hours
+        ? `<small>${esc(t('codex.row.cooldown'))} · ${esc(t('fmt.hours', { n: hours }))}</small>`
+        : '';
+      out += `<article class="sz-card ha-skill${equipped ? ' selected' : ''}"><i aria-hidden="true">${collectionArt('skill', id) || '✦'}</i><h3>${esc(tData(item.name))}</h3><p>${esc(t(item.description ?? ''))}</p>${cooldown}${button('ability', id, t(equipped ? 'hero.slot.remove' : 'hero.slot.equip'), !equipped && hero.equipped.length >= slots, equipped)}</article>`;
     }
     const empty = Math.max(0, slots - hero.equipped.length);
     out += Array.from(

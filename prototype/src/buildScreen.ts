@@ -404,7 +404,8 @@ export function unitScreenHtml(
       if (isLander(def))
         return landerRowHtml(state, me, planetId, id, res, probe, lockText, unitArt(state, me, id));
       const code = probe(buildUnit(me, planetId, id, 1));
-      if (code === 'E_FORBIDDEN' || code === 'E_NO_PLANET') return '';
+      // Исследование не превращает выдаваемый корпус или флагман героя в заказ верфи.
+      if (code === 'E_FORBIDDEN' || code === 'E_NO_PLANET' || code === 'E_NOT_BUILDABLE') return '';
       const locked = code !== null && code !== 'E_INSUFFICIENT';
       const tech = techLock(code, () => techNeed(state, me, data, 'unit', id));
       const right = tech

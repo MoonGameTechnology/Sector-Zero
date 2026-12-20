@@ -11,12 +11,16 @@
  * был бы циклом. Зовут его кадр `renderMap()` и прицелы `mapAim.ts`: круги и уголки у них
  * те же.
  */
+import { markUntil, pursuitEffect } from '../../packages/shared-core/src/state/pursuit';
+import { clearOldLocks, drawInterceptionLock } from './heroPursuitArt';
 import { attackPathColor, strokeAttackPath } from './attackPath';
 import type { GameState, ShuttleStrike, Squadron } from '../../packages/shared-core/src/index';
-import { getStance, journeyDestination, legT, rallyPointOf, roadAhead } from '../../packages/shared-core/src/index';
-import { rememberDrawnWing, resetDrawnWings } from './aircraftImpacts';
+import { getStance, journeyDestination, laneRoad, legT, pointAlong, polylineLength, rallyPointOf, roadAhead } from '../../packages/shared-core/src/index';
+import { rememberDrawnWing, rememberSeenPatrol, resetDrawnWings, resetSeenPatrols } from './aircraftImpacts';
 import { patrolPose } from './patrolPose';
-import { queueFlightTag, flightEta } from './flightTag';
+import { decoyMarks } from './heroDecoy';
+import { paintDecoy } from './heroDecoyArt';
+import { abilityEta, queueDecoyLabel, queueFlightTag, queueScanLabel, flightEta } from './flightTag';
 import { fleetRouteArrival } from './fleetRouteTime';
 import { drawFlightFormation } from '../../packages/client/src/flightFormation';
 import { drawShipShape } from '../../packages/client/src/shipShapes';
@@ -25,18 +29,27 @@ import { patrolMarks } from '../../decisions/patrolMarks';
 import { seenSortieMarks } from '../../decisions/seenSortieMarks';
 import { routeShown, routeStroke } from '../../decisions/fleetRoute';
 import { swarmNetMarks } from '../../decisions/swarmNetMarks';
+import { auraEffect, type AuraField } from './heroAura';
+import { isOrdnanceFleet } from '../../packages/shared-core/src/state/ordnance';
+import { prepareScans, scanSeconds } from './heroScan';
+import { paintScanArc, scanProgress } from './heroScanTimer';
+import { ctx } from './protoKernel';
+import { smooth } from './roadClash';
+import { paintScanRing } from './heroScanArt';
+import { paintAuraRing } from './heroAuraArt';
 import { abilityRings } from './abilityRings';
 import { BATTLE_RINGS, phaseLook, ringPhase, ringRadiusAt } from './battleMark';
 import { aimRing, combatRanges, ringLook, type RangeRing } from './combatRanges';
-import { corridorLines } from './corridorView';
-import { fleetOriginPx, fleetPos, selectedFleetIds, strikeBasePos, strikeWorldPos } from './fleetGeometry';
+import { corridorFrames } from './heroCorridor';
+import { paintCorridor } from './heroCorridorArt';
+import { fleetAnchor, fleetOriginPx, fleetPos, selectedFleetIds, strikeBasePos, strikeWorldPos } from './fleetGeometry';
 import { countdownHMS, fmtHrs } from './format';
 import { HOUR, data } from './game';
-import { fxBlur, fxBreath } from './graphicsPrefs';
+import { fxBlur, fxBreath, glowOn, motionOn } from './graphicsPrefs';
 import { rallyAim, selFleet, selFleets, selPlanet, selStrike, strikeAim } from './interaction';
 import { cam, visible, world, worldDist } from './mapCamera';
-import { known, vision } from './mapFog';
-import { ABILITY_RING, CORR_LIVE, CORR_ONCE, HOSTILE, LOCK, R_AA, R_ARTY, RALLY, R_WING, TAU, ownerColor } from './mapPalette';
+import { fleetSeen, known, vision } from './mapFog';
+import { ABILITY_RING, CORR_LIVE, HOSTILE, LOCK, R_AA, R_ARTY, RALLY, R_WING, TAU, ownerColor } from './mapPalette';
 import { bracketStrokes } from './mapShapes';
 import { squadronCallsignOf } from './squadronPanel';
 import { strikeTrails } from './strikeTrail';
@@ -191,11 +204,18 @@ export function drawFleetRoutes() {
   const ME = game.me();
   const now = game.now();
   const clock = performance.now();
-  const pursuits = new Set(Object.values(s.heroes ?? {}).flatMap((h) =>
-    h.pursuit && h.pursuit.until > now ? [h.pursuit.fleetId] : []));
+  clearOldLocks(clock);
   for (const f of Object.values(s.fleets)) {
     // Чей маршрут виден, где он кончается и как выглядит — `fleetRoute.ts` (REFM-95);
     // здесь остаётся проекция мировых точек на экран.
+    if (f.owner !== ME) {
+      const until = f.markedUntil ?? markUntil(f, ME, now);
+      if (until > now && fleetSeen(f)) {
+        const at = fleetAnchor(f);
+        if (at && visible(at, 52)) drawInterceptionLock(cx, f.id, at, until, clock);
+      }
+      continue;
+    }
     if (!routeShown(f.owner, ME, !!f.movement) || !f.movement) continue;
     const start = fleetOriginPx(f);
     if (!start) continue;
@@ -215,13 +235,14 @@ export function drawFleetRoutes() {
     const head = steps?.[0];
     const assault = head?.kind === 'assault' ||
       (head?.kind === 'move' && head.to === journeyDestination(f.movement) && steps?.[1]?.kind === 'assault');
-    const attack = f.movement.attackApproach || assault || pursuits.has(f.id);
+    const pursuit = (f.interceptUntil ?? pursuitEffect(s, f, now)?.until ?? 0) > now;
+    const attack = f.movement.attackApproach || assault || pursuit;
     cx.save();
-    cx.strokeStyle = attack ? attackPathColor(clock) : rgba(LOCK, stroke.alpha);
+    cx.strokeStyle = attack ? attackPathColor(clock, pursuit) : rgba(LOCK, stroke.alpha);
     cx.lineWidth = attack && !sel ? 1.5 : stroke.width;
-    cx.shadowColor = attack ? HOSTILE : LOCK;
+    cx.shadowColor = pursuit ? '#9947ff' : attack ? HOSTILE : LOCK;
     cx.shadowBlur = fxBlur(stroke.blur);
-    if (attack) strokeAttackPath(cx, pts, clock);
+    if (attack) strokeAttackPath(cx, pts, clock, pursuit);
     else {
       cx.setLineDash([4, 6]);
       cx.beginPath();
@@ -481,6 +502,7 @@ export function drawPatrolCircle(
 export function drawSeenPatrols(now = performance.now()): void {
   const cx = game.ctx();
   const s = game.world();
+  resetSeenPatrols();
   const seen = vision?.seenPatrols ?? [];
   if (!seen.length) return;
   cx.save();
@@ -492,6 +514,7 @@ export function drawSeenPatrols(now = performance.now()): void {
     drawPatrolCircle(c, r, 'live', tone);
     const machines = p.units.reduce((n, u) => n + u.count, 0);
     const pose = patrolPose(c, p.at, p.radius, now);
+    rememberSeenPatrol(p.owner, p.at, pose);
     drawAirFormation(cx, pose, pose.heading, tone, 0.95, p.units, machines, s.players[p.owner]?.faction);
     if (cam.scale >= 0.9) {
       cx.fillStyle = rgba(tone, 0.8);
@@ -539,53 +562,27 @@ export function drawSeenSorties(): void {
   cx.restore();
 }
 
-/**
- * HERO-CORRIDOR — временные коридоры героев на карте.
- *
- * До этого их не рисовали ВООБЩЕ: статический слой лейн строится из `MAP`, а коридор
- * живёт в состоянии, поэтому игрок не видел ни что коридор открыт, ни куда он ведёт.
- *
- * Что и почему различается — решает чистая модель `corridorView.ts`; здесь только
- * канва. Одноразовый мигает красным и БЕЗ таймера (он закрывается прибытием армии, а
- * не по часам — цифра «осталось» была бы враньём); временный и общий идут спокойной
- * линией с оставшимся сроком.
- */
+/** Врата на новом проходе, ускорители на изгибах существующей дороги. */
 export function drawCorridors(now: number): void {
-  const cx = game.ctx();
   const s = game.world();
-  const ME = game.me();
-  const lines = corridorLines(s, ME, s.time, known);
-  if (!lines.length) return;
-  cx.save();
-  for (const line of lines) {
-    const a = s.planets[line.from]?.position;
-    const b = s.planets[line.to]?.position;
-    if (!a || !b) continue;
-    const p1 = world(a);
-    const p2 = world(b);
-    const col = line.blink ? CORR_ONCE : CORR_LIVE;
-    // Мигание — только у одноразового: он вот-вот исчезнет, и это надо чувствовать.
-    const pulse = line.blink ? 0.35 + 0.45 * Math.abs(Math.sin(now / 320)) : 0.6;
-    cx.strokeStyle = rgba(col, line.mine ? pulse : pulse * 0.6);
-    cx.lineWidth = line.mine ? 2 : 1.4;
-    cx.setLineDash(line.blink ? [7, 6] : [10, 6]);
-    cx.shadowColor = col;
-    cx.shadowBlur = fxBlur(line.blink ? 8 : 4);
-    cx.beginPath();
-    cx.moveTo(p1.x, p1.y);
-    cx.lineTo(p2.x, p2.y);
-    cx.stroke();
-    cx.shadowBlur = 0;
-    if (line.msLeft !== null) {
-      cx.setLineDash([]);
-      cx.fillStyle = rgba(col, 0.9);
+  const cx = game.ctx();
+  for (const frame of corridorFrames(s, game.me(), known, game.now(), now, motionOn())) {
+    const { from, to, msLeft } = frame;
+    const points = laneRoad(s, from, to)?.map(world);
+    if (!points) continue;
+    const length = polylineLength(points);
+    const mid = pointAlong(points, 0.5);
+    if (length < 1 || !visible(mid, length / 2 + 52)) continue;
+    paintCorridor(cx, points, length, frame);
+    if (msLeft !== null) {
+      cx.save();
+      cx.fillStyle = CORR_LIVE;
       cx.font = '600 11px ui-monospace,monospace';
       cx.textAlign = 'center';
-      cx.fillText(fmtHrs(line.msLeft / HOUR), (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 6);
+      cx.fillText(fmtHrs(msLeft / HOUR), mid.x, mid.y - 12);
+      cx.restore();
     }
   }
-  cx.setLineDash([]);
-  cx.restore();
 }
 
 /**
@@ -685,19 +682,54 @@ export function drawAbilityCircle(x: number, y: number, rPx: number, fill = 0): 
 /** Уже РАБОТАЮЩИЕ способности: аура следует за героем, скан прибит к своему узлу.
  *  Модель — `abilityRings.ts`; здесь только холст. Просроченный круг гаснет в тот же
  *  кадр: срок проверяется по игровому времени, а не по таймеру интерфейса. */
-export function drawAbilityRings(): void {
+export function drawAbilityRings(now = performance.now()): AuraField[] {
   const s = game.world();
   const ME = game.me();
-  const rings = abilityRings(s, ME, s.time, {
+  const clock = game.now();
+  const rings = abilityRings(s, ME, clock, {
     hero: (heroId) => {
       const hero = (s.heroes ?? {})[heroId];
       const f = hero?.fleetId ? s.fleets[hero.fleetId] : undefined;
-      return f ? fleetOriginPx(f) : null;
+      return f?.owner === ME ? fleetPos(f) : null;
     },
-    node: (planetId) => {
-      const p = s.planets[planetId]?.position;
-      return p ? world(p) : null;
-    },
+    node: (planetId) => s.planets[planetId]?.position ?? null,
   });
-  for (const r of rings) drawAbilityCircle(r.x, r.y, worldDist(r.radius));
+  prepareScans(s, ME, rings, now, motionOn(), vision?.identify, (f) =>
+    !isOrdnanceFleet(f, data) && fleetSeen(f) ? fleetPos(f) : null,
+  );
+  const fields: AuraField[] = [];
+  for (const ring of rings) {
+    const center = world(ring);
+    const radius = worldDist(ring.radius);
+    if (ring.scan) {
+      if (!visible(center, radius + 44)) continue;
+      const age = scanSeconds(ring, now);
+      paintScanRing(game.ctx(), center, radius, age);
+      const alpha = age === undefined ? 1 : smooth((age - 1.99) / 0.45);
+      const hero = s.heroes?.[ring.scan.heroId];
+      if (!hero || !alpha) continue;
+      const clockFace = scanProgress(ring.scan.until, hero, ctx(clock, s));
+      if (!clockFace) continue;
+      const text = abilityEta(clockFace.remaining);
+      const tag = { center, radius, text, colour: clockFace.colour, alpha };
+      if (clockFace.fraction !== undefined) paintScanArc(game.ctx(), tag, clockFace.fraction);
+      queueScanLabel(tag);
+      continue;
+    }
+    if (!ring.aura) {
+      drawAbilityCircle(center.x, center.y, radius);
+      continue;
+    }
+    const effect = auraEffect(ring.aura, ME, clock, now, motionOn());
+    fields.push({ ring, effect });
+    if (visible(center, radius + 8)) paintAuraRing(game.ctx(), center, radius, effect, glowOn());
+  }
+  for (const mark of decoyMarks(s, ME, clock, now, motionOn())) {
+    const at = world(mark.point);
+    if (!visible(at, 112)) continue;
+    paintDecoy(game.ctx(), at, mark);
+    const alpha = mark.age === undefined ? 1 : smooth((mark.age - 1.1) / 0.32);
+    if (alpha) queueDecoyLabel({ at, text: abilityEta(mark.remaining), alpha });
+  }
+  return fields;
 }

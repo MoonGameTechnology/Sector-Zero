@@ -606,6 +606,12 @@ body.sheet-open #cmdbar{bottom:calc(var(--sheeth,34vh) + 12px);}
 .holdmeter-note{font-size:var(--fs-caption);line-height:1.5;color:#a9bcc6;}
 .holdmeter-loading{color:var(--hold-color);}
 .holdmeter.over .holdmeter-head b,.holdmeter.over .holdmeter-note{color:#ff8b7e;}
+.fleet-cargo{width:100%;border-collapse:collapse;font-size:var(--fs-caption);font-variant-numeric:tabular-nums;line-height:1.35;}
+.fleet-cargo :is(th,td){font-weight:500;text-align:right;padding:3px 0 3px 5px;white-space:nowrap;}
+.fleet-cargo th:first-child{text-align:left;padding-left:0;white-space:normal;overflow-wrap:anywhere;}
+.fleet-cargo thead,.fleet-cargo tr:last-child{color:var(--dim);}
+.fleet-cargo tbody tr{border-top:1px solid rgba(168,212,230,.14);}
+.fleet-cargo th i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;}
 .chip-gold{flex:0 0 auto;padding:3px 8px;font-size:var(--fs-caption);cursor:pointer;color:#ffd76a;
   background:rgba(255,215,106,.08);border:1px solid rgba(255,215,106,.45);border-radius:4px;white-space:nowrap;}
 .chip-gold:hover{background:rgba(255,215,106,.18);box-shadow:0 0 8px rgba(255,215,106,.25);}
@@ -619,7 +625,15 @@ body.sheet-open #cmdbar{bottom:calc(var(--sheeth,34vh) + 12px);}
 .set-pals{flex-wrap:wrap;}
 .set-pal{padding:5px 10px;font-size:var(--fs-caption);cursor:pointer;color:var(--dim);
   background:rgba(53,214,230,.05);border:1px solid var(--line-hi);border-radius:4px;}
-.set-pal.on{color:var(--cyan);border-color:var(--cyan);background:rgba(53,214,230,.14);}
+.set-borders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;}
+.set-borders .set-pal{position:relative;font-size:var(--fs-body);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  min-height:54px;padding:7px 3px;overflow-wrap:anywhere;line-height:1.2;}
+.set-borders svg{width:72px;max-width:95%;height:22px;color:var(--cyan);opacity:.62;}
+.set-borders [aria-pressed=true] svg{opacity:1;}
+.set-borders [aria-pressed=true]::after{content:"";position:absolute;top:6px;right:9px;
+  width:5px;height:10px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);}
+.set-borders .set-pal:focus-visible{outline:2px solid var(--ink);outline-offset:1px;}
+.set-borders [aria-pressed=true],.set-pal.on{color:var(--cyan);border-color:var(--cyan);background:rgba(53,214,230,.14);}
 /* «Доход ресурсов: в час / в сутки» — выбор из двух значений, кнопки крупнее пресетов палитры. */
 .set-rate .set-pal{min-width:96px;min-height:36px;font-size:var(--fs-body);}
 .set-frame-rate{box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:8px 12px;

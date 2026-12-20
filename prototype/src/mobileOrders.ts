@@ -1,6 +1,8 @@
 /** A phone tap stages an address, never screen coordinates or an already-sent action. */
+import type { RadarAddress } from '../../packages/shared-core/src/state/radarGoal';
 export type MobileOrderKind = 'move' | 'assault' | 'engage' | 'merge';
 export type MobileOrderTarget =
+  | { kind: 'signal'; address: RadarAddress }
   | { kind: 'planet'; id: string }
   | { kind: 'fleet'; id: string }
   | { kind: 'lane'; from: string; to: string; t: number };
@@ -36,7 +38,9 @@ export function mobileTargetPoint(
   planet: (id: string) => Point | null,
   fleet: (id: string) => Point | null,
   lane: (target: Extract<MobileOrderTarget, { kind: 'lane' }>) => Point | null,
+  signal?: (address: RadarAddress) => Point | null,
 ): Point | null {
+  if (target.kind === 'signal') return signal?.(target.address) ?? null;
   if (target.kind === 'planet') return planet(target.id);
   if (target.kind === 'fleet') return fleet(target.id);
   return lane(target);

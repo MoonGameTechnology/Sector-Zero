@@ -1493,13 +1493,8 @@ export const combatModule: GameModule = {
         finishBattle(h, battle); // повреждённое состояние — fail-secure
         return;
       }
-      // CMB-7. Бой идёт, только пока стороны ВРАЖДЕБНЫ. Раньше здесь спрашивали лишь
-      // «жива ли сторона», и вражда проверялась ровно один раз — при заведении боя.
-      // Значит помирившиеся посреди боя продолжали убивать друг друга до чьей-нибудь
-      // смерти: кнопка мира на них не действовала, и это читается как сломанный мир, а
-      // не как правило. Здесь — САМО правило (каждый раунд спрашивает заново), а
-      // мгновенное применение — в обработчике `diplomacy.changed`: раунд стоит игровой
-      // час, и без него перемирие стоило бы ещё одного залпа.
+      // CMB-7. Проверяем вражду заново каждый раунд. Обработчик diplomacy.changed
+      // применяет перемирие сразу, чтобы не ждать следующего залпа.
       if (ceasefired(h, battle)) {
         finishBattle(h, battle, 'ceasefire');
         return;
@@ -1530,7 +1525,7 @@ export const combatModule: GameModule = {
       }
 
       const before = battle.sides.map(side => roundVitals(h, side.ref));
-      const incoming = battleExchanges(h, battle, due);
+      const { incoming, sources } = battleExchanges(h, battle, due);
 
       // Construction consumes the defender's total incoming damage. Impact describes actual pool losses.
       h.emit('combat.round', {
@@ -1544,6 +1539,7 @@ export const combatModule: GameModule = {
         dmgToDefender: incoming.get(defender) ?? 0,
         structuresApplied: true,
         sides: battle.sides.map((side, index) => ({
+          ...(sources.has(side) ? { sourceIndex: sources.get(side) } : {}),
           impact: roundImpact(before[index]!, roundVitals(h, side.ref)),
           owner: side.owner,
           role: attacks(side) ? 'attacker' : 'defender',

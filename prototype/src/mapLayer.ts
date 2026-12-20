@@ -74,6 +74,7 @@ import { OverviewRingSprites } from './overviewRingSprites';
 import { canvasCompatibilityOptions } from './canvasCompatibility';
 import { SECTOR_TYPES, type MapNode } from './game';
 import { data } from './gameData';
+import { frontierKey, frontierPainter } from './provinceBorderArt';
 import { glowOn, starfieldOn } from './graphicsPrefs';
 import { clipGlassSurface, drawGlassRim, drawGlassScreen, drawGlassWave, glassFrame, type GlassFrame, type TerrainField } from './holographicSurface';
 import { atOverview, cam, insets, mapBounds, panBy, world } from './mapCamera';
@@ -450,6 +451,7 @@ function mapLayerSignature(): string {
     knowledge: knowledgeRevision(s, ME),
     starfield: starfieldOn(),
   }) + `|holo:${holographicMapOn()}|glow:${glowOn()}` +
+    (holographicMapOn() ? '' : frontierKey()) +
     // A standing hologram's glass is baked at the moment its clock stands at.
     `|still:${holographicMapOn() && game.still() ? game.clock() : '-'}` +
     // The roads: a hero's corridor lays new lanes mid-match. A scroll paints its strips with
@@ -789,14 +791,15 @@ function paintMapLayer(g: CanvasRenderingContext2D, view: ScreenRect, zooming: b
     const y0 = view.y0 - 4;
     const x1 = view.x1 + 4;
     const y1 = view.y1 + 4;
-    strokeBorders(g, territoryGeometry.borders(geo.shape, geo.seeds), palette, (x, y) => [x * k + ox, y * k + oy],
+    const borders = territoryGeometry.borders(geo.shape, geo.seeds);
+    strokeBorders(g, borders, palette, (x, y) => [x * k + ox, y * k + oy],
       (sg) => {
         const ax = sg[0] * k + ox;
         const ay = sg[1] * k + oy;
         const bx = sg[2] * k + ox;
         const by = sg[3] * k + oy;
         return !((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (ay < y0 && by < y0) || (ay > y1 && by > y1));
-      });
+      }, frontierPainter(g, borders, palette, geo.place, view, 0));
   }
   const fields: TerrainField[] = [];
   const roads = roadDrawingOf(s);

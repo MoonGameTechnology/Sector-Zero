@@ -14,12 +14,14 @@ import type { HookedDamage } from '../../util/combat';
 import { MS_PER_HOUR } from '../../util/time';
 import {
   aircraftLoadingCarrier,
+  airframeDurability,
+  squadronDurability,
   fleetShuttleBay,
   portDisabled,
   shuttleBayAt,
   squadronRefuelMinutes,
 } from '../../state/shuttle';
-import { addUnits } from '../../util/stacks';
+import { moduleValueKey, takeFromStacks } from '../../util/stacks';
 import { basePosition, strikePosition } from '../../state/strikePosition';
 import { captureCasualtyCost } from '../../util/casualtyCost';
 import { distance } from '../../state/route';
@@ -133,39 +135,28 @@ export function baseOf(
   return fleet ? fleetBase(fleet, state, data, now) : null;
 }
 
-/** Убрать `amount` машин из вылета (сбитые зональным ПВО или перехватом), с хвоста. Пустой вылет исчезает. */
-function shootDownStrike(strike: ShuttleStrike, amount: number): number {
-  let left = Math.floor(amount);
-  let downed = 0;
-  for (let i = strike.units.length - 1; i >= 0 && left > 0; i--) {
-    const st = strike.units[i]!;
-    const hit = Math.min(st.count, left);
-    st.count -= hit;
-    left -= hit;
-    downed += hit;
-  }
-  strike.units = strike.units.filter((st) => st.count > 0);
-  return downed;
-}
-
-/**
- * Перевести УРОН по вылету в СБИТЫЕ МАШИНЫ по корпусу челнока, накопив остаток.
- *
- * У вылета нет своего пула здоровья — и не должно быть: иначе половина сбитого крыла
- * жила бы «раненой» в состоянии, которого игрок не видит. Недобор до корпуса копится на
- * самом вылете и досчитывается следующим залпом, поэтому три канала (зональное ПВО на
- * трассе, перехват, ответка в момент удара) обязаны считать ОДИНАКОВО — счёт живёт здесь
- * в одном экземпляре, а не тремя копиями по месту.
- */
+/** Сначала теряем наименее прочные борта. При равной прочности порядок задают
+ *  корпус и оснащение, поэтому перестановка эскадр при слиянии не меняет потерь.
+ *  Для подсчёта сортируем снимок, оставляя живые стеки на своих местах. */
 export function absorbIntoStrike(strike: ShuttleStrike, damage: HookedDamage, data: GameData, h: HandlerContext, by: string | null): number {
-  const first = strike.units[0];
-  if (!first) return 0;
-  const hull = Math.max(1, data.units[first.unit]?.stats.hp ?? 1);
+  if (!strike.units.length) return 0;
   const value = captureCasualtyCost(h.state, strike.units, data);
-  const before = strike.units.map(stack => ({ stack, count: stack.count }));
-  strike.damage = (strike.damage ?? 0) + damage;
-  const downed = shootDownStrike(strike, Math.floor(strike.damage / hull));
-  strike.damage -= downed * hull;
+  const before = strike.units.map(stack => ({
+    stack, count: stack.count, durability: airframeDurability(stack, data),
+    key: JSON.stringify([stack.unit, moduleValueKey(stack)]),
+  }));
+  before.sort((a, b) => a.durability - b.durability || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  let remaining = (strike.damage ?? 0) + damage;
+  let downed = 0;
+  for (const { stack, durability } of before) {
+    if (remaining < durability) break;
+    const lost = Math.min(stack.count, Math.floor(remaining / durability));
+    stack.count -= lost;
+    remaining -= lost * durability;
+    downed += lost;
+  }
+  strike.units = strike.units.filter(stack => stack.count > 0);
+  strike.damage = strike.units.length ? Math.max(0, remaining) : 0;
   const costs = value();
   const losses: Record<string, number> = {};
   for (const { stack, count } of before) losses[stack.unit] = (losses[stack.unit] ?? 0) + count - stack.count;
@@ -327,14 +318,14 @@ export function divideSquadron(h: HandlerContext, squad: Flyer, raw: unknown): H
   if (hold.length > 1) return h.reject('E_HAS_CARGO');
 
   const want = parseStacks(h, raw);
-  let left: UnitStack[] = squad.units.map((st) => ({ ...st }));
+  const source = squad.units.map((st) => ({ ...st }));
   const moved: UnitStack[] = [];
   for (const w of want) {
-    const next = takeMachines(left, w.unit, w.count);
-    if (!next) return h.reject('E_NOT_ENOUGH');
-    left = next;
-    addUnits(moved, w.unit, w.count);
+    const taken = takeFromStacks(source, w.unit, w.count);
+    if (taken.reduce((n, st) => n + st.count, 0) < w.count) return h.reject('E_NOT_ENOUGH');
+    moved.push(...taken);
   }
+  const left = source.filter(st => st.count > 0);
   // Делить нечего, если уходит ВСЁ: это не делёж, а переименование.
   const stay = left.reduce((n, st) => n + st.count, 0);
   if (stay <= 0) return h.reject('E_BAD_PAYLOAD');
@@ -343,15 +334,17 @@ export function divideSquadron(h: HandlerContext, squad: Flyer, raw: unknown): H
   // Бойцы расходятся по бортам: уходящим — по одному на борт, остальные остаются.
   const troop = hold[0];
   const goesN = troop ? Math.min(troop.count, goes) : 0;
-  // Урон делится по числу бортов (SHU-5.3): он пул корпусов, а не метка на машине.
+  // Сохраняем долю прочности обеих половин, даже когда у машин разные модули.
   const hurt = squad.damage ?? 0;
-  const part = (units: UnitStack[], n: number, share: number): Omit<Squadron, 'id'> => ({
+  const movedFull = squadronDurability(moved, h.ctx.data);
+  const movedDamage = hurt * (movedFull / (movedFull + squadronDurability(left, h.ctx.data)));
+  const part = (units: UnitStack[], n: number, damage: number): Omit<Squadron, 'id'> => ({
     units,
     ...(troop && n > 0 ? { cargo: [{ unit: troop.unit, count: n }] } : {}),
-    ...(hurt > 0 && share > 0 ? { damage: (hurt * share) / (goes + stay) } : {}),
+    ...(damage > 0 ? { damage } : {}),
   });
-  const movedPart = part(moved, goesN, goes);
-  const leftPart = part(left, troop ? troop.count - goesN : 0, stay);
+  const movedPart = part(moved, goesN, movedDamage);
+  const leftPart = part(left, troop ? troop.count - goesN : 0, hurt - movedDamage);
   return goes > stay ? { named: movedPart, other: leftPart } : { named: leftPart, other: movedPart };
 }
 
@@ -373,22 +366,6 @@ export function scheduleLeg(h: HandlerContext, strike: ShuttleStrike): void {
   }
   if (strike.leg === 'out' && strike.target.kind === 'fleet') return scheduleChase(h, strike);
   scheduleFlight(h, strike, strike.arrivesAt, 'shuttle.arrived');
-}
-
-/** Снять `count` машин юнита из СПИСКА СТЕКОВ. Возвращает остаток; `null` — не хватило. */
-function takeMachines(units: readonly UnitStack[], unit: string, count: number): UnitStack[] | null {
-  let left = count;
-  const out: UnitStack[] = [];
-  for (const st of units) {
-    if (st.unit !== unit || left <= 0) {
-      out.push({ ...st });
-      continue;
-    }
-    const take = Math.min(st.count, left);
-    left -= take;
-    if (st.count - take > 0) out.push({ ...st, count: st.count - take });
-  }
-  return left > 0 ? null : out;
 }
 
 /** Заявка «столько-то таких машин» из payload — общая форма делёжа и погрузки. */

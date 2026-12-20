@@ -1,4 +1,5 @@
 import type { GameState, Hero, PlanetId } from './gameState';
+import { fleetPositionAt } from './fleetPosition';
 import type { GameData } from '../data/schemas';
 
 /**
@@ -9,10 +10,6 @@ import type { GameData } from '../data/schemas';
  * parameters used to live in heroEffects).
  */
 
-/** The node a hero acts from (HERO-2 — the hero's position IS its ship): the fleet's
- *  current node while deployed; mid-flight (`location: null`) or shipless it falls back
- *  to `Hero.location` — the last confirmed node, synced on transit/arrival and doubling
- *  as the respawn anchor after `home`. */
 /** Герой, ведущий этот флот (его корабль), если он там есть.
  *
  *  Живёт в `state/`, а не в модуле героев, ПОТОМУ ЧТО читателей двое и они в разных
@@ -46,4 +43,24 @@ export function heroNode(state: GameState, hero: Hero): PlanetId {
     if (typeof loc === 'string') return loc;
   }
   return hero.location;
+}
+
+/** Ranges follow the ship on the same road and clock as sensors, including a parked edge. */
+export function heroPosition(state: GameState, hero: Hero, now: number) {
+  const fleet = hero.fleetId ? state.fleets[hero.fleetId] : undefined;
+  return fleet ? fleetPositionAt(state, fleet, now) : state.planets[hero.location]?.position;
+}
+
+/** Legacy scenarios have only a home. A lost capital is never a friendly dock. */
+export function heroCapital(state: GameState, hero: Hero) {
+  const at = state.capital?.[hero.owner] ?? hero.home;
+  return at && state.planets[at]?.owner === hero.owner ? at : undefined;
+}
+
+/** Road battles use a province node for their label, but the fleet is on the road. */
+export function auraRecipientPosition(state: GameState, at: PlanetId, now: number, fleetId?: string) {
+  const fleet = fleetId ? state.fleets[fleetId] : undefined;
+  return fleet && (fleet.edge || fleet.movement)
+    ? fleetPositionAt(state, fleet, now)
+    : state.planets[at]?.position;
 }

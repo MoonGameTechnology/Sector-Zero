@@ -97,6 +97,25 @@ export function hullPct(pool: Pool): number {
   return pool.max > 0 ? Math.round((pool.cur / pool.max) * 100) : 100;
 }
 
+/** Только видимые пулы для карты, без расчёта атаки, содержания и радара. */
+export function fleetPools(f: Fleet, data: GameData): { hull: Pool; shield: Pool } {
+  const hull: Pool = { cur: 0, max: 0 };
+  const shield: Pool = { cur: 0, max: 0 };
+  // Корпус и щит считаются ВМЕСТЕ с десантом: бомбардировка бьёт по трюму тоже.
+  for (const st of f.landing?.length ? [...f.units, ...f.landing] : f.units) {
+    const p = stackPools(st, data);
+    hull.cur += p.hull.cur;
+    hull.max += p.hull.max;
+    shield.cur += p.shield.cur;
+    shield.max += p.shield.max;
+  }
+
+  return {
+    hull: { cur: Math.round(hull.cur), max: Math.round(hull.max) },
+    shield: { cur: Math.round(shield.cur), max: Math.round(shield.max) },
+  };
+}
+
 /** Вся арифметика карточки за один проход. Чистая: ни DOM, ни состояния, ни текста. */
 export function fleetSummary(f: Fleet, data: GameData, now: number, formationSpeed = true): FleetSummary {
   const ships = alive(f.units);
@@ -108,17 +127,6 @@ export function fleetSummary(f: Fleet, data: GameData, now: number, formationSpe
     if (!def) continue;
     const a = unitArchetype(def);
     byArch.set(a, (byArch.get(a) ?? 0) + st.count);
-  }
-
-  const hull: Pool = { cur: 0, max: 0 };
-  const shield: Pool = { cur: 0, max: 0 };
-  // Корпус и щит считаются ВМЕСТЕ с десантом: бомбардировка бьёт по трюму тоже.
-  for (const st of [...ships, ...landing]) {
-    const p = stackPools(st, data);
-    hull.cur += p.hull.cur;
-    hull.max += p.hull.max;
-    shield.cur += p.shield.cur;
-    shield.max += p.shield.max;
   }
 
   const cargoCap = sumUnitStat(ships, data, 'cargoCapacity');
@@ -147,8 +155,7 @@ export function fleetSummary(f: Fleet, data: GameData, now: number, formationSpe
     defense: cappedUnitStat(ships, data, 'defense'),
     defenseTotal: sumUnitStat(ships, data, 'defense'),
     formation: unitFormation(ships, data),
-    hull: { cur: Math.round(hull.cur), max: Math.round(hull.max) },
-    shield: { cur: Math.round(shield.cur), max: Math.round(shield.max) },
+    ...fleetPools(f, data),
     speed: fleetBaseSpeed(f, data, formationSpeed),
     retreatHaste: hasteUntil != null && now < hasteUntil,
     cargo: cargoCap > 0 ? { used: cargoUsed, cap: Math.round(cargoCap) } : null,

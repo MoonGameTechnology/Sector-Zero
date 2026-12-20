@@ -1285,14 +1285,15 @@ function placeName(id: string): string {
 }
 
 // Конвейер приказа — у владельца, `orderPipeline.ts` (REFM-240): шаг мира, приказ игрока
-// и рассказы ленты о вахте, герое и стройке. Отсюда — то, что принадлежит игре: мир и его
-// замена шагом, своё место, разбор событий, лента, имя места, звук отказа, тур обучения,
-// вставки и окно вахты.
+// и рассказы ленты о вахте, герое и стройке.
 initOrderPipeline({
   world: () => s,
   setWorld: (state) => { s = state; market?.refresh(); },
   me: () => ME,
-  handleEvents: handleFeed,
+  handleEvents: (events) => {
+    if (events.some(e => e.type === 'planet.destroyed')) refreshNodeSectors(MAP, SECTOR_OF, s);
+    handleFeed(events);
+  },
   note,
   placeName,
   refusalSound: () => snd.play('error'),
@@ -1605,6 +1606,7 @@ function renderMap(now: number) {
 
   // 3. Наложения под мирами: сеть Роя, маршруты, патрули, вылеты, мины и ракеты, вспышки.
   drawSwarmNet(); // сеть Роя: круги связи разведанных узлов
+  drawCorridors(now); // под маршрутами, мирами, кораблями и их подписями
   drawFleetRoutes();
   drawRallyPoint(); // RALLY-1: точка сбора выбранного мира-верфи
   drawPatrolRings(); // SHU-6.3: круг патруля и остаток висения — под значками вылетов
@@ -1624,11 +1626,12 @@ function renderMap(now: number) {
   // 5. Миры: дальномер выбранного, засветка развёртки под метками, сами узлы.
   drawRadarRange(now); // Selected sensor range follows the map projection.
   drawSweepAfterglow(lod); // засветка узлов там, где прошёл луч развёртки
+  const auras = drawAbilityRings(now); // под подписями миров, флотами и счётчиками
   drawWorlds(now, lod); // миры: имена своих на схеме, области, узлы, туман, подписи, крепости развилок
 
   drawOrbitRings(now, detail); // кольцо орбиты у мира со стоящим флотом
   drawBattleTracers(now); // трассы огня между строями боя
-  drawFleets(now, lod); // флоты: корпус доминанта, счёт, трюм, рамка выбора, портреты героев
+  drawFleets(now, lod, auras); // флоты: корпус доминанта, счёт, трюм, рамка выбора, портреты героев
   drawMapOutcomes(s, cx, now);
   drawHangarBadges(lod, now); // «◇ N» у базы с эскадрами; свои шпионы — корабли и «🕵 N» (SPM-1)
   drawFlightTags(cx);
@@ -1647,9 +1650,7 @@ function renderMap(now: number) {
   drawDevourSieges(); // PVR-4.7: осада «Поглощения мира» над своим миром — кольцо-часы и отсчёт
   drawBombardTimers(); // таймер обстрела: до сноса следующей постройки мира
   drawTroopTransferTimers(detail); // погрузка и высадка: плашки у мира и кольцо-часы штурма
-  drawCorridors(now); // HERO-CORRIDOR: временные коридоры героев
   drawCombatRanges(); // RANGE-UX: артиллерия / эскадрилья / ПКО — до прицельных линий
-  drawAbilityRings(); // ABIL-RING: уже работающие ауры и сканы — фиолетовым пунктиром
   drawAimPreview(lastReal);
   drawRallyAim(lastReal); // RALLY-2: путь к будущей точке сбора — как у «Курса»
   drawCastAim(); // CAST-UX: дальность каста + область действия

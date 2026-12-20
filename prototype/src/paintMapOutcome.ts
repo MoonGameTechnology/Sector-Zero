@@ -5,7 +5,6 @@ export const LAUNCH_ARRIVAL = 0.68;
 type Point = { x: number; y: number };
 export type MapOutcome =
   | { kind: 'bombard'; glyphs: string }
-  | { kind: 'orbital'; shield: boolean; hull: boolean }
   | { kind: 'ground' }
   | { kind: 'launch'; shape: ShipShapeId; count: number };
 
@@ -59,24 +58,6 @@ export function paintMapOutcome(
     // Continuous fire is drawn with the fleet. Only a confirmed hit marks a building.
     g.fillStyle = '#ffe2a4';
     if (fx.glyphs) caption(g, fx.glyphs, 0, -24);
-  } else if (fx.kind === 'orbital') {
-    if (fx.shield) {
-      g.strokeStyle = '#8eedff';
-      g.lineWidth = 2.7;
-      arc(g, 0, 0, 13 + t * 7, -2.9, -0.32);
-      g.lineWidth = 1;
-      arc(g, 0, 0, 17 + t * 7, -2.68, -0.56);
-    }
-    if (fx.hull) {
-      g.strokeStyle = '#ffac70';
-      g.lineWidth = 2.2;
-      for (const angle of [0.2, 0.65, 1.2, 2.35]) {
-        const x = Math.cos(angle),
-          y = Math.sin(angle),
-          r = 3 + t * 17;
-        line(g, x * r, y * r, x * (r + 5), y * (r + 5));
-      }
-    }
   } else if (fx.kind === 'ground') {
     // Tracers stay low across the surface, visually separate from orbital fire.
     for (let i = 0; i < 3; i++) {

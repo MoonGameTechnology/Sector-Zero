@@ -61,6 +61,7 @@ function fakeCanvas(): FakeCanvas {
       return (...args: unknown[]) => {
         if (name === 'isContextLost') return c.lost;
         c.calls.push({ name, args, op: target.globalCompositeOperation, style: target.strokeStyle });
+        if (name === 'createPattern') return { setTransform() {} };
         if (name.startsWith('create')) return { addColorStop() {} };
         if (name === 'measureText') return { width: 0 };
         return undefined;
@@ -567,4 +568,31 @@ describe('REFM-232 — стык слоя живых границ с main.ts', ()
   it('модуль не тянет `main.ts`', () => {
     expect(SRC).not.toMatch(/from '\.\/main'/);
   });
+});
+
+it('смена стиля обновляет даже остановленный слой, последующие кадры используют его повторно', async () => {
+  const { env, show, painted, border } = await boot();
+  const prefs = await import('./graphicsPrefs');
+  vi.stubGlobal('DOMMatrix', class {
+    translate() { return this; }
+    scale() { return this; }
+  });
+  vi.stubGlobal('Path2D', class {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+  });
+  env.still = true;
+  show(1000);
+  show(1000 + SETTLE_MS);
+  painted();
+  for (const style of ['aurora', 'honeycomb', 'beacons', 'classic'] as const) {
+    prefs.setBorderStyle(style);
+    expect(show(2000)).toBe(true);
+    expect(border.calls.some(c => c.name === 'setLineDash')).toBe(style !== 'classic');
+    expect(border.calls.some(c => c.name === 'createPattern')).toBe(style === 'honeycomb');
+    expect(painted().whole).toBe(1);
+    show(2020);
+    expect(painted().whole).toBe(0);
+  }
 });
