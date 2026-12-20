@@ -1615,6 +1615,7 @@ export const en: Record<string, string> = {
   'hud.split.title': 'Split fleet {fleet}',
   "data.biomass": "Biomass",
   "hud.resource.biomass": "Biomass",
+  "data.swarm-hunter": "Swarm Hunter",
   "data.swarm-brood-mother": "Swarm Brood Mother",
   "data.swarm-lander": "Swarm Lander",
   "data.synaptic-digester": "Synaptic Digester",
@@ -6061,6 +6062,7 @@ export const en: Record<string, string> = {
   'swarm.journal.intercept': 'The Swarm intercepts strike craft — sorties repelled: {n}',
   'swarm.journal.stronger': 'interception looks reinforced — point defence rose from {from} to {to}',
   'swarm.journal.stale': 'Swarm groups without the usual intercept: {n} — likely cut off from the network, fighting on old memory',
+  'swarm.intel.colony': 'A brood takes four hours to grow. Capture a biomass pit or destroy a synapse to shrink the next wave. Without the hive, surviving pits run at half capacity. Take out large relays to disrupt pincer attacks. After two battles against heavy ships the Swarm can replace a pair of Hunters with a second Brood Mother.',
   'swarm.intel.network': 'The Swarm passes combat experience only over its links: data centers and relays. A severed part fights on old memory until the link returns.',
   'swarm.journal.unknown': 'the Swarm growth organ has not been scouted',
 

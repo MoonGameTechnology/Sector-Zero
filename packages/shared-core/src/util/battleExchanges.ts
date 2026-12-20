@@ -130,6 +130,17 @@ function fireWithOverflow(
         const landed = dealt - Math.max(0, unspent);
         if (landed > 0 && battle.phase === 'orbital' && sources && !sources.has(target))
           sources.set(target, battle.sides.indexOf(source));
+        // A report requires damage from a fleet actually fielding a heavy
+        // hull. Keep witnesses only, never the opponent's loadout.
+        const colony = h.state.swarmColony;
+        if (landed > 0 && colony && colony.owner === target.owner &&
+            target.ref.kind === 'fleet' && source.ref.kind === 'fleet' &&
+            h.state.fleets[source.ref.fleetId]?.units.some((u) =>
+              u.count > 0 && h.ctx.data.units[u.unit]?.hullClass === 'heavy')) {
+          const reports = (colony.heavyHits ??= {});
+          const ids = (reports[battle.id] ??= []);
+          if (!ids.includes(target.ref.fleetId)) ids.push(target.ref.fleetId);
+        }
         if (landed > 0 && earnsMerit(h.state, source.owner, h.ctx.data))
           creditVolley(h.state, source.ref, shot, landed);
         const planet = h.state.planets[battle.location];

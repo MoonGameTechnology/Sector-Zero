@@ -1510,6 +1510,7 @@ export const ja: Record<string, string> = {
   'hud.split.title': 'フリート {fleet} の分割',
   'data.biomass': 'バイオマス',
   'hud.resource.biomass': 'バイオマス',
+  'data.swarm-hunter': 'スワーム・ハンター',
   'data.swarm-brood-mother': 'スワーム・ブルードマザー',
   'data.swarm-lander': 'スワーム・ランダー',
   'data.synaptic-digester': 'シナプス・ディジェスター',
@@ -5647,6 +5648,7 @@ export const ja: Record<string, string> = {
   'swarm.journal.intercept': 'スウォームが攻撃機を迎撃 — 撃退された出撃数：{n}',
   'swarm.journal.stronger': '迎撃は強化された模様 — 対空火力が {from} から {to} に上昇',
   'swarm.journal.stale': '従来の迎撃を見せないスウォームの群れ：{n} — ネットワークから切断され、旧来の戦法で戦っている模様',
+  'swarm.intel.colony': '群れの育成には4時間かかります。バイオマス採取場を奪うか、シナプスを破壊すると次の波を弱められます。巣を失うと残った採取場の生産能力は半減します。大型中継器を破壊して挟撃を妨げましょう。重艦と2回交戦すると、スワームはハンター2体を2体目のブルードマザーに置き換えることがあります。',
   'swarm.intel.network': 'スウォームの戦闘経験は通信网を介してのみ共有：データセンターと中継器。切断された群れは連携が回復するまで旧来の戦法で戦います。',
   'swarm.journal.unknown': 'スウォームの増殖器官は未偵察',
 

@@ -146,7 +146,14 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
         planned = true;
         continue;
       }
-      for (const action of step.action) host.applyLocal(action);
+      for (const action of step.action) {
+        // The next seat's plan can sit in the scheduler until a later frame.
+        // Validate against the live fleet and purse, including earlier commands
+        // in this slice. A retreat can destroy a fleet before its next move.
+        const live = host.state();
+        if (live.swarmColony?.owner === action.playerId && canOrder(live, action) !== null) continue;
+        host.applyLocal(action);
+      }
       slices += 1;
     }
   }

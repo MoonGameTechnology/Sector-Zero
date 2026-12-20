@@ -5,6 +5,13 @@ import { swarmDossierBadge, swarmDossierHtml } from './swarmDossier';
 import { t } from '../../localization/runtime';
 
 describe('Swarm dossier readout', () => {
+  it('keeps new colony advice behind the scientist’s introduction and out of old saves', () => {
+    const advice = t('swarm.intel.colony');
+    expect(swarmDossierHtml([], [], false, undefined, true)).not.toContain(advice);
+    expect(swarmDossierHtml([], [], true)).not.toContain(advice);
+    expect(swarmDossierHtml([], [], true, undefined, true)).toContain(advice);
+  });
+
   it('shows no roster before contact and labels remembered composition honestly', () => {
     const s = createInitialState({ seed: 'dossier', version: { data: '1', manifest: '1' } });
     expect(swarmDossierHtml(swarmDossier(s, 'p1', new Set()))).toContain(t('swarm.intel.empty'));

@@ -52,9 +52,29 @@ export function measureRunEconomy(
       net: Record<string, number>;
       arrears: string[];
     }> = [];
+    // Diagnostics for the 6 × 2 × 4 campaign sweep. Count actual orders
+    // reaching the host, including rejected ones. Never infer activity from
+    // the end roster: combat and fleet merges make that misleading.
+    const ai = {
+      marketOrders: 0, trades: 0, alliedLoads: 0, rejectedLoads: 0,
+      nonOrganicBuilds: 0, formationChanges: 0, waves: 0, broods: 0,
+    };
     const apply = (action: Action): boolean => {
       const before = state.players.p1!.resources;
       const out = order(state, action, state.time);
+      if (action.playerId !== 'p1') {
+        if (action.type.startsWith('market.')) ai.marketOrders++;
+        if (action.type === 'market.take' && !out.error) ai.trades++;
+        if (state.players[action.playerId]?.npc === 'neutral' && action.type === 'army.load') {
+          ai.alliedLoads++;
+          if (out.error) ai.rejectedLoads++;
+        }
+        if (action.playerId === state.pve?.npcPlayerId && action.type === 'unit.build') {
+          const { unit } = action.payload as { unit: string };
+          if (data.units[unit]?.faction !== 'swarm') ai.nonOrganicBuilds++;
+        }
+        if (action.type === 'swarm.formation' && !out.error) ai.formationChanges++;
+      }
       if (out.error) return false;
       if (action.playerId === 'p1')
         for (const [res, amount] of Object.entries(before)) {
@@ -98,11 +118,14 @@ export function measureRunEconomy(
       if (hour > 0) {
         const step = advance(state, hour * ECONOMY_HOUR);
         state = step.state;
-        for (const event of step.events)
+        for (const event of step.events) {
+          if (event.type === 'pve.wave') ai.waves++;
+          if (event.type === 'pve.wave.spawned') ai.broods++;
           if (event.type === 'unit.built') {
             const p = event.payload as { owner?: string; unit?: string; count?: number };
             if (p.owner === 'p1' && p.unit) built[p.unit] = (built[p.unit] ?? 0) + (p.count ?? 1);
           }
+        }
         for (const res of state.players.p1!.arrears ?? [])
           debtHours[res] = (debtHours[res] ?? 0) + 1;
         if ([6, 12, 24, 36, 60, 72].includes(hour) || state.match.status === 'ended') sample(hour);
@@ -140,6 +163,7 @@ export function measureRunEconomy(
       }
     }
     return {
+      ai,
       chapter: mission + 1,
       difficulty,
       policy,

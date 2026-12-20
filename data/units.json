@@ -903,6 +903,34 @@
       "issued"
     ]
   },
+  "swarm_hunter": {
+    "signature": 5,
+    "radarLevel": 1,
+    "faction": "swarm",
+    "stats": {
+      "attack": 3,
+      "defense": 5,
+      "speed": 56,
+      "hp": 30,
+      "cargoCapacity": 1
+    },
+    "line": "mid",
+    "radarRange": 60,
+    "cost": {
+      "biomass": 18,
+      "metal": 18,
+      "microelectronics": 2
+    },
+    "buildTimeHours": 2,
+    "upkeep": {
+      "biomass": 1
+    },
+    "slots": {
+      "defense": 1,
+      "utility": 1
+    },
+    "hullClass": "light"
+  },
   "swarm_brood_mother": {
     "faction": "swarm",
     "stats": {

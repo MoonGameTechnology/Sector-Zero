@@ -208,7 +208,7 @@ export function openTurn(
   const settling = posture === 'settle';
   const inReach = (p: Planet): boolean =>
     settling ? p.owner === null : raidZone === null || raidZone.has(p.id);
-  const swarmInhabitant = state.players[ai]!.npc === 'swarm';
+  const swarmInhabitant = state.players[ai]!.npc === 'swarm' || state.swarmColony?.owner === ai;
   // ОДИН РЕПЕРТУАР, РАЗНАЯ РУКА (заказ владельца 2026-09-28: «слабый бот тоже умный, но
   // менее шустрый и чаще ошибается»). Эвристики блока AI-BAL достаются ОБОИМ профилям
   // обычного места; слабость — это `WEAK_HANDICAP`, а не отсутствие умений. NPC (пираты,

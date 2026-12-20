@@ -105,6 +105,8 @@ export function consolidateFleets(bot: AiTurn): void {
   const byLoc = new Map<string, Fleet[]>();
   for (const f of expandFleets) {
     if (f.owner !== ai || f.location == null || f.movement || f.battleId) continue;
+    if (state.swarmColony?.owner === ai &&
+        (f.assaultLanding || f.loading?.length || f.unloading?.length || f.aircraftLoading?.length)) continue;
     if (pinned.has(f.id)) continue;
     const group = byLoc.get(f.location);
     if (group) group.push(f);
@@ -185,6 +187,9 @@ export function retreatLosingFleets(bot: AiTurn): void {
     ref.kind === 'fleet' && ref.fleetId === fleetId;
   for (const f of Object.values(state.fleets)) {
     if (f.owner !== ai || f.battleId == null) continue;
+    // A brood with an assault force holds the orbit for its landing party.
+    // Once empty, it can retreat and regroup as usual.
+    if (state.swarmColony?.owner === ai && f.landing?.length) continue;
     const battle: Battle | undefined = state.battles[f.battleId];
     if (!battle) continue;
     // Отступить может только ОРБИТАЛЬНАЯ сторона: сошедший на грунт десант ядро не
@@ -231,7 +236,7 @@ export function expansionMoves(bot: AiTurn): void {
 }
 
 function fleetOrders(bot: AiTurn, f: Fleet): void {
-  const { state, ai, out, raidZone, inReach, hand, skilled, militiaUnit, isShipUnit, capturable, neediestWorld, d, warFooting, base, shipCount, reconBare, neutralNeedsLanding, trailing, ownFleets, skipMove } = bot;
+  const { state, ai, out, raidZone, inReach, hand, militiaUnit, isShipUnit, capturable, neediestWorld, d, warFooting, base, shipCount, reconBare, neutralNeedsLanding, trailing, ownFleets, skipMove } = bot;
   if (f.owner !== ai || f.location == null || f.movement || f.battleId) return;
   // Высадка штурмом и выгрузка идут по таймеру (решение владельца 2026-09-26): флот стоит,
   // пока десант не сошёл, — любой приказ ему был бы отказом, а курс отменил бы выгрузку.
@@ -247,6 +252,9 @@ function fleetOrders(bot: AiTurn, f: Fleet): void {
   // Итог в батче: гарнизонный мир для бота просто НЕПРОХОДИМ — флот прилетает,
   // `captureOnArrival` пропускает защищённый мир, и флот стоит на орбите до конца
   // матча. Игровой профиль не тронут: это лаборатория.
+  // Colony wings use the network and pincer planners. Human resupply,
+  // splitting and garrison detours would scatter them before contact.
+  const skilled = bot.skilled && state.swarmColony?.owner !== ai;
   if (skilled && base && landingOrders(bot, f, f.location, base)) return;
   // Strike groups, not dribbles (self-play M4): auto-rally pools each new ship into
   // the IDLE rally fleet at its build world — but only while one is parked there.

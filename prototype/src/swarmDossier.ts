@@ -70,6 +70,7 @@ export function swarmDossierHtml(
    *  неё (`decisions/swarmLore.ts`). */
   lore = true,
   placeName: (id: string) => string = (id) => id,
+  colony = false,
 ): string {
   const ordered = orderContacts(contacts);
   return (
@@ -84,6 +85,7 @@ export function swarmDossierHtml(
       ? `<details class="sd-sec swarm-biology"><summary>${esc(t('swarm.intel.about'))}</summary>` +
         `<p>${esc(t('swarm.intel.lore'))}</p>` +
         `<p>${esc(t('swarm.intel.network'))}</p>` +
+        (colony ? `<p>${esc(t('swarm.intel.colony'))}</p>` : '') +
         `<h4>${esc(t('data.brood-chamber'))}</h4>` +
         `<p>${esc(t('swarm.intel.economy'))}</p><p>${esc(t('swarm.intel.brood'))}</p>` +
         `<p>${esc(t('swarm.brood.desc'))}</p></details>`

@@ -33,16 +33,18 @@
  * a JSON edit, never a code change.
  */
 import type { GameModule, HandlerContext } from '../kernel/module';
-import type { Fleet, GameState, Hero, PlayerId, UnitStack } from '../state/gameState';
+import type { Fleet, GameState, Hero, PlayerId, ResourceBag, UnitStack } from '../state/gameState';
 import type { ModePve } from '../data/schemas';
 import { hoursToMs } from '../action/types';
 import { setStance } from '../state/diplomacy';
 import { mergeStacks } from '../util/stacks';
 import { campaignWaveId, producedForcesAt, waveStagingWorld } from '../util/pveStaging';
+import { colonyIncome, hatch, heavyContacts, incubate, nursery } from '../util/swarmColony';
 import { isForkSite } from '../state/forkSite';
 
 /** The scheduled event a due wave fires. Internal: it has no payload schema, so the
  *  action gate treats it as non-submittable — a player cannot call a wave down. */
+const INCUBATE = 'pve.incubate';
 const WAVE_EVENT = 'pve.wave';
 
 /** The beat at the end of the hold-out (PVR-2.5). It carries no rule of its own: it only
@@ -107,6 +109,10 @@ function armNextWave(
   }
   const at = since + hoursToMs(h.ctx, cfg.waveIntervalHours);
   pve.nextWaveAt = at;
+  if (h.state.swarmColony) {
+    const duration = hoursToMs(h.ctx, h.ctx.data.units.swarm_brood_mother!.buildTimeHours);
+    h.schedule(Math.max(since, at - duration), INCUBATE, { wave: pve.waveNumber + 1 });
+  }
   h.schedule(at, WAVE_EVENT, { wave: pve.waveNumber + 1 });
 }
 
@@ -269,8 +275,32 @@ export const pveModule: GameModule = {
   id: 'pve',
   // 1.6.0 — PVR-4.7: the boss joins the last wave when the host asks for it.
   // 1.7.0 — FORT-6.1: крепость на развилке не держит место в раздаче усилений.
-  version: '1.7.0',
+  version: '1.8.0',
   setup(api) {
+    api.hook<ResourceBag>('economy.production', (bag, args, h) =>
+      colonyIncome(h.state, (args as { planetId: string }).planetId, bag));
+
+    api.onAction('swarm.formation', (action, h) => {
+      const c = h.state.swarmColony;
+      if (!c || c.owner !== action.playerId) return h.reject('E_NOT_SWARM');
+      const armored = (action.payload as { armored?: unknown })?.armored;
+      if (typeof armored !== 'boolean') return h.reject('E_BAD_PAYLOAD');
+      if (!armored) {
+        delete c.armoredSite;
+        return;
+      }
+      const site = nursery(h.state, c);
+      if (!site || !heavyContacts(h.state, h.ctx.data, site, null, h.ctx.now)) return h.reject('E_NO_SIGNAL');
+      c.armoredSite = site;
+    });
+
+    api.on(INCUBATE, (event, h) => {
+      const { wave } = event.payload as { wave: number };
+      const pve = h.state.pve;
+      if (!pve || wave !== pve.waveNumber + 1 || wave > pve.totalWaves) return;
+      incubate(h.state, h.ctx.data, wave, h.ctx.config?.pveBoss === true, h.ctx.now);
+    });
+
     // Флоты NPC-стороны идут со множителем режима (`npcSpeedFactor`, решение владельца
     // 2026-09-25). Сторона — засеянная (`state.pve`), до засева — та же, что засеет модуль.
     api.hook<number>('fleet.speed', (speed, args, h) => {
@@ -293,7 +323,7 @@ export const pveModule: GameModule = {
       if (h.state.pve) return; // already seeded; waves ride the schedule from now on
       const npcPlayerId = npcSeat(h.state, cfg.npcFaction);
       if (npcPlayerId === undefined) return; // no seat plays the enemy — stay inert
-      const home = npcStagingWorld(h.state, npcPlayerId);
+      const home = h.state.swarmColony?.heart ?? npcStagingWorld(h.state, npcPlayerId);
       const pve = {
         waveNumber: 0,
         totalWaves: cfg.waves,
@@ -325,10 +355,11 @@ export const pveModule: GameModule = {
       }
       pve.waveNumber += 1;
 
-      // Волна рождается в улье, пока он в руках NPC; пал — в самом дальнем от игроков мире
-      // (решение владельца 2026-09-24, `util/pveStaging.ts`).
-      const at = waveStagingWorld(h.state);
-      const loadout = cfg.waveFleet ?? h.ctx.data.factions[cfg.npcFaction]?.startingLoadout.fleet;
+      // Only legacy saves can use the fallback rally point. A failed
+      // incubation in a campaign must never fall back to a free fleet.
+      const brood = hatch(h.state, h.ctx.data, pve.waveNumber, h.ctx.now);
+      const at = h.state.swarmColony ? brood?.site : waveStagingWorld(h.state);
+      const loadout = brood?.units ?? cfg.waveFleet ?? h.ctx.data.factions[cfg.npcFaction]?.startingLoadout.fleet;
       if (at !== undefined && loadout && loadout.length > 0) {
         const fleetId = campaignWaveId(pve.waveNumber);
         // Wave N fields N times the declared force — the crudest ramp that is
@@ -341,9 +372,9 @@ export const pveModule: GameModule = {
             count: stack.count * pve.waveNumber,
             ...(stack.modules?.length ? { modules: [...stack.modules] } : {}),
           }));
-        const landing = scaled(cfg.waveLanding ?? []);
+        const landing = brood?.landing ?? scaled(cfg.waveLanding ?? []);
         // Несомое по одному — без роста с номером волны (малый ретранслятор Роя).
-        const fixed: UnitStack[] = (cfg.waveFixed ?? []).map((stack) => ({
+        const fixed: UnitStack[] = (brood ? [] : cfg.waveFixed ?? []).map((stack) => ({
           unit: stack.unit,
           count: stack.count,
           ...(stack.modules?.length ? { modules: [...stack.modules] } : {}),
@@ -353,7 +384,7 @@ export const pveModule: GameModule = {
           owner: pve.npcPlayerId,
           location: at,
           movement: null,
-          units: [...scaled(loadout), ...fixed],
+          units: brood?.units ?? [...scaled(loadout), ...fixed],
           traits: [],
           orbit: 'near',
           // Omitted rather than empty when the mode declares no landing party: a mode

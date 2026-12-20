@@ -81,12 +81,33 @@ function observe(memory: SwarmMemory, kind: string, engagement: string): number 
 
 export const swarmMemoryModule: GameModule = {
   id: 'swarmMemory',
-  version: '1.1.0',
+  version: '1.2.0',
   setup(api) {
     // Единственный вход: попадание ударной машины. Не `battle.resolved` — там уже
     // нет состава сторон (флоты освобождены строкой выше emit'а), и класс оружия из
     // него не вывести. Не события разведки — их наличие в этом списке и было бы
     // нарушением правила 1.
+    api.on('battle.resolved', (event, h) => {
+      const c = h.state.swarmColony;
+      if (!c?.heavyHits) return;
+      const { battleId } = event.payload as { battleId: string };
+      const hits = c.heavyHits[battleId];
+      if (!hits) return;
+      delete c.heavyHits[battleId];
+      if (!Object.keys(c.heavyHits).length) delete c.heavyHits;
+      const witnesses = hits.filter((id) => h.state.fleets[id]?.owner === c.owner);
+      if (!witnesses.length) return;
+      const memory = h.state.swarmMemory ?? { engagements: 0, observations: [] };
+      const ordinal = observe(memory, 'heavy', 'battle:' + battleId);
+      if (ordinal === null) return;
+      h.state.swarmMemory = memory;
+      for (const witness of witnesses) {
+        h.emit('swarm.observed', {
+          owner: c.owner, kind: 'heavy', engagements: memory.engagements, ordinal, witness,
+        });
+      }
+    });
+
     api.on('shuttle.hit', (event, h) => {
       const cfg = pveOf(h);
       if (!cfg) return; // не PvE — модуль инертен, как `pveModule`

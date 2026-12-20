@@ -1510,6 +1510,7 @@ export const ko: Record<string, string> = {
   'hud.split.title': '함대 {fleet} 분리',
   'data.biomass': '바이오매스',
   'hud.resource.biomass': '바이오매스',
+  'data.swarm-hunter': '군체 사냥꾼',
   'data.swarm-brood-mother': '스웜 브루드 마더',
   'data.swarm-lander': '스웜 랜더',
   'data.synaptic-digester': '시냅스 소화기',
@@ -5647,6 +5648,7 @@ export const ko: Record<string, string> = {
   'swarm.journal.intercept': '스웜이 타격 기체를 요격해요 — 격퇴된 출격: {n}',
   'swarm.journal.stronger': '요격이 강화된 듯해요 — 대공 화력이 {from}에서 {to}로 증가',
   'swarm.journal.stale': '기존 요격이 없는 스웜 부대: {n} — 네트워크에서 끊긴 듯, 낡은 기억으로 전투 중',
+  'swarm.intel.colony': '한 무리를 키우는 데 4시간이 걸립니다. 생체 물질 구덩이를 점령하거나 시냅스를 파괴하면 다음 공세가 약해집니다. 군락을 잃으면 남은 구덩이의 생산력이 절반으로 줄어듭니다. 대형 중계기를 파괴해 협공을 방해하세요. 중형 전함과 두 차례 교전한 군체는 사냥꾼 두 마리를 두 번째 어미로 대체할 수 있습니다.',
   'swarm.intel.network': '스웜은 전투 경험을 통신으로만 전달해요. 데이터 센터와 중계기를 통해서요. 끊긴 부분은 연결이 복구될 때까지 낡은 기억으로 싸워요.',
   'swarm.journal.unknown': '스웜의 생산 기관이 정찰되지 않았어요',
 

@@ -72,6 +72,7 @@ const GAME_STATE_EXPOSURE: Record<keyof GameState, Exposure> = {
   startedAt: 'public',
   match: 'filtered', // статус/победитель публичны, чужие строки счёта — нет
   rng: 'stripped', // кости мира: держащий поток предсказывает будущие броски
+  swarmColony: 'stripped', // Industrial sites and paid broods are private.
   swarmMemory: 'stripped', // PVR-4.2: вывод Роя игрок читает журналом, не состоянием
   swarmAdapts: 'stripped', // PVR-4.3: идущий проект — не разведан, пока не проявился
   swarmRecipes: 'stripped', // AUD-20: законченный проект — тоже не разведан, игрок видит его в бою
@@ -567,6 +568,7 @@ function maximalState(): GameState {
     // Ни одной канарейки: волны публичны целиком (см. опись), и подсадить сюда чужой
     // секрет было бы неправдой о поле — оно его не носит.
     pve: { waveNumber: 3, totalWaves: 10, npcPlayerId: 'swarm', nextWaveAt: 7 },
+    swarmColony: { owner: 'CANARY_swarm', heart: 'CANARY_nest', pits: [], synapses: [] },
     swarmMemory: { engagements: 1, observations: [{ ordinal: 1, kind: 'strike', engagement: 'strike:s1' }] },
     swarmAdapts: [
       { id: 'CANARY_project', moduleId: 'swarm_intercept_veil', level: 1, fleetId: 'CANARY_fleet', dueAt: 9 },

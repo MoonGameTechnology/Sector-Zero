@@ -140,7 +140,13 @@ describe('Sector Zero persistent preparation', () => {
       data.units.cruiser!.stats.speed,
     );
     expect(base.fleets.p1_1!.units.find((u) => u.unit === 'cruiser')!.modules).toBeUndefined();
-    expect(s.fleets.p3_1).toEqual(base.fleets.p3_1);
+    // A fresh run now has its own organic starting roster. Compare it with
+    // the same fresh run without the player's equipment, across every fleet.
+    const plain = prepareSectorZeroRun(base, fresh(), data);
+    for (const f of Object.values(base.fleets)) {
+      if (f.owner === 'p3') expect(s.fleets[f.id]).toEqual(plain.fleets[f.id]);
+    }
+    expect(base.fleets.p3_1!.units.some((u) => u.unit === 'scout_drone')).toBe(true);
     const save = serializeRunSave({
       v: RUN_SAVE_VERSION,
       mode: pveModeId()!,
