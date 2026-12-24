@@ -220,7 +220,7 @@ loaderReady()
       ? createCloudflarePlatform(platform)
       : platform,
   )
-  .then(embeddedPlayer)
+  .then(__EXTERNAL_LOCALES__ || !__PLAYER_BUILD__ || __CLOUDFLARE__ ? (platform) => platform : embeddedPlayer)
   .then((platform) => {
     setPlatform(platform);
     // Язык площадки (`YAG-1.3`, требование 2.14) — ДО импорта игры: её рендереры строятся

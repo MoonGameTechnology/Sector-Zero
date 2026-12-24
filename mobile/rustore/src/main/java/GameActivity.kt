@@ -23,6 +23,7 @@ class GameActivity : Activity() {
     private val pay = Payments(this)
     private var active: Any? = null
     private var foreground = false
+    private var suspended = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -129,6 +130,7 @@ class GameActivity : Activity() {
     }
     override fun onPause() {
         foreground = false
+        suspended = true
         web.evaluateJavascript("window.dispatchEvent(new Event('pagehide'))", null)
         web.onPause()
         super.onPause()
@@ -137,6 +139,10 @@ class GameActivity : Activity() {
         super.onResume()
         foreground = true
         web.onResume()
+        if (suspended) {
+            suspended = false
+            web.evaluateJavascript("window.dispatchEvent(new Event('pageshow'))", null)
+        }
     }
     override fun onBackPressed() {
         web.evaluateJavascript("document.querySelector('#sector-zero:not([hidden]) #sz-home:not([hidden])')?.offsetWidth > 0") {

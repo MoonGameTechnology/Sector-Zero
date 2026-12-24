@@ -71,7 +71,13 @@ try {
     await q.waitForFunction(() => !!localStorage.getItem('void.run.v1'));
     assert.equal(await q.evaluate(() => localStorage.getItem('void.run.v1')), JSON.parse(saved).state, 'new device must receive the exact saved run');
     assert.ok(await q.locator('#sz-continue').isVisible(), 'cloud run must be resumable');
-    await q.locator('#sz-signout').click(); await q.waitForFunction(() => !document.querySelector('#sz-signin-row').hidden); await waitForApp(q);
+    // signOut reloads the document. Wait for the new DOM before checking the guest UI.
+    await Promise.all([
+      q.waitForEvent('domcontentloaded'),
+      q.locator('#sz-signout').click(),
+    ]);
+    await waitForApp(q);
+    await q.locator('#sz-signin-row').waitFor({ state: 'visible' });
     assert.equal(await q.evaluate(() => localStorage.getItem('void.run.v1')), null, 'logout restores a separate guest slot');
     await second.close();
     assert.deepEqual(errors, []);
