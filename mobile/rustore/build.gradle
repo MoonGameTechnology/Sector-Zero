@@ -25,6 +25,7 @@ android {
     compileSdk 36
     defaultConfig {
         applicationId pkg
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         minSdk 26
         targetSdk 36
         versionCode code
@@ -66,6 +67,7 @@ android {
 }
 dependencies {
     testImplementation "junit:junit:4.13.2"
+    androidTestImplementation "androidx.test:runner:1.6.2"
     implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'com.yandex.android:mobileads:8.6.0'
     if (pay) {
