@@ -75,6 +75,7 @@ import { getPlatform } from './platform/host';
 import { initRunWallet } from './runWallet';
 import {
   changeSectorProgress,
+  deliverPurchase,
   observeSectorProgress,
   chapterLater,
   chapterShown,
@@ -203,6 +204,8 @@ export function initSectorZeroShell(hooks: SectorZeroShellHost): void {
     // Суверены тратятся там, где у них есть кран — покупка ИЛИ ролик (`SZE-3.5`).
     platform: shopCapabilities(platform.capabilities),
     sync: syncShopDay,
+    iap: platform.capabilities.iap ? platform.iap : undefined,
+    deliverPurchase,
     watchAd,
     progress: () => sectorProgress,
     change: changeSectorProgress,

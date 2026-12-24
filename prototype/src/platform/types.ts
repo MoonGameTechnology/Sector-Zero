@@ -50,7 +50,14 @@ export interface PlatformPlayer {
   authenticated: boolean;
 }
 
+export interface StoreOffer {
+  productId: string;
+  price: string;
+  amount: number;
+}
+
 export interface PlatformPurchase {
+  amount?: number;
   status: PlatformOutcome;
   /** Наш внутренний product id, а не id площадки: маппинг — дело адаптера. */
   productId?: string;
@@ -100,6 +107,8 @@ export interface PlatformAds {
 }
 
 export interface PlatformIAP {
+  offer?(): Promise<StoreOffer | null>;
+  acknowledge?(receipt: string): Promise<boolean>;
   catalog(): Promise<string[]>;
   purchase(productId: string): Promise<PlatformPurchase>;
   restore(): Promise<PlatformPurchase[]>;

@@ -84,6 +84,7 @@ export interface SectorZeroProgress {
    *  Нет ни одного крана — Суверены не тратятся вовсе (`shopCapabilities`), а витрина всё
    *  равно называет цену: `EC-2.3` требует показывать стоимость до возможности платить. */
   sovereigns: number;
+  storeInvoices?: string[];
   /** Сколько попыток улучшения уже потрачено НА КАЖДЫЙ предмет, `id → n`.
    *
    *  ⚠️ Счётчик именно ПОИМЁННЫЙ, а не общий на профиль, и это защита от эксплойта.
@@ -921,6 +922,8 @@ export function parseSectorZeroProgress(
     fresh.lastRun = parseRunSummary(p.lastRun);
     fresh.warrants = counter(p.warrants);
     fresh.sovereigns = counter(p.sovereigns);
+    const invoices = strings(p.storeInvoices).filter((id) => /^[1-9][0-9]{0,18}$/.test(id));
+    if (invoices.length) fresh.storeInvoices = invoices;
     fresh.day = counter(p.day);
     // Сверху — срез до лимита: «999» из правленого localStorage значит только «сегодня
     // уже обновлял», а не бесконечные обновления.

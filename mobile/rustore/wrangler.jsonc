@@ -1,0 +1,8 @@
+{
+  "name": "sector-zero-rustore",
+  "main": "../../cloudflare/rustore.ts",
+  "compatibility_date": "2026-10-06",
+  "d1_databases": [{ "binding": "DB", "database_name": "sector-zero-rustore" }],
+  "send_metrics": false,
+  "keep_vars": true
+}

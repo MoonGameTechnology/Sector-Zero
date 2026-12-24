@@ -1,3 +1,4 @@
+import { embeddedPlayer } from './platform/android';
 import { installCollectionArt } from './installCollectionArt';
 import { preferPhonePortrait } from './phonePortrait';
 // Entry labels must not depend on game/map initialization reaching the welcome
@@ -219,6 +220,7 @@ loaderReady()
       ? createCloudflarePlatform(platform)
       : platform,
   )
+  .then(embeddedPlayer)
   .then((platform) => {
     setPlatform(platform);
     // Язык площадки (`YAG-1.3`, требование 2.14) — ДО импорта игры: её рендереры строятся
