@@ -16,6 +16,7 @@
  * Правило 1–3 читают модуль волн (ядро: где рождается и что вливается) и драйверы Роя
  * (тактика: флот сбора не уводится из улья и едет туда, если построен на другой верфи).
  */
+import { nursery } from './swarmColony';
 import type { Fleet, FleetId, GameState, PlanetId, PlayerId } from '../state/gameState';
 import type { GameData } from '../data/schemas';
 
@@ -34,6 +35,7 @@ const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 export function waveStagingWorld(state: GameState): PlanetId | undefined {
   const pve = state.pve;
   if (!pve) return undefined;
+  if (state.swarmColony) return nursery(state, state.swarmColony);
   const npc = pve.npcPlayerId;
   if (pve.home !== undefined && state.planets[pve.home]?.owner === npc) return pve.home;
   const mine = Object.values(state.planets)

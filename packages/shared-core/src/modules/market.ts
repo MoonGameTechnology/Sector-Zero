@@ -88,9 +88,10 @@ function embargoed(h: HandlerContext, a: string, b: string): boolean {
 
 export const marketModule: GameModule = {
   id: 'market',
-  version: '2.3.0',
+  version: '2.4.0',
   setup(api) {
     api.onAction('market.list', (action, h) => {
+      if (h.state.swarmColony) return h.reject('E_FORBIDDEN');
       const p = action.payload as {
         side?: unknown;
         resource?: unknown;
@@ -144,6 +145,7 @@ export const marketModule: GameModule = {
     });
 
     api.onAction('market.take', (action, h) => {
+      if (h.state.swarmColony) return h.reject('E_FORBIDDEN');
       const p = action.payload as { id?: unknown; amount?: unknown };
       if (typeof p?.id !== 'string') return h.reject('E_BAD_PAYLOAD');
       if (p.amount !== undefined && typeof p.amount !== 'number') return h.reject('E_BAD_PAYLOAD');

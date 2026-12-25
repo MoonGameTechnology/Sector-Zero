@@ -261,6 +261,7 @@ export function renderSwarmDossier(now = performance.now()): void {
     swarmJournal(s.swarmJournal?.[ME]),
     swarmLoreKnown(sectorProgress, sectorRunActive),
     game.placeName,
+    !!s.swarmColony,
   );
   if (html !== lastSwarmDossierHtml) {
     const body = $('swarm-dossier-body');

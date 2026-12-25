@@ -419,6 +419,9 @@ export const chainStamp = (
 export const swarmAdapt = (playerId: string, moduleId: string, fleetId: string) =>
   act(playerId, 'swarm.adapt', { moduleId, fleetId });
 
+export const swarmFormation = (playerId: string, armored: boolean) =>
+  act(playerId, 'swarm.formation', { armored });
+
 // Market listing, pulled ahead of the REFP-22 remainder for the same reason as the
 // standing-order toggles above: `aiOrders` (ai.ts, REFP-26) places lots and must not
 // import the facade back. Leaf builder — only the `MarketSide` type rides along.

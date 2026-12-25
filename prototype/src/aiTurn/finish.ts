@@ -13,6 +13,10 @@ export function finishTurn(bot: AiTurn): Action[] {
   const { state, ai, out, swarmInhabitant, saving, trailing } = bot;
   // Новая партия начинает только с разведчика: закрытые заказы ждут исследования.
   // Решение о доступности остаётся у ядра, включая войска десантного челнока и героев.
+  // The campaign colony validates the complete sequence, including tactical
+  // orders, at dispatch. Checking a follow-up against the old state here
+  // would discard valid moves after a retreat.
+  if (state.swarmColony?.owner === ai) return out;
   const unlocked = swarmInhabitant
     ? out.filter((a) => canOrder(state, a) === null)
     : state.techRules?.ruleset === 'main'

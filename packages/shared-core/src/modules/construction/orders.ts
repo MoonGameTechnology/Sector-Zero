@@ -275,6 +275,9 @@ export function registerUnitOrders(api: ModuleSetupApi): void {
     if (!def) {
       return h.reject('E_UNKNOWN_UNIT');
     }
+    // A captured human yard cannot change the campaign colony's roster.
+    if (h.state.swarmColony && (action.playerId === h.state.swarmColony.owner) !== (def.faction === 'swarm'))
+      return h.reject('E_NOT_BUILDABLE');
     // ВЫДАВАЕМОЕ НЕ ЗАКАЗЫВАЮТ: трейт `issued` значит «этот отряд приходит вместе с
     // сооружением, которому принадлежит» — орудия крепости (FORT-5.4), гарнизон форта
     // (FORT-2.2). Без этих ворот орудия крепости заказывались бы на любой верфи как

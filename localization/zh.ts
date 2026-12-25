@@ -1510,6 +1510,7 @@ export const zh: Record<string, string> = {
   'hud.split.title': '拆分舰队 {fleet}',
   'data.biomass': '生物质',
   'hud.resource.biomass': '生物质',
+  'data.swarm-hunter': '虫群猎手',
   'data.swarm-brood-mother': '虫群育巢母虫',
   'data.swarm-lander': '虫群登陆者',
   'data.synaptic-digester': '突触消化池',
@@ -5647,6 +5648,7 @@ export const zh: Record<string, string> = {
   'swarm.journal.intercept': '蜂群正在拦截突击机——你的出击被拦截数：{n}',
   'swarm.journal.stronger': '拦截似乎被强化——点防御火力从{from}升至{to}',
   'swarm.journal.stale': '失去惯常拦截的蜂群战团：{n}——像是被切断于网络，凭旧记忆作战',
+  'swarm.intel.colony': '培育一批虫群需要四小时。夺取生物质池或摧毁突触可削弱下一波攻势。失去蜂巢后，剩余生物质池的产能减半。摧毁大型中继器可打乱包抄。与重型舰艇交战两次后，虫群可以用第二只育巢母虫替换两只猎手。',
   'swarm.intel.network': '蜂群仅通过通信传递作战经验：依靠数据中心和中继站。被切断的部分凭旧记忆作战，直到通信恢复。',
   'swarm.journal.unknown': '蜂群的繁育器官尚未侦察',
 

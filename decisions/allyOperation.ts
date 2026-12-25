@@ -26,6 +26,7 @@ import { knownGarrison, freshIntel } from './garrisonIntel';
 import { spareGround } from './garrisonPolicy';
 import { canTraverse, loadArmy, mergeFleet, moveFleet, splitFleet } from './actions';
 import {
+  fleetHoldFree,
   identifiedNodes,
   planRoute,
   previewBattle,
@@ -326,18 +327,25 @@ function attackPlan(
     // Готово: ведущий флот ведёт всех, остальные — вслед. Путь проверяется от дома.
     if (!reach(state, ally, home.id, at))
       return { step: 'blocked', reason: 'no-route', group: [], actions: [] };
-    const moves = group.map((f) => moveFleet(ally, f.id, at));
+    const moves = group.filter((f) => f.location !== at).map((f) => moveFleet(ally, f.id, at));
     return { step: 'advance', group: group.map((f) => f.id), actions: moves };
   }
   const actions: Action[] = [];
   for (const f of away) actions.push(moveFleet(ally, f.id, home.id));
   if (lead) for (const f of atHome.slice(1)) actions.push(mergeFleet(ally, f.id, lead.id));
-  let reason: AllyOpReason = spaceOk ? 'need-landing' : 'need-ships';
+  const reason: AllyOpReason = spaceOk ? 'need-landing' : 'need-ships';
   if (spaceOk && !groundOk && lead) {
     // Десант: снять с дома то, что можно увезти, не оголив его.
-    const spare = spareGround(home, data);
-    for (const st of spare) actions.push(loadArmy(ally, lead.id, st.unit, st.count));
-    if (spare.length === 0) reason = 'need-landing';
+    // Only the current hold is certain. A scheduled merge can fail. The kernel
+    // already deducts embarked troops, aircraft and pending reservations.
+    let free = fleetHoldFree(state, lead, data);
+    for (const st of spareGround(home, data)) {
+      const size = data.units[st.unit]?.stats.cargoSize ?? 1;
+      const take = Math.min(st.count, Math.floor(free / size));
+      if (take <= 0) continue;
+      actions.push(loadArmy(ally, lead.id, st.unit, take));
+      free -= take * size;
+    }
   }
   return { step: 'gather', reason, group: group.map((f) => f.id), actions };
 }

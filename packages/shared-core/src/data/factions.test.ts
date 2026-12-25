@@ -99,6 +99,7 @@ describe('faction data (B1 / CR-1.1)', () => {
     expect(v.uniqueUnits).toEqual([]);
     // Ретрансляторы — органы сети Роя (`docs/swarm-behavior.md`): их строит только Рой.
     expect(s.uniqueUnits).toEqual([
+      'swarm_hunter',
       'swarm_brood_mother',
       'swarm_lander',
       'swarm_relay',

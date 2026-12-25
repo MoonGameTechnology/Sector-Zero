@@ -1187,6 +1187,17 @@ export interface GameState {
    *  occurrence — `nextWaveAt` is a READ-ONLY echo for the HUD, never the source of
    *  truth about when the wave fires. */
   pve?: PveState;
+  /** New Sector Zero campaigns only. Absence preserves legacy wave rules on load. */
+  swarmColony?: {
+    owner: PlayerId;
+    heart: PlanetId;
+    pits: PlanetId[];
+    synapses: PlanetId[];
+    /** Pending reports only enter memory at battle resolution. */
+    heavyHits?: Record<BattleId, FleetId[]>;
+    armoredSite?: PlanetId;
+    brood?: { wave: number; site: PlanetId; groups: number; planned: number; armored: boolean; landers: number };
+  };
   /** PVR-4.2: память Роя — что против него ФАКТИЧЕСКИ применили в завершённых
    *  столкновениях. Появляется только с первым зачтённым наблюдением, поэтому матч
    *  без Роя (и забег, в котором его ещё ни разу не задели) следов механики не несёт.

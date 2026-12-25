@@ -2,6 +2,7 @@
  * XP and the commander's PvP tree. Catalog abilities, skill requirements, module
  * compatibility and combat effects remain the shared game's rules. Prices below
  * are the first playable tuning, not the final campaign economy. */
+import { seedColony } from '../packages/shared-core/src/util/swarmColony';
 import { COMIC_ID } from './chapterComics';
 import { bossBounty, bossTask } from './runBoss';
 import { forgeOutcome } from './sectorZeroForge';
@@ -1275,6 +1276,7 @@ export function prepareSectorZeroRun(
   data: GameData,
 ): GameState {
   const next: GameState = JSON.parse(JSON.stringify(state));
+  seedColony(next, data);
   const player = next.players.p1;
   if (!player) return next;
   // Звёздность едет в забег ТЕМ ЖЕ снимком, что арсенал и совет учёных (SZE-1.1):

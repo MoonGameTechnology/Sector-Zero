@@ -26,6 +26,7 @@ import {
   buildBuilding,
   buildUnit,
   splitFleet,
+  swarmFormation,
   swarmAdapt,
 } from '../../decisions/actions';
 // ПРАВИЛА НАЗЕМНОЙ ВОЙНЫ БОТА (решение владельца 2026-09-16) живут в `/decisions`, а не
@@ -36,6 +37,8 @@ import { planAllyOperation } from '../../decisions/allyOperation';
 import { allyCaptiveOrders } from '../../decisions/captive';
 import { openTurn, type AiProfile } from './aiTurn/turn';
 import { consolidateFleets, expansionMoves, retreatLosingFleets } from './aiTurn/fleets';
+import { heavyContacts, nursery } from '../../packages/shared-core/src/util/swarmColony';
+import { swarmPincer } from '../../decisions/swarmPincer';
 import { declareWarOnLeader } from './aiTurn/war';
 import { finishTurn } from './aiTurn/finish';
 import { openHome } from './aiTurn/home';
@@ -175,7 +178,7 @@ function decideOrders(
     ...besieging,
     ...counter.held,
   ]);
-  const out = baseAiOrders(state, ai, posture, profile, pinned);
+
   // AUD-20: адаптация Роя. Правило «пора» одно на оба хоста (`swarmAdaptDue`, то же зовёт
   // серверный оркестратор), а окно памяти — это сложность забега (§3.9): слабый Рой
   // помнит 4 боя, сильный — весь забег. До аудита бот забега `swarm.adapt` не отправлял
@@ -185,6 +188,12 @@ function decideOrders(
   const adapt = swarmAdaptDue(state, data, ai, SWARM_MEMORY_WINDOW[profile]).map((due) =>
     swarmAdapt(ai, due.moduleId, due.fleetId),
   );
+  const colony = state.swarmColony;
+  if (colony) {
+    const site = nursery(state, colony);
+    const armored = !!site && heavyContacts(state, data, site, SWARM_MEMORY_WINDOW[profile]);
+    if ((armored ? site : undefined) !== colony.armoredSite) adapt.push(swarmFormation(ai, armored));
+  }
   // Маяк задачи (заказ владельца 2026-09-24): флот игрока на маяке — разведчик Роя зовёт
   // силы. Правило одно на оба хоста (`beaconCallouts`, общее с серверным оркестратором);
   // флот, ушедший отвечать на маяк, в этот тик других приказов от бота не получает, а
@@ -192,7 +201,13 @@ function decideOrders(
   const callouts = beaconCallouts(state, ai, new Set([...net.held, ...counter.held]));
   const held = new Set(pinned);
   for (const c of callouts) held.add(c.fleetId);
+  const pincer = profile === 'strong' && state.swarmColony
+    ? swarmPincer(state, data, held)
+    : undefined;
+  for (const id of pincer?.held ?? []) held.add(id);
+  const out = baseAiOrders(state, ai, posture, profile, state.swarmColony ? held : pinned);
   const netOrders = [
+    ...(pincer?.moves ?? []).map((m) => moveFleet(ai, m.fleetId, m.to)),
     ...muster.moves
       .filter((m) => !counter.held.has(m.fleetId))
       .map((m) => moveFleet(ai, m.fleetId, m.to)),
@@ -291,7 +306,7 @@ function baseAiOrders(
   const { skilled, warFooting, base } = bot;
   // Build + launch from this AI's home base (its first developed owned world).
   const pl = state.players[ai];
-  if (base && pl) {
+  if (base && pl && state.swarmColony?.owner !== ai) {
     const home = openHome(bot, base, pl);
     economyOrders(bot, home);
     researchOrders(bot, home);
@@ -302,6 +317,6 @@ function baseAiOrders(
     launchHomeFleet(bot, home);
   }
   if (skilled && pl) heroOrders(bot, pl);
-  if (pl) marketOrders(bot, pl);
+  if (pl && !state.swarmColony) marketOrders(bot, pl);
   return finishTurn(bot);
 }

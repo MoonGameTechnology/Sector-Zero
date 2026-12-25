@@ -155,6 +155,20 @@ describe('операция союзника — как выполнять', () =
     });
   });
 
+  it('не обещает одно место двум ротам, а с полным трюмом не заказывает погрузку', () => {
+    const s = withOrder(met(), { kind: 'attack', planet: 'station_west' });
+    const lead = s.fleets.ally_1!;
+    lead.units = [{ unit: 'cruiser', count: 1 }];
+    lead.landing = [{ unit: 'militia', count: 4 }];
+    s.planets.ally_base!.garrison = [{ unit: 'militia', count: 30 }, { unit: 'heavy_infantry', count: 20 }];
+    s.planets.station_west!.garrison = [{ unit: 'swarm_lander', count: 50 }];
+    const loads = () => planAllyOperation(s, 'ally', data, new Set(['station_west'])).actions
+      .filter((a) => a.type === 'army.load').map((a) => a.payload);
+    expect(loads()).toEqual([expect.objectContaining({ fleetId: lead.id, count: 1 })]);
+    lead.landing[0]!.count++;
+    expect(loads()).toEqual([]);
+  });
+
   it('охрана: группа идёт к цели и держится у неё', () => {
     const s = withOrder(met(), { kind: 'guard', planet: 'rendezvous' });
     const go = planAllyOperation(s, 'ally', data);

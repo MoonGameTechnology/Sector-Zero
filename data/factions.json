@@ -194,6 +194,7 @@
     ],
     "abilities": [],
     "uniqueUnits": [
+      "swarm_hunter",
       "swarm_brood_mother",
       "swarm_lander",
       "swarm_relay",
