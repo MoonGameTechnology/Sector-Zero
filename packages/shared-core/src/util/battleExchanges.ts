@@ -130,14 +130,16 @@ function fireWithOverflow(
         const landed = dealt - Math.max(0, unspent);
         if (landed > 0 && battle.phase === 'orbital' && sources && !sources.has(target))
           sources.set(target, battle.sides.indexOf(source));
-        // A report requires damage from a fleet actually fielding a heavy
-        // hull. Keep witnesses only, never the opponent's loadout.
+        // Keep witnesses, never the opposing loadout. An ordinary damaging
+        // contact ages old knowledge too. A lone hero is not a heavy squadron.
         const colony = h.state.swarmColony;
         if (landed > 0 && colony && colony.owner === target.owner &&
-            target.ref.kind === 'fleet' && source.ref.kind === 'fleet' &&
-            h.state.fleets[source.ref.fleetId]?.units.some((u) =>
-              u.count > 0 && h.ctx.data.units[u.unit]?.hullClass === 'heavy')) {
-          const reports = (colony.heavyHits ??= {});
+            target.ref.kind === 'fleet' && source.ref.kind === 'fleet') {
+          const heavy = h.state.fleets[source.ref.fleetId]?.units.some((u) => {
+            const hull = h.ctx.data.units[u.unit];
+            return u.count > 0 && !u.heroId && hull?.hullClass === 'heavy' && !hull.traits.includes('hero');
+          });
+          const reports = heavy ? (colony.heavyHits ??= {}) : (colony.contactHits ??= {});
           const ids = (reports[battle.id] ??= []);
           if (!ids.includes(target.ref.fleetId)) ids.push(target.ref.fleetId);
         }

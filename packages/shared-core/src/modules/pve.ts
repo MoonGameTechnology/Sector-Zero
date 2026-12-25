@@ -40,6 +40,7 @@ import { setStance } from '../state/diplomacy';
 import { mergeStacks } from '../util/stacks';
 import { campaignWaveId, producedForcesAt, waveStagingWorld } from '../util/pveStaging';
 import { colonyIncome, hatch, heavyContacts, incubate, nursery } from '../util/swarmColony';
+import { growOrgan, rally } from '../util/swarmOrders';
 import { isForkSite } from '../state/forkSite';
 
 /** The scheduled event a due wave fires. Internal: it has no payload schema, so the
@@ -275,10 +276,25 @@ export const pveModule: GameModule = {
   id: 'pve',
   // 1.6.0 — PVR-4.7: the boss joins the last wave when the host asks for it.
   // 1.7.0 — FORT-6.1: крепость на развилке не держит место в раздаче усилений.
-  version: '1.8.0',
+  version: '1.9.0',
   setup(api) {
     api.hook<ResourceBag>('economy.production', (bag, args, h) =>
       colonyIncome(h.state, (args as { planetId: string }).planetId, bag));
+
+    // A breach is tied to one uninterrupted stay in orbit.
+    for (const kind of ['fleet.departed', 'fleet.destroyed', 'fleet.merged']) {
+      api.on(kind, (event, h) => {
+        const c = h.state.swarmColony;
+        if (!c?.breaches) return;
+        const { fleetId, from } = event.payload as {fleetId?: string; from?: string};
+        const id = kind === 'fleet.merged' ? from : fleetId;
+        if (!id || !c.breaches[id]) return;
+        delete c.breaches[id];
+        if (!Object.keys(c.breaches).length) delete c.breaches;
+      });
+    }
+    api.onAction('swarm.rally', (action, h) => rally(h, action.playerId, action.payload));
+    api.onAction('swarm.grow', (action, h) => growOrgan(h, action.playerId, action.payload));
 
     api.onAction('swarm.formation', (action, h) => {
       const c = h.state.swarmColony;
@@ -359,6 +375,8 @@ export const pveModule: GameModule = {
       // incubation in a campaign must never fall back to a free fleet.
       const brood = hatch(h.state, h.ctx.data, pve.waveNumber, h.ctx.now);
       const at = h.state.swarmColony ? brood?.site : waveStagingWorld(h.state);
+      if (h.state.swarmColony && !brood) pve.skippedWave = pve.waveNumber;
+      else delete pve.skippedWave;
       const loadout = brood?.units ?? cfg.waveFleet ?? h.ctx.data.factions[cfg.npcFaction]?.startingLoadout.fleet;
       if (at !== undefined && loadout && loadout.length > 0) {
         const fleetId = campaignWaveId(pve.waveNumber);

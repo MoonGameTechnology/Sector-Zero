@@ -91,10 +91,10 @@ function capacity(state: GameState, c: Colony, view: SwarmNetView, site: string,
   return Math.floor(wave * (hive ? 1 : 0.5) * (0.5 + 0.5 * supply) * command);
 }
 
-function formation(armored: boolean, n: number, landers: number): { units: UnitStack[]; landing: UnitStack[] } {
+function formation(armored: boolean, n: number, landers: number, spines = false): { units: UnitStack[]; landing: UnitStack[] } {
   // Heavy contacts shift escort biomass into a second high-attack matriarch.
   const units: UnitStack[] = [{ unit: 'swarm_brood_mother', count: n, modules: ['swarm_brood_chamber'] }];
-  units.push(armored ? { unit: 'swarm_brood_mother', count: n } : { unit: 'swarm_hunter', count: 2 * n });
+  units.push(armored ? { unit: 'swarm_brood_mother', count: n, ...(spines ? { modules: ['swarm_spine'] } : {}) } : { unit: 'swarm_hunter', count: 2 * n });
   return { units, landing: [{ unit: 'swarm_lander', count: landers * n }] };
 }
 
@@ -119,6 +119,22 @@ export function heavyContacts(state: GameState, data: GameData, site: string, wi
   return recalled(state.swarmMemory, 'heavy', window, known) >= 2;
 }
 
+/** Protect up to three groups from on-board growth in the final four
+ * cycles. The money remains in the same purse. A lost nursery releases it. */
+export function broodReserve(state: GameState, data: GameData, now: number): number {
+  const c = state.swarmColony;
+  const p = state.pve;
+  if (!c || !p || p.waveNumber < p.totalWaves - 4 || p.waveNumber >= p.totalWaves ||
+      c.brood?.wave === p.totalWaves) return 0;
+  const site = nursery(state, c);
+  if (!site) return 0;
+  const n = Math.min(3, capacity(state, c, swarmNet(state, data, c.owner, now), site, p.totalWaves));
+  if (!n) return 0;
+  const armored = c.armoredSite === site;
+  const group = formation(armored, n, 2, armored && !!data.modules.swarm_spine);
+  return bill(data, [...group.units, ...group.landing, escort()]).biomass ?? 0;
+}
+
 /** A single paid cohort at a specific site. No debt, no future income, no refunds. */
 export function incubate(state: GameState, data: GameData, wave: number, fullStrength: boolean, now: number): void {
   const c = state.swarmColony;
@@ -134,7 +150,8 @@ export function incubate(state: GameState, data: GameData, wave: number, fullStr
   // The introductory nursery sends a smaller initial landing party on
   // regular difficulty. Its chambers can still grow reinforcements en route.
   const landers = !fullStrength && state.mapId === 'pve-1' ? 1 : 2;
-  const { units, landing } = formation(armored, 1, landers);
+  const spines = armored && !!data.modules.swarm_spine;
+  const { units, landing } = formation(armored, 1, landers, spines);
   const group = [...units, ...landing];
   const first = bill(data, [...group, escort()]);
   if (!limit || !canAfford(purse, first)) return;
@@ -145,7 +162,7 @@ export function incubate(state: GameState, data: GameData, wave: number, fullStr
     payCost(purse, extra);
     groups++;
   }
-  c.brood = { wave, site, groups, planned, armored, landers };
+  c.brood = { wave, site, groups, planned, armored, landers, ...(spines ? { spines } : {}) };
 }
 
 export function hatch(state: GameState, data: GameData, wave: number, now: number) {
@@ -157,7 +174,7 @@ export function hatch(state: GameState, data: GameData, wave: number, now: numbe
   const net = swarmNet(state, data, c.owner, now);
   const groups = Math.min(batch.groups, capacity(state, c, net, batch.site, batch.planned));
   if (groups === 0) return;
-  const { units, landing } = formation(batch.armored, groups, batch.landers);
+  const { units, landing } = formation(batch.armored, groups, batch.landers, batch.spines);
   units.push(escort());
   return { site: batch.site, units, landing };
 }

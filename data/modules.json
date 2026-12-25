@@ -389,6 +389,50 @@
       ]
     }
   },
+  "swarm_spine": {
+    "name": "Piercing Spines",
+    "description": "swarm.spine.desc",
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "heavyAttack": 10
+      }
+    },
+    "cost": {
+      "biomass": 20,
+      "metal": 16,
+      "microelectronics": 4
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "swarm_brood_mother"
+      ]
+    }
+  },
+  "swarm_borer": {
+    "name": "Siege Borer",
+    "description": "swarm.borer.desc",
+    "slot": "utility",
+    "tag": "horizontal",
+    "effects": {
+      "stats": {
+        "siegeDamage": 18
+      }
+    },
+    "cost": {
+      "biomass": 25,
+      "metal": 18,
+      "microelectronics": 5
+    },
+    "allowed": {
+      "domain": "space",
+      "units": [
+        "swarm_brood_mother"
+      ]
+    }
+  },
   "swarm_brood_chamber": {
     "name": "Brood Chamber",
     "description": "swarm.brood.desc",

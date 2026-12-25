@@ -65,6 +65,8 @@ export const RELAY_POST_TRAIT = 'relay_post';
 const ESCORT_MAX = 2;
 
 export interface SwarmNetPlan {
+  /** Posts left over after safeguarding the spine and repairing links. */
+  spare?: FleetId[];
   /** Флоты-посты: драйверы не отдают им своих приказов и не сливают их (правило 1). */
   held: Set<FleetId>;
   moves: Array<{ fleetId: FleetId; to: PlanetId }>;
@@ -326,6 +328,13 @@ export function swarmNetPlan(state: GameState, data: GameData, npc: PlayerId): S
     if (!best) break;
     free.splice(free.indexOf(best.f), 1);
     if (headingOf(best.f) !== spot) plan.moves.push({ fleetId: best.f.id, to: spot });
+  }
+
+  if (state.swarmColony?.owner === npc) {
+    // Preserve the last large relay in the nursery component.
+    const connected = loose.filter(f => view.powered.has(fleetHolder(f.id)) &&
+      view.partOf.get(fleetHolder(f.id)) === view.partOf.get(planetHolder(state.swarmColony!.heart)));
+    plan.spare = free.filter(f => connected.length > 1 || !connected.includes(f)).map(f => f.id);
   }
 
   // Правила 4–5: постройка того, чего не хватает, по одному за раз.

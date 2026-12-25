@@ -61,10 +61,19 @@ export function targetedVolley(
   // что до правила, а класть его всё равно некуда.
   if (present.length === 0) present.push('other');
   const weight = (cls: TargetClass): number => (shares[cls] > 0 ? shares[cls] : 1);
+  // Only the share occupied by heavy hulls attracts extra spine fire.
+  // Keep the capped damage and veteran credit on the same per-stack basis.
+  let heavy = 0;
+  if (role === 'attack' && shooters.some(s => s.modules?.includes('swarm_spine'))) {
+    const parts = formationShares(targets, data);
+    targets.forEach((s, i) => { if (data.units[s.unit]?.hullClass === 'heavy') heavy += parts[i]!; });
+  }
+  const fire = (stats: Record<string, number>, cls: TargetClass) =>
+    statVs(stats, role, cls) + (cls === 'other' ? heavy * (stats.heavyAttack ?? 0) : 0);
   const rows = cappedUnitBreakdown(
     shooters,
     data,
-    (stats) => present.reduce((sum, cls) => sum + weight(cls) * statVs(stats, role, cls), 0),
+    (stats) => present.reduce((sum, cls) => sum + weight(cls) * fire(stats, cls), 0),
     undefined,
     undefined,
     lineShare,
@@ -77,7 +86,7 @@ export function targetedVolley(
     // Те же эффективные статы, что использует разбивка залпа, — здесь их читают
     // заново только чтобы разложить залп по классам.
     const stats = effectiveStats(def, stack, data);
-    for (const cls of present) pools[cls] += row.firing * row.powerScale * weight(cls) * statVs(stats, role, cls);
+    for (const cls of present) pools[cls] += row.firing * row.powerScale * weight(cls) * fire(stats, cls);
     total += row.damage;
   }
   return { total, rows, pools };
