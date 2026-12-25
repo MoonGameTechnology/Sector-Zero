@@ -1,0 +1,89 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+    id 'org.jetbrains.kotlin.android' version '2.2.21'
+}
+def pay = providers.gradleProperty("paySdk").getOrElse("false").toBoolean()
+def consoleId = System.getenv("RUSTORE_CONSOLE_ID") ?: ""
+def verifier = System.getenv("RUSTORE_VERIFIER") ?: ""
+def sku = System.getenv("RUSTORE_PRODUCT_ID") ?: ""
+def mode = System.getenv("RUSTORE_MODE") ?: "off"
+def adUnit = System.getenv("YANDEX_REWARDED_ID") ?: ""
+def code = (System.getenv("ANDROID_VERSION_CODE") ?: "119").toInteger()
+def version = System.getenv("ANDROID_VERSION_NAME") ?: "0.1.119"
+def pkg = "com.moongametechnology.sectorzero"
+if (!(version ==~ /[a-zA-Z0-9.+-]{1,40}/)) throw new GradleException("Invalid version name")
+if (code < 1 || code > 2100000000) throw new GradleException("Invalid version code")
+if (!(mode in ["off","sandbox","production"])) throw new GradleException("Invalid mode")
+if (pay && mode == "off") throw new GradleException("Configure the Pay SDK before packaging")
+if (mode != "off" && (!pay || !(consoleId ==~ /[1-9][0-9]*/) ||
+    !(verifier ==~ /https:\/\/[a-zA-Z0-9.-]+/) || !(sku ==~ /[A-Za-z0-9._-]{1,128}/))) {
+    throw new GradleException("Incomplete RuStore configuration")
+}
+if (adUnit && !(adUnit ==~ /[a-zA-Z0-9_-]+/)) throw new GradleException("Invalid ad unit")
+android {
+    namespace pkg
+    compileSdk 36
+    defaultConfig {
+        applicationId pkg
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        minSdk 26
+        targetSdk 36
+        versionCode code
+        versionName version
+        resValue "string", "console_id", consoleId
+        manifestPlaceholders = [launcherIcon: file('../res/mipmap-anydpi-v26/ic_launcher.xml').exists() ? '@mipmap/ic_launcher' : '@drawable/icon']
+    }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug {
+            applicationIdSuffix ".rustore.preview"
+            versionNameSuffix "-preview"
+            buildConfigField "String", "AD_UNIT", '"demo-rewarded-yandex"'
+            buildConfigField "String", "STORE_SKU", '""'
+            buildConfigField "String", "VERIFIER", '""'
+            buildConfigField "String", "STORE_MODE", '"off"'
+        }
+        release {
+            buildConfigField "String", "AD_UNIT", '"' + adUnit + '"'
+            buildConfigField "String", "STORE_SKU", '"' + sku + '"'
+            buildConfigField "String", "VERIFIER", '"' + verifier + '"'
+            buildConfigField "String", "STORE_MODE", '"' + mode + '"'
+        }
+    }
+    sourceSets {
+        debug.java.srcDirs += ["src/off/java"]
+        release.java.srcDirs += [pay ? "src/pay/java" : "src/off/java"]
+        if (pay) release.manifest.srcFile "src/pay/AndroidManifest.xml"
+        main {
+            res.srcDirs = ["../res"]
+            assets.srcDirs = ["build/game"]
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+    androidTestImplementation "androidx.test:runner:1.6.2"
+    implementation 'androidx.webkit:webkit:1.14.0'
+    implementation 'com.yandex.android:mobileads:8.6.0'
+    if (pay) {
+        releaseImplementation platform('ru.rustore.sdk:bom:2026.12.01')
+        releaseImplementation 'ru.rustore.sdk:pay'
+    }
+}
+tasks.register("copyGame", Sync) {
+    from("../../prototype/dist/sector-zero.html")
+    into("build/game")
+}
+preBuild.dependsOn copyGame
+tasks.register("checkGame") {
+    dependsOn copyGame
+    doLast {
+        if (!file("build/game/sector-zero.html").isFile()) throw new GradleException("Run pnpm build first")
+    }
+}
+preBuild.dependsOn checkGame

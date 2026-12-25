@@ -1,3 +1,4 @@
+import { detach } from './detach';
 import { currencyHtml, currencyIcon } from './currencyIcons';
 import { moduleCycleChips } from './moduleEffect';
 import { t, tData } from '../../localization/runtime';
@@ -55,7 +56,11 @@ import { moduleGroups } from '../../decisions/moduleGroups';
 import { upgradeFx, type UpgradeFx } from '../../decisions/upgradeFx';
 import { sectorHeroArsenalHtml, type HeroArsenalTab } from './sectorHeroArsenal';
 
+import type { PlatformIAP, PlatformPurchase, StoreOffer } from './platform/types';
+
 interface PreparationHost {
+  iap?: PlatformIAP;
+  deliverPurchase?(result: PlatformPurchase): Promise<boolean>;
   data: GameData;
   /** Что умеет ПЛОЩАДКА (`platform-adapters.md`): решения UI принимаются по capability,
    *  а не по имени площадки. Сегодня оба флага выключены — ни IAP, ни `PlatformAds` в
@@ -170,6 +175,44 @@ export function initSectorZeroPreparation(h: PreparationHost) {
    *  пустой отсек (пустых нет — отсек с ним), модуль снят — освободившийся отсек его типа. */
   let focus: { put: string } | { freed: string } | null = null;
   let message = '';
+  let offer: StoreOffer | null = null;
+  let buying = false;
+  function storeButtons(): string {
+    if (!h.iap?.offer || !h.deliverPurchase) return '';
+    const caption = offer
+      ? currencyHtml(t('sector-zero.iap.buy', { n: offer.amount, price: esc(offer.price) }))
+      : t('sector-zero.iap.offer');
+    return '<div class="sz-shopbar">' + button('store-buy', '', caption, buying) +
+      button('store-restore', '', t('sector-zero.iap.restore'), buying) + '</div>';
+  }
+
+  async function transact(restore: boolean): Promise<void> {
+    const store = h.iap;
+    if (buying || watching || !store?.offer || !h.deliverPurchase) return;
+    buying = true;
+    message = t('sector-zero.iap.wait');
+    render();
+    try {
+      if (!restore && !offer) {
+        offer = await store.offer();
+        message = offer ? '' : t('sector-zero.iap.failed');
+        return;
+      }
+      const result = restore ? (await store.restore())[0] : await store.purchase(offer!.productId);
+      offer = null;
+      if (result?.status === 'cancelled') {
+        message = t(restore ? 'sector-zero.iap.empty' : 'sector-zero.iap.cancel');
+      } else {
+        const saved = result?.status === 'ok' && await h.deliverPurchase(result);
+        message = t(saved ? 'sector-zero.iap.done' : 'sector-zero.iap.failed');
+      }
+    } catch {
+      message = t('sector-zero.iap.failed');
+    } finally {
+      buying = false;
+      if (!panel.hidden) render();
+    }
+  }
   /** Отклик на улучшение (`upgradeFx.ts`): живёт ровно одну перерисовку — следующая
    *  (вкладка, другой корпус) не проигрывает вспышку заново. */
   let fx: UpgradeFx | null = null;
@@ -598,7 +641,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
               : t('sector-zero.shop.ad-sovereigns.used'),
             tap.state !== 'ready',
           );
-    return `<p class="sz-sub">${t('sector-zero.shop.hint')}</p>${refreshButton || tapButton ? `<div class="sz-shopbar">${refreshButton}${tapButton}</div>` : ''}${rows.length ? `<div class="sz-cards sz-shelf">${cards}</div>` : `<p class="sz-sub">${t('sector-zero.shop.sold-out')}</p>`}`;
+    return `${storeButtons()}<p class="sz-sub">${t('sector-zero.shop.hint')}</p>${refreshButton || tapButton ? `<div class="sz-shopbar">${refreshButton}${tapButton}</div>` : ''}${rows.length ? `<div class="sz-cards sz-shelf">${cards}</div>` : `<p class="sz-sub">${t('sector-zero.shop.sold-out')}</p>`}`;
   }
 
   /** Герб героя — первая буква имени в ромбе: запас для героя без портрета. */
@@ -661,7 +704,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     onWatched: () => string,
     props?: Record<string, string>,
   ): void => {
-    if (watching) return;
+    if (watching || buying) return;
     watching = true;
     const settle = (status: AdOutcome): void => {
       watching = false;
@@ -677,6 +720,10 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     const kind = target.dataset.prep;
     const id = target.dataset.id ?? '';
     message = '';
+    if (kind === 'store-buy' || kind === 'store-restore') {
+      detach('RuStore', transact(kind === 'store-restore'));
+      return;
+    }
     if (kind === 'back') {
       close();
       return;

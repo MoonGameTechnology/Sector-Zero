@@ -38,3 +38,5 @@ pnpm dev
 [Экономика забегов: изменения, замеры и повторный прогон](docs/run-economy.md).
 
 [Cloudflare: D1, подтверждение почты, облачный прогресс и Android APK](docs/cloudflare.md).
+
+[Автономный APK для RuStore, покупки и реклама с наградой](docs/rustore.md).

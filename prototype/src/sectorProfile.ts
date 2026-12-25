@@ -16,6 +16,8 @@
  * Площадку модуль берёт через `getPlatform()` только внутри функций: дев-сборка и смоуки
  * ставят её телом `main.ts`, то есть ПОСЛЕ импорта этого модуля.
  */
+import { applyStoreGrant } from '../../decisions/storeGrant';
+import type { PlatformPurchase } from './platform/types';
 import { t, tData } from '../../localization/runtime';
 import {
   pveChapter,
@@ -279,6 +281,18 @@ export function chapterLater(mission: number) {
   const shown = new Set(chapterShown(mission).map((o) => o.id));
   const done = new Set(sectorProgress.objectivesDone[chapter.id] ?? []);
   return chapter.objectives.filter((o) => !shown.has(o.id) && !done.has(o.id));
+}
+
+/** Подтверждаем выдачу в RuStore только после записи профиля вместе с номером счёта. */
+export async function deliverPurchase(result: PlatformPurchase): Promise<boolean> {
+  const iap = getPlatform().iap;
+  const { receipt, amount } = result;
+  if (!ownsSectorZero() || result.status !== 'ok' || !receipt || !amount || !iap.acknowledge) return false;
+  const next = applyStoreGrant(sectorProgress, receipt, amount);
+  if (!next) return false;
+  if (next !== sectorProgress) saveSectorProgress(next);
+  if (!(await persistSectorProgress()) || !ownsSectorZero()) return false;
+  return iap.acknowledge(receipt);
 }
 
 /** Повторить запись текущего профиля и подтвердить её чтением основной копии.
