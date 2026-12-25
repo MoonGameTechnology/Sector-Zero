@@ -27,6 +27,7 @@
  */
 import {
   effectiveStats,
+  stackRadarRange,
   heroModuleSlots,
   loadoutBays,
   withBonusSlots,
@@ -187,8 +188,8 @@ export function shipCardModel(
   const eff = effectiveStats(def, stack, data);
   const stats: ShipCardStat[] = [];
   for (const stat of shownStats) {
-    const b = base[stat] ?? 0;
-    const e = eff[stat] ?? 0;
+    const b = stat === 'radarRange' ? stackRadarRange(def, {}, data) : base[stat] ?? 0;
+    const e = stat === 'radarRange' ? stackRadarRange(def, stack, data) : eff[stat] ?? 0;
     if (ALWAYS.has(stat) || b !== 0 || Math.abs(e - b) > EPS) {
       stats.push({ stat, base: b, effective: e, delta: e - b });
     }

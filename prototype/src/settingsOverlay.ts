@@ -28,6 +28,7 @@ import { RATE_UNITS, RATE_WORD_KEY, type RateUnit } from '../../decisions/rateUn
 
 import type { PushView } from './pushSetup';
 import { matchNumberText } from '../../decisions/matchNumber';
+import { BORDER_STYLES, type BorderStyle } from './borderStyle';
 import { FRAME_RATES, isFrameRate, type FrameRate } from '../../decisions/frameRate';
 
 /** Снимок всех настроек на момент отрисовки. */
@@ -38,6 +39,7 @@ export interface SettingsView {
   ownPings: boolean;
   regionNames: boolean;
   glow: boolean;
+  borderStyle: BorderStyle;
   /** Чёткая карта (`decisions/mapSharpness.ts`). Нет — нет и тумблера: экрану с плотностью в
    *  пиксель на точку понижать нечего. */
   mapSharp?: boolean;
@@ -376,6 +378,29 @@ function mapHtml(view: SettingsView): string {
   );
 }
 
+function borderChoices(selected: BorderStyle): string {
+  const labels = {
+    classic: t('settings.gfx.borders.classic'),
+    aurora: t('settings.gfx.borders.aurora'),
+    honeycomb: t('settings.gfx.borders.honeycomb'),
+    beacons: t('settings.gfx.borders.beacons'),
+  };
+  const edge = 'M2 12 18 5 38 10 54 4 70 8';
+  const samples = {
+    classic: '',
+    aurora: [12, 8, 4].map(w => `<path d="${edge}" transform="translate(0 ${w / 2})" stroke-width="${w}" opacity="${1.4 / w}"/>`).join(''),
+    honeycomb: `<path opacity=".68" d="M10 10v5l5 3 5-3v-6l-5-3m5 3 5-2 5 3v6l-5 3-5-4m10-5 5-1 5 3v6l-5 3-5-5m10-4 5-3 5 3v6l-5 3-5-3m10-6 5-3 5 3v6l-5 3-5-3m10-6 5-3 5 3"/>`,
+    beacons: `<path d="${edge}" transform="translate(0 5)" opacity=".55"/><path fill="currentColor" d="M18 5l3 3-3 3-3-3zM54 4l3 3-3 3-3-3z"/>`,
+  };
+  return `<div class="set-row" role="group" aria-labelledby="set-border-title">` +
+    `<div class="set-lbl" id="set-border-title">${t('settings.gfx.borders')}</div><div class="set-borders">` +
+    BORDER_STYLES.map(style =>
+      `<button type="button" class="set-pal" id="set-border-${style}" aria-pressed="${selected === style}">` +
+      `<svg aria-hidden="true" viewBox="0 0 72 22" fill="none" stroke="currentColor" stroke-linejoin="round">` +
+      `${samples[style]}<path d="${edge}" stroke-width="1.5"/></svg>${labels[style]}</button>`,
+    ).join('') + '</div></div>';
+}
+
 /** «Графика»: размер интерфейса, стекло окон, чёткость карты, свечение, звёзды, движение,
  *  счётчик кадров, совместимость отрисовки. */
 function graphicsHtml(view: SettingsView, renderingReportAvailable: boolean): string {
@@ -406,6 +431,7 @@ function graphicsHtml(view: SettingsView, renderingReportAvailable: boolean): st
           view.mapSharp,
         )
       : '') +
+    borderChoices(view.borderStyle) +
     switchRow('glow', t('settings.gfx.glow'), t('settings.gfx.glow.hint'), view.glow) +
     switchRow(
       'starfield',
@@ -455,6 +481,7 @@ export interface SettingsHost {
   setOwnPings(v: boolean): void;
   setRegionNames(v: boolean): void;
   setGlow(v: boolean): void;
+  setBorderStyle(style: BorderStyle): void;
   /** Чёткая карта (есть там, где есть {@link SettingsView.mapSharp}). */
   setMapSharp?(v: boolean): void;
   setStarfield(v: boolean): void;
@@ -557,6 +584,12 @@ export function initSettings(host: SettingsHost): { open: (tab?: SettingsTab) =>
     toggle('translation-mobile', on => host.setTranslationMobileData?.(on));
     toggle('ownpings', host.setOwnPings);
     toggle('region-names', host.setRegionNames);
+    for (const style of BORDER_STYLES) {
+      q('set-border-' + style)?.addEventListener('click', () => {
+        host.setBorderStyle(style);
+        for (const id of BORDER_STYLES) q('set-border-' + id)?.setAttribute('aria-pressed', String(id === style));
+      });
+    }
     toggle('glow', host.setGlow);
     toggle('map-sharp', (on) => host.setMapSharp?.(on));
     toggle('starfield', host.setStarfield);

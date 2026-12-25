@@ -741,6 +741,10 @@ console.log('wrote prototype/dist/yandex/ (' + (platformBytes / 1024).toFixed(0)
 
 // Cloudflare Workers serves this hosted player build plus same-origin account APIs.
 mkdirSync('prototype/dist/cloudflare', { recursive: true });
-writeFileSync('prototype/dist/cloudflare/index.html', stripDevMarkup(page(await bundle(true, true))));
+const cloudPage = stripDevMarkup(page(await bundle(true, true)));
+const cloudBytes = Buffer.byteLength(cloudPage);
+// Wrangler checks the uncompressed size per static asset, not the upload gzip.
+if (cloudBytes > 25 * 1024 * 1024) throw new Error(`Cloudflare index exceeds 25 MiB (${cloudBytes} bytes)`);
+writeFileSync('prototype/dist/cloudflare/index.html', cloudPage);
 writeFileSync('prototype/dist/cloudflare/_headers', '/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n\n/\n  Cache-Control: no-cache\n\n/index.html\n  Cache-Control: no-cache\n');
-console.log('wrote prototype/dist/cloudflare/ (Workers + D1 client)');
+console.log(`wrote prototype/dist/cloudflare/ (Workers + D1 client, ${cloudBytes} bytes)`);

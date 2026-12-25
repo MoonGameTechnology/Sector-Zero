@@ -12,7 +12,7 @@ export function cardName(id: HeroCardId): string {
   return tData((isInnatePassiveCardId(id) ? data.heroPassives[id]! : data.heroAbilities[id]!).name);
 }
 
-function escortText(id: HeroCardId): string {
+export function escortText(id: HeroCardId): string {
   return id === 'vanguard_impulse' ? t('hero.card.escort', {
     bonus: Math.round(vanguardEscort.bonus * 100), radius: vanguardEscort.radius,
   }) : '';
@@ -33,17 +33,22 @@ const statLabel: Record<HeroCardId, string> = {
 };
 
 /** Identical rank values to the cast, including half-hours and catalogue base range. */
-export function cardStats(id: HeroCardId, rank?: number): string {
+export function cardStatSteps(id: HeroCardId): string[] {
   const passive = isInnatePassiveCardId(id);
   const values = passive ? passiveCardValues(id, data.heroPassives[id]!) : heroCardValues(id, data.heroAbilities[id]!);
-  const steps = values.map((value, i) => {
+  return values.map(value => {
     let text = value.toLocaleString(LOCALE);
     if (id === 'field_lab') text = '+' + t('battle.win.point-value', { n: Math.round(value * 100) });
     else if (passive || id === 'rally' || id === 'bulwark' || id === 'corridor') text = '+' + Math.round(value * 100) + '%';
     if (id === 'scan' || id === 'decoy_signal' || id === 'recall') text = t('fmt.hours', { n: text });
-    return rank === undefined ? numerals[i] + ' ' + text : text;
+    return text;
   });
-  const stats = t(statLabel[id]) + ' · ' + (rank === undefined ? steps.join(' / ') : steps[rank - 1]);
+}
+
+export function cardStats(id: HeroCardId, rank?: number): string {
+  const steps = cardStatSteps(id);
+  const stats = t(statLabel[id]) + ' · ' + (rank === undefined
+    ? steps.map((text, i) => numerals[i] + ' ' + text).join(' / ') : steps[rank - 1]);
   const escort = (rank === undefined || rank === 4) && escortText(id);
   return escort ? stats + '. ' + escort : stats;
 }

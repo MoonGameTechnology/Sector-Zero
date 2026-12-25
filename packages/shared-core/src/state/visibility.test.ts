@@ -380,6 +380,23 @@ describe('visibleView (one coverage pass for the broadcast path)', () => {
 });
 
 describe('visibleState (fog of war as a security boundary)', () => {
+  it('shows Annihilation only on identified worlds or in an identified snapshot', () => {
+    const state = scenario();
+    for (const id of ['B', 'C', 'D']) Object.assign(state.planets[id]!, { kind: 'dead_world', annihilated: true });
+    const first = visibleState(state, 'p1', data);
+    expect(first.planets.B?.annihilated).toBe(true);
+    expect(first.planets.C?.annihilated).toBeUndefined();
+    expect(first.planets.D?.annihilated).toBeUndefined();
+    const seen = { owner: null, buildings: [], garrison: [], at: 1 };
+    state.fog = { p1: {
+      C: { ...seen, kind: 'planet' },
+      D: { ...seen, kind: 'dead_world', annihilated: true },
+    } };
+    const again = visibleState(state, 'p1', data);
+    expect(again.planets.C?.annihilated).toBeUndefined();
+    expect(again.planets.D?.annihilated).toBe(true);
+  });
+
   it('keeps own and identified objects, hides the rest', () => {
     const view = visibleState(scenario(), 'p1', data);
     // identified fleets: own + the enemy sitting at the identified neutral world.

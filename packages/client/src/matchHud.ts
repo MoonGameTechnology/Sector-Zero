@@ -27,7 +27,6 @@ import {
   getStance,
   attackerOf,
   defenderOf,
-  effectiveStats,
   isForkSite,
   MAX_STEWARD_HOLD_POINTS,
   MS_PER_DAY,
@@ -61,7 +60,8 @@ import { mergePlan } from '../../../decisions/mergeOrders';
 import { fleetMachinePlaces } from '../../../decisions/fleetHolds';
 import {
   canConfirmSplit,
-  cargoSplit,
+  fleetSplitCargo,
+  splitShipTake,
   normalizeSlotTake,
   shipTotals,
   splitSlots,
@@ -555,24 +555,9 @@ export function createSplitModel(
   if (!fleet || fleet.owner !== viewerId) return { ok: false, code: 'E_NO_FLEET' };
   if (fleet.movement || fleet.battleId) return { ok: false, code: 'E_FLEET_BUSY' };
 
-  const slots = splitSlots(fleet.units, fleet.landing ?? []);
+  const slots = splitSlots(fleet.units, fleet.landing ?? [], u => !!data.units[u]?.traits?.includes('hero'));
   const normalized = normalizeSlotTake(take, slots);
-  const cargo = cargoSplit(
-    slots,
-    normalized,
-    // Вместимость считается С НАЧИНКОЙ: грузовой модуль — ровно та причина, по которой
-    // два стека одного корпуса везут разное.
-    (unit, modules) => {
-      const def = data.units[unit];
-      if (!def) return 0;
-      return (
-        effectiveStats(def, { ...(modules ? { modules: [...modules] } : {}) }, data).cargoCapacity ??
-        0
-      );
-    },
-    (unit) => data.units[unit]?.stats.cargoSize ?? 1,
-    fleetMachinePlaces(state, fleet, data), // шаттлы остаются в исходном (SHU-5.1)
-  );
+  const cargo = fleetSplitCargo(slots, normalized, data, fleetMachinePlaces(state, fleet, data));
   const { takeTotal, total } = shipTotals(slots, normalized);
   return {
     ok: true,
@@ -607,14 +592,14 @@ export function resolveSplit(model: SplitModel): FleetIntent {
     // «трюм не сойдётся» — десант некуда девать.
     return { ok: false, code: model.cargo.fits ? 'E_BAD_SPLIT' : 'E_NO_CAPACITY' };
   }
-  const take: { unit: string; modules?: string[]; count: number }[] = [];
+  const take: ReturnType<typeof splitShipTake>[] = [];
   const takeLanding: { unit: string; count: number }[] = [];
   for (const row of model.rows) {
     if (row.take <= 0) continue;
     if (row.kind === 'ship') {
       // `modules` адресует КОНКРЕТНЫЙ стек (FSPLIT-1): без поля ядро возьмёт любой,
       // и «два крейсера» разъедутся с тем, что игрок отметил на экране.
-      take.push({ unit: row.unit, count: row.take, ...(row.modules ? { modules: [...row.modules] } : {}) });
+      take.push(splitShipTake(row, row.take));
     } else {
       takeLanding.push({ unit: row.unit, count: row.take });
     }

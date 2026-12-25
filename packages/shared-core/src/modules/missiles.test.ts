@@ -270,6 +270,11 @@ describe('missile launch', () => {
     if (owner) expect(declarations[0]!.payload).toEqual({ a: 'p', b: owner, stance: 'war', from: 'peace', cause: 'missile.impact' });
     expect(hit.events.filter(e => ['rocketMine.hit', 'rocketMine.detonated', 'fleet.destroyed'].includes(e.type))
       .every(e => (e.payload as { unobservedBy?: string }).unobservedBy === 'p')).toBe(true);
+    const bursts = hit.events.filter(e => e.type === 'missile.burst');
+    expect(bursts.some(e => (e.payload as { owner: string }).owner === 'p')).toBe(false);
+    if (owner) expect(bursts).toMatchObject([
+      { payload: { owner, point: { x: 200, y: 0 }, unit: 'cruise', outcome: 'impact' } },
+    ]);
   });
 
   it.each(['peace', 'war', 'alliance'] as const)(
@@ -299,6 +304,10 @@ describe('missile launch', () => {
     expect(getStance(r.state, 'p', 'q')).toBe('peace');
     expect(r.events).toContainEqual({ type: 'rocketMine.intercepted',
       payload: expect.objectContaining({ playerId: 'q', unobservedBy: 'p' }) });
+    const point = (r.events.find(e => e.type === 'missileDefense.fired')!.payload as { toPoint: unknown }).toPoint;
+    expect(r.events.filter(e => e.type === 'missile.burst')).toMatchObject([
+      { payload: { owner: 'q', point, unit: 'cruise', outcome: 'intercept' } },
+    ]);
   });
 
   it.each([
@@ -327,6 +336,9 @@ describe('missile launch', () => {
     const downed = r.events.filter(e => e.type === 'shuttle.missileDowned');
     expect(downed).toHaveLength(intercepted ? 1 : 0);
     if (intercepted) expect(downed[0]!.payload).toMatchObject({ owner: 'q', unobservedBy: 'p' });
+    if (intercepted) expect(r.events.filter(e => e.type === 'missile.burst')).toMatchObject([
+      { payload: { owner: 'q', unit: 'cruise', outcome: 'shuttle', point: { x: expect.any(Number), y: 0 } } },
+    ]);
     expect(getStance(r.state, 'p', 'q')).toBe('peace');
     expect(r.events.some(e => e.type === 'rocketMine.detonated')).toBe(!intercepted);
   });
@@ -335,6 +347,18 @@ describe('missile launch', () => {
     const s = world();
     s.planets.A!.buildings[0]!.hp = 10;
     expect(act(s, 'missile.launch', launch())).toMatchObject({ ok: false, code: 'E_PORT_DAMAGED' });
+  });
+
+  it('one impact per participant when two fleets and the world are hit together', () => {
+    const w = world();
+    w.fleets.another = { ...structuredClone(w.fleets.target!), id: 'another' };
+    const s = ok(w, 'missile.launch', { planetId: 'A', squadronId: 'sq:p:1', targetPlanetId: 'B' });
+    const id = missiles(s)[0]!.id;
+    const events = advance(s, HOUR).events;
+    expect(events.filter(e => e.type === 'rocketMine.hit')).toHaveLength(2);
+    expect(events.filter(e => e.type === 'missile.burst').map(e => e.payload)).toEqual(
+      ['p','q'].map(owner => ({ owner, missileId: id, unit: 'cruise', point: { x: 200, y: 0 }, outcome: 'impact' })),
+    );
   });
 
   it('hits the fleet that stands still', () => {
@@ -356,6 +380,10 @@ describe('missile launch', () => {
     };
     const r = advance(s, first + HOUR);
     expect(r.events.map((e) => e.type)).not.toContain('missile.missed');
+    expect(r.events.filter(e => e.type === 'missile.burst')).toContainEqual({
+      type: 'missile.burst',
+      payload: expect.objectContaining({ owner: 'q', point: { x: 230, y: 0 }, outcome: 'impact' }),
+    });
     expect(missiles(r.state)).toHaveLength(0);
     expect(r.state.fleets.target!.units[0]!.hp).toBe(300);
   });
@@ -369,6 +397,7 @@ describe('missile launch', () => {
     };
     const r = advance(s, HOUR);
     expect(r.events.map((e) => e.type)).toContain('missile.missed');
+    expect(r.events.map((e) => e.type)).not.toContain('missile.burst');
     expect(missiles(r.state)).toHaveLength(0);
     expect(r.state.fleets.target!.units[0]!.hp).toBeUndefined();
     expect(r.state.ordnance?.guidance ?? {}).toEqual({});

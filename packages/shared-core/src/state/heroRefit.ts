@@ -3,6 +3,7 @@
  * ядро (`modules/hero/refit.ts`, оно списывает и ставит заявку) и на экран героя (он
  * показывает цену, срок и причину отказа ДО нажатия). Правило — в шапке `refit.ts`.
  */
+import { heroCapital } from './heroes';
 import type { GameData } from '../data/schemas';
 import type { GameState, Hero, ResourceBag } from './gameState';
 
@@ -31,11 +32,11 @@ export function heroRefitMode(state: GameState, hero: Hero, data: GameData): Her
     if (hero.alive !== false || hero.refitPaidFor === (hero.cooldowns?.respawn ?? -1)) return { kind: 'free' };
     return { kind: 'dead', cost: rule.cost };
   }
-  if (fleet.refit) return { kind: 'refitting', doneAt: fleet.refit.doneAt };
   // Столицу могли ни разу не назначить: тогда якорь — `hero.home`, как у возвращения.
-  const capital = state.capital?.[hero.owner] ?? hero.home;
-  if (fleet.movement || fleet.edge || fleet.location !== capital) return { kind: 'blocked', code: 'E_NOT_AT_CAPITAL' };
+  const capital = heroCapital(state, hero);
+  if (!capital || fleet.movement || fleet.edge || fleet.location !== capital) return { kind: 'blocked', code: 'E_NOT_AT_CAPITAL' };
   if (fleet.battleId) return { kind: 'blocked', code: 'E_IN_BATTLE' };
+  if (fleet.refit) return { kind: 'refitting', doneAt: fleet.refit.doneAt };
   return { kind: 'dock', cost: rule.cost, hours: rule.hours };
 }
 

@@ -29,6 +29,8 @@ import {
 import { recordValues } from '../../packages/shared-core/src/util/records';
 import { rgba } from '../../packages/client/src/holoDraw';
 import { t } from '../../localization/runtime';
+import { separation, type RadarAddress } from '../../packages/shared-core/src/state/radarGoal';
+import { fleetPursuitEnabled } from './matchRulesCatalog';
 import { contactAlpha, contactLost, paintedThisFrame } from './alerts';
 import { drawSightFrontier } from './drawSightFrontier';
 import { fleetPos, selectedFleetIds } from './fleetGeometry';
@@ -118,6 +120,27 @@ interface RadarMark {
 const radarMemory = new Map<string, RadarMark>();
 /** Память контактов снаружи — только для чтения: сбрасывает её {@link forgetRadarContacts}. */
 export const paintedContacts: ReadonlyMap<string, RadarMark> = radarMemory;
+export function signalPoint(address: RadarAddress) {
+  const pos = address.position ?? game.world().planets[address.location]?.position;
+  return pos ? world(pos) : null;
+}
+
+/** Only actionable dots already painted on the map. A stale sweep must not
+ * turn into an order on a newly recycled list index. */
+export function signalAt(x: number, y: number, radius: number, now = performance.now()): RadarAddress | undefined {
+  if (!sweepOn || !fleetPursuitEnabled()) return;
+  let best = radius * radius, hit: RadarAddress | undefined;
+  for (const m of radarMemory.values()) {
+    if (m.air || contactLost(now - m.at, SWEEP_PERIOD)) continue;
+    const address = { location: m.node, ...(m.position && { position: { ...m.position } }) };
+    const point = signalPoint(address);
+    if (!point) continue;
+    const d = separation(point, { x, y });
+    if (d <= best) { best = d; hit = address; }
+  }
+  return hit;
+}
+
 /** Забыть контакты развёртки: они принадлежат карте СТАРОГО матча (смена матча). */
 export function forgetRadarContacts(): void {
   radarMemory.clear();

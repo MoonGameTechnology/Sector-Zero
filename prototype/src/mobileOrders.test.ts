@@ -35,6 +35,13 @@ describe('phone orders require a stable selection and an explicit send', () => {
     );
     expect(dragIntent({ ...gesture, pointers: 2 })).toBe('pinch');
   });
+  it('projects a radar draft from a public address even without a visible fleet', () => {
+    const address = { location: 'a', position: { x: 25, y: 30 } };
+    const project = vi.fn(() => ({ x: 77, y: 80 }));
+    const none = () => null;
+    expect(mobileTargetPoint({ kind: 'signal', address }, none, none, none, project)).toEqual({ x: 77, y: 80 });
+    expect(project).toHaveBeenCalledWith(address);
+  });
   it('keeps a lane fraction and a moving fleet identity across camera changes', () => {
     const target = { kind: 'lane' as const, from: 'a', to: 'b', t: 0.25 };
     const before = (id: string) => (id === 'a' ? { x: 10, y: 20 } : { x: 110, y: 60 });

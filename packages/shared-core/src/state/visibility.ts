@@ -1,3 +1,5 @@
+import { markUntil, projectPursuit } from './pursuit';
+import type { OnSignal } from './radarSignals';
 import { projectMarketHistory } from './marketHistory';
 import { projectTreaties } from './treaties';
 import { projectSessionFactions } from './sessionFactions';
@@ -724,6 +726,7 @@ export function radarSignatures(
   identify: ReadonlySet<PlanetId> = identifiedNodes(state, viewerId, data),
   seenAt: ReadonlySet<FleetId> = fleetsSeenByPosition(state, viewerId, data),
   planets?: readonly Planet[],
+  onSignal?: OnSignal,
 ): SignatureContact[] {
   if (state.match.status === 'ended') return [];
   const sources = radarSources(state, viewerId, data, planets);
@@ -747,7 +750,7 @@ export function radarSignatures(
       const rocket = rocketMineModule(fleet, data);
       const strength = rocket ? rocket.def.mineSignature : fleetSignalStrength(fleet, data);
       mineEmitters.push({
-        emitter: { location: node, ...at, inTransit: !!fleet.edge, strength },
+        emitter: { location: node, ...at, inTransit: !!fleet.edge, strength, ...(onSignal && { source: 'm:' + fleet.id }) },
         reach: mineDetectionRange(fleet, data),
       });
       continue;
@@ -762,16 +765,18 @@ export function radarSignatures(
       if (missileVisible(state, fleet, viewerId, data, (eyes ??= sightCircles(state, viewerId, data, planets)))) continue;
       const location = nearestOf((provinces ??= publicProvinces(state)), state, at);
       if (location === null) continue;
-      emitters.push({ location, ...at, inTransit: true, strength: fleetSignalStrength(fleet, data) });
+      emitters.push({ location, ...at, inTransit: true, strength: fleetSignalStrength(fleet, data), ...(onSignal && { source: 'm:' + fleet.id }) });
       continue;
     }
     // Опознанный кругом зрения виден целиком — отметка поверх была бы вторым
     // значком одного корабля.
-    if (engaged.has(fleet.id) || seenAt.has(fleet.id)) continue;
+    if (engaged.has(fleet.id) || seenAt.has(fleet.id) || markUntil(fleet, viewerId, state.time) ||
+        trackingFleet(state, viewerId, fleet.id)) continue;
     const location = fleetNode(state, fleet);
     const at = fleetPosition(state, fleet);
     if (location === null || seenAtNode(state, viewerId, fleet, identify, data) || !at) continue;
     const emitter: SignalEmitter = { location, ...at, strength: fleetSignalStrength(fleet, data) };
+    if (onSignal) emitter.source = 'f:' + fleet.id;
     const node = state.planets[location]?.position;
     if (node && (node.x !== at.x || node.y !== at.y)) emitter.inTransit = true;
     const cloak = fleetCloak(state, fleet, data);
@@ -788,17 +793,18 @@ export function radarSignatures(
     for (const decoy of hero.activeDecoys ?? []) {
       const at = state.planets[decoy.at]?.position;
       if (decoy.until <= state.time || identify.has(decoy.at) || !at) continue;
-      emitters.push({ location: decoy.at, ...at, strength: decoy.signature });
+      emitters.push({ location: decoy.at, ...at, strength: decoy.signature,
+        ...(onSignal && { source: 'd:' + JSON.stringify([hero.id, decoy.at, decoy.until]) }) });
     }
   }
-  const contacts = detectSignals(emitters, sources);
+  const contacts = detectSignals(emitters, sources, onSignal);
   // Mines have the lowest emission and can be picked up only at close range.
   // A coarse blip carries no mine id, owner, launch doctrine or module configuration.
   for (const { emitter, reach } of mineEmitters)
-    contacts.push(...detectSignals([emitter], sources.map((r) => ({ ...r, range: Math.min(r.range, reach) }))));
+    contacts.push(...detectSignals([emitter], sources.map((r) => ({ ...r, range: Math.min(r.range, reach) })), onSignal));
   // Маскировочное поле (SM-4.3): тот же радар, но с меньшей дальностью для этого флота.
   for (const { emitter, cloak } of cloakEmitters)
-    contacts.push(...detectSignals([emitter], sources.map((r) => ({ ...r, range: cloakedReach(r.range, cloak) }))));
+    contacts.push(...detectSignals([emitter], sources.map((r) => ({ ...r, range: cloakedReach(r.range, cloak) })), onSignal));
   // Авиация группируется только с авиацией: эскадра над флотом не прибавляет ему размера.
   for (const contact of detectSignals(air, sources)) contacts.push({ ...contact, air: true });
   return contacts;
@@ -907,7 +913,7 @@ export function isVisibleTo(
   if (isMineFleet(fleet, data)) return mineFleetVisible(state, fleet, viewerId, data);
   // Ракета — по своей позиции, глазами блока зрения, и в окне шпионажа (SM-3.7b).
   if (isMissileFleet(fleet, data)) return missileVisible(state, fleet, viewerId, data);
-  if (trackingFleet(state, viewerId, fleet.id)) return true;
+  if (trackingFleet(state, viewerId, fleet.id) || markUntil(fleet, viewerId, state.time)) return true;
   const battle = fleet.battleId ? state.battles[fleet.battleId] : undefined;
   if (battle && fightsIn(battle, new Set(visionBloc(state, viewerId)))) return true;
   // A world intel window covers ships stationed there, not a whole outgoing lane.
@@ -1283,7 +1289,7 @@ function project(
         delete view.fleets[id];
       continue;
     }
-    if (engaged.fleets.has(id) || trackingFleet(state, viewerId, id)) continue;
+    if (engaged.fleets.has(id) || trackingFleet(state, viewerId, id) || markUntil(fleet, viewerId, state.time)) continue;
     // All sight sources identify the actual ship position, including mid-lane.
     if (seenAt.has(id)) continue;
     if (seenAtNode(state, viewerId, state.fleets[id]!, identify, data)) continue; // stationed at an identified world
@@ -1293,6 +1299,7 @@ function project(
   // всех оставшихся чужих флотов разом: опознанный, вскрытый шпионом и стоящий в моём бою
   // показывают ангар, но не планы.
   for (const fleet of Object.values(view.fleets)) {
+    projectPursuit(state, fleet, viewerId);
     if (fleet.owner === viewerId) continue;
     for (const squad of fleet.hangar ?? []) hideSquadronPlans(squad);
     // Счётчик вылетов носителя — как у порта выше: по нему читался бы скрытый удар.
@@ -1445,6 +1452,9 @@ function projectPlanets(
     // показывать заведомо протухшее.
     delete planet.beachheads;
     const snap = memory?.[planet.id];
+    // Survey alone reveals only the sector type. Never refresh its history through fog.
+    if (snap?.annihilated) planet.annihilated = true;
+    else delete planet.annihilated;
     if (snap) {
       planet.owner = snap.owner;
       planet.garrison = snap.garrison.map((s) => ({ ...s }));

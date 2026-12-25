@@ -5,7 +5,7 @@ import { activeHeroCardIds, isInnatePassiveCardId, type HeroCardRanks } from './
 
 export type HeroSkillPresets = Record<string, (string | null)[]>;
 const rosterGrades: Readonly<Record<string, string>> = {
-  commander: 'main', ravager: 'legendary', vanguard: 'rare', warden: 'common', scientist: 'common',
+  commander: 'main', ravager: 'legendary', vanguard: 'rare', warden: 'common', scientist: 'rare',
 };
 
 /** Missing stars identify heroes created under the legacy rarity-only rules. */
@@ -54,7 +54,8 @@ export function applyHeroSkillPreset(hero: Hero, presets: HeroSkillPresets, data
     if (data.heroAbilities[innate] && !hero.abilities?.includes(innate)) (hero.abilities ??= []).push(innate);
     if (hero.passives?.includes(innate) || hero.abilities?.includes(innate)) worn.push(innate);
   }
-  const picks = presets[hero.archetype] ?? [...(hero.abilities ?? []), ...pool];
+  // A deliberate hole in an open slot must not pull a default from a locked one.
+  const picks = presets[hero.archetype]?.slice(0, slots - worn.length) ?? [...(hero.abilities ?? []), ...pool];
   for (const key of picks) {
     if (!presets[hero.archetype] && (key === 'pursuit' || hero.cardGrantedAbilities?.some(id => id === key))) continue;
     if (!key || worn.includes(key) || worn.length >= slots) continue;
@@ -74,6 +75,13 @@ export function clearHeroCards(hero: Hero): void {
     if (hero.equipped) hero.equipped = hero.equipped.filter(key => !remove.has(key));
     delete hero.cardGrantedAbilities;
   }
+  delete hero.pursuit;
+  delete hero.pursuitRank;
+  if (hero.abilities) hero.abilities = hero.abilities.filter(id => id !== 'pursuit');
+  if (hero.equipped) hero.equipped = hero.equipped.filter(id => id !== 'pursuit');
+  delete hero.activeAuras;
+  delete hero.activeDecoys;
+  delete hero.activeReveals;
   delete hero.skillRanks;
   delete hero.fixedSignatureSlot;
 }

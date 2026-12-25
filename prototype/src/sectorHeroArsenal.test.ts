@@ -1,7 +1,7 @@
 import { arsenalSkillIds, ownedSkillCount, skillInfoHtml } from './arsenalSkills';
 import { beforeAll, expect, it } from 'vitest';
 import { shippedGameData } from '../../data/bundle';
-import { freshSectorZeroProgress } from '../../decisions/sectorZeroProgress';
+import { freshSectorZeroProgress, newSectorHero } from '../../decisions/sectorZeroProgress';
 import { setLocale, tData } from '../../localization/runtime';
 import { sectorHeroArsenalHtml, type HeroArsenalTab } from './sectorHeroArsenal';
 import { arsenalHeroDetailHtml } from './arsenalHeroes';
@@ -21,6 +21,22 @@ it('корабль открыт в карточке своего героя, р�
   expect(html('ship')).toContain('data-test-ship');
   expect(html('ship')).toContain('data-prep="hero-tab" data-id="battle"');
   expect(html('battle')).not.toContain('data-test-ship');
+});
+it('показывает врождённый эффект без расхода слота и сроки активных навыков', () => {
+  const commander = html('battle');
+  expect(commander).toContain('Врождённая · Маяк сбора');
+  expect(commander).not.toContain('data-id="rally_beacon"');
+  expect(commander).toContain('Перезарядка · 18');
+  expect(commander).not.toContain('Коридор');
+  const scientist = sectorHeroArsenalHtml(
+    { ...p, heroes: { scientist: newSectorHero('scientist', data) } },
+    data,
+    { heroId: 'scientist', tab: 'battle', fx: null },
+    () => '',
+  );
+  expect(scientist).toContain('Врождённая · Полевая лаборатория');
+  expect(scientist).toContain('data-id="ballistic_model"');
+  expect(scientist).not.toContain('data-id="field_lab"');
 });
 it('закрытый герой и босс не получают доступ к оснащению', () => {
   const boss = Object.keys(data.heroes).find((id) => data.heroes[id]!.boss)!;
@@ -49,7 +65,7 @@ it('показывает только постоянную врождённую 
     const html = arsenalHeroDetailHtml(hero);
     expect(html.match(/class="ar-hero-skill ar-fixed-skill"/g) ?? []).toHaveLength(1);
     expect(html).toContain(`<b>${tData((data.heroPassives[expected] ?? data.heroAbilities[expected])!.name)}</b>`);
-    const total = ({ commander: 4, ravager: 3, vanguard: 2, warden: 1, scientist: 1 } as Record<string, number>)[hero]!;
+    const total = ({ commander: 4, ravager: 3, vanguard: 2, warden: 1, scientist: 2 } as Record<string, number>)[hero]!;
     expect(html.match(/data-ar-skill-slot=/g) ?? []).toHaveLength(total - 1);
   }
 });

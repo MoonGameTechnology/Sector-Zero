@@ -724,6 +724,23 @@ describe('REFM-236 — пальцы и мышь на холсте', () => {
     expect([env.selected.length, env.cleared]).toEqual([0, 0]);
   });
 
+  it('удержание круга вдали от корпуса добирает флот и не открывает рамку', async () => {
+    vi.useFakeTimers();
+    const { fire, mi, env, fleet, anchor, ptr } = await boot();
+    const a = anchor(fleet.id);
+    const point = { x: a.x, y: a.y + 58 };
+    const badges = await import('./fleetBadges');
+    const hit = vi.spyOn(badges, 'badgeHit').mockReturnValue({ id: fleet.id, index: -1 });
+    fire('pointerdown', ptr(1, point, 'touch'));
+    vi.advanceTimersByTime(350);
+    expect(hit).toHaveBeenCalledTimes(2);
+    expect(mi.selectionBox).toBeNull();
+    fire('pointerup', ptr(1, point, 'touch'));
+    expect(env.toggled).toEqual([fleet.id]);
+    expect([env.selected.length, env.cleared]).toEqual([0, 0]);
+    hit.mockRestore();
+  });
+
   it('удержание в пустоте открывает рамку: палец тянет её, отпускание выбирает', async () => {
     vi.useFakeTimers();
     const { fire, mi, env, fleet, anchor, ptr } = await boot();

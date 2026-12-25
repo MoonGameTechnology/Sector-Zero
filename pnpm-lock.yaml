@@ -17,8 +17,8 @@ importers:
   .:
     dependencies:
       nodemailer:
-        specifier: 10.1.1
-        version: 10.1.1
+        specifier: 10.6.5
+        version: 10.6.5
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261015.1
@@ -1176,8 +1176,8 @@ packages:
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
 
-  nodemailer@10.1.1:
-    resolution: {integrity: sha512-pbqZRoeYUO+1E8TJ/11WeY4D2EVujj1hsYjz3qff/vUFDtGnmi7p3iqzTFslYOfQ6PnjVcWxx/CIUSHCSrO/QA==}
+  nodemailer@10.6.5:
+    resolution: {integrity: sha512-1ddDjFAIlMzUZv8U3Sfi8ajJetrJP1GBTDM2b6V6Kz9ootDcuuh/2hH5k59s3W27r6/egwAEU3i8ob9doNiE/g==}
     engines: {node: '>=20.0.0'}
 
   obug@2.1.4:
@@ -2396,7 +2396,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  nodemailer@10.1.1: {}
+  nodemailer@10.6.5: {}
 
   obug@2.1.4: {}
 

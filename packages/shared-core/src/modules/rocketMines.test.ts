@@ -1413,7 +1413,7 @@ it.each([false, true])('captures the actual missile-defense volley and impact po
   if (!result.ok) throw Error(result.code);
   const shot = result.events.find(e => e.type === 'missileDefense.fired');
   expect(shot?.payload).toMatchObject({
-    owner: launch.fleets.target!.owner, destroyed: true,
+    owner: launch.fleets.target!.owner, destroyed: true, sourceFleetId: 'target',
     fromPoint: { x: expect.any(Number), y: 0 }, toPoint: { x: expect.any(Number), y: 0 },
     ...(blind ? { unobservedBy: 'p', playerId: launch.fleets.target!.owner } : {}),
   });
@@ -1431,8 +1431,9 @@ it('shows a nonlethal ship volley, then the planetary intercept after the missil
   const result = kernel.advanceTo(launch, { now: missiles(launch)[0]!.flight!.arrivesAt, data });
   if (!result.ok) throw Error(result.code);
   const shots = result.events.filter(e => e.type === 'missileDefense.fired');
+  expect(shots[1]?.payload).not.toHaveProperty('sourceFleetId');
   expect(shots.map(e => e.payload)).toEqual([
-    expect.objectContaining({ owner: 'q', destroyed: false }),
+    expect.objectContaining({ owner: 'q', destroyed: false, sourceFleetId: 'target' }),
     expect.objectContaining({ owner: 'q', fromPoint: { x: 278, y: 0 }, destroyed: true }),
   ]);
   expect(missiles(result.state)).toHaveLength(0);

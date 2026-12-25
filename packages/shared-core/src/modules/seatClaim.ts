@@ -72,7 +72,7 @@ const COUNCIL_MAX = 2;
 
 export const seatClaimModule: GameModule = {
   id: 'seatClaim',
-  version: '1.3.0',
+  version: '1.4.0',
   setup(api) {
     api.onAction('seat.claim', (action, h: HandlerContext) => {
       const payload = action.payload as { faction?: unknown; scientists?: unknown; heroPresets?: HeroSkillPresets; heroStars?: Record<string, number>; skillRanks?: HeroCardRanks; innateSkillCards?: true; pursuitRank?: number };
@@ -135,14 +135,15 @@ export const seatClaimModule: GameModule = {
             if (!Number.isSafeInteger(stars) || stars < 0 || stars > (h.ctx.data.heroGrades[hero.grade ?? 'common']?.skillSlots ?? 1)) return h.reject('E_BAD_PAYLOAD');
             hero.stars = stars;
           }
-          if (hero.abilities) hero.abilities = hero.abilities.filter(key => key !== 'pursuit');
-          delete hero.pursuit;
-          delete hero.pursuitRank;
+          clearHeroCards(hero);
+          if (hero.stars === 0) {
+            hero.equipped = [];
+            continue;
+          }
           if (rank && hero.archetype && h.ctx.data.heroAbilities.pursuit && !h.ctx.data.heroes[hero.archetype]?.boss) {
             hero.pursuitRank = rank;
             (hero.abilities ??= []).push('pursuit');
           }
-          clearHeroCards(hero);
           if (ranks) claimHeroCards(hero, ranks, h.ctx.data, payload.innateSkillCards === true);
           applyHeroSkillPreset(hero, presets, h.ctx.data);
         }

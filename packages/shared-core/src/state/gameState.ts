@@ -518,6 +518,8 @@ export interface Planet {
    *  `planetTypes`); production/defense modifiers are applied through hooks.
    *  Undefined = generic world, no modifier. */
   planetType?: string;
+  /** Identified remains of Annihilation. Natural dead worlds and old saves omit it. */
+  annihilated?: true;
   resources: ResourceBag;
   buildings: BuildingInstance[];
   garrison: UnitStack[];
@@ -730,6 +732,11 @@ export interface AssaultLanding {
 }
 
 export interface Fleet {
+  /** Private order. Radar source membership must never enter the player projection. */
+  follow?: { target?: FleetId; sources?: string[]; goal: FleetResume; nextAt: number };
+  /** Viewer-only indicators. Neither value grants sight or speed in the simulation. */
+  markedUntil?: number;
+  interceptUntil?: number;
   id: FleetId;
   owner: PlayerId;
   /** Current location, or null while in transit / parked on a lane. */
@@ -1426,7 +1433,7 @@ export interface MarketOrder {
  *  cooldowns. Acts from its current node (`location`); a reserve hero is raised where the
  *  player chooses with `hero.spawn` (the legacy `hero.move` is gone, AUD-18). */
 export interface Hero extends HeroCardLoadout {
-  pursuit?: { fleetId: string; target: string; until: number; goal: FleetResume };
+  pursuit?: { fleetId: string; target: string; until: number; legacy?: true };
   id: string;
   owner: PlayerId;
   /** SEAT identity of a main hero — the callsign the player signed in with, or the
@@ -1752,6 +1759,8 @@ export interface PlanetSnapshot {
   buildings: BuildingInstance[];
   terrain?: string;
   planetType?: string;
+  /** Identified remains of Annihilation. Natural dead worlds and old saves omit it. */
+  annihilated?: true;
   /** Province type (`kind`) at snapshot time — so a remembered node renders its
    *  last-known appearance, and an unseen node never leaks its true kind. */
   kind?: string;

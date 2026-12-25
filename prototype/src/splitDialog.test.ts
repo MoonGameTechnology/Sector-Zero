@@ -108,6 +108,17 @@ describe('окно деления — разметка', () => {
     expect(html).not.toContain('data-n="10"');
   });
 
+  it('отдельно показывает один и тот же модуль с разной прокачкой', () => {
+    const plain = { unit: 'frigate', count: 1, modules: ['cargo_bay'] };
+    const plan = модель('f1', [
+      plain, { ...plain, moduleStars: { cargo_bay: 3 } }, { ...plain, moduleRarity: { cargo_bay: 'legendary' } },
+    ]);
+    expect(new Set(plan.rows.map(r => r.key)).size).toBe(3);
+    const html = splitDialogHtml(plan, hooks);
+    expect(html).toContain('мод:cargo_bay ★3');
+    expect(html).toContain('мод:cargo_bay · ' + t('rarity.legendary'));
+  });
+
   it('НАЧИНКА ВИДНА В СТРОКЕ: иначе два одинаковых имени неразличимы', () => {
     const html = splitDialogHtml(
       модель('f1', [

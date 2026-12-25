@@ -22,11 +22,13 @@ import {
 } from './canvasCompatibility';
 import {
   frameRateMode,
+  borderStyle,
   glowOn,
   mapSharpOn,
   motionOn,
   regionNamesOn,
   pcUi,
+  setBorderStyle,
   setGlowFx,
   setMapSharp,
   setMotion,
@@ -197,6 +199,7 @@ export function initSettingsView(host: SettingsViewHost): void {
       sweepOpacity,
       ownPings: game.ownPings(),
       regionNames: regionNamesOn(),
+      borderStyle: borderStyle(),
       glow: glowOn(),
       starfield: starfieldOn(),
       motion: motionOn(),
@@ -252,6 +255,7 @@ export function initSettingsView(host: SettingsViewHost): void {
     setUiScale: (v) => setUiScale(Math.round(v * 100)),
     setOwnPings: (v) => game.setOwnPings(v),
     setRegionNames,
+    setBorderStyle,
     setGlow: setGlowFx,
     setStarfield: setStarfield,
     setMapSharp: (v) => {

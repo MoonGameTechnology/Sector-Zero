@@ -1,6 +1,8 @@
 import type { UnitId, ModuleId } from './gameState';
 
 export interface UnitStack {
+  /** Private half-open intervals in stack order. Casualties remove the tail. */
+  marks?: { owner: string; hero: string; until: number; start: number; end: number }[];
   /** Server-owned identity of a hero using an ordinary hull; never merges into regular ships. */
   heroId?: string;
   unit: UnitId;

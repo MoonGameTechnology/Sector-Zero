@@ -168,11 +168,7 @@ export function heroOrders(bot: AiTurn, pl: Player): void {
       if (!affordableCost(def.cost)) continue;
       const reach = abilityRange(rankedHeroAbility(id, def, x.skillRanks));
       // Куда кастовать — решает ТИП:
-      //  · `aura` (rally/bulwark) и `reveal` (scan) — боевые: они стоят чего-то
-      //    только пока рядом дерутся, и оба бьют по узлу героя. У скана это не про
-      //    туман (бот читает состояние целиком — та же причина, по которой ему не
-      //    нужен `radar`, AI-BAL-2), а про ПСИ-ЛЕСТНИЦУ: взятые ступени превращают
-      //    просвеченную зону в боевую (+урон врагу, −урон себе);
+      // «Разведка» открывает туман. У бота уже есть обзор, а боевое дерево снято.
       //  · `annihilate` — по миру, который бот ОСАЖДАЕТ и всё равно не может взять
       //    (AI-BAL-7): размен «мир противника на мёртвый мир, богатый металлом» —
       //    единственный способ, которым в матче вообще появляется `dead_world`;
@@ -186,17 +182,19 @@ export function heroOrders(bot: AiTurn, pl: Player): void {
       //    кастуемы: ядро читает их наличием (`hero.spawn`), и каст ответил бы
       //    `E_NO_EFFECT`.
       let target: string | undefined;
-      if (def.type === 'aura' || def.type === 'reveal') {
+      if (def.type === 'aura') {
         if (!fighting) continue;
         target = reach > 0 ? node.id : undefined;
       } else if (def.type === 'annihilate') {
-        if (!fleet.bombarding || node.owner === null || node.owner === ai) continue;
+        if (!fleet.bombarding || node.kind !== 'planet' || !node.owner || node.owner === ai ||
+            getStance(state, ai, node.owner) !== 'war' || Object.values(state.capital ?? {}).includes(node.id)) continue;
         target = node.id;
       } else if (def.type === 'devour') {
         if (x.siege || fighting || !fleet.bombarding || node.owner === null || node.owner === ai)
           continue;
         target = node.id;
       } else if (def.type === 'temp_lane') {
+        if (!fleet.location) continue;
         const linked = new Set(node.links ?? []);
         const to = Object.values(state.planets)
           .filter(

@@ -1,3 +1,4 @@
+import { copyMarks } from '../state/pursuit';
 import type { UnitStack } from '../state/gameState';
 import type { GameData, UnitDef } from '../data/schemas';
 import { effectiveStat, effectiveStats } from './loadout';
@@ -130,6 +131,7 @@ export function addUnits(
     // (PERK-3.2) внутри одной степени — медаль «Доблести» на всю сотню даром по-прежнему
     // не выйдет: долитые новички разбавляют её, как раньше.
     mergeMerit(stack, { unit, count, ...carried });
+    copyMarks(stack, stack, 0, stack.count);
     stack.count += count;
   } else {
     const fresh: UnitStack = { unit, count, ...carried };
@@ -208,6 +210,8 @@ export function takeFromStacks(
     if (st.damageDealt !== undefined) t.damageDealt = st.damageDealt;
     if (st.battles !== undefined) t.battles = st.battles;
     if (st.promoted !== undefined) t.promoted = st.promoted; // PERK-3.2: доля, сплит копирует
+    copyMarks(st, t, 0, move);
+    copyMarks(st, st, move, st.count);
     st.count -= move;
     taken.push(t);
   }
@@ -243,6 +247,7 @@ export function mergeStacks(base: UnitStack[], add: UnitStack[]): UnitStack[] {
       : undefined;
     if (match) {
       mergeMerit(match, st);
+      copyMarks(st, match, 0, st.count, match.count);
       match.count += st.count;
     } else out.push(clone(st));
   }

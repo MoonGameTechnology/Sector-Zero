@@ -332,28 +332,46 @@ describe('REFM-233 — наложения на карте', () => {
     expect(frame.named('fillText').map((k) => k.args[0])).toEqual(['·4']);
   });
 
-  it('коридоры героев: одноразовый мигает без срока, временный — со сроком; чужой в тумане не виден', async () => {
+  it('золотые врата под флотом, срок только у временного, чужого в тумане не видно', async () => {
     const { ov, palette, env, frame, home, next } = await boot();
     const { fmtHrs } = await import('./format');
     const { HOUR } = await import('./game');
     const lane = { id: 'c1', owner: 'p1', from: home.id, to: next.id, speedBonus: 0.5, expiresAt: env.now + 3 * HOUR, addedLink: true };
     env.world = { ...env.world, tempLanes: [{ ...lane, tier: 1 }] };
     ov.drawCorridors(0);
-    expect(frame.named('setLineDash')[0]!.args).toEqual([[7, 6]]);
-    expect(frame.named('stroke')[0]!.stroke).toBe(rgba(palette.CORR_ONCE, 0.35));
+    expect(frame.named('ellipse').length).toBeGreaterThanOrEqual(2);
+    expect(frame.named('stroke').some((k) => k.stroke === '#ffc46a')).toBe(true);
     expect(frame.named('fillText')).toHaveLength(0);
     frame.calls.length = 0;
     env.world = { ...env.world, tempLanes: [{ ...lane, tier: 2 }] };
     ov.drawCorridors(0);
-    expect(frame.named('setLineDash')[0]!.args).toEqual([[10, 6]]);
-    expect(frame.named('stroke')[0]!.stroke).toBe(rgba(palette.CORR_LIVE, 0.6));
     expect(frame.named('fillText').map((k) => k.args[0])).toEqual([fmtHrs(3)]);
-    // Чужой коридор между мирами, которых игрок не видит, — тайна.
+    expect(frame.named('fillText')[0]!.fill).toBe(palette.CORR_LIVE);
     frame.calls.length = 0;
-    const far = Object.values(env.world.planets).filter((p) => p.owner === 'p2')[0]!;
+    const far = Object.values(env.world.planets).find((p) => p.owner === 'p2')!;
     env.world = { ...env.world, tempLanes: [{ ...lane, owner: 'p2', from: far.id, to: far.links![0]!, tier: 2 }] };
     ov.drawCorridors(0);
     expect(frame.named('stroke')).toHaveLength(0);
+  });
+
+  it('ускорение повторяет изгиб дороги и остаётся видимым без свечения и движения', async () => {
+    const { ov, env, frame, home, next, at, camera } = await boot();
+    const prefs = await import('./graphicsPrefs');
+    prefs.setMotion(false);
+    prefs.setGlowFx(false);
+    const bend = { x: (home.position.x + next.position.x) / 2, y: home.position.y - 113 };
+    home.roads = { trails: [], crossings: { [next.id]: bend } };
+    next.roads = { trails: [], crossings: { [home.id]: bend } };
+    camera.centerOn(bend, 3);
+    env.world.tempLanes = [{ id: 'c1', owner: 'p1', from: home.id, to: next.id, speedBonus: 0.5, expiresAt: env.now + 1000, addedLink: false }];
+    ov.drawCorridors(5);
+    expect(frame.named('ellipse')).toHaveLength(0);
+    expect(frame.named('createRadialGradient')).toHaveLength(0);
+    expect(frame.named('lineTo').some((c) => c.args[0] === at(bend).x && c.args[1] === at(bend).y)).toBe(true);
+    const commands = () => frame.calls.splice(0).map(({ name, args }) => [name, ...args]);
+    const before = commands();
+    ov.drawCorridors(2100);
+    expect(commands()).toEqual(before);
   });
 
   it('радиусы оружия: отметка ПКО из кэша кадра и круг взведённого прицела — от базы, у перелёта вдвое шире', async () => {
@@ -416,13 +434,103 @@ describe('REFM-233 — наложения на карте', () => {
     env.world = { ...env.world, heroes: { h1: hero as never } };
     ov.drawAbilityRings();
     expect(arcAt(frame.calls, geo.fleetOriginPx(own)!, camera.worldDist(50))).toBe(true);
-    expect(arcAt(frame.calls, at(next.position), camera.worldDist(90))).toBe(true);
-    expect(frame.named('arc')).toHaveLength(2);
+    const center = at(next.position);
+    expect(frame.named('translate').map(c => c.args)).toContainEqual([center.x, center.y]);
+    expect(arcAt(frame.calls, { x: 0, y: 0 }, camera.worldDist(90))).toBe(true);
+    expect(frame.named('setLineDash').map(c => c.args)).toContainEqual([[6, 7]]);
+    const { drawFlightTags } = await import('./flightTag');
+    expect(arcAt(frame.calls, { x: 0, y: 0 }, camera.worldDist(90) + 6)).toBe(true);
+    drawFlightTags(frame.ctx);
+    expect(frame.named('fillText').map(c => c.args[0])).toContain('0:00:01');
+    frame.calls.length = 0;
+    env.now += 1000;
+    ov.drawAbilityRings();
+    drawFlightTags(frame.ctx);
+    expect(frame.calls).toHaveLength(0);
+    env.now -= 1000;
     // Чужой герой — не моя справка.
     frame.calls.length = 0;
     env.world = { ...env.world, heroes: { h1: { ...hero, owner: 'p2' } as never } };
     ov.drawAbilityRings();
+    drawFlightTags(frame.ctx);
     expect(frame.calls).toHaveLength(0);
+  });
+
+  it('показывает реальное время разведки с учётом скорости комнаты и не теряет последнюю секунду', async () => {
+    const { ov, env, frame, next } = await boot();
+    const { drawFlightTags } = await import('./flightTag');
+    const { useNetworkRules } = await import('./matchRulesCatalog');
+    const until = env.now + 3 * 3600000;
+    const hero = { id: 'h1', owner: 'p1', alive: true, activeReveals: [{ center: next.id, radius: 90, until }] };
+    env.world = { ...env.world, heroes: { h1: hero as never } };
+    useNetworkRules({ config: {}, actions: [], clockScale: 24 } as never);
+    try {
+      const read = () => {
+        frame.calls.length = 0;
+        ov.drawAbilityRings();
+        drawFlightTags(frame.ctx);
+        return frame.named('fillText').map(c => c.args[0]);
+      };
+      expect(read()).toEqual(['0:07:30']);
+      env.now = until - 1;
+      expect(read()).toEqual(['0:00:01']);
+      env.now = until;
+      expect(read()).toEqual([]);
+    } finally {
+      useNetworkRules();
+    }
+  });
+
+  it('показывает срок ложного сигнала только его владельцу и учитывает скорость комнаты', async () => {
+    const { ov, env, frame, next } = await boot();
+    const { drawFlightTags } = await import('./flightTag');
+    const { useNetworkRules } = await import('./matchRulesCatalog');
+    const until = env.now + 4 * 3600000;
+    const read = (owner: string) => {
+      const hero = { id: 'h1', owner, alive: true, activeDecoys: [{ at: next.id, signature: 8, until }] };
+      env.world = { ...env.world, heroes: { h1: hero as never } };
+      frame.calls.length = 0;
+      ov.drawAbilityRings();
+      drawFlightTags(frame.ctx);
+      return frame.named('fillText').map(c => c.args[0]);
+    };
+    expect(read('p1')).toEqual(['4:00:00']);
+    expect(read('p2')).toEqual([]);
+    expect(frame.calls).toHaveLength(0);
+    useNetworkRules({ config: {}, actions: [], clockScale: 24 } as never);
+    try {
+      expect(read('p1')).toEqual(['0:10:00']);
+      env.now = until;
+      expect(read('p1')).toEqual([]);
+      expect(frame.calls).toHaveLength(0);
+    } finally {
+      useNetworkRules();
+    }
+  });
+
+  it('аура движется по дороге вместе с флотом и гаснет по часам карты между снимками', async () => {
+    const { ov, env, home, next, game, geo } = await boot();
+    const ship = Object.values(env.world.fleets).find(f => f.owner === 'p1' && f.location === home.id)!;
+    const moved = game.order(env.world, {
+      id: 'm1', type: 'fleet.move', playerId: 'p1',
+      payload: { fleetId: ship.id, to: next.id }, issuedAt: env.world.time,
+    } as never, env.world.time);
+    expect(moved.error).toBeUndefined();
+    const live = moved.state.fleets[ship.id]!;
+    const leg = live.movement!;
+    const until = leg.arrivesAt;
+    env.world = { ...moved.state, heroes: { h: {
+      id: 'h', owner: 'p1', location: home.id, cooldowns: {}, alive: true, fleetId: ship.id,
+      activeAuras: [{ bonus: 0.18, defensive: true, radius: 42, until }],
+    } } };
+    env.now = Math.floor((leg.departedAt + until) / 2);
+    const fields = ov.drawAbilityRings(1000);
+    expect(fields).toHaveLength(1);
+    expect(fields[0]!.ring).toMatchObject(geo.fleetPos(live)!);
+    expect(fields[0]!.ring).not.toMatchObject(home.position);
+    expect(fields[0]!.effect).toMatchObject({ skill: 'bulwark', bonus: 0.18, remaining: until - env.now });
+    env.now = until;
+    expect(ov.drawAbilityRings(1050)).toEqual([]);
   });
 
   it('сеть Роя: разведанный центр данных — круг связи цветом Роя; без Роя в партии — ничего', async () => {
@@ -483,7 +591,7 @@ describe('REFM-233 — стык наложений с main.ts', () => {
       /\bfunction (targetBrackets|drawBattlePulse|drawSelectionBox|drawSwarmNet|drawFleetRoutes|drawStrikeTrails|drawPatrolRings|drawPatrolCircle|drawSeenPatrols|drawSeenSorties|drawSeenAircraft|drawCorridors|drawCombatRanges|drawAbilityCircle|drawAbilityRings)\(/,
     );
     expect(MAIN).not.toContain('const PATROL_LOOK');
-    for (const call of ['drawSelectionBox(selectionBox);', 'drawSwarmNet();', 'drawFleetRoutes();', 'drawPatrolRings();', 'drawSeenAircraft(now);', 'drawCombatRanges();', 'drawAbilityRings();'])
+    for (const call of ['drawSelectionBox(selectionBox);', 'drawSwarmNet();', 'drawFleetRoutes();', 'drawPatrolRings();', 'drawSeenAircraft(now);', 'drawCombatRanges();', 'drawAbilityRings(now);'])
       expect(MAIN, call).toContain(call);
   });
 

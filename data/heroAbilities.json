@@ -12,7 +12,7 @@
     "description": "hero.ability.corridor.desc",
     "type": "temp_lane",
     "cooldownHours": 12,
-    "range": 300,
+    "range": 425,
     "params": {
       "tier": 1
     }

@@ -13,6 +13,7 @@ import {
   TRIGGERED_MOMENTS,
   comicProblems,
 } from '../../decisions/chapterComics';
+import { LOCALE_SOURCES } from '../../localization/bundles';
 import { ru } from '../../localization/ru';
 import { en } from '../../localization/en';
 import {
@@ -74,6 +75,20 @@ describe('комиксы глав — реестр и папка арта', () =
     expect(chapters.length).toBeGreaterThan(0);
     const hasKey = (k: string): boolean => k in ru && k in en;
     expect(comicProblems(CHAPTER_COMICS, chapters, hasKey)).toEqual([]);
+  });
+
+  it('каждую страницу можно прочесть на всех языках без текста внутри картинки', () => {
+    for (const moments of Object.values(CHAPTER_COMICS)) {
+      for (const pages of Object.values(moments)) {
+        for (const panel of pages) {
+          expect(panel.captions?.length).toBeGreaterThan(0);
+          for (const key of panel.captions!) {
+            for (const [locale, strings] of Object.entries(LOCALE_SOURCES))
+              expect(strings[key]?.trim(), locale + ' ' + key).toBeTruthy();
+          }
+        }
+      }
+    }
   });
 
   it('в папке только арт и инструкция; имена — латиница, цифры и дефис (требование 1.22)', () => {

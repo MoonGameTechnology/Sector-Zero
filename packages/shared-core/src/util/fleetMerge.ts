@@ -71,6 +71,7 @@ export function fuseFleets(h: HandlerContext, fromId: string, intoId: string, ow
   // hero.spawn could then mint a duplicate free flagship).
   for (const hr of Object.values(h.state.heroes ?? {})) {
     if (hr.fleetId === fromId) hr.fleetId = intoId;
+    if (hr.pursuit?.fleetId === fromId) hr.pursuit.fleetId = intoId;
   }
   delete h.state.fleets[fromId];
   h.emit('fleet.merged', { from: fromId, into: intoId, owner, at: into.location });

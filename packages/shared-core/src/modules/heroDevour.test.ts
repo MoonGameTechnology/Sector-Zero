@@ -128,6 +128,8 @@ describe('«Поглощение мира» — осада вместо мгно
     expect(done.state.planets.A!.kind).toBe('dead_world');
     expect(done.state.heroes![HERO]!.siege).toBeUndefined();
     expect(done.events.map((e) => e.type)).toEqual(expect.arrayContaining(['planet.destroyed', 'hero.siege.done']));
+    expect(done.state.planets.A?.annihilated).toBeUndefined();
+    expect(done.events.find((e) => e.type === 'planet.destroyed')?.payload).toMatchObject({ planetId: 'A', cause: 'devour' });
   });
 
   it('осаду начинают только над чужим миром, который флот уже бомбардирует', () => {

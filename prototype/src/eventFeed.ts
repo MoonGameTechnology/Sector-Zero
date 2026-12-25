@@ -70,6 +70,10 @@ import { syncCoalitions } from './coalitionWindow';
 import { isMine, seen, seenTail } from './eventVisibility';
 import { receiveMapOutcomes } from './mapOutcomes';
 import { aaImpact } from './fireEffects';
+import { defenseContact } from './aircraftImpacts';
+import { lostHullPoint } from './fleetLosses';
+import { fleetBadgeBox } from './fleetBadges';
+import { fleetPools } from './fleetSummary';
 import { flakTier } from './flakTiers';
 import { fleetAnchor, fleetPos, strikeBasePos, strikeWorldPos } from './fleetGeometry';
 import { destroyHeard, reorgHeard, reorgKey, tradeHeard, tradeSide } from './fleetNews';
@@ -379,6 +383,7 @@ export function handleEvents(events: DomainEvent[]) {
   // счёт «сколько их было». Узлы мин: их срабатывание пишет свою строку с числом павших.
   const batchDeaths = new Map<string, Map<string, number>>();
   const mineLocs = new Set<string>();
+  const charged = new Set<string>();
   for (const e of events) {
     const p = e.payload as Record<string, unknown>;
     if (e.type === 'unit.died' && typeof p.battleId === 'string') {
@@ -895,15 +900,21 @@ export function handleEvents(events: DomainEvent[]) {
       case 'aa.fired': {
         const planet = s.planets[p.planetId as string];
         if (!planet || !known(p.planetId as string)) break; // fogged flak stays unseen
-        // Концы дуги и предел очереди — `fireEffects.ts` (REFM-178): жертва могла погибнуть
-        // ЭТИМ же залпом (ядро издаёт событие после урона), и тогда вспышка встаёт над
-        // своей орбитой — беззвучно пропавший залп читался бы как «ПКО не сработало».
-        const target = s.fleets[p.fleetId as string];
+        const id = p.fleetId as string;
+        const target = s.fleets[id];
+        const visible = target && target.location === planet.id && !target.movement && (target.owner === ME || fleetKnown(target));
+        const tier = flakTier(p.tier === 'close');
+        const sharedCharge = tier === 'orbital' && charged.has(planet.id);
+        if (tier === 'orbital') charged.add(planet.id);
+        const before = visible && fleetBadgeBox(id)?.model;
+        const after = before && fleetPools(target, data);
         addFlak({
           from: { ...planet.position },
-          to: aaImpact(target && fleetPos(target), planet.position),
+          to: aaImpact(visible ? planet.position : lostHullPoint(id), planet.position),
+          targetFleetId: visible ? id : undefined,
+          hit: before && after ? armorLoss(before, after) : undefined,
           at: performance.now(),
-          tier: flakTier(p.tier === 'close'),
+          tier, sharedCharge,
         });
         break;
       }
@@ -929,22 +940,18 @@ export function handleEvents(events: DomainEvent[]) {
         });
         break;
       }
-      // КОРАБЕЛЬНОЕ ПВО (AUD-17) — четвёртый тир огня (`flakTiers.ts`, правило 6). Ядро
-      // давно издавало `pd.fired`, но его никто не слушал: зенитка МИРА рисовалась, а
-      // эскорт стрелял невидимо, и сбитые им машины исчезали будто сами. Концы и гейт —
-      // как у перехвата: старт у корабля, удар по вылету СЕЙЧАС (правило 1
-      // `fireEffects.ts` — вылет мог погибнуть этим же залпом, и тогда вспышка встаёт над
-      // самим кораблём), видно своё и чужое на опознанном узле.
       case 'pd.fired': {
         const ship = s.fleets[p.fleetId as string];
         const from = ship ? fleetPos(ship) : null;
         if (!ship || !from) break;
         if (p.owner !== ME && !fleetKnown(ship))
           break;
+        const contact = defenseContact(e);
         addFlak({
+          sourceFleetId: ship.id,
           from: { ...from },
-          to: aaImpact((p.impact as { x: number; y: number } | null) ?? strikeWorldPos(p.strikeId as string), from),
-          at: performance.now(),
+          to: aaImpact(contact?.impact ?? (p.impact as { x: number; y: number } | null) ?? strikeWorldPos(p.strikeId as string), from),
+          at: contact?.at ?? performance.now(),
           tier: 'pointDefense',
         });
         break;
@@ -1270,5 +1277,13 @@ function showMissileDefense(p: Record<string, unknown>, me: string): void {
   const from = p.fromPoint as { x: number; y: number } | undefined;
   const to = p.toPoint as typeof from;
   if (!from || !to || ![from.x, from.y, to.x, to.y].every(Number.isFinite)) return;
-  addFlak({ tier: 'missileDefense', from, to, destroyed: p.destroyed === true, at: performance.now() });
+  const sourceFleetId = typeof p.sourceFleetId === 'string' ? p.sourceFleetId : undefined;
+  addFlak({ tier: 'missileDefense', from, to, sourceFleetId, destroyed: p.destroyed === true, at: performance.now() });
+}
+
+// Only classify a hit when two visible gauge readings confirm the loss.
+function armorLoss(before: ReturnType<typeof fleetPools>, after: ReturnType<typeof fleetPools>) {
+  if (after.hull.cur < before.hull.cur) return 'hull';
+  if (after.shield.cur < before.shield.cur) return 'shield';
+  return undefined;
 }

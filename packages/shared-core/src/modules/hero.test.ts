@@ -599,10 +599,11 @@ describe('hero — planet annihilation (через hero.ability)', () => {
     expect(c.owner).toBe(null);
     expect(c.kind).toBe('dead_world');
     expect(c.planetType).toBe('dead_world');
+    expect(JSON.parse(JSON.stringify(c))).toHaveProperty('annihilated', true);
     expect(c.buildings).toHaveLength(0);
     expect(c.garrison).toHaveLength(0);
     expect(heroOf(r.state, 'p1')?.cooldowns.annihilate).toBe(48 * HOUR); // cooldownHours каталога
-    expect(r.events.map((e) => e.type)).toContain('planet.destroyed');
+    expect(r.events.find((e) => e.type === 'planet.destroyed')?.payload).toMatchObject({ planetId: 'C', cause: 'annihilate' });
     // The node remains routable — annihilation does not delete it from the map.
     expect(r.state.planets.C).toBeDefined();
   });

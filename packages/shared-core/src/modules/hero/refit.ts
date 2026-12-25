@@ -22,6 +22,7 @@ import { hoursToMs } from '../../action/types';
 import type { HandlerContext, ModuleSetupApi } from '../../kernel/module';
 import type { Fleet, Hero } from '../../state/gameState';
 import type { HeroKit } from '../../state/heroKit';
+import { availableHeroSkillSlots } from '../../util/heroSkillPreset';
 import { heroFlagshipUnit } from '../../state/heroFlagship';
 import { heroRefitMode } from '../../state/heroRefit';
 import { heroShipStack } from '../../util/heroLoadout';
@@ -61,14 +62,22 @@ function charge(h: HandlerContext, hero: Hero, cost: Record<string, number>): vo
 }
 
 /** Пересобрать стек корабля героя под его нынешнее снаряжение: корпус, модули, звёзды.
- *  Док в столице чинит корабль — новый корпус приходит целым. */
+ *  При смене навыков в доке сохраняются текущие повреждения. */
 function restampHeroShip(h: HandlerContext, hero: Hero, fleet: Fleet, oldUnit: string): void {
   const at = fleet.units.findIndex((st) => st.heroId === hero.id);
   const index = at >= 0 ? at : fleet.units.findIndex((st) => st.unit === oldUnit && st.count > 0);
   if (index < 0) return;
   const old = fleet.units[index]!;
+  // A skill edit is not a hull replacement. Preserve natural repairs during the timer.
+  const unit = heroFlagshipUnit(hero, h.ctx.data);
+  const sameHull = oldUnit === unit && old.unit === unit &&
+      (hero.modules?.length ?? 0) === (old.modules?.length ?? 0) &&
+      (hero.modules ?? []).every((id, i) => old.modules?.[i] === id);
   const { modules: _m, moduleStars: _s, moduleRarity: _r, hp: _hp, ...rest } = old;
-  fleet.units[index] = { ...rest, ...heroShipStack(h, hero, heroFlagshipUnit(hero, h.ctx.data)) };
+  // A reinstalled module can keep its id but have new stars or rarity.
+  const updated = heroShipStack(h, hero, unit);
+  if (sameHull && old.hp !== undefined) updated.hp = old.hp;
+  fleet.units[index] = { ...rest, ...updated };
 }
 
 /** Куда и почём идёт правка снаряжения героя (п. 1–3 шапки). Отказ — стабильным кодом. */
@@ -112,6 +121,26 @@ function staged(hero: Hero, fleet: Fleet, kit: HeroKit): HeroChange {
   };
 }
 
+function cancel(h: HandlerContext, fleet: Fleet): void {
+  const refit = fleet.refit;
+  if (!refit) return;
+  const player = h.state.players[fleet.owner];
+  if (player) refundCost(player.resources, refit.paid);
+  delete fleet.refit;
+  h.emit('hero.refit.cancelled', { owner: fleet.owner, heroId: refit.heroId, fleetId: fleet.id });
+}
+
+/** A timer can outlive the account, its cards or the dock. Revalidate at settlement. */
+function validOrder(h: HandlerContext, hero: Hero, fleet: Fleet, kit: HeroKit): boolean {
+  if (hero.stars === 0 || fleet.owner !== hero.owner ||
+      heroRefitMode(h.state, hero, h.ctx.data).kind !== 'refitting') return false;
+  if (hero.stars === undefined) return true;
+  const skills = kit.equipped ?? [];
+  return skills.length <= availableHeroSkillSlots(hero, h.ctx.data) &&
+    new Set(skills).size === skills.length &&
+    skills.every(id => hero.abilities?.includes(id) || hero.passives?.includes(id));
+}
+
 /** Конец срока и вылет до конца (п. 3–4 шапки). */
 export function registerHeroRefit(api: ModuleSetupApi): void {
   api.on('hero.refit.done', (event, h) => {
@@ -120,6 +149,7 @@ export function registerHeroRefit(api: ModuleSetupApi): void {
     const fleet = hero?.fleetId ? h.state.fleets[hero.fleetId] : undefined;
     // Заявку сняли (вылет) или корабль погиб — срок отработал вхолостую.
     if (!hero || !fleet?.refit || fleet.refit.heroId !== hero.id || fleet.refit.doneAt !== p.doneAt) return;
+    if (!validOrder(h, hero, fleet, fleet.refit.kit)) return cancel(h, fleet);
     const oldUnit = heroFlagshipUnit(hero, h.ctx.data);
     wearKit(hero, fleet.refit.kit);
     delete fleet.refit;
@@ -130,11 +160,16 @@ export function registerHeroRefit(api: ModuleSetupApi): void {
   api.on('fleet.departed', (event, h) => {
     const p = event.payload as { fleetId?: string };
     const fleet = typeof p?.fleetId === 'string' ? h.state.fleets[p.fleetId] : undefined;
-    const refit = fleet?.refit;
-    if (!fleet || !refit) return;
-    const player = h.state.players[fleet.owner];
-    if (player) refundCost(player.resources, refit.paid);
-    delete fleet.refit;
-    h.emit('hero.refit.cancelled', { owner: fleet.owner, heroId: refit.heroId, fleetId: fleet.id });
+    if (fleet) cancel(h, fleet);
   });
+  for (const type of ['seat.kicked', 'seat.released', 'seat.claimed']) {
+    api.on(type, (event, h) => {
+      const { playerId } = event.payload as { playerId: string };
+      for (const hero of Object.values(h.state.heroes ?? {})) {
+        if (hero.owner !== playerId || !hero.fleetId) continue;
+        const fleet = h.state.fleets[hero.fleetId];
+        if (fleet?.refit?.heroId === hero.id) cancel(h, fleet);
+      }
+    });
+  }
 }

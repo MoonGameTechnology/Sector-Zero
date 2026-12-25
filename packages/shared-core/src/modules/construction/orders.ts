@@ -283,7 +283,8 @@ export function registerUnitOrders(api: ModuleSetupApi): void {
     // Мерять по `immobile` было БЫ ОШИБКОЙ, и её поймал сторож `autoRally`: неподвижность
     // и «не заказывается» — разные вещи. Стационарная зенитка в гарнизоне тоже неподвижна,
     // но её игрок как раз строит, и близкий зенитный залп на этом и держится.
-    if (def.traits.includes('issued')) {
+    // Флагманы выдаёт только мобилизация героя, даже если корпус уже собран в Арсенале.
+    if (def.traits.some(trait => trait === 'issued' || trait === 'hero' || trait === 'flagship')) {
       return h.reject('E_NOT_BUILDABLE');
     }
     requireUnlocked(h, action.playerId, 'unit', payload.unit, planet.id);

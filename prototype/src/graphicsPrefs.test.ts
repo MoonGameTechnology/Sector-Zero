@@ -275,3 +275,27 @@ describe('графика — слабое устройство останавл�
     expect(prefs.motionOn()).toBe(true);
   });
 });
+
+it('границы провинций сохраняются на устройстве, неизвестное значение даёт классический вид', async () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  });
+  const reload = async () => {
+    vi.resetModules();
+    return import('./graphicsPrefs');
+  };
+  try {
+    expect((await reload()).borderStyle()).toBe('classic');
+    for (const style of ['aurora', 'honeycomb', 'beacons', 'classic'] as const) {
+      (await reload()).setBorderStyle(style);
+      expect((await reload()).borderStyle()).toBe(style);
+    }
+    values.set('void.borderStyle', 'broken');
+    expect((await reload()).borderStyle()).toBe('classic');
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});

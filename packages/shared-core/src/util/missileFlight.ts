@@ -23,6 +23,26 @@ import { nextFleetSeq } from './fleet';
 export const MISSILE_FLIGHT_EVENT = 'rocketMine.flight';
 export const MISSILE_IMPACT_EVENT = 'rocketMine.impact';
 
+/** Private map cue. The final snapshot has already lost the flight and sometimes
+ * the target. Each participant gets just the effect, never the other recipients,
+ * the launch site, guidance or a defender's position. No replay state is needed. */
+export function reportMissileBurst(
+  h: HandlerContext,
+  missile: Fleet,
+  point: RoadPoint,
+  outcome: 'impact' | 'intercept' | 'shuttle',
+  recipients: ReadonlySet<string>,
+  unit = missile.units[0]?.unit,
+): void {
+  if (!unit) return;
+  for (const owner of recipients) {
+    if (owner === missile.owner && missile.flight?.blindLaunch) continue;
+    h.emit('missile.burst', {
+      owner, missileId: missile.id, unit, outcome, point: { x: point.x, y: point.y },
+    });
+  }
+}
+
 /** Шаг полёта ракеты — игровая минута. */
 export function missileFlightStep(ctx: Context): number {
   return Math.max(1, Math.ceil(hoursToMs(ctx, 1 / 60)));

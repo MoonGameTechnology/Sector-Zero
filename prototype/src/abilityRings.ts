@@ -18,6 +18,7 @@
  *  2. **Только ЖИВЫЕ.** Срок хранится в `until` (мс игрового времени); просроченный
  *     круг обязан исчезнуть в тот же кадр, а не висеть до следующего каста.
  */
+import { auraStatus, type AuraStatus } from './heroAura';
 import type { GameState } from '../../packages/shared-core/src/index';
 
 export type AbilityRingKind = 'aura' | 'reveal';
@@ -28,6 +29,8 @@ export interface AbilityRing {
   y: number;
   radius: number;
   kind: AbilityRingKind;
+  aura?: AuraStatus;
+  scan?: { heroId: string; center: string; until: number };
 }
 
 /** Как модель узнаёт, где что стоит. Обе функции возвращают `null`, если позиции нет
@@ -60,13 +63,23 @@ export function abilityRings(
     const live = (hero.activeAuras ?? []).filter((a) => a.until > now && a.radius > 0);
     if (live.length) {
       const p = at.hero(heroId);
-      if (p) for (const a of live) out.push({ x: p.x, y: p.y, radius: a.radius, kind: 'aura' });
+      if (p)
+        for (const a of live) {
+          out.push({ x: p.x, y: p.y, radius: a.radius, kind: 'aura', aura: auraStatus(hero, a) });
+        }
     }
     // Скан, наоборот, прибит к узлу, над которым его бросили, и за героем не ходит.
     for (const r of hero.activeReveals ?? []) {
       if (r.until <= now || r.radius <= 0) continue;
       const p = at.node(r.center);
-      if (p) out.push({ x: p.x, y: p.y, radius: r.radius, kind: 'reveal' });
+      if (p)
+        out.push({
+          x: p.x,
+          y: p.y,
+          radius: r.radius,
+          kind: 'reveal',
+          scan: { heroId, center: r.center, until: r.until },
+        });
     }
   }
   return out;

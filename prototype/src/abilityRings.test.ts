@@ -29,14 +29,26 @@ describe('радиусы способностей — что попадает н
   it('живая аура рисуется ПО ГЕРОЮ — она ходит за ним, а не за местом каста', () => {
     const s = withHero({ activeAuras: [{ bonus: 0.1, radius: 300, until: 500 }] });
     expect(abilityRings(s, 'p1', 100, anchors)).toEqual([
-      { x: HERO_AT.x, y: HERO_AT.y, radius: 300, kind: 'aura' },
+      {
+        x: HERO_AT.x,
+        y: HERO_AT.y,
+        radius: 300,
+        kind: 'aura',
+        aura: { kind: 'aura', skill: 'rally', heroId: 'h1', bonus: 0.1, until: 500 },
+      },
     ]);
   });
 
   it('скан прибит к своему узлу, а не к герою', () => {
     const s = withHero({ activeReveals: [{ center: 'P1', radius: 250, until: 500 }] });
     expect(abilityRings(s, 'p1', 100, anchors)).toEqual([
-      { x: NODE_AT.x, y: NODE_AT.y, radius: 250, kind: 'reveal' },
+      {
+        x: NODE_AT.x,
+        y: NODE_AT.y,
+        radius: 250,
+        kind: 'reveal',
+        scan: { heroId: 'h1', center: 'P1', until: 500 },
+      },
     ]);
   });
 
@@ -59,7 +71,12 @@ describe('радиусы способностей — что попадает н
 
   it('нулевой радиус и неизвестный узел круга не дают', () => {
     expect(
-      abilityRings(withHero({ activeAuras: [{ bonus: 0.1, radius: 0, until: 500 }] }), 'p1', 0, anchors),
+      abilityRings(
+        withHero({ activeAuras: [{ bonus: 0.1, radius: 0, until: 500 }] }),
+        'p1',
+        0,
+        anchors,
+      ),
     ).toEqual([]);
     expect(
       abilityRings(
@@ -80,8 +97,18 @@ describe('радиусы способностей — что попадает н
   it('порядок детерминирован — кадр не мерцает при перерисовке', () => {
     const s = {
       heroes: {
-        h2: { id: 'h2', owner: 'p1', alive: true, activeAuras: [{ bonus: 1, radius: 2, until: 9 }] },
-        h1: { id: 'h1', owner: 'p1', alive: true, activeAuras: [{ bonus: 1, radius: 1, until: 9 }] },
+        h2: {
+          id: 'h2',
+          owner: 'p1',
+          alive: true,
+          activeAuras: [{ bonus: 1, radius: 2, until: 9 }],
+        },
+        h1: {
+          id: 'h1',
+          owner: 'p1',
+          alive: true,
+          activeAuras: [{ bonus: 1, radius: 1, until: 9 }],
+        },
       },
     } as unknown as Pick<GameState, 'heroes'>;
     expect(abilityRings(s, 'p1', 0, anchors).map((r) => r.radius)).toEqual([1, 2]);
@@ -97,7 +124,7 @@ describe('радиусы способностей — подключение к 
   const overlays = readFileSync(new URL('./mapOverlays.ts', import.meta.url), 'utf8');
   const aim = readFileSync(new URL('./mapAim.ts', import.meta.url), 'utf8');
 
-  it('цвет один и он фиолетовый, а линия — пунктир', () => {
+  it('прицел и обычная зона сохраняют фиолетовый пунктир', () => {
     expect(palette).toMatch(/export const ABILITY_RING = '#b78cff';/);
     expect(src + overlays + aim).not.toMatch(/const ABILITY_RING\b/);
     const at = overlays.indexOf('function drawAbilityCircle');
@@ -107,13 +134,19 @@ describe('радиусы способностей — подключение к 
     expect(body).toContain('rgba(ABILITY_RING');
   });
 
-  it('и прицел, и живые эффекты идут через ОДНУ рисовалку — двух видов радиуса нет', () => {
+  it('у скана и ауры свои эффекты после подтверждения', () => {
     expect(aim).toContain('if (aoe > 0) drawAbilityCircle(');
-    expect(overlays).toContain('for (const r of rings) drawAbilityCircle(');
+    expect(overlays).toContain('drawAbilityCircle(center.x, center.y, radius)');
+    expect(overlays).toContain('paintScanRing(game.ctx(), center, radius, age)');
+    expect(overlays).toContain('queueScanLabel(tag)');
+    expect(overlays).toContain('paintAuraRing(game.ctx(), center, radius, effect, glowOn())');
     expect(src + overlays + aim).not.toContain('CAST_AREA'); // прежний сплошной голубой круг убран целиком
   });
 
   it('кадр рисует живые круги', () => {
-    expect(src).toContain('drawAbilityRings();');
+    expect(src).toContain('const auras = drawAbilityRings(now);');
+    expect(src.indexOf('drawAbilityRings(now);')).toBeLessThan(
+      src.indexOf('drawWorlds(now, lod);'),
+    );
   });
 });

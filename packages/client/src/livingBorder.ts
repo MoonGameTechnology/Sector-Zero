@@ -28,7 +28,7 @@
  * Время — часы голограммы (`hologramTime` прототипа): под reduced motion они стоят, и граница
  * ЗАМИРАЕТ видимой, а не пропадает (скилл `mobile-game-feel`, §4).
  */
-import { strokeBorders, type BorderSegment, type ClassifiedBorders, type TerritoryPalette } from './territory';
+import { strokeBorders, type BorderProjection, type BorderSegment, type ClassifiedBorders, type TerritoryPalette } from './territory';
 import type { ShapePlacement } from './territoryGeometry';
 
 /** Голографическая рамка карты в экранных пикселях — та, что несёт `drawGlassRim`. */
@@ -108,6 +108,7 @@ export function drawLivingBorders(
   clock: number,
   view: { x?: number; y?: number; width: number; height: number },
   place?: ShapePlacement,
+  paintFrontiers?: (project: BorderProjection) => void,
 ): void {
   if (!(frame.width > 0 && frame.height > 0)) return;
   // Запас на сдвиг и толщину самой широкой линии (свечение фронтира — 3 пикселя).
@@ -145,5 +146,6 @@ export function drawLivingBorders(
       return [px + dx, py + dy];
     },
     keep,
+    paintFrontiers,
   );
 }

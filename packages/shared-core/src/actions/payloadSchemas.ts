@@ -29,6 +29,10 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
     .object({
       fleetId: id,
       to: id.optional(),
+      attackApproach: z.boolean().optional(),
+      follow: z.union([id, z.object({
+        location: id, position: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
+      })]).optional(),
       toEdge: z.object({ from: id, to: id, t: z.number().finite() }).optional(),
     })
     .refine((p) => p.to !== undefined || p.toEdge !== undefined, {
@@ -202,12 +206,12 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
   'fleet.launch': z.object({ planetId: id }),
   'fleet.merge': z.object({ from: id, into: id }),
   // FSPLIT-1/2: `modules` адресует КОНКРЕТНЫЙ стек (лоадаут — часть его идентичности,
-  // SM-0.3), `takeLanding` делит трюм. Оба поля необязательны: без них payload прежний,
+  // SM-0.3), `moduleKey` уточняет прокачку, `takeLanding` делит трюм. Без этих полей payload прежний,
   // и старые отправители (бот, крылья эскадрилий) валидируются как раньше.
   'fleet.split': z.object({
     fleetId: id,
     take: z
-      .array(z.object({ unit: id, modules: z.array(id).max(8).optional(), count }))
+      .array(z.object({ unit: id, modules: z.array(id).max(8).optional(), moduleKey: z.string().min(1).max(2048).optional(), count }))
       .min(1)
       .max(32),
     takeLanding: z

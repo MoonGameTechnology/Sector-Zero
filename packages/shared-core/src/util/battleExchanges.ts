@@ -32,7 +32,10 @@ export function battleExchanges(
   h: HandlerContext,
   battle: Battle,
   due: readonly BattleSide[],
-): Map<BattleSide, HookedDamage> {
+): { incoming: Map<BattleSide, HookedDamage>; sources: Map<BattleSide, number> } {
+  // One representative per target, in firing order. Only indices within this report
+  // travel over the wire, never extra fleet IDs or positions.
+  const sources = new Map<BattleSide, number>();
   const incoming = new Map<BattleSide, HookedDamage>();
   combatSequence(
     battle.sides,
@@ -41,11 +44,11 @@ export function battleExchanges(
     (a, b) => hostileSides(h, a, b),
     (side) => !attacks(side),
     (source, targets, role) => {
-      const { left, volley } = fireWithOverflow(h, battle, source, targets, role, 1, incoming);
+      const { left, volley } = fireWithOverflow(h, battle, source, targets, role, 1, incoming, sources);
       if (left > 0) storeOvercharge(h, source, left * volley);
     },
   );
-  return incoming;
+  return { incoming, sources };
 }
 
 /**
@@ -63,6 +66,7 @@ function fireWithOverflow(
   role: FireRole,
   budget: number,
   incoming: Map<BattleSide, HookedDamage>,
+  sources?: Map<BattleSide, number>,
 ): { left: number; volley: number } {
   const shots = new Map<BattleSide, TargetedVolley>();
   // Линия флотов державы стрелка (MSB-13) — одна на весь залп, до первого урона.
@@ -124,6 +128,8 @@ function fireWithOverflow(
         // Заслуга ветерана — за то, что легло: остаток засчитается там, куда он уйдёт, иначе
         // доля погибшей цели была бы засчитана дважды.
         const landed = dealt - Math.max(0, unspent);
+        if (landed > 0 && battle.phase === 'orbital' && sources && !sources.has(target))
+          sources.set(target, battle.sides.indexOf(source));
         if (landed > 0 && earnsMerit(h.state, source.owner, h.ctx.data))
           creditVolley(h.state, source.ref, shot, landed);
         const planet = h.state.planets[battle.location];

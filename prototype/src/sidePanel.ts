@@ -15,7 +15,6 @@ import { MATCH_PURCHASES_ENABLED } from '../../packages/protocol/src/matchPurcha
  * `main.ts` был бы циклом.
  */
 import {
-  effectiveStats,
   type Fleet,
   forkSiteId,
   stationSiteId,
@@ -45,7 +44,8 @@ import { sheetRevealPan } from '../../decisions/sheetReveal';
 import { fleetMachinePlaces } from '../../decisions/fleetHolds';
 import { changeSectorZeroProgress, sovereignRepairCost } from '../../decisions/sectorZeroProgress';
 import {
-  cargoSplit,
+  fleetSplitCargo,
+  splitShipTake,
   normalizeSlotTake,
   type SplitSlot,
   splitSlots,
@@ -474,16 +474,6 @@ function fleetSplitSlots(f: Fleet): SplitSlot[] {
   return splitSlots(f.units, f.landing ?? [], (u) => !!data.units[u]?.traits.includes('hero'));
 }
 
-/** Hold capacity of one ship stack with its loadout installed (a cargo module is
- *  exactly why two stacks of the same hull carry different amounts). */
-function stackCargoCapacity(unit: string, modules?: readonly string[]): number {
-  const def = data.units[unit];
-  if (!def) return 0;
-  return (
-    effectiveStats(def, { ...(modules ? { modules: [...modules] } : {}) }, data).cargoCapacity ?? 0
-  );
-}
-
 /** The "Split fleet" modal: per ship type, +1 / +10 / All (and −1) move ships into
  *  a new fleet; Confirm peels them off into the same place (a sector, a point of a lane
  *  or the same leg of a journey). Closes itself if the fleet is deselected, vanishes
@@ -512,13 +502,7 @@ export function renderSplitDialog(): void {
   const slots = fleetSplitSlots(f);
   // Состав живой: отбор пересчитывается под него на каждой перерисовке (`splitPlan.ts`).
   plan.take = normalizeSlotTake(plan.take, slots);
-  const cargo = cargoSplit(
-    slots,
-    plan.take,
-    stackCargoCapacity,
-    (u) => data.units[u]?.stats.cargoSize ?? 1,
-    fleetMachinePlaces(s, f, data),
-  );
+  const cargo = fleetSplitCargo(slots, plan.take, data, fleetMachinePlaces(s, f, data));
   const html = splitDialogHtml(
     {
       fleetId: plan.fleetId,
@@ -530,7 +514,7 @@ export function renderSplitDialog(): void {
       icon: (u) => unitIconHtml(u, data, youColor, 18, s.players[ME]?.faction),
       name: displayUnit,
       moduleName: (m) => {
-        const mdef = data.modules[m];
+        const mdef = data.modules[m] ?? data.corporateModules?.[m];
         return mdef ? tData(mdef.name) : m;
       },
     },
@@ -568,13 +552,12 @@ function onSplitClick(ev: MouseEvent): void {
     // отдельным списком (FSPLIT-1/2). Без строки в отборе стек остаётся исходному флоту.
     const f0 = s.fleets[splitState.fleetId];
     const slots = f0 ? fleetSplitSlots(f0) : [];
-    const take: Array<{ unit: string; modules?: string[]; count: number }> = [];
+    const take: ReturnType<typeof splitShipTake>[] = [];
     const takeLanding: Array<{ unit: string; count: number }> = [];
     for (const slot of slots) {
       const n = splitState.take[slot.key] ?? 0;
       if (n <= 0) continue;
-      if (slot.kind === 'ship')
-        take.push({ unit: slot.unit, modules: slot.modules ?? [], count: n });
+      if (slot.kind === 'ship') take.push(splitShipTake(slot, n));
       else takeLanding.push({ unit: slot.unit, count: n });
     }
     if (take.length) {

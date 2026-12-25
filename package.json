@@ -28,9 +28,10 @@
     "smoke:yandex": "node prototype/yandextest.mjs --no-build",
     "smoke:sector-zero": "node prototype/sectorzerotest.mjs && node prototype/minestest.mjs",
     "smoke:standalone": "node prototype/standalonetest.mjs",
+    "smoke:chapters": "node prototype/upgradetest.mjs",
     "smoke:all": "pnpm run smoke:standalone && pnpm run smoke:yandex && pnpm run smoke:sector-zero",
     "store:shots": "node prototype/storeshots.mjs",
-    "release": "pnpm run check && pnpm run smoke:all && node scripts/package-release.mjs",
+    "release": "pnpm run check && pnpm run smoke:all && pnpm run smoke:chapters && pnpm run check:cloudflare && pnpm run smoke:cloudflare && node scripts/package-release.mjs",
     "build:android": "node mobile/build.mjs",
     "smoke:cloudflare": "node prototype/cloudflaretest.mjs"
   },
@@ -62,6 +63,6 @@
   },
   "description": "Averion: Sector Zero \u2014 standalone PvE campaign",
   "dependencies": {
-    "nodemailer": "10.1.1"
+    "nodemailer": "10.6.5"
   }
 }

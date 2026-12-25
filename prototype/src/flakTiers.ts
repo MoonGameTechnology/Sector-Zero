@@ -69,7 +69,11 @@ export interface FlakLook {
 
 /** Жизнь трассы в миллисекундах — одна на все тиры. */
 export const FLAK_LIFE_MS = 700;
-export const INTERCEPT_ARRIVAL = 0.45;
+// Shared clocks for the projectile, the last visible silhouette, the hit and the sound.
+export const INTERCEPT_ARRIVAL = 510 / FLAK_LIFE_MS;
+export const PD_TRAVEL_MS = 190;
+export const RAIL_CHARGE_MS = 210;
+export const RAIL_TRAVEL_MS = 245;
 /** Делитель хода штриха: чем меньше, тем быстрее ползёт трасса (правило 4). */
 const DASH_SPEED = 12;
 

@@ -1,92 +1,61 @@
 import { hoursToMs } from '../../action/types';
-import type { HandlerContext, ModuleSetupApi } from '../../kernel/module';
-import { legT } from '../../state/fleetPosition';
-import type { FleetResume, Hero } from '../../state/gameState';
-import { isMissileFleet } from '../../state/ordnance';
+import type { ModuleSetupApi } from '../../kernel/module';
+import { isMineFleet, isMissileFleet } from '../../state/minefields';
+import { pursuitEffect } from '../../state/pursuit';
 import { isVisibleTo } from '../../state/visibility';
-import { isHostile } from '../../util/combat';
+import { isHostile, ownFleet } from '../../util/combat';
 import { pursuitLevel } from '../../util/pursuitSkill';
 import type { HeroEffect } from '../hero';
-import type { FleetCourse } from '../movement';
 
-function visibleGoal(h: HandlerContext, hero: Hero, id: string): FleetResume | undefined {
-  const target = h.state.fleets[id];
-  if (!target || !target.units.some(stack => stack.count > 0) || !isVisibleTo(h.state, hero.owner, { fleetId: id }, h.ctx.data)
-      || !isHostile(h, hero.owner, target.owner) || isMissileFleet(target, h.ctx.data)) return;
-  if (target.movement) {
-    const { from, to } = target.movement;
-    const t = legT(target.movement, h.ctx.now);
-    if (t <= 0 || t >= 1) return { to: t <= 0 ? from : to };
-    return { toEdge: { from, to, t } };
-  }
-  if (target.edge) return { toEdge: { ...target.edge } };
-  if (target.location) return { to: target.location };
-  return undefined;
-}
-
-function sameGoal(previous: FleetResume, next: FleetResume): boolean {
-  if ('to' in next) return 'to' in previous && next.to === previous.to;
-  if ('to' in previous) return false;
-  const a = previous.toEdge;
-  const b = next.toEdge;
-  return a.from === b.from && a.to === b.to && a.t === b.t;
-}
-
-function route(h: HandlerContext, hero: Hero, goal: FleetResume): string | null {
-  const fleet = hero.fleetId && h.state.fleets[hero.fleetId];
-  const course = h.capability<FleetCourse>('fleet.course');
-  if (!fleet || !course) return 'E_NO_FLEET';
-  const { location, movement, edge } = fleet;
-  const error = course({ fleetId: fleet.id, playerId: hero.owner, ...goal }, h);
-  // A scheduled retask has no action rollback. Keep the existing leg on rejection.
-  if (error) Object.assign(fleet, { location, movement, edge });
-  return error;
-}
-
-function schedule(h: HandlerContext, hero: Hero) {
-  const { until } = hero.pursuit!;
-  const at = Math.min(until, h.ctx.now + Math.max(1, hoursToMs(h.ctx, 1 / 12)));
-  h.schedule(at, 'hero.pursuit.tick', { heroId: hero.id, until });
-}
-
+/** Activation and navigation are independent. Only a player-issued attack can move the fleet. */
 export const castPursuit: HeroEffect = ({ hero, target }, h) => {
   const level = pursuitLevel(hero.pursuitRank);
   if (!level || !hero.fleetId || !target) return h.reject('E_NO_ABILITY');
-  const goal = visibleGoal(h, hero, target);
-  if (!goal) return h.reject('E_NO_FLEET');
-  hero.pursuit = { target, fleetId: hero.fleetId, until: h.ctx.now + hoursToMs(h.ctx, level.hours), goal };
-  const error = route(h, hero, goal);
-  if (error) return h.reject(error);
-  schedule(h, hero);
+  const foe = ownFleet(h.state, target);
+  if (!foe || !foe.units.some(s => s.count > 0) || !isHostile(h, hero.owner, foe.owner) ||
+      isMineFleet(foe, h.ctx.data) || isMissileFleet(foe, h.ctx.data) ||
+      !isVisibleTo({ ...h.state, time: h.ctx.now }, hero.owner, { fleetId: target }, h.ctx.data)) return h.reject('E_NO_FLEET');
+  const until = h.ctx.now + hoursToMs(h.ctx, level.hours);
+  hero.pursuit = { target, fleetId: hero.fleetId, until };
+  if (hero.pursuitRank === 4) {
+    for (const s of foe.units) {
+      if (s.count > 0) (s.marks ??= []).push({ owner: hero.owner, hero: hero.id, until, start: 0, end: s.count });
+    }
+  }
+  h.schedule(until, 'hero.pursuit.end', { heroId: hero.id, until });
+  if (h.state.fleets[hero.fleetId]?.follow?.target === target)
+    h.emit('fleet.paceChanged', { fleetId: hero.fleetId });
 };
 
 export function registerPursuit(api: ModuleSetupApi) {
   api.hook<number>('fleet.speed', (speed, args, h) => {
-    const fleetId = (args as { fleetId?: string } | undefined)?.fleetId;
-    if (!fleetId) return speed;
-    for (const hero of Object.values(h.state.heroes ?? {})) {
-      if (hero.fleetId === fleetId && hero.pursuit?.fleetId === fleetId && hero.pursuit.until > h.ctx.now)
-        return speed * (1 + (pursuitLevel(hero.pursuitRank)?.speedBonus ?? 0));
-    }
-    return speed;
+    const id = (args as { fleetId?: string } | undefined)?.fleetId;
+    const fleet = id && h.state.fleets[id];
+    const effect = fleet && pursuitEffect(h.state, fleet, h.ctx.now);
+    return effect ? speed * (1 + effect.bonus) : speed;
   });
-  api.on('hero.pursuit.tick', (event, h) => {
+  api.on('fleet.merged', (event, h) => {
+    const { from, into } = event.payload as { from: string; into: string };
+    for (const hero of Object.values(h.state.heroes ?? {})) {
+      const cast = hero.pursuit;
+      if (!cast || cast.until <= h.ctx.now || cast.target !== from) continue;
+      // The caster sees this field. Do not expose a new fleet id through fog.
+      if (isVisibleTo({ ...h.state, time: h.ctx.now }, hero.owner, { fleetId: into }, h.ctx.data)) cast.target = into;
+    }
+  });
+  api.on('hero.pursuit.end', (event, h) => {
     const { heroId, until } = event.payload as { heroId: string; until: number };
     const hero = h.state.heroes?.[heroId];
-    const chase = hero?.pursuit;
-    if (!hero || !chase || chase.until !== until) return;
-    const fleet = h.state.fleets[chase.fleetId];
-    if (!fleet || hero.fleetId !== chase.fleetId || fleet.battleId || hero.alive === false) {
+    if (hero?.pursuit?.until === until) {
       delete hero.pursuit;
-      return;
+      if (hero.fleetId) h.emit('fleet.paceChanged', { fleetId: hero.fleetId });
     }
-    const goal = until > h.ctx.now ? visibleGoal(h, hero, chase.target) : undefined;
-    if (!goal) {
-      delete hero.pursuit;
-      if (fleet.movement) route(h, hero, chase.goal);
-      return;
+    for (const fleet of Object.values(h.state.fleets)) {
+      for (const stack of fleet.units) {
+        if (!stack.marks) continue;
+        stack.marks = stack.marks.filter(m => m.until > h.ctx.now && m.start < stack.count);
+        if (!stack.marks.length) delete stack.marks;
+      }
     }
-    if (!sameGoal(chase.goal, goal) && !route(h, hero, goal)) chase.goal = goal;
-    schedule(h, hero);
   });
 }

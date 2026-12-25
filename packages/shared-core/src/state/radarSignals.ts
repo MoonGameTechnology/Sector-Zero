@@ -41,6 +41,8 @@ export interface RadarSource {
 }
 
 export interface SignalEmitter {
+  /** Private label used only by the optional observation callback. */
+  source?: string;
   location: PlanetId;
   x: number;
   y: number;
@@ -92,16 +94,20 @@ function compareSignals(a: SignalEmitter, b: SignalEmitter): number {
   );
 }
 
+export type OnSignal = (contact: SignatureContact, members: readonly string[]) => void;
+
 /** Each radar groups only emissions in its own range and applies its own sensitivity.
  * Adding a sensor cannot repartition what an existing sensor detects. Shared contacts
  * merge only AFTER detection; their strength is the strongest reading, never a sum. */
 export function detectSignals(
   emitters: readonly SignalEmitter[],
   sources: readonly RadarSource[],
+  onSignal?: OnSignal,
 ): SignatureContact[] {
   const ordered = emitters.filter((e) => e.strength > 0).sort(compareSignals);
   // Co-located/overlapping radars often report the same anchor; retain its best reading.
   const readings = new Map<SignalEmitter, number>();
+  const members = onSignal && new Map<SignalEmitter, Set<string>>();
   for (const source of sources) {
     // Increasing reach appends farther emissions, preserving all nearer groups.
     const distance = (e: SignalEmitter): number => (e.x - source.x) ** 2 + (e.y - source.y) ** 2;
@@ -112,11 +118,16 @@ export function detectSignals(
     for (const group of groups) {
       const strength = group.reduce((sum, e) => sum + e.strength, 0);
       const anchor = group.reduce((first, e) => (compareSignals(e, first) < 0 ? e : first));
-      if (strength >= radarThreshold(source.level) && strength > (readings.get(anchor) ?? 0))
-        readings.set(anchor, strength);
+      if (strength < radarThreshold(source.level)) continue;
+      if (strength > (readings.get(anchor) ?? 0)) readings.set(anchor, strength);
+      if (members) {
+        const ids = members.get(anchor) ?? new Set<string>();
+        for (const e of group) if (e.source) ids.add(e.source);
+        members.set(anchor, ids);
+      }
     }
   }
-  const resolved = [...readings].map(([anchor, strength]) => ({ ...anchor, strength }));
+  const resolved = [...readings].map(([anchor, strength]) => ({ ...anchor, strength, ids: members?.get(anchor) }));
   return groupSignals(resolved.sort(compareSignals))
     .map((group) => {
       const strongest = group.reduce((best, e) => (e.strength > best.strength ? e : best));
@@ -125,6 +136,14 @@ export function detectSignals(
         size: signatureSize(strongest.strength),
       };
       if (strongest.inTransit) contact.position = { x: strongest.x, y: strongest.y };
+      if (onSignal) {
+        const ids = new Set<string>();
+        for (const e of group) {
+          const reading = e as SignalEmitter & { ids?: Set<string> };
+          for (const id of reading.ids ?? []) ids.add(id);
+        }
+        onSignal(contact, [...ids].sort());
+      }
       return contact;
     })
     .sort((a, b) => (a.location < b.location ? -1 : a.location > b.location ? 1 : 0));

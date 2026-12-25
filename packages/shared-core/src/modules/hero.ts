@@ -17,7 +17,8 @@ import type {
   ModuleDef,
   ShipSlotType,
 } from '../data/schemas';
-import type { GameModule, HandlerContext } from '../kernel/module';
+import { registerCorridors, castTempLane } from './hero/corridors';
+import type { GameModule, HandlerContext, ModuleSetupApi } from '../kernel/module';
 import type {
   Fleet,
   GameState,
@@ -25,10 +26,9 @@ import type {
   PlanetId,
   PlayerId,
   ResourceBag,
-  TempLane,
 } from '../state/gameState';
 import { stacksHaveTrait } from '../data/traits';
-import { heroByFleet, heroNode } from '../state/heroes';
+import { auraRecipientPosition, heroByFleet, heroPosition } from '../state/heroes';
 import { distance } from '../state/route';
 import { isCapturable } from '../state/sectorKind';
 import { laneIsPublic } from '../state/corridor';
@@ -57,7 +57,7 @@ import { heroRespawnHours } from '../util/heroRespawn';
  * chooses by `hero.spawn {heroId, at}`, which is what `hero.move` used to approximate.
  *
  * HERO-2 (docs/heroes.md) — the hero's position IS its ship: while deployed
- * (`Hero.fleetId`) every ability acts from the SHIP's current node (`heroNode`), the
+ * (`Hero.fleetId`) ranges follow the ship's continuous position, the
  * hero's `location` trails the ship on `fleet.transit`/`fleet.arrived` (ability origin
  * mid-flight + respawn anchor), and `fleet.destroyed` is a death signal alongside
  * `unit.died`.
@@ -143,6 +143,7 @@ function heroOf(state: GameState, playerId: PlayerId): Hero | undefined {
 function fleetHasHero(h: HandlerContext, fleetId: string): boolean {
   const fleet = h.state.fleets[fleetId];
   if (!fleet) return false;
+  if (fleet.units.some(unit => unit.heroId && h.state.heroes?.[unit.heroId]?.stars === 0)) return false;
   return stacksHaveTrait(h.ctx.data, fleet.units, HERO_TRAIT) || carriesHeroFlagship(h.state, fleetId);
 }
 
@@ -160,24 +161,9 @@ function onCooldown(hero: Hero, ability: string, now: number): boolean {
  *  (never deployed, `alive` undefined) must not cast from the bench — it would
  *  be an invulnerable caster outside HERO_ACTIVE_CAP (bughunt BF-24). */
 function gateLiveDeployed(h: HandlerContext, hero: Hero): void {
+  if (hero.stars === 0) h.reject('E_HERO_LOCKED');
   if (hero.alive === false) h.reject('E_HERO_DEAD');
   if (hero.alive !== true) h.reject('E_HERO_NOT_DEPLOYED');
-}
-
-/** Adds an undirected `links` edge a→b; returns true if it was newly added. */
-function addLink(state: GameState, a: PlanetId, b: PlanetId): boolean {
-  const pa = state.planets[a];
-  if (!pa) return false;
-  const links = pa.links ?? (pa.links = []);
-  if (links.includes(b)) return false;
-  links.push(b);
-  links.sort(); // keep JSON-stable
-  return true;
-}
-
-function removeLink(state: GameState, a: PlanetId, b: PlanetId): void {
-  const pa = state.planets[a];
-  if (pa?.links) pa.links = pa.links.filter((x) => x !== b);
 }
 
 /** Arguments handed to a custom ability effect (capability `hero.effect.<type>`). */
@@ -221,6 +207,7 @@ function terrainAllows(
  *  must hold. */
 function passiveApplies(
   state: GameState,
+  now: number,
   data: GameData,
   hero: Hero,
   passive: HeroPassiveDef,
@@ -232,10 +219,11 @@ function passiveApplies(
   }
   // ownFleetsNear: the affected fleet's node within `radius` of the hero's node.
   if (args.node === undefined) return false;
-  const heroPlanet = state.planets[heroNode(state, hero)];
-  const nodePlanet = state.planets[args.node];
-  if (!heroPlanet || !nodePlanet) return false;
-  return distance(heroPlanet.position, nodePlanet.position) <= passive.params.radius;
+  if (passive.hook === 'salvage' && hero.fleetId && state.fleets[hero.fleetId]?.location !== args.node) return false;
+  const centre = heroPosition(state, hero, now);
+  const recipient = auraRecipientPosition(state, args.node, now, args.fleetId);
+  if (!centre || !recipient) return false;
+  return distance(centre, recipient) <= passive.params.radius;
 }
 
 /** Σ of `owner`'s living heroes' passive bonuses feeding `hook`, for a fleet at a node
@@ -258,7 +246,7 @@ function passiveBonus(
   const deployed: string[] = [];
   for (const id of Object.keys(h.state.heroes)) {
     const hero = h.state.heroes[id]!;
-    if (hero.owner === owner && hero.alive === true) deployed.push(id);
+    if (hero.owner === owner && hero.alive === true && hero.stars !== 0) deployed.push(id);
   }
   // Sorted (BF-13): float summation order must not follow JSONB key order.
   for (const id of deployed.sort()) {
@@ -269,12 +257,12 @@ function passiveBonus(
       if (!def || def.hook !== hook) continue;
       // A slotted passive (PVR-6.16) is owned from the pool but counts only while worn.
       if (def.slotted && !worn.includes(id)) continue;
-      if (passiveApplies(h.state, h.ctx.data, hero, def, args)) {
+      if (passiveApplies(h.state, h.ctx.now, h.ctx.data, hero, def, args)) {
         total += rankedPassiveBonus(id, def, hero.skillRanks);
         if (id === 'vanguard_impulse') ownImpulse = true;
       } else if (!escorted && id === 'vanguard_impulse' && hero.skillRanks?.vanguard_impulse === 4 && args.fleetId) {
         const escort = { ...def, scope: 'ownFleetsNear' as const, params: vanguardEscort };
-        escorted = passiveApplies(h.state, h.ctx.data, hero, escort, args);
+        escorted = passiveApplies(h.state, h.ctx.now, h.ctx.data, hero, escort, args);
       }
     }
   }
@@ -362,6 +350,7 @@ function heroForChange(h: HandlerContext, owner: PlayerId, heroId: string): Hero
   const hero = h.state.heroes?.[heroId];
   if (!hero) return h.reject('E_NO_HERO');
   if (hero.owner !== owner) return h.reject('E_FORBIDDEN');
+  if (hero.stars === 0) h.reject('E_HERO_LOCKED');
   return beginHeroChange(h, hero);
 }
 
@@ -463,75 +452,6 @@ export function abilityRange(def: HeroAbilityDef): number {
   return 0;
 }
 
-/** The temp-lane effect body (shared by `hero.path.create` and `hero.ability`):
- *  link both ways, record the lane, schedule expiry, emit. Rejects on a
- *  same-location or unknown-node target; range/cooldown gates belong to callers. */
-function castTempLane(
-  h: HandlerContext,
-  playerId: PlayerId,
-  hero: Hero,
-  to: PlanetId,
-  opts: { durationHours: number; speedBonus: number; tier?: number },
-): void {
-  const from = heroNode(h.state, hero);
-  if (to === from) return h.reject('E_SAME_LOCATION');
-  if (!h.state.planets[from] || !h.state.planets[to]) return h.reject('E_NO_PLANET');
-  const addedLink = addLink(h.state, from, to);
-  addLink(h.state, to, from);
-  h.state.topology = (h.state.topology ?? 0) + 1; // invalidate the route cache
-  const seq = (h.state.heroSeq ?? 0) + 1;
-  h.state.heroSeq = seq;
-  const expiresAt = after(h, opts.durationHours);
-  const lane: TempLane = {
-    id: `lane:${seq}`,
-    owner: playerId,
-    from,
-    to,
-    speedBonus: opts.speedBonus,
-    expiresAt,
-    addedLink,
-    // HERO-CORRIDOR. Ступень — из ДАННЫХ способности (`params.tier`), а не из
-    // константы движка: «кому можно ходить» это правило контента, и менять его
-    // должен каталог, а не правка ядра. Дефолт 1 — самый закрытый (fail-secure).
-    tier: opts.tier ?? 1,
-    heroId: hero.id,
-  };
-  (h.state.tempLanes ??= []).push(lane);
-  h.schedule(expiresAt, 'hero.path.expire', { laneId: lane.id });
-  h.emit('hero.path.created', { owner: playerId, from, to, laneId: lane.id });
-}
-
-/**
- * Закрыть коридор: снять лейн, убрать добавленное им ребро и объявить закрытие.
- *
- * ОДНА реализация на оба пути закрытия — по сроку (`hero.path.expire`) и по прибытию
- * армии с героем (одноразовый коридор, ступень 1). Две копии этого кода разошлись бы
- * на первой правке: ребро снимается только если его добавил ИМЕННО этот лейн и никакой
- * другой живой лейн ту же пару не держит. Держит — ребро переходит к нему и уйдёт с ним.
- */
-function closeTempLane(h: HandlerContext, laneId: string): void {
-  const lanes = h.state.tempLanes;
-  if (!lanes) return;
-  const idx = lanes.findIndex((l) => l.id === laneId);
-  if (idx < 0) return;
-  const lane = lanes[idx]!;
-  lanes.splice(idx, 1);
-  const heir = lanes.find(
-    (l) => (l.from === lane.from && l.to === lane.to) || (l.from === lane.to && l.to === lane.from),
-  );
-  if (lane.addedLink && heir) heir.addedLink = true; // иначе ребро пережило бы все коридоры
-  else if (lane.addedLink) {
-    removeLink(h.state, lane.from, lane.to);
-    removeLink(h.state, lane.to, lane.from);
-  }
-  h.state.topology = (h.state.topology ?? 0) + 1;
-  // `owner` — ключ МАРШРУТИЗАЦИИ, не украшение: фог-фильтр комнаты сначала сверяет
-  // `payload.owner === playerId` и лишь потом смотрит список аудитории, поэтому без
-  // него событие не доходило вообще ни до кого — даже до того, чей коридор закрылся
-  // (AUD-2). `from`/`to` не помогают: это id узлов, а не игроков.
-  h.emit('hero.path.expired', { owner: lane.owner, laneId, from: lane.from, to: lane.to });
-}
-
 /** The annihilation TARGET gate: a real, ownable world that isn't already a dead
  *  world. Empty space (uncapturable) and a previously-annihilated dead world are
  *  both rejected. Called by the cast body. */
@@ -550,7 +470,9 @@ function requireDestructible(
 /** The annihilation effect body (the `annihilate` type of `hero.ability`): flip the
  *  world to a neutral dead world and emit. Rejects unknown / undestructible targets;
  *  range/cooldown/equip gates belong to the dispatcher. */
-function castAnnihilate(h: HandlerContext, playerId: PlayerId, planetId: PlanetId): void {
+function castAnnihilate(
+  h: HandlerContext, playerId: PlayerId, planetId: PlanetId, cause: 'annihilate' | 'devour',
+): void {
   const planet = requireDestructible(h, planetId);
   // Peace and alliance hold against the hero too: another player's world falls only at war.
   if (planet.owner && planet.owner !== playerId && !isHostile(h, playerId, planet.owner)) h.reject('E_NOT_HOSTILE');
@@ -560,7 +482,9 @@ function castAnnihilate(h: HandlerContext, playerId: PlayerId, planetId: PlanetI
   planet.garrison = [];
   planet.kind = DEAD_KIND; // capturable + buildable, but worth only the flat 10
   planet.planetType = DEAD_PLANET_TYPE; // no defense edge, but rich in metal (+30%)
-  h.emit('planet.destroyed', { planetId, by: playerId, from: previousOwner });
+  if (cause === 'annihilate') planet.annihilated = true;
+  // The hero's own events are private. Viewers of the planet only need the kind of transition.
+  h.emit('planet.destroyed', { planetId, by: playerId, from: previousOwner, cause });
 }
 
 /** «Devour World» (`devour`, PVR-4.7; owner's resolution 2026-09-25: «Поглощение после
@@ -611,7 +535,7 @@ export const heroModule: GameModule = {
   // 4.10.0 combines remembered loadouts with aura removal before the reply volley.
   // 4.11.0: a closing corridor hands the edge it added to a corridor still on it (BAL-19).
   // 4.12.2: «Аннигиляция» не трогает мир игрока, с которым нет войны.
-  version: '5.4.0', // New matches disable flagship modules. Older matches retain the refit rule.
+  version: '5.5.0', // Shared annihilation timer and position-based skills.
   setup(api) {
     api.on('fleet.arrived', (event, h) => {
       const p = event.payload as { fleetId?: unknown; at?: unknown };
@@ -619,20 +543,7 @@ export const heroModule: GameModule = {
         recruitOnArrival(h, p.fleetId, p.at);
     });
 
-    // HERO-CORRIDOR. Одноразовый коридор (ступень 1) закрывается, когда армия с героем
-    // ПРИБЫЛА — не когда вышла: иначе она летела бы по уже закрытому коридору, а
-    // «кто вошёл — доезжает» и есть принятое правило. Прибытие — единственный сигнал
-    // конца прохода, который у нас есть в состоянии.
-    api.on('fleet.arrived', (event, h) => {
-      const fleetId = (event.payload as { fleetId?: string })?.fleetId;
-      if (typeof fleetId !== 'string' || !h.state.tempLanes) return;
-      for (const lane of [...h.state.tempLanes]) {
-        if ((lane.tier ?? 1) !== 1 || lane.heroId === undefined) continue;
-        const hero = (h.state.heroes ?? {})[lane.heroId];
-        if (hero?.fleetId !== fleetId) continue;
-        closeTempLane(h, lane.id);
-      }
-    });
+    registerCorridors(api);
 
     // PVR-4.7: «Devour World». Anything that interrupts the bombardment breaks the
     // siege at once — a battle involving the hero's fleet, the fleet leaving or ceasing
@@ -690,7 +601,7 @@ export const heroModule: GameModule = {
         fleet.bombarding === true;
       if (!holds) return breakSiege(h, hero, 'lapsed');
       delete hero.siege;
-      castAnnihilate(h, hero.owner, siege.target);
+      castAnnihilate(h, hero.owner, siege.target, 'devour');
       h.emit('hero.siege.done', {
         heroId,
         owner: hero.owner,
@@ -699,94 +610,7 @@ export const heroModule: GameModule = {
       });
     });
 
-    api.on('hero.path.expire', (event, h) => {
-      const { laneId } = event.payload as { laneId?: string };
-      if (typeof laneId !== 'string') return;
-      closeTempLane(h, laneId);
-    });
-
-    // HERO-4 — the generic, data-driven ability dispatcher. Every gate is derived
-    // from the `HeroAbilityDef`; the effect is picked by its `type` (built-in or a
-    // `hero.effect.<type>` capability). Cost + cooldown commit only on success —
-    // an effect rejection throws, and the kernel discards the whole draft.
-    api.onAction('hero.ability', (action, h) => {
-      const { heroId, abilityId, target } = action.payload as {
-        heroId?: string;
-        abilityId?: string;
-        target?: string;
-      };
-      if (typeof heroId !== 'string' || typeof abilityId !== 'string') {
-        return h.reject('E_BAD_PAYLOAD');
-      }
-      if (target !== undefined && typeof target !== 'string') return h.reject('E_BAD_PAYLOAD');
-      const hero = h.state.heroes?.[heroId];
-      if (!hero) return h.reject('E_NO_HERO');
-      if (hero.owner !== action.playerId) return h.reject('E_FORBIDDEN');
-      gateLiveDeployed(h, hero);
-      const base = h.ctx.data.heroAbilities[abilityId];
-      if (!base) return h.reject('E_NO_ABILITY');
-      const def = rankedHeroAbility(abilityId, base, hero.skillRanks);
-      // The hero must actually WEAR the ability, not merely own it (HPR-1.2). On a
-      // legacy hero (no `equipped`) the two are the same set, so nothing regresses.
-      if (!equippedOf(hero).includes(abilityId)) return h.reject('E_NOT_EQUIPPED');
-      const key = cooldownKey(def.type);
-      if (onCooldown(hero, key, h.ctx.now)) return h.reject('E_COOLDOWN');
-      const range = abilityRange(def);
-      if (range > 0) {
-        if (typeof target !== 'string') return h.reject('E_BAD_PAYLOAD'); // ranged ⇒ targeted
-        const origin = h.state.planets[heroNode(h.state, hero)];
-        const dest = h.state.planets[target];
-        if (!origin || !dest) return h.reject('E_NO_PLANET');
-        if (sectorKindDef(h.ctx.data, origin).traversable === false || sectorKindDef(h.ctx.data, dest).traversable === false) return h.reject('E_WRONG_SECTOR');
-        if (distance(origin.position, dest.position) > range) {
-          return h.reject('E_OUT_OF_RANGE');
-        }
-      }
-      chargeOrReject(h, action.playerId, def.cost); // draft — a later reject discards everything
-
-      if (def.type === 'temp_lane') {
-        if (typeof target !== 'string') return h.reject('E_BAD_PAYLOAD');
-        const params = def.params;
-        castTempLane(h, action.playerId, hero, target, {
-          durationHours: numParam(params, 'durationHours', PATH_DURATION_HOURS),
-          speedBonus: numParam(params, 'speedBonus', corridorBaseSpeedBonus),
-          tier: numParam(params, 'tier', 1),
-        });
-      } else if (def.type === 'annihilate') {
-        if (typeof target !== 'string') return h.reject('E_BAD_PAYLOAD');
-        castAnnihilate(h, action.playerId, target);
-      } else if (def.type === 'devour') {
-        castDevour(h, hero, target, def.params);
-      } else {
-        const impl = h.capability<HeroEffect>(`hero.effect.${def.type}`);
-        if (!impl) return h.reject('E_NO_EFFECT'); // typed in data, absent in the engine
-        // Apply the in-match ladder to the instance's ranked cast.
-        impl(
-          {
-            heroId,
-            hero,
-            abilityId,
-            ability: def,
-            params: def.params,
-            owner: action.playerId,
-            target,
-          },
-          h,
-        );
-      }
-
-      if (def.cooldownHours > 0) {
-        hero.cooldowns = hero.cooldowns ?? {};
-        hero.cooldowns[key] = after(h, def.cooldownHours);
-      }
-      h.emit('hero.ability.used', {
-        heroId,
-        owner: action.playerId,
-        abilityId,
-        type: def.type,
-        ...(target !== undefined ? { target } : {}),
-      });
-    });
+    registerAbilities(api);
 
     // Speed bonus on a leg that runs along one of the fleet owner's active temp lanes,
     // then the owner's hero passives (HERO-5): ×(1 + Σ applicable `fleet.speed` bonuses).
@@ -908,9 +732,9 @@ export const heroModule: GameModule = {
     // same, and the hero rides with it (ability origin, the capital check).
     api.on('fleet.fork', followShip);
 
+    registerHeroRefit(api);
     registerHeroDeployment(api, { formHeroShip, heroShipUnit });
     registerHeroFlagship(api, heroModuleSlots);
-    registerHeroRefit(api);
 
     // HPR-1.2 — put an OWNED ability into a slot / take it back out. Owning and
     // wearing became two things here: `Hero.abilities` is the pool the player has
@@ -1049,3 +873,97 @@ export const heroModule: GameModule = {
   },
 };
 
+
+function registerAbilities(api: ModuleSetupApi) {
+  // HERO-4 — the generic, data-driven ability dispatcher. Every gate is derived
+  // from the `HeroAbilityDef`; the effect is picked by its `type` (built-in or a
+  // `hero.effect.<type>` capability). Cost + cooldown commit only on success —
+  // an effect rejection throws, and the kernel discards the whole draft.
+  api.onAction('hero.ability', (action, h) => {
+    const { heroId, abilityId, target } = action.payload as {
+      heroId?: string;
+      abilityId?: string;
+      target?: string;
+    };
+    if (typeof heroId !== 'string' || typeof abilityId !== 'string') {
+      return h.reject('E_BAD_PAYLOAD');
+    }
+    if (target !== undefined && typeof target !== 'string') return h.reject('E_BAD_PAYLOAD');
+    const hero = h.state.heroes?.[heroId];
+    if (!hero) return h.reject('E_NO_HERO');
+    if (hero.owner !== action.playerId) return h.reject('E_FORBIDDEN');
+    gateLiveDeployed(h, hero);
+    const base = h.ctx.data.heroAbilities[abilityId];
+    if (!base) return h.reject('E_NO_ABILITY');
+    const def = rankedHeroAbility(abilityId, base, hero.skillRanks);
+    // The hero must actually WEAR the ability, not merely own it (HPR-1.2). On a
+    // legacy hero (no `equipped`) the two are the same set, so nothing regresses.
+    if (hero.stars !== undefined && !hero.abilities?.includes(abilityId)) return h.reject('E_NOT_OWNED');
+    if (!equippedOf(hero).includes(abilityId)) return h.reject('E_NOT_EQUIPPED');
+    const key = cooldownKey(def.type);
+    // Older saves may only have recorded the original caster's timer.
+    const sharing = def.type === 'annihilate'
+      ? Object.values(h.state.heroes ?? {}).filter(other => other.owner === hero.owner)
+      : [hero];
+    if (sharing.some(other => onCooldown(other, key, h.ctx.now))) return h.reject('E_COOLDOWN');
+    const range = abilityRange(def);
+    if (range > 0) {
+      if (typeof target !== 'string') return h.reject('E_BAD_PAYLOAD'); // ranged ⇒ targeted
+      const origin = heroPosition(h.state, hero, h.ctx.now);
+      const at = hero.fleetId ? h.state.fleets[hero.fleetId]?.location : hero.location;
+      const dest = h.state.planets[target];
+      if (!origin || !dest) return h.reject('E_NO_PLANET');
+      if ((at && sectorKindDef(h.ctx.data, h.state.planets[at]!).traversable === false) || sectorKindDef(h.ctx.data, dest).traversable === false) return h.reject('E_WRONG_SECTOR');
+      if (distance(origin, dest.position) > range) {
+        return h.reject('E_OUT_OF_RANGE');
+      }
+    }
+    chargeOrReject(h, action.playerId, def.cost); // draft — a later reject discards everything
+
+    if (def.type === 'temp_lane') {
+      if (typeof target !== 'string') return h.reject('E_BAD_PAYLOAD');
+      const params = def.params;
+      castTempLane(h, action.playerId, hero, target, {
+        durationHours: numParam(params, 'durationHours', PATH_DURATION_HOURS),
+        speedBonus: numParam(params, 'speedBonus', corridorBaseSpeedBonus),
+        tier: numParam(params, 'tier', 1),
+      });
+    } else if (def.type === 'annihilate') {
+      if (typeof target !== 'string') return h.reject('E_BAD_PAYLOAD');
+      const planet = requireDestructible(h, target);
+      if ((planet.kind ?? 'planet') !== 'planet' || Object.values(h.state.capital ?? {}).includes(target))
+        return h.reject('E_NOT_DESTRUCTIBLE');
+      if (!planet.owner || !isHostile(h, action.playerId, planet.owner)) return h.reject('E_NOT_HOSTILE');
+      castAnnihilate(h, action.playerId, target, 'annihilate');
+    } else if (def.type === 'devour') {
+      castDevour(h, hero, target, def.params);
+    } else {
+      const impl = h.capability<HeroEffect>(`hero.effect.${def.type}`);
+      if (!impl) return h.reject('E_NO_EFFECT'); // typed in data, absent in the engine
+      // Apply the in-match ladder to the instance's ranked cast.
+      impl(
+        {
+          heroId,
+          hero,
+          abilityId,
+          ability: def,
+          params: def.params,
+          owner: action.playerId,
+          target,
+        },
+        h,
+      );
+    }
+
+    if (def.cooldownHours > 0) {
+      for (const other of sharing) (other.cooldowns ??= {})[key] = after(h, def.cooldownHours);
+    }
+    h.emit('hero.ability.used', {
+      heroId,
+      owner: action.playerId,
+      abilityId,
+      type: def.type,
+      ...(target !== undefined ? { target } : {}),
+    });
+  });
+}

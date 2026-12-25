@@ -18,7 +18,6 @@ import { rgba } from '../../packages/client/src/holoDraw';
 import { MIN_SCALE } from '../../packages/client/src/camera';
 import { mapLod, type MapLod } from '../../packages/client/src/mapLod';
 import { battleBadgePoint } from '../../decisions/battleTap';
-import { fleetAloftPlaces, fleetHolds } from '../../decisions/fleetHolds';
 import { isEmplacementFleet } from '../../decisions/emplacement';
 import { orbitSeats } from '../../decisions/orbitSeats';
 import { bracketStrokes } from './mapShapes';
@@ -290,9 +289,9 @@ const bracketsAt = (calls: Call[], c: XY, r: number) => {
   const first = bracketStrokes(r, 6)[0]!.from;
   return calls.slice(i).some((k) => k.name === 'moveTo' && near(k.args[0] as number, first.x) && near(k.args[1] as number, first.y));
 };
-/** Рамка бейджа счёта флота: `[x, y, ширина, высота]`. */
+/** Outer discs, independent of cargo and effects. */
 const badges = (calls: Call[]) =>
-  calls.filter((k) => k.name === 'fillRect' && k.fill === 'rgba(3,14,22,.88)').map((k) => k.args as number[]);
+  calls.filter(k => k.name === 'arc' && k.args[2] === 18.3).map(k => k.args as number[]);
 /** Заливка корпуса — внешний контур силуэта. */
 const hulls = (calls: Call[]) => calls.filter((k) => k.name === 'fill' && k.args[1] === 'evenodd');
 /** Портреты героев: прямоугольник кадра на экране. */
@@ -330,51 +329,97 @@ describe('REFM-235 — флоты на карте', () => {
     shapes.drawShipShape(ref.ctx, shape, true);
     expect(hull!.args[0]).toBe(ref.named('fill')[0]!.args[0]);
     // Счёт: у флота с героем бейдж висит прямо под флотом, а не от мира наружу.
-    const [badge] = badges(frame.calls);
-    const [bx, by, w, h] = badge!;
-    expect([bx, by]).toEqual([A.x - w! / 2, A.y + 18]);
-    const holds = fleetHolds(f, game.data, fleetAloftPlaces(env.world, f, game.data));
-    expect(h).toBe(Math.max(26, holds.length * 12 + 4));
-    const count = call(frame.calls, 'fillText', String(ships(f)), bx! + 20, by! + h! / 2)!;
-    expect([count.fill, count.font, count.alpha]).toEqual(['#f4f8fc', `700 16px ${MONO}`, 1]);
+    const [x,y] = badges(frame.calls)[0]!;
+    expect([x,y]).toEqual([A.x, A.y + 58]);
+    const count = call(frame.calls, 'fillText', String(ships(f)), x, y! + .7)!;
+    expect([count.fill, count.font, count.alpha]).toEqual(['#f3fcff', `700 16px ${MONO}`, 1]);
     // Портрет героя — над флотом, в экранных пикселях.
     expect(portraits(frame.calls)).toEqual([[A.x - 29, A.y - 98, 58, 58]]);
   });
 
-  it('флот без героя: бейдж отходит от мира наружу; цифры трюма — у выбранного и на крупном зуме', async () => {
-    const { fleets, frame, geo, game, env, interaction, home, at, fleet, patchFleet } = await boot();
+  it('круг движется вместе с орбитой, трюм видит только владелец, выбор доступен по кругу', async () => {
+    const { fleets, frame, geo, env, interaction, home, at, fleet, patchFleet } = await boot();
+    const { badgeHit } = await import('./fleetBadges');
     env.world = { ...env.world, heroes: {} };
     const f = fleet('p1-1');
-    const holds = fleetHolds(f, game.data, fleetAloftPlaces(env.world, f, game.data));
-    expect(holds.length).toBeGreaterThan(0);
     fleets.drawFleets(0, LOD());
     const A = geo.fleetAnchor(f)!;
     const pc = at(home.position);
-    const [bx, by, w, h] = badges(frame.calls)[0]!;
+    const [x, y] = badges(frame.calls)[0]!;
     const len = Math.hypot(A.x - pc.x, A.y - pc.y);
-    const [nx, ny] = [(A.x - pc.x) / len, (A.y - pc.y) / len];
-    const d = 18 + (Math.abs(nx) * w!) / 2 + (Math.abs(ny) * h!) / 2;
-    expect(bx).toBeCloseTo(A.x + nx * d - w! / 2);
-    expect(by).toBeCloseTo(A.y + ny * d - h! / 2);
+    expect(x).toBeCloseTo(A.x + (A.x - pc.x) / len * 58);
+    expect(y).toBeCloseTo(A.y + (A.y - pc.y) / len * 58);
     expect(portraits(frame.calls)).toEqual([]);
-    const bars = () => frame.named('fillRect').filter((c) => c.fill === 'rgba(190,219,229,.17)').length;
-    expect(bars()).toBe(holds.length);
-    const figures = holds.map((m) => `${m.used}/${m.capacity}`);
-    const shown = () => frame.named('fillText').some((c) => figures.includes(c.args[0] as string));
-    expect(shown()).toBe(false);
-    // Крупный зум раскрывает цифры трюма, выбор — тоже, и одиночный, и группой.
+    const bars = () => frame.named('fillRect').filter((c) => c.fill === '#293e4d').length;
+    expect(bars()).toBe(1);
+    expect(badgeHit(x!, y!, true)).toEqual({id:f.id, index:-1});
+    expect(badgeHit(x!, y!+24, false)?.id).toBe(f.id);
     for (const [lod, pick] of [[1.9, []], [1, ['p1-1']], [1, ['p1-1', 'p1-9']]] as const) {
       frame.calls.length = 0;
       interaction.pickFleets(pick, () => true);
       fleets.drawFleets(0, LOD({ scale: lod }));
-      expect(shown(), `${lod} ${pick.join()}`).toBe(true);
+      expect(bars()).toBe(1);
+      expect(frame.named('fillText').some(c => String(c.args[0]).includes('/'))).toBe(false);
     }
-    // Чужой флот свой трюм не раскрывает: в бейдже только счёт.
     frame.calls.length = 0;
     patchFleet('p1-1', { owner: 'p2' });
     fleets.drawFleets(0, LOD({ scale: 1.9 }));
-    expect(badges(frame.calls)[0]![3]).toBe(26);
     expect(bars()).toBe(0);
+    expect(fleets.fleetBadgeBox(f.id)?.model.cargo).toBeNull();
+    expect(fleets.fleetBadgeBox(f.id)?.model.effects).toEqual([]);
+  });
+
+  it('аура меряет от узла, даёт отдельный значок и перестаёт действовать при выходе из зоны', async () => {
+    const { fleets, env, home, patchFleet, frame, geo, fleet } = await boot();
+    const { badgeHit } = await import('./fleetBadges');
+    const id = 'p1-1';
+    env.world = { ...env.world, forcedMarch: { [id]: true } };
+    const effect = {
+      kind: 'aura' as const, skill: 'rally' as const, heroId: 'h1', bonus: 0.1,
+      until: env.world.time + 1000, remaining: 1000,
+    };
+    const ring = { ...home.position, radius: 1, kind: 'aura' as const };
+    const fields = [{ ring, effect }];
+    fleets.drawFleets(0, LOD(), fields);
+    const box = () => fleets.fleetBadgeBox(id)!;
+    expect(geo.fleetAnchor(fleet(id))).not.toMatchObject(home.position);
+    expect(box().model.effects.map(e => e.kind)).toEqual(['aura', 'march', 'wear']);
+    expect(frame.named('fillText').some(c => c.args[0] === '+1')).toBe(false);
+    expect(badgeHit(box().cx - 18, box().cy - 29, true)).toEqual({ id, index: 0 });
+    expect(badgeHit(box().cx, box().cy, false)).toEqual({ id, index: -1 });
+    ring.x += 2;
+    fleets.drawFleets(1, LOD(), fields);
+    expect(box().model.effects.map(e => e.kind)).toEqual(['march', 'wear']);
+    ring.x -= 2;
+    fleets.drawFleets(2, LOD(), fields);
+    expect(box().model.effects[0]).toBe(effect);
+    patchFleet(id, { owner: 'p2' });
+    fleets.drawFleets(3, LOD(), fields);
+    expect(box().model.effects).toEqual([]);
+  });
+
+  it('обновляет подсказку под неподвижной мышью и закрывает её при исчезновении эффекта', async () => {
+    const { fleets, env, patchFleet } = await boot();
+    const { showGaugeTip } = await import('./fleetBadges');
+    const id = 'p1-1';
+    env.world = { ...env.world, forcedMarch: { [id]: true } };
+    fleets.drawFleets(0, LOD());
+    const node = { textContent: '', style: {}, setAttribute() {}, remove: vi.fn(), offsetWidth: 140, offsetHeight: 40 };
+    vi.stubGlobal('document', { ...document, createElement: () => node, body: { appendChild() {} } });
+    vi.stubGlobal('innerWidth', 1600);
+    vi.stubGlobal('innerHeight', 900);
+    const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0 }) } as HTMLCanvasElement;
+    showGaugeTip({ id, index: 0 }, canvas, false);
+    const initial = node.textContent;
+    expect(initial).not.toBe('');
+    env.world = { ...env.world, forcedMarch: {} };
+    patchFleet(id, { retreatHasteUntil: env.world.time + HOUR });
+    fleets.drawFleets(1, LOD());
+    expect(node.textContent).not.toBe(initial);
+    expect(node.remove).not.toHaveBeenCalled();
+    patchFleet(id, { retreatHasteUntil: env.world.time });
+    fleets.drawFleets(2, LOD());
+    expect(node.remove).toHaveBeenCalledOnce();
   });
 
   it('щит рисует кольцо вокруг силуэта и не у флагмана; крыло на борту в счёт кораблей не входит', async () => {
@@ -392,8 +437,8 @@ describe('REFM-235 — флоты на карте', () => {
     keepFleets('p1-wing');
     fleets.drawFleets(0, LOD());
     expect(halo(frame.calls)).toBe(false);
-    const [bx, by, , h] = badges(frame.calls)[0]!;
-    expect(call(frame.calls, 'fillText', '2', bx! + 20, by! + h! / 2)).toBeTruthy();
+    const [bx, by] = badges(frame.calls)[0]!;
+    expect(call(frame.calls, 'fillText', '2', bx!, by! + .7)).toBeTruthy();
   });
 
   it('флот у мира за краем экрана рисуется, пока его место на кольце — в пределах запаса', async () => {
@@ -478,12 +523,50 @@ describe('REFM-235 — флоты на карте', () => {
     expect(arcAt(frame.calls, B, 12.5)).toBeUndefined();
   });
 
-  it('в пути: след из четырёх точек позади по курсу; бомбардировка — луч к миру', async () => {
+  it('показывает искры только у своего идущего форс-маршем флота, пока разрешено движение', async () => {
+    const { env, home, next, frame, prefs, fleets, patchFleet } = await boot();
+    const id = 'p1-1';
+    const movement = { from: home.id, to: next.id, departedAt: 0, arrivesAt: HOUR };
+    env.world = { ...env.world, time: HOUR / 2, heroes: {} };
+    patchFleet(id, { location: null, movement });
+    prefs.setMotion(true);
+    const sparks = (clock: number, detail = 1) => {
+      env.clock = clock;
+      frame.calls.length = 0;
+      fleets.drawFleets(clock, LOD({ detail }));
+      return frame.calls.flatMap((c, i) =>
+        c.name === 'stroke' && (c.stroke === '#398bff' || c.stroke === '#ffc278')
+          ? [{ color: c.stroke, pos: frame.calls[i - 1]!.args }] : []);
+    };
+    expect(sparks(0)).toEqual([]);
+    env.world = { ...env.world, forcedMarch: { [id]: true } };
+    sparks(100);
+    const active = sparks(500);
+    expect(active.map(x => x.color)).toEqual(expect.arrayContaining(['#398bff', '#ffc278']));
+    expect(frame.named('save')).toHaveLength(1);
+    expect(sparks(500)).toEqual(active);
+    expect(sparks(600)).not.toEqual(active);
+    env.world = { ...env.world, forcedMarch: {} };
+    sparks(700);
+    expect(sparks(1050)).toEqual([]);
+    env.world = { ...env.world, forcedMarch: { [id]: true } };
+    expect(sparks(1100, 0)).toEqual([]);
+    prefs.setMotion(false);
+    expect(sparks(1200)).toEqual([]);
+    prefs.setMotion(true);
+    expect(sparks(1500).length).toBeGreaterThan(0);
+    patchFleet(id, { owner: 'p2' });
+    expect(sparks(1600)).toEqual([]);
+    patchFleet(id, { owner: 'p1', movement: null, location: home.id });
+    expect(sparks(1700)).toEqual([]);
+  });
+
+  it('на дальней карте — четыре точки позади по курсу; бомбардировка — луч к миру', async () => {
     const { fleets, frame, palette, geo, env, home, next, at, fleet, patchFleet, breath } = await boot();
     env.world = { ...env.world, time: HOUR / 2 };
     patchFleet('p1-1', { location: null, movement: { from: home.id, to: next.id, departedAt: 0, arrivesAt: HOUR } });
     const f = fleet('p1-1');
-    fleets.drawFleets(700, LOD());
+    fleets.drawFleets(700, LOD({ detail: 0 }));
     const A = geo.fleetAnchor(f)!;
     const col = palette.ownerColor('p1');
     const engine = breath(f, 700, 120, 0.55, 0.45);
@@ -507,7 +590,8 @@ describe('REFM-235 — флоты на карте', () => {
     const beam = frame.calls.slice(ray).find((c) => c.name === 'stroke')!;
     expect(beam.stroke).toMatch(/^rgba\(255,90,77,/);
     expect(beam.width).toBe(1);
-    expect(frame.named('arc').some((c) => near(c.args[3] as number, 0) && (c.args[2] as number) < 2.5)).toBe(false);
+    const trail = [1,2,3,4].map(i => rgba(col, .33 - .055*i));
+    expect(frame.named('arc').some(c => trail.includes(String(c.fill)))).toBe(false);
   });
 
   it('повторяет огонь до отмены приказа и учитывает состав флота, видимость и настройки движения', async () => {
@@ -554,8 +638,8 @@ describe('REFM-235 — флоты на карте', () => {
     expect(hulls(frame.calls).map((c) => c.fill)).toEqual([rgba(col, 0.28)]);
     expect(frame.named('stroke').some((c) => c.width === 0.65)).toBe(false); // контур без деталировки
     const [badge] = badges(frame.calls);
-    expect(badge![3]).toBe(26); // без шкал трюма
-    expect(call(frame.calls, 'fillText', String(ships(f)), badge![0]! + 20, badge![1]! + 13)).toBeTruthy();
+    expect(frame.named('fillRect').some(c => c.fill === '#293e4d')).toBe(false);
+    expect(call(frame.calls, 'fillText', String(ships(f)), badge![0]!, badge![1]! + .7)).toBeTruthy();
     expect(portraits(frame.calls)).toEqual([]);
     expect(bracketsAt(frame.calls, A, 12)).toBe(false);
     // Выбранный — в уголках поменьше и с портретом; в группе — тоже.
@@ -676,7 +760,7 @@ describe('REFM-235 — флоты на карте', () => {
         expect(moves.length, `${detail}`).toBe(detail === 0.5 ? 2 : 1);
         expect(moves.every((k) => k.matrix.every((v, i) => near(v, [1, 0, 0, 1, A.x, A.y][i]!))), `${detail}`).toBe(true);
       }
-      const badgeCalls = frame.calls.filter((k) => k.name === 'fillRect' && k.fill === 'rgba(3,14,22,.88)');
+      const badgeCalls = frame.calls.filter((k) => k.name === 'arc' && k.args[2] === 18.3);
       expect(badgeCalls, `${detail}`).toHaveLength(3);
       expect(screen(badgeCalls), `${detail}`).toBe(true);
       expect(screen(frame.named('fillText')), `${detail}`).toBe(true);
@@ -771,6 +855,7 @@ describe('REFM-235 — бои', () => {
     const b = await boot();
     const { env, home, next, patchFleet, fleet, fleets, fog, geo, putBattle, frame, keepFleets } = b;
     keepFleets('p1-1', 'p2-1');
+    env.world.diplomacy = { 'p1|p2': 'war' };
     const edge = { from: home.id, to: next.id, t: 0.3 };
     const ids = ['p1-1', 'p2-1'];
     const battle: Battle = {
@@ -835,7 +920,7 @@ describe('REFM-235 — бои', () => {
     expect(frame.named('fillText')[0]!.alpha).toBe(1);
     expect(geo.fleetOriginPx(fleet('p1-1'))).toEqual(center);
     fleets.drawBattleTracers(2100);
-    expect(frame.named('moveTo').some(c => c.args[0] === end.x && c.args[1] === end.y)).toBe(true);
+    expect(frame.named('translate').some(c => c.args[0] === end.x && c.args[1] === end.y)).toBe(true);
   });
 
   it('вход во время боя и отключённое движение сразу дают конечный строй без повтора', async () => {
@@ -860,17 +945,116 @@ describe('REFM-235 — бои', () => {
     expect(geo.fleetAnchor(fleet('p1-1'))).toMatchObject(geo.fleetOriginPx(fleet('p1-1'))!);
     start();
     expect(draw(400)).not.toEqual(end);
+    const { planetClash, planetInCombat } = await import('./planetClash');
+    expect(planetClash('clash')).toBeUndefined();
+    expect(planetInCombat(env.world.battles.clash!.location)).toBe(false);
     env.world = { ...env.world, battles: {} };
     expect(draw(500)).toMatchObject(geo.fleetOriginPx(fleet('p1-1'))!);
+  });
+
+  async function planetFight() {
+    const b = await boot();
+    const { env, home, next, patchFleet, fleet, fleets, fog, geo, putBattle, frame, keepFleets } = b;
+    const { receiveMapOutcomes } = await import('./mapOutcomes');
+    const { planetClash, planetInCombat } = await import('./planetClash');
+    const ids = ['p1-1', 'p2-1'];
+    keepFleets(...ids);
+    patchFleet('p1-1', { location: home.id });
+    patchFleet('p2-1', { location: null, movement: {
+      from: next.id, to: home.id, departedAt: env.world.time - 999, arrivesAt: env.world.time + 1,
+    } });
+    fog.refreshVision();
+    fleets.drawBattles(99, 1);
+    fleets.drawFleets(99, LOD());
+    const before = geo.fleetAnchor(fleet('p1-1'))!;
+    const battle: Battle = {
+      id: 'planet', phase: 'orbital', location: home.id, round: 1, nextRoundAt: HOUR,
+      sides: ids.map((id, i) => ({
+        ref: { kind: 'fleet', fleetId: id }, owner: fleet(id).owner, role: i ? 'attacker' : 'defender',
+      })),
+    };
+    for (const id of ids) patchFleet(id, { location: home.id, movement: null, battleId: battle.id });
+    putBattle(battle);
+    fog.refreshVision();
+    const event = (type = 'battle.started', at = 100) => {
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(at);
+      receiveMapOutcomes(env.world, 'p1', [{ type, payload: { battleId: battle.id } }]);
+      clock.mockRestore();
+    };
+    const draw = (age: number) => {
+      frame.calls.length = 0;
+      fleets.drawBattles(100 + age, 1);
+      return planetClash(battle.id);
+    };
+    return { ...b, event, draw, before, battle, planetInCombat };
+  }
+
+  it('импульс в центре планеты и плавный выход из прежних позиций меняют только картинку', async () => {
+    const { event, draw, before, geo, fleet, frame, home, at, planetInCombat, battle } = await planetFight();
+    const center = at(home.position);
+    const attacker = fleet('p2-1'), defender = fleet('p1-1');
+    event();
+    expect(draw(0)).toMatchObject({ spread: 0, links: 0, label: 0, rise: 0 });
+    expect(planetInCombat(home.id)).toBe(true);
+    expect(geo.fleetAnchor(attacker)).toMatchObject(center);
+    expect(geo.fleetAnchor(defender)).toEqual(before);
+    expect(draw(445)?.spread).toBeCloseTo(0.5);
+    expect(frame.named('arc').some(k => k.matrix[4] === center.x && k.matrix[5] === center.y)).toBe(true);
+    expect(geo.fleetAnchor(attacker)!.x - center.x).toBeCloseTo(geo.orbitRingRadius(home) / 2);
+    expect(geo.fleetOriginPx(attacker)).toEqual(center);
+    expect(geo.fleetOriginPx(defender)).toEqual(center);
+    expect(geo.battleAnchor(battle)).toEqual(home.position);
+    event('battle.joined', 600);
+    expect(draw(770)).toMatchObject({ spread: 1, label: 0, age: 770 });
+    const settled = geo.fleetAnchor(attacker);
+    expect(draw(1380)).toBeUndefined();
+    expect(geo.fleetAnchor(attacker)).toEqual(settled);
+    expect(frame.named('fillText')[0]!.alpha).toBe(1);
+    expect(planetInCombat(home.id)).toBe(true);
+    event('battle.started', 1600);
+    expect(draw(1500)).toBeUndefined();
+  });
+
+  it('загрузка боя, потеря видимости и отключённое движение не оставляют отложенной волны', async () => {
+    const { draw, event, prefs, env, battle, home, planetInCombat } = await planetFight();
+    const { clearMapOutcomes } = await import('./mapOutcomes');
+    const { preparePlanetClashes } = await import('./planetClash');
+    expect(draw(0)).toBeUndefined();
+    event();
+    expect(draw(10)).toBeUndefined();
+    clearMapOutcomes();
+    prefs.setMotion(false);
+    event();
+    expect(draw(20)).toBeUndefined();
+    prefs.setMotion(true);
+    expect(draw(30)).toBeUndefined();
+    clearMapOutcomes();
+    event();
+    expect(draw(40)).toBeDefined();
+    preparePlanetClashes(env.world, 150, true, () => true, f => f.owner === 'p1');
+    expect(planetInCombat(home.id)).toBe(false);
+    expect(draw(60)).toBeUndefined();
+    clearMapOutcomes();
+    event();
+    env.world = { ...env.world, battles: { [battle.id]: { ...battle, phase: 'ground' } } };
+    expect(draw(70)).toBeUndefined();
+    expect(planetInCombat(home.id)).toBe(false);
   });
 
   /** Бой у своей столицы: свой флот против чужого. */
   async function battleAtHome(extra: Partial<Battle> = {}) {
     const b = await boot();
     const { env, home, fleet, putFleet, patchFleet, putBattle } = b;
+    env.world.diplomacy = { 'p1|p2': 'war' };
     putFleet({ ...fleet('p2-1'), id: 'p2-9', location: home.id, battleId: 'b1' });
     patchFleet('p1-1', { battleId: 'b1' });
-    const battle = { id: 'b1', location: home.id, phase: 'orbital', sides: [], round: 0, nextRoundAt: env.world.time + 2 * HOUR, ...extra } as Battle;
+    const battle: Battle = {
+      id: 'b1', location: home.id, phase: 'orbital', round: 0, nextRoundAt: env.world.time + 2 * HOUR,
+      sides: [
+        { ref: { kind: 'fleet', fleetId: 'p1-1' }, owner: 'p1', role: 'attacker' },
+        { ref: { kind: 'fleet', fleetId: 'p2-9' }, owner: 'p2', role: 'defender' },
+      ], ...extra,
+    };
     putBattle(battle);
     const point = () => battleBadgePoint(b.at(b.geo.battleAnchor(env.world.battles.b1!)!));
     return { ...b, battle, point };
@@ -968,50 +1152,86 @@ describe('REFM-235 — бои', () => {
     expect(frame.calls).toEqual([]);
   });
 
-  it('трассы огня: от каждого флота к ближайшему чужому, пунктир цвета стрелка бежит к цели; без движения стоит', async () => {
-    const { fleets, frame, palette, geo, prefs, fleet, putFleet, patchFleet, home, next } = await battleAtHome();
-    const A = geo.fleetAnchor(fleet('p1-1'))!;
-    const B = geo.fleetAnchor(fleet('p2-9'))!;
-    fleets.drawBattleTracers(400);
-    const lines = frame.named('moveTo').map((m) => {
-      const i = frame.calls.indexOf(m);
-      return { from: m.args, to: frame.calls[i + 1]!.args, stroke: frame.calls[i + 2]! };
-    });
-    expect(lines.map((l) => [l.from, l.to])).toEqual([
-      [[A.x, A.y], [B.x, B.y]],
-      [[B.x, B.y], [A.x, A.y]],
-    ]);
-    expect([lines[0]!.stroke.stroke, lines[0]!.stroke.width, lines[0]!.stroke.dash, lines[0]!.stroke.offset]).toEqual([
-      rgba(palette.ownerColor('p1'), 0.55), 1.4, [6, 9], -10,
-    ]);
-    expect(lines[1]!.stroke.stroke).toBe(rgba(palette.ownerColor('p2'), 0.55));
-    // Движение выключено — пунктир стоит.
-    frame.calls.length = 0;
-    prefs.setMotion(false);
-    fleets.drawBattleTracers(400);
-    expect(frame.named('stroke')[0]!.offset).toBe(0);
-    prefs.setMotion(true);
-    // Второй чужой флот — у соседнего мира: свой стреляет в ближайшего, чужие друг в друга — нет.
-    frame.calls.length = 0;
-    putFleet({ ...fleet('p2-9'), id: 'p2-10', location: next.id });
-    fleets.drawBattleTracers(400);
-    // Третий в строю — строй перестраивается: точки берём заново.
-    const [A3, B3, C3] = ['p1-1', 'p2-9', 'p2-10'].map((id) => geo.fleetAnchor(fleet(id))!);
-    expect(Math.hypot(B3!.x - A3!.x, B3!.y - A3!.y)).toBeLessThan(Math.hypot(C3!.x - A3!.x, C3!.y - A3!.y));
-    const nearest = B3!;
-    expect(frame.named('moveTo')).toHaveLength(3);
-    const own = frame.calls.findIndex((c) => c.name === 'moveTo' && near(c.args[0] as number, A3!.x) && near(c.args[1] as number, A3!.y));
-    expect(frame.calls[own + 1]!.args).toEqual([nearest.x, nearest.y]);
-    for (const foe of [B3!, C3!]) {
-      const shot = frame.calls.findIndex((c) => c.name === 'moveTo' && near(c.args[0] as number, foe.x) && near(c.args[1] as number, foe.y));
-      expect(frame.calls[shot + 1]!.args).toEqual([A3!.x, A3!.y]);
+  it('очереди идут в обе стороны по часам анимации, без урона и даже без отсчёта', async () => {
+    const { env, fleets, frame, geo, prefs, fleet, camera, home } = await battleAtHome({ nextRoundAt: undefined });
+    camera.centerOn(home.position, 6);
+    const before = JSON.stringify(env.world);
+    const a = geo.fleetAnchor(fleet('p1-1'))!, b = geo.fleetAnchor(fleet('p2-9'))!;
+    prefs.setGlowFx(false);
+    for (let t = 0; t < 3000; t += 33) {
+      env.clock = t;
+      fleets.drawBattleTracers(t);
     }
-    // Флот в пути из строя выходит.
-    frame.calls.length = 0;
-    patchFleet('p2-9', { location: null, movement: { from: home.id, to: next.id, departedAt: 0, arrivesAt: HOUR } });
-    patchFleet('p2-10', { location: null, movement: { from: home.id, to: next.id, departedAt: 0, arrivesAt: HOUR } });
+    expect(call(frame.calls, 'translate', a.x, a.y)).toBeDefined();
+    expect(call(frame.calls, 'translate', b.x, b.y)).toBeDefined();
+    expect(frame.named('stroke').length).toBeGreaterThan(30);
+    expect(frame.named('drawImage')).toEqual([]);
+    expect(frame.named('fillText')).toEqual([]);
+    expect(JSON.stringify(env.world)).toBe(before);
+  });
+
+  it('без движения пунктир остаётся между противниками и не меняется со временем', async () => {
+    const { env, fleets, frame, geo, fleet, prefs, palette } = await battleAtHome();
+    prefs.setMotion(false);
+    const a = geo.fleetAnchor(fleet('p1-1'))!, b = geo.fleetAnchor(fleet('p2-9'))!;
     fleets.drawBattleTracers(400);
-    expect(frame.named('moveTo')).toEqual([]);
+    expect(frame.named('moveTo').map(c => c.args)).toEqual([[a.x, a.y], [b.x, b.y]]);
+    expect(frame.named('stroke').map(c => c.stroke)).toEqual(['p1','p2'].map(id => rgba(palette.ownerColor(id), 0.55)));
+    expect(frame.named('stroke')[0]?.dash).toEqual([5,6]);
+    const frozen = frame.calls.splice(0);
+    env.clock += 3500;
+    fleets.drawBattleTracers(3900);
+    expect(frame.calls).toEqual(frozen);
+  });
+
+  it('попадание забирает акцент, а после него перестрелка возобновляется', async () => {
+    const { env, fleets, frame } = await battleAtHome();
+    const { noteFleetRound, clearFleetHits } = await import('./fleetHits');
+    try {
+      noteFleetRound(env.world,'b1',1,[
+        { owner: 'p1' }, { owner: 'p2', sourceIndex: 0, impact: { shield: true, hull: false, lost: 0 } },
+      ], undefined, 1000);
+      fleets.drawBattleTracers(1150);
+      fleets.drawBattleTracers(2200);
+      expect(frame.calls).toEqual([]);
+      for (let t=2500; t<4000; t+=50) {
+        env.clock = t;
+        fleets.drawBattleTracers(t);
+      }
+      expect(frame.named('stroke').length).toBeGreaterThan(0);
+    } finally { clearFleetHits(); }
+  });
+
+  it('только действующий космический бой и видимые участники с враждебными приказами', async () => {
+    const { env, fleets, frame, prefs, patchFleet, putBattle, battle, home, next, far } = await battleAtHome();
+    prefs.setMotion(false);
+    const draws = () => {
+      frame.calls.length = 0;
+      fleets.drawBattleTracers(400);
+      return frame.named('stroke').length;
+    };
+    expect(draws()).toBe(2);
+    env.world.diplomacy = { 'p1|p2': 'peace' };
+    expect(draws()).toBe(0);
+    env.world.diplomacy = {};
+    putBattle({ ...battle, phase: 'ground' });
+    expect(draws()).toBe(0);
+    putBattle({ ...battle, sides: battle.sides.map(side => ({...side, stance: 'defense'})) });
+    expect(draws()).toBe(0);
+    putBattle(battle);
+    patchFleet('p2-9', { location: far.id });
+    expect(draws()).toBe(0);
+    patchFleet('p2-9', { location: null, movement: { from: home.id, to: next.id, departedAt: 0, arrivesAt: HOUR } });
+    expect(draws()).toBe(0);
+    patchFleet('p2-9', { location: home.id, movement: null, battleId: null });
+    expect(draws()).toBe(0);
+    const units = env.world.fleets['p2-9']!.units;
+    patchFleet('p2-9', { battleId: battle.id, units: [] });
+    expect(draws()).toBe(0);
+    patchFleet('p2-9', { units });
+    expect(draws()).toBe(2);
+    env.world.match.status = 'ended';
+    expect(draws()).toBe(0);
   });
 });
 
@@ -1027,7 +1247,7 @@ describe('REFM-235 — стык флотов с main.ts', () => {
 
   it('флоты и бои живут только в модуле; кадр зовёт их над мирами и под контактами радара', () => {
     expect(MAIN).not.toMatch(/heroPortraitHits|ROUND_FLASH_MS|function roundFlash|const stationed/);
-    const order = ['drawBattles(now, detail);', 'drawFlak();', 'drawWorlds(now, lod);', 'drawOrbitRings(now, detail);', 'drawBattleTracers(now);', 'drawFleets(now, lod);', 'drawRadarContacts(now);'].map((s) => MAIN.indexOf(s));
+    const order = ['drawBattles(now, detail);', 'drawFlak();', 'drawWorlds(now, lod);', 'drawOrbitRings(now, detail);', 'drawBattleTracers(now);', 'drawFleets(now, lod, auras);', 'drawRadarContacts(now);'].map((s) => MAIN.indexOf(s));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });

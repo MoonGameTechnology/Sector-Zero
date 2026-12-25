@@ -597,6 +597,15 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 .sz-album-card.locked b { color: #4f646c; font-size: 28px; font-weight: 400; }
 .sz-album-empty { margin: 0; padding: 10px; border: 1px dashed #3a4a52; border-radius: 9px; color: #9fb6bc; font-size: 12px; }
 
+/* The status row fades over the final 14px. Keep the wave countdown and
+   missions before optional alliance chips even at 320px in portrait. */
+@media (max-width: 430px) {
+  body.mobile-ui #devline { gap: clamp(4px, 10vw - 28px, 10px); padding-left: 6px; }
+  body.mobile-ui #devline :is(#hero-chip, #clock, .dl-missions, .dl-wave) { order: -1; }
+  body.mobile-ui #devline :is(.dl-missions, .dl-wave) { margin-left: 0; padding-inline: 5px; }
+  body.mobile-ui #devline .dl-wave { background-color: rgba(52, 18, 19, .9); }
+}
+
 /* Комикс главы (prototype/src/comicPlayer.ts): панель за панелью. Панель вписывается в
    экран целиком (contain), подпись — текст локали под ней. Только проявление:
    масштабирование обрезало края принятых страниц внутри overflow:hidden. */
@@ -604,7 +613,7 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 #comic .comic-panel { margin: 0; flex: 1; min-height: 0; width: min(1200px, 100%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow: hidden; }
 #comic-img { flex: 1 1 0; min-height: 0; width: 100%; object-fit: contain; }
 #comic.no-art #comic-img { display: none; }
-#comic-caption { max-width: 760px; margin: 0; text-align: center; font-size: clamp(15px, 2.2vw, 19px); line-height: 1.5; color: #d5e9e9; }
+#comic-caption { overflow: auto; max-height: 36%; overflow-wrap: anywhere; max-width: 760px; margin: 0; text-align: center; font-size: clamp(15px, 2.2vw, 19px); line-height: 1.5; color: #d5e9e9; }
 #comic-caption p { margin: 0 0 6px; }
 #comic-caption[hidden] { display: none; }
 #comic .comic-foot { width: min(1200px, 100%); display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -639,7 +648,10 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 #sz-workshop .ha-skill { min-height: 130px; display: flex; flex-direction: column; gap: 10px; align-items: stretch; text-align: left; overflow-wrap: anywhere; }
 .ha-skill > i, .ha-empty > i { font-size: 32px; font-style: normal; color: var(--sf-accent, #83ddcc); }
 .ha-skill small { color: var(--sf-dim, #9bb9b9); }
-#sz-workshop .ha-skill[aria-pressed=true] { border-color: var(--sf-accent); box-shadow: inset 0 0 0 1px var(--sf-accent); }
+#sz-workshop .ha-skill.selected { border-color: var(--sf-accent); box-shadow: inset 0 0 0 1px var(--sf-accent); }
+#sz-workshop .ha-skill > button { margin-top: auto; }
+#sz-workshop .ha-innate { border-left: 2px solid var(--sf-accent, #83ddcc); padding: 4px 12px; margin: 12px 0; overflow-wrap: anywhere; }
+#sz-workshop .ha-innate p { margin: 4px 0 0; }
 .ha-skill.locked { opacity: .7; }
 .ha-empty { display: grid; place-content: center; text-align: center; gap: 12px; border: 1px dashed #6c969a; border-radius: 12px; min-height: 130px; }
 #sz-workshop .ha-ship-grid { grid-template-columns: minmax(0, 1fr); }
