@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- At 136% the flagship spans 51 of 108 dp and its nose stays inside
+     the central 66 dp circle. The rest of the artwork provides bleed. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/sector_zero"
+    android:inset="-18%" />

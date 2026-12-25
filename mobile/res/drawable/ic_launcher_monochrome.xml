@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The gaps keep the eclipse separate from the wings at launcher size. -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.3" android:strokeLineCap="round"
+        android:pathData="M37,41 A21,21 0,0 1,65,35 M74,48 A21,21 0,0 1,73,60 M63,71 A21,21 0,0 1,45,72" />
+    <!-- Swept wings, bridge cutout and the three engine nozzles. -->
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M80,37 Q70,45 67,51 Q63,56 68,67 Q57,61 47,64 L42,68 L39,66 L42,62 L37,65 L34,63 L38,59 L33,62 L30,60 L37,54 Q39,49 28,48 Q35,45 48,45 Q62,44 80,37 Z M42,57 L53,48 L61,47 L55,53 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M30,63 L32,64 L27,67 Z M34,66 L36,67 L28,72 Z M39,69 L41,70 L34,74 Z" />
+</vector>
