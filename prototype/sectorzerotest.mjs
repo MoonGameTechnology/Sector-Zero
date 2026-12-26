@@ -486,6 +486,15 @@ try {
     // встаёт ВМЕСТО надетого («Заменить»), «Снять» освобождает.
     await page.locator('[data-prep="hull"][data-id="cruiser"]').click();
     const cruiserBay = page.locator('[data-prep="bay"][data-slot="utility"]');
+    await page.locator('[data-prep="kit"][data-id="yard"]').click();
+    await cruiserBay.click();
+    await page.locator('#sz-workshop .sz-cards [data-prep="fit"][data-id="cargo_bay"]').click();
+    await page.locator('[data-prep="kit"][data-id="start"]').click();
+    assert.doesNotMatch(await cruiserBay.getAttribute('aria-label') ?? await cruiserBay.textContent(), /Грузовой|Cargo/i);
+    await page.locator('[data-prep="kit"][data-id="yard"]').click();
+    assert.match(await cruiserBay.getAttribute('aria-label') ?? await cruiserBay.textContent(), /Грузовой|Cargo/i);
+    await page.locator('[data-prep="link-kit"]').click();
+    assert.doesNotMatch(await cruiserBay.getAttribute('aria-label') ?? await cruiserBay.textContent(), /Грузовой|Cargo/i);
     await cruiserBay.click();
     await page.locator('#sz-workshop .sz-cards [data-prep="fit"][data-id="ion_engine"]').click();
     await cruiserBay.click();
@@ -500,6 +509,11 @@ try {
     await page.locator('[data-prep="hero-ship"]').click();
     const utilityBay = page.locator('[data-prep="bay"][data-slot="utility"]');
     await utilityBay.click();
+    await page.locator('#sz-workshop [data-info="rocket_mine_layer"]').click();
+    const mineInfo = page.locator('dialog.sz-detail[open]');
+    assert.match(await mineInfo.innerText(), /80/);
+    await mineInfo.locator('button').click();
+    assert.equal(await mineInfo.count(), 0);
     assert.equal(await utilityBay.getAttribute('aria-pressed'), 'true', 'плитка открыла системный отсек');
     await page.locator('#sz-workshop .sz-cards [data-prep="fit-hero"][data-id="cargo_bay"]').click();
     assert.match(await utilityBay.getAttribute('class'), /\b(filled|full)\b/, 'модуль встал на корабль героя');

@@ -1,9 +1,10 @@
+import { special,moduleReadout } from './moduleReadout';
 import { detach } from './detach';
 import { currencyHtml, currencyIcon } from './currencyIcons';
 import { moduleCycleChips } from './moduleEffect';
 import { t, tData } from '../../localization/runtime';
 import {
-  canEquip,
+  canEquip,loadoutCost,matchCost,matchUnitCost,moduleStarMultiplier,type GameState,
   effectiveStats,
   loadoutBays,
   rarityOf,
@@ -12,7 +13,7 @@ import {
   type ShipSlots,
 } from '../../packages/shared-core/src/index';
 import {
-  MODULE_UNLOCK_COST,
+  MODULE_UNLOCK_COST,extraBay,redundantBay,
   forgeLadderOf,
   sectorHullIds,
   sectorHullSlots,
@@ -62,6 +63,7 @@ interface PreparationHost {
   iap?: PlatformIAP;
   deliverPurchase?(result: PlatformPurchase): Promise<boolean>;
   data: GameData;
+  start():GameState;
   /** Что умеет ПЛОЩАДКА (`platform-adapters.md`): решения UI принимаются по capability,
    *  а не по имени площадки. Сегодня оба флага выключены — ни IAP, ни `PlatformAds` в
    *  продукте нет, и рисовать живые кнопки под несуществующую машинерию нельзя. */
@@ -79,6 +81,7 @@ interface PreparationHost {
   change(action: SectorProgressAction): boolean;
 }
 const stats: Record<string, string> = {
+  shuttleDamage:'stat.air-damage',
   attack: 'loadout.stat.attack',
   defense: 'loadout.stat.defense',
   hp: 'loadout.stat.hp',
@@ -116,12 +119,8 @@ const statValue = (key: string, value: number, signed = false): string => {
   if (isPercentStat(key)) return t('loadout.stat.percent', { n: `${sign}${num(value * 100)}` });
   return `${sign}${num(value)}`;
 };
-const effectText = (values: Record<string, number>): string =>
-  Object.entries(values)
-    .map(([key, value]) => `${esc(t(stats[key] ?? key))} ${statValue(key, value, true)}`)
-    .join(' · ');
 /** Порядок строк сравнения — тот же, что у полосы статов корабля. */
-const STAT_ORDER = ['attack', 'defense', 'hp', 'shield', 'speed', 'shieldRegen', 'hullRepair', 'fleetHullRepair', 'cargoCapacity', 'radarRange', 'sightRange', 'pointDefense', 'missileDefense', 'radarPulseRange', 'siegeDamage', 'retreatPull', 'salvageBonus', 'mineCharge', 'mineHit', 'cloak', 'heroRespawnCut'];
+const STAT_ORDER = ['attack', 'defense', 'hp', 'shield', 'speed', 'shuttleDamage', 'shieldRegen', 'hullRepair', 'fleetHullRepair', 'cargoCapacity', 'radarRange', 'sightRange', 'pointDefense', 'missileDefense', 'radarPulseRange', 'siegeDamage', 'retreatPull', 'salvageBonus', 'mineCharge', 'mineHit', 'cloak', 'heroRespawnCut'];
 /**
  * «Было → станет» списком (PVR-6.5): одна разметка на корабль и на улучшение модуля. Прибавка
  * зелёная, потеря красная — цвет несёт смысл, а число рядом дублирует его для тех, кто
@@ -156,6 +155,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
   let hull = sectorHullIds(h.data).includes('cruiser')
     ? 'cruiser'
     : (sectorHullIds(h.data)[0] ?? '');
+  let production=false;
   let heroId = h.progress().selectedHero;
   /** Вкладка страницы героя (PVR-6.25). Переживает смену героя: сравнивая героев, игрок
    *  остаётся в том же разделе. */
@@ -243,7 +243,9 @@ export function initSectorZeroPreparation(h: PreparationHost) {
       ...base,
       slots: onHero ? sectorHeroShipSlots(captainId, captain, data) : sectorHullSlots(hull, p, data),
     };
-    const selected = onHero ? (captain.ship ?? []) : (p.loadouts[hull] ?? []);
+    const separate=!!p.production?.[hull];
+    const editing=production&&separate&&!onHero;
+    const selected = onHero ? (captain.ship ?? []) : editing?p.production![hull]!:(p.loadouts[hull] ?? []);
     // Сравнение — с теми же звёздами и редкостью, что поедут в забег (`prepareSectorZeroRun`):
     // без них карточка показывала бы голый модуль, а в бою он сильнее.
     const statsWith = (mods: string[]) =>
@@ -361,13 +363,15 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     // Звезда корабля: плитка «+ слот» с выбором типа и ценой (решение владельца 2026-09-26:
     // Варранты, без броска, тип выбирает игрок). Цена видна всегда — `EC-2.3`.
     const starCost = onHero ? null : hullStarCost(hull, p, data);
+    const repair=!onHero&&redundantBay(hull,p,data)>=0;
     const addSlot =
-      starCost !== null
-        ? `<div class="sz-slot sz-slot-add"><b>★ ${t('sector-zero.hull.star', { n: hullStarred.length + 1 })}</b><span>${currencyHtml(t('sector-zero.forge.cost', { n: starCost }))}</span><div class="sz-slot-pick">${SHIP_SLOTS.map((slot) => {
-            const name = esc(t(`yard.slot.${slot}`));
+      repair||starCost !== null
+        ? `<div class="sz-slot sz-slot-add"><b>★ ${t('sector-zero.hull.star', { n: hullStarred.length + (repair?0:1) })}</b><span>${repair?t('kit.repair'):currencyHtml(t('sector-zero.forge.cost', { n: starCost! }))}</span><div class="sz-slot-pick">${SHIP_SLOTS.map((slot) => {
+            const ids=extraBay(hull,p,slot,data);
+            const name=esc(t(`yard.slot.${slot}`)+' · '+(ids.length?ids.map(id=>tData(data.modules[id]!.name)).join(', '):t('kit.unusable')));
             // Значок, а не слово: три кнопки в ряд умещаются в плитку слота. Имя типа —
             // подсказкой и для диктора.
-            return `<button type="button" data-prep="hull-star:${slot}" data-id="${esc(hull)}" title="${name}" aria-label="${name}"${p.warrants < starCost ? ' disabled' : ''}>${SLOT_ICON[slot] ?? '＋'}</button>`;
+            return `<button type="button" data-prep="${repair?'repair-bay':'hull-star'}:${slot}" data-id="${esc(hull)}" title="${name}" aria-label="${name}"${!ids.length||(!repair&&p.warrants < starCost!) ? ' disabled' : ''}>${SLOT_ICON[slot] ?? '＋'}</button>`;
           }).join('')}</div></div>`
         : !onHero && hullStarred.length > 0
           ? `<div class="sz-slot sz-slot-add done"><b>★ ${hullStarred.length}</b><span>${t('sector-zero.hull.max', { n: data.sectorZeroStars.hulls.maxSlots })}</span></div>`
@@ -376,8 +380,8 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     // прокачал — отдельной вкладки «Мастерская» больше нет.
     const forge = new Map(workshopRows(p, data).map((row) => [row.id, row] as const));
     const fitAction = onHero ? 'fit-hero' : 'fit';
+    const spare=p.modules.reduce((n,id)=>n+(profileRarity(p,id,data)==='legendary'?p.moduleCopies[id]??0:0),0);
     const card = (id: string): string => {
-      const module = data.modules[id]!;
       const owned = p.modules.includes(id);
       const fitted = selected.includes(id);
       const fits = canEquip(unit, def, selected, id, data).ok;
@@ -409,7 +413,8 @@ export function initSectorZeroPreparation(h: PreparationHost) {
           : '';
       const act = !owned ? 'unlock-module' : swap ? `${fitAction}:swap` : fitAction;
       const off = owned ? !fits && !fitted && !swap : p.research < MODULE_UNLOCK_COST;
-      return `<article class="sz-card${head.cls}${fitted ? ' selected' : ''}${hit}">${head.html}<p>${effectText(module.effects.stats)}</p>${compare}${button(act, id, label, off, fitted)}${row ? upgradeHtml(row, p) : ''}</article>`;
+      const track=owned&&profileRarity(p,id,data)!=='legendary'?`<details><summary>${t(p.priorityModule===id?'kit.tracked':'kit.priority')} · ${p.moduleCopies[id]??0}/${RARITY_COPIES}</summary><p>${t('kit.priority-hint')}</p>${button('priority',id,t(p.priorityModule===id?'kit.tracked':'kit.priority'),false,p.priorityModule===id)}${spare?button('convert-copy',id,t('kit.exchange',{n:spare})):''}</details>`:'';
+      return `<article class="sz-card${head.cls}${fitted ? ' selected' : ''}${hit}">${head.html}<p>${summary(id,p)}</p>${compare}${button(act, id, label, off, fitted)}${row ? upgradeHtml(row,p,base.stats.cargoCapacity??0) : ''}${track}</article>`;
     };
     // Модули ОТКРЫТОГО отсека: его типа (универсальному — всех типов, группами), только то,
     // что встаёт на этот корпус (решение владельца 2026-09-25), без надетых в других отсеках.
@@ -453,8 +458,24 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     const hint = onHero
       ? `${t('sector-zero.prep.hero-ship.hint')}${nextSlot ? ` ${t('sector-zero.prep.hero-ship.next', { n: captain.level + 1, slot: t(`yard.slot.${nextSlot}`).toLocaleLowerCase() })}` : ''}${offRun}`
       : t('sector-zero.prep.ship-hint');
+    let presets='';
+    if(!onHero){
+      const start=h.start();
+      const count=Object.values(start.fleets).filter(f=>f.owner==='p1').flatMap(f=>f.units).filter(s=>s.unit===hull).reduce((a,s)=>a+s.count,0);
+      const cost={...matchUnitCost(start,base)};
+      const surcharge=matchCost(start,loadoutCost(p.production?.[hull]??selected,data));
+      for(const [key,n] of Object.entries(surcharge))cost[key]=(cost[key]??0)+n;
+      presets=`<div class="sz-kits">${button('kit','start',t('kit.start'),false,!editing)}${button('kit','yard',t('kit.yard'),false,editing)}${separate?button('link-kit',hull,t('kit.link')):''}</div><p class="sz-sub">${t('kit.start-count',{n:count})} · ${t('kit.cost')}<br>${costText(cost)}${costText(surcharge)?'<br><small>'+esc(t('kit.extra'))+' · '+costText(surcharge)+'</small>':''}</p>`;
+      if(repair||starCost!==null){
+        const preview=SHIP_SLOTS.map(slot=>{
+          const ids=extraBay(hull,p,slot,data);
+          return `<p><b>${esc(t('yard.slot.'+slot))}</b> · ${ids.length?ids.map(id=>esc(tData(data.modules[id]!.name))).join(', '):esc(t('kit.unusable'))}</p>`;
+        });
+        presets+=`<details class="sz-bay-preview"><summary>${esc(t('kit.bays'))}</summary>${preview.join('')}</details>`;
+      }
+    }
     const ship =
-      `<div class="sz-ship">${art}<h2>${title}</h2><p class="sz-sub">${hint}</p>` +
+      `<div class="sz-ship">${art}<h2>${title}</h2>${presets}${onHero||!separate?`<p class="sz-sub">${hint}</p>`:''}` +
       `<div class="sz-stats">${['attack', 'defense', 'hp', 'shield', 'speed'].map((key) => `<span>${esc(t(stats[key]!))}<b>${num(statsNow[key] ?? 0)}</b></span>`).join('')}</div>` +
       `${unitDamageHtml(unitDamageProfile(base, statsNow))}${bays || addSlot ? `<div class="sz-slots">${bays}${addSlot}</div>` : ''}</div>`;
     // Колонка открытого отсека: что в нём, «Снять» и модули его типа.
@@ -476,6 +497,11 @@ export function initSectorZeroPreparation(h: PreparationHost) {
    * дублируется для экранного диктора, иначе ряд значков он прочитал бы как мусор.
    * `fresh` — последняя звезда только что выкована и вспыхивает (`upgradeFx.ts`).
    */
+  const costText=(cost:Record<string,number>)=>Object.entries(cost).filter(([,n])=>n>0).map(([k,n])=>esc(t('data.'+k))+' '+n).join(' · ');
+  function summary(id:string,p:SectorZeroProgress){
+    const info=moduleReadout(id,h.data,p.stars[id],profileRarity(p,id,h.data));
+    return esc(info.effect)+(info.charge?'<br>'+costText(info.charge):'');
+  }
   const itemHead = (id: string, p: SectorZeroProgress, fresh = false): { cls: string; html: string } => {
     const module = h.data.modules[id]!;
     // Ступень — из профиля (поднятая за чертёж и дубли, SZE-5.2), потолок звёзд — от неё.
@@ -488,7 +514,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
         : '';
     return {
       cls: ` sz-item r-${rarity}`,
-      html: `<div class="sz-card-type"><span>${t(`yard.slot.${module.slot}`)}</span><span class="sz-rarity">${t(`rarity.${rarity}`)}</span></div><h3>${esc(tData(module.name))}</h3>${stars}`,
+      html: `<div class="sz-card-type"><span>${t(`yard.slot.${module.slot}`)}</span><span class="sz-rarity">${t(`rarity.${rarity}`)}</span></div><h3><button type="button" class="sz-info" data-info="${esc(id)}">${esc(tData(module.name))} ⓘ</button></h3>${stars}`,
     };
   };
 
@@ -499,7 +525,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
    * только там, где у ступени ЕСТЬ потолок попыток: на гарантированной копить нечего.
    * Редкость — только с чертежом следующей ступени (`rarityOffered`).
    */
-  const upgradeHtml = (row: WorkshopRow, p: SectorZeroProgress): string => {
+  const upgradeHtml = (row: WorkshopRow, p: SectorZeroProgress,baseCargo:number): string => {
     const label = row.can
       ? currencyHtml(t('sector-zero.forge.price', { n: row.warrants }))
       : row.reason === 'E_FORGE_NOT_ENOUGH'
@@ -509,8 +535,31 @@ export function initSectorZeroPreparation(h: PreparationHost) {
       row.next && row.pity > 0
         ? `<p class="sz-forge-shards">${t('sector-zero.forge.shards', { n: row.shards, cap: row.pity })}${row.shards >= row.pity - 1 ? ` · ${t('sector-zero.forge.sure')}` : ''}</p>`
         : '';
+    const delta=()=>{
+      if(!row.next)return '';
+      const before={...row.now},after={...row.next};
+      const rocket=h.data.modules[row.id]?.rocketMine;
+      if(rocket){
+        before.attack=rocket.damage*moduleStarMultiplier(row.star,h.data);
+        after.attack=rocket.damage*moduleStarMultiplier(row.star+1,h.data);
+      }
+      let next='';
+      if(before.cargoCapacity!==undefined){
+        before.cargoCapacity=Math.round(baseCargo+before.cargoCapacity);
+        after.cargoCapacity=Math.round(baseCargo+after.cargoCapacity!);
+        if(before.cargoCapacity===after.cargoCapacity){
+          let at=row.star+2;
+          for(;at<=row.cap;at++){
+            const c=contribution(row.id,at,h.data,profileRarity(p,row.id,h.data)).cargoCapacity!;
+            if(Math.round(baseCargo+c)>before.cargoCapacity)break;
+          }
+          next=`<p>${t('loadout.stat.cargo')} ${before.cargoCapacity} → ${after.cargoCapacity}${at<=row.cap?' · '+t('kit.next',{n:at}):''}</p>`;
+        }
+      }
+      return next+deltaHtml(statDeltas(before,after,STAT_ORDER),false);
+    };
     const star = row.next
-      ? `${oddsHtml(row.chance, row.warrants)}${deltaHtml(statDeltas(row.now, row.next, STAT_ORDER), true)}${moduleCycleChips(h.data.modules[row.id]!, h.data, row.star, row.star + 1).map(line => `<small>${esc(line)}</small>`).join('')}${shards}${button('forge', row.id, label, !row.can)}`
+      ? `${oddsHtml(row.chance, row.warrants)}${delta()}${moduleCycleChips(h.data.modules[row.id]!, h.data, row.star, row.star + 1).map(line => `<small>${esc(line)}</small>`).join('')}${shards}${button('forge', row.id, label, !row.can)}`
       : `<p class="sz-forge-gain">${t('sector-zero.forge.cap')}</p>`;
     const rarity = rarityOffered(p, row.id, h.data) ? rarityHtml(row, p) : '';
     return `<div class="sz-upgrade"><p class="sz-upgrade-title">${t('sector-zero.forge.title')}</p>${star}${rarity}</div>`;
@@ -524,7 +573,8 @@ export function initSectorZeroPreparation(h: PreparationHost) {
   const rarityHtml = (row: { id: string; star: number; now: Record<string, number> }, p: SectorZeroProgress): string => {
     const check = raiseCheck(p, row.id, h.data);
     if (!check.to) return '';
-    const gain = deltaHtml(statDeltas(row.now, contribution(row.id, row.star, h.data, check.to), STAT_ORDER), true);
+    const gain = deltaHtml(statDeltas(row.now, contribution(row.id, row.star, h.data, check.to), STAT_ORDER), true)
+      +(check.to==='legendary'&&special[row.id]?`<p>★ ${esc(t(special[row.id]!))}</p>`:'');
     const need = t('sector-zero.rarity.need', {
       b: Math.min(check.blueprints, 1),
       c: Math.min(check.copies, RARITY_COPIES),
@@ -565,7 +615,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
         // себя заголовком «+12 данных».
         const gives =
           row.kind === 'module'
-            ? effectText(h.data.modules[row.grants]?.effects.stats ?? {}) +
+            ? summary(row.grants,p) +
               // Открытый модуль приходит дублем — материалом для редкости (SZE-5.3).
               (row.owned ? ` · ${t('sector-zero.shop.duplicate')}` : '')
             : row.kind === 'blueprint'
@@ -715,11 +765,36 @@ export function initSectorZeroPreparation(h: PreparationHost) {
   };
 
   panel.addEventListener('click', (event) => {
+    const info=(event.target as Element).closest<HTMLButtonElement>('[data-info]')?.dataset.info;
+    if(info&&h.data.modules[info]){
+      const dialog=document.createElement('dialog');
+      const p=h.progress(),m=h.data.modules[info]!;
+      const details=moduleReadout(info,h.data,p.stars[info],profileRarity(p,info,h.data));
+      const ability=details.ability?`<p class="sz-mechanic">${esc(details.ability)}</p>`:'';
+      const text=details.description;
+      dialog.className='sz-detail';
+      dialog.innerHTML=`<h2>${esc(tData(m.name))}</h2><p>${summary(info,p)}</p>${text?'<p>'+esc(text)+'</p>':''}${details.cycles.map(x=>'<p>'+esc(x)+'</p>').join('')}${ability}<form method="dialog"><button>${t('codex.close')}</button></form>`;
+      panel.append(dialog);
+      dialog.onclose=()=>dialog.remove();
+      dialog.showModal();
+      return;
+    }
     const target = (event.target as Element).closest<HTMLButtonElement>('[data-prep]');
     if (!target || target.disabled) return;
     const kind = target.dataset.prep;
     const id = target.dataset.id ?? '';
     message = '';
+    if(kind==='kit'||kind==='link-kit'){
+      if(kind==='link-kit'||(id==='yard'&&!h.progress().production?.[hull]))h.change({kind:'link-kit',hull});
+      production=id==='yard';
+      bay=undefined;render();return;
+    }
+    if(kind==='priority'||kind==='convert-copy'){
+      h.change({kind,id});render();return;
+    }
+    if(kind?.startsWith('repair-bay:')){
+      h.change({kind:'repair-bay',hull,slot:kind.split(':')[1] as ShipSlot});render();return;
+    }
     if (kind === 'store-buy' || kind === 'store-restore') {
       detach('RuStore', transact(kind === 'store-restore'));
       return;
@@ -732,6 +807,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
       tab = id === 'heroes' ? 'heroes' : id === 'shop' ? 'shop' : 'ships';
     else if (kind === 'hull') {
       hull = id;
+      production=false;
       shipHero = null;
       bay = undefined;
     } else if (kind === 'hero-ship') {
@@ -824,7 +900,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
       }
       // «Заменить» (`fit:swap`) ставит модуль на место модуля открытого отсека.
       const replace = kind?.endsWith(':swap') && bayModule !== null ? { replace: bayModule } : {};
-      if (kind === 'fit' || kind === 'fit:swap') action = { kind: 'fit', hull, id, ...replace };
+      if (kind === 'fit' || kind === 'fit:swap') action = { kind: 'fit', hull, id, production:production&&!!h.progress().production?.[hull],...replace };
       else if (kind === 'fit-hero' || kind === 'fit-hero:swap')
         action = { kind: 'fit-hero', hero: shipHero ?? h.progress().selectedHero, id, ...replace };
       else if (kind?.startsWith('hull-star:'))
@@ -846,7 +922,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
         if (ok && (action.kind === 'fit' || action.kind === 'fit-hero')) {
           const now = h.progress();
           const fitted =
-            action.kind === 'fit' ? (now.loadouts[action.hull] ?? []) : (now.heroes[action.hero]?.ship ?? []);
+            action.kind === 'fit' ? ((action.production?now.production:now.loadouts)?.[action.hull]??[]) : (now.heroes[action.hero]?.ship ?? []);
           focus = fitted.includes(action.id) ? { put: action.id } : bayType !== null ? { freed: bayType } : null;
         }
         message = t(ok ? 'sector-zero.prep.saved' : 'sector-zero.prep.unavailable');

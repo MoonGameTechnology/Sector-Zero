@@ -1,3 +1,4 @@
+import {legendary} from '../../util/moduleOrders';
 import { waitingSlots } from '../../state/construction';
 /** Стройка: общие правила — цены, требования, урон постройкам, очереди полос. Вынесено из `../construction.ts` (SLIM). */
 import { missileProductionBlocker } from '../../state/buildFacilities';
@@ -577,7 +578,11 @@ export function damageBuildings(
   };
   recover();
   const survivors: BuildingInstance[] = [];
-  for (const b of planet.buildings) {
+  const id=covered?.hit.attackerFleet;
+  const fleet=id?h.state.fleets[id]:undefined;
+  const priority=covered?.hit.phase==='bombard'&&fleet?.shellPriority&&legendary(fleet,'siege_platform',h.ctx.data)?fleet.shellPriority:undefined;
+  const order=priority?[...planet.buildings.filter(b=>b.type===priority),...planet.buildings.filter(b=>b.type!==priority)]:planet.buildings;
+  for (const b of order) {
     if (planet.fortress && b.type === FORTRESS_CORE) {
       survivors.push(b); // the core's level record is not a second hull HP pool
       continue;
@@ -598,7 +603,7 @@ export function damageBuildings(
       recover(); // hp 0 — постройка больше не прикрывает (`worldDamageReduction`)
     }
   }
-  planet.buildings = survivors;
+  planet.buildings = priority?planet.buildings.filter(b=>survivors.includes(b)):survivors;
   // Разрушенное здание уносит выданный им гарнизон: иначе защитники пережили бы то, что
   // их породило, и мир остался бы «занят» призраками снесённого форта.
   syncIssuedGarrison(h, planet, false);

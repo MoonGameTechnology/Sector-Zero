@@ -1,3 +1,4 @@
+import {fieldReport} from './fieldReport';
 /**
  * Экран итогов матча — исход, цифры и «что дальше» (REFM-20).
  *
@@ -161,7 +162,7 @@ export function endScreenHtml(
     (tally ? stat('lost', t('end.lost'), tally.lost) + stat('destroyed', t('end.destroyed'), tally.destroyed) : '') +
     `</ul></section>` +
     operationResultHtml(state, me) +
-    rewardLine(end) +
+    rewardLine(end,state) +
     (view.rewardsHtml ?? '') +
     double +
     note +
@@ -178,8 +179,8 @@ export function endScreenHtml(
 }
 
 /** Награда под сводкой: разбивка забега, итог полигона, данные экспедиций или опыт. */
-function rewardLine(end: MatchEnd): string {
-  if (end.runSummary) return runSummaryHtml(end.runSummary);
+function rewardLine(end: MatchEnd,state:GameState): string {
+  if (end.runSummary) return runSummaryHtml(end.runSummary,state);
   if (end.training)
     return `<div class="es-xp">${
       end.trainingReward
@@ -271,7 +272,7 @@ export function operationResultHtml(state: GameState, me: string): string {
  * сохранённых ветеранов (VET-7); внизу — сумма и что откроется к следующему заходу. Одной
  * суммой рост числа задач был бы не виден.
  */
-export function runSummaryHtml(r: RunSummary): string {
+export function runSummaryHtml(r: RunSummary,state?:GameState): string {
   const row = (cls: string, label: string, value: string): string =>
     `<li class="${cls}"><span>${label}</span><b>${value}</b></li>`;
   const runPart = r.base - (r.won ? RUN_WIN_BONUS : 0);
@@ -322,7 +323,7 @@ export function runSummaryHtml(r: RunSummary): string {
   return (
     `<div class="es-run"><ul>${rows}</ul>` +
     `<div class="es-total"><span>${t('sector-zero.end.total')}</span><b>${t('sector-zero.end.reward', { n: r.total })} · +${r.warrants} ${currencyIcon('warrants')}</b></div>` +
-    `${loot}${next}</div>`
+    `${loot}${next}${fieldReport(r.report,true,state)}</div>`
   );
 }
 

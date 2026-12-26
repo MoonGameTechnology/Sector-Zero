@@ -1254,6 +1254,7 @@ function project(
   // §3.4 требует, чтобы игрок узнавал вывод противника из ЖУРНАЛА адаптаций (PVR-4.5),
   // где подтверждённый факт отделён от гипотезы, — а не читал счётчик наблюдений прямо
   // из состояния. Отдать его клиенту значило бы выдать и то, чего Рой ещё не показал.
+  delete (view as Partial<GameState>).expedition;
   delete (view as Partial<GameState>).swarmColony;
   delete (view as Partial<GameState>).swarmMemory;
   // PVR-4.3: идущий проект адаптации снимается по той же причине, что и память.
@@ -1313,6 +1314,10 @@ function project(
     delete fleet.refit; // заказ снаряжения героя (HPR-1.6.1) — тоже план
     // Offensive reserves and radar readings are private to the fleet's owner.
     delete fleet.overcharge;
+    delete fleet.beamLock;
+    delete fleet.silentUntil;
+    delete fleet.repairFocus;
+    delete fleet.shellPriority;
     delete fleet.radarPulse;
     delete fleet.radarPulseReadyAt;
     if (fleet.movement) {

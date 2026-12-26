@@ -1,3 +1,4 @@
+import {fieldReport} from './fieldReport';
 import { isPrivateMatch } from '../../packages/protocol/src/privateMatch';
 import { resumeMatchPurchases } from './speedupClient';
 import { connectEl, connectShown, enterBrowse, initConnectScreen, nickInput, refreshActivity, resolveServer, showConnect, srvInput, startActivity, statusEl } from './connectScreen';
@@ -382,7 +383,7 @@ import { addTradeRates } from '../../packages/shared-core/src/state/tradeIncome'
 import { initMarket } from './marketScreen';
 import { linkedAlly } from '../../decisions/allyPanel';
 import { extractionCandidates } from '../../decisions/chapterChain';
-import { captiveLoad, extractionStart } from '../../decisions/actions';
+import { fleetModuleOrder, captiveLoad, extractionStart } from '../../decisions/actions';
 import { captiveCandidates } from '../../decisions/captive';
 // Плавающее окно чата (REFM-12) — своя геометрия, свои настройки, свой кэш.
 import { initChat } from './chatWindow';
@@ -1537,6 +1538,7 @@ initBorderLayer({
 // живёт в `mapSurface.ts` (REFM-235). Контекст кадра, экран, часы и вид голограммы она
 // получает хуками.
 initMapSurface({
+  world: () => s,
   ctx: () => cx,
   vw: () => VW,
   vh: () => VH,
@@ -1862,6 +1864,13 @@ function mineView(): ReturnType<typeof visibleOrdnance> {
   }
   return mineViewCache;
 }
+document.addEventListener('click',e=>{
+  const button=(e.target as Element)?.closest?.<HTMLButtonElement>('[data-kit]');
+  if(!button||button.disabled||!s.pve||!inMatch())return;
+  const {source,dest,kit}=button.dataset;
+  if(kit==='locate'&&dest&&known(dest)){focusWorld(dest);return;}
+  if(source&&kit)playerOrder(fleetModuleOrder(ME,source,kit,dest??''));
+});
 const mineControls = rocketMinesUi({
   state: () => s, viewer: () => ME, visible: mineView, data,
   hourMs: () => 3_600_000 / (ctx(s.time, s).config?.timeScale ?? 1),
@@ -3464,6 +3473,7 @@ initSectorProfile({
 // Разметка и клики — `missionPanel.ts`; здесь только проводка к камере и чипу.
 const missionPanel = initMissionPanel({
   root: $('missionpanel'),
+  report:()=>fieldReport(s.expedition,false,s),
   rows: runMissionRows,
   training: isTraining,
   jump: id => jumpTo(id, 'goto'),
@@ -4054,6 +4064,10 @@ host.onPlatformPause?.((paused) => runPauseEvent(paused ? 'platform-pause' : 'pl
 // что и браузерный; без обработчика она выкинула бы игрока из игры посреди забега. Выход
 // площадки сохраняет всё сразу — тем же путём, что уход со страницы.
 host.onHistoryBack?.(() => stepBack(false));
+window.addEventListener('sector-zero-back', () => {
+  const dialog=document.querySelector<HTMLDialogElement>('.sz-detail[open]');
+  if(dialog)dialog.close();else stepBack(false);
+});
 host.onExit?.(() => {
   runPauseEvent('hidden');
   saveRun();

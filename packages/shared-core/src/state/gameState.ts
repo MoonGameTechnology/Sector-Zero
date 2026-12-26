@@ -732,6 +732,10 @@ export interface AssaultLanding {
 }
 
 export interface Fleet {
+  repairFocus?: string;
+  shellPriority?: string;
+  silentUntil?: number;
+  beamLock?: {battle:string;target:string;until:number};
   /** Private order. Radar source membership must never enter the player projection. */
   follow?: { target?: FleetId; sources?: string[]; goal: FleetResume; nextAt: number };
   /** Viewer-only indicators. Neither value grants sight or speed in the simulation. */
@@ -943,6 +947,21 @@ export interface GameVersion {
 }
 
 export interface GameState {
+  /** Optional, aggregate-only observations for new offline campaign runs. */
+  expedition?: {
+    recon?:number;
+    escort?:number;
+    intercept?:number;
+    scans?:number;
+    orders?:number;
+    tenderHp?:number;
+    spinesWave?:number;
+    heavyPercent?:number;
+    escortedPercent?:number;
+    lostWorld?:string;
+    heavy?:number;
+    lostAt?:number;
+  };
   /** Resolved sensors for this viewer, written only by the network projection. */
   sensorView?: import('./sensorView').SensorView;
   /** Stationary rocket mines and their one-shot missiles; filtered before networking. */
@@ -1452,6 +1471,7 @@ export interface MarketOrder {
  *  cooldowns. Acts from its current node (`location`); a reserve hero is raised where the
  *  player chooses with `hero.spawn` (the legacy `hero.move` is gone, AUD-18). */
 export interface Hero extends HeroCardLoadout {
+  returnYard?:string;
   pursuit?: { fleetId: string; target: string; until: number; legacy?: true };
   id: string;
   owner: PlayerId;

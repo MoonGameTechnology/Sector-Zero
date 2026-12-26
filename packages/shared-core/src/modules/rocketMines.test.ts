@@ -24,6 +24,7 @@ const data = parseGameData({
   buildings: { zonal_aa: { name: 'Area Defense', cost: {}, buildTimeHours: 0, hp: 30, pointDefense: 90 } },
   events: {},
   units: {
+    swarm_brood_mother: { faction: 'x', stats: { hp: 100, attack: 1, defense: 1, speed: 100 }, signature: 1 },
     ship: { faction: 'x', stats: { hp: 100, attack: 1, defense: 1, speed: 100 }, signature: 1 },
     light_guard: { faction: 'x', stats: { hp: 100, attack: 1, defense: 1, speed: 100, pointDefense: 1 } },
     guard: {
@@ -168,7 +169,7 @@ function act(s: GameState, type: string, payload: unknown, playerId = 'p') {
     { now: s.time, data },
   );
 }
-function deploy(s = world(), mode: 'any' | 'confirmed' = 'any') {
+function deploy(s = world(), mode: 'any' | 'confirmed' | 'carrier' = 'any') {
   const r = act(deepFreeze(structuredClone(s)), 'fleet.deployRocketMine', {
     fleetId: 'layer',
     mode,
@@ -183,7 +184,7 @@ function advance(s: GameState, now: number) {
   expect(r.partial).toBeUndefined();
   return r.state;
 }
-function armed(s = world(), mode: 'any' | 'confirmed' = 'any') {
+function armed(s = world(), mode: 'any' | 'confirmed' | 'carrier' = 'any') {
   return advance(deploy(s, mode), HOUR / 4);
 }
 /** Стоящие ракетные мины — отряды во `fleets` (SM-3.7a). */
@@ -270,6 +271,15 @@ describe('legendary rocket mine', () => {
     const confirmed = armed(world(), 'confirmed');
     expect(mines(confirmed)).toHaveLength(1);
     expect(missiles(confirmed)).toHaveLength(0);
+  });
+  it('holds fire for an identified carrier, ignoring escorts and anonymous contacts', () => {
+    const s = world();
+    s.fleets.target!.edge!.t = 0.54;
+    expect(missiles(armed(s,'carrier'))).toHaveLength(0);
+    s.fleets.carrier={...structuredClone(world().fleets.target!),id:'carrier',units:[{unit:'swarm_brood_mother',count:1}]};
+    expect(missiles(armed(s,'carrier'))).toHaveLength(0);
+    s.fleets.carrier.edge!.t=0.545;
+    expect(missiles(armed(s,'carrier'))).toHaveLength(1);
   });
   it('accepts own direct sight and current shared illumination, never stale memory', () => {
     const near = world();

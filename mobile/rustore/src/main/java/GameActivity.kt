@@ -151,7 +151,7 @@ class GameActivity : Activity() {
                     .setPositiveButton(R.string.exit) { _, _ -> finish() }
                     .setNegativeButton(R.string.stay, null).show()
             } else {
-                web.evaluateJavascript("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}))", null)
+                web.evaluateJavascript("window.dispatchEvent(new Event('sector-zero-back'))", null)
             }
         }
     }

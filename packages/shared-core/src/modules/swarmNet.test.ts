@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createKernel } from '../kernel/kernel';
+import { heavyContacts } from '../util/swarmColony';
 import { swarmMemoryModule } from './swarmMemory';
 import { swarmNetModule } from './swarmNet';
 import { swarmAdaptModule, swarmAdaptDue } from './swarmAdapt';
@@ -73,6 +74,7 @@ const bell: GameModule = {
   version: '1.0.0',
   setup(api) {
     api.onAction('test.start', (_a, h) => h.emit('pve.started', { owner: 'swarm', waves: 3 }));
+    api.onAction('test.resolve', (a,h)=>h.emit('battle.resolved',a.payload));
     api.onAction('test.hit', (a, h) => {
       const p = a.payload as { strikeId: string; targetId: string };
       h.emit('shuttle.hit', { ...p, owner: 'p1', targetOwner: 'swarm', damage: 5 });
@@ -182,6 +184,23 @@ const linked = (): GameState =>
   run(world([fleet('r', 'B', [['relay', 1]]), fleet('f', 'A', [['drone', 1]])]), 'test.start');
 
 describe('§7 — опыт течёт только по связи', () => {
+  it('shares confirmed heavy contacts only through live links and surviving witnesses',()=>{
+    let s=linked();
+    s.swarmColony={owner:'swarm',heart:'A',pits:[],synapses:[]};
+    const encounter=(id:string,witness:string)=>{
+      s.swarmColony!.heavyHits={[id]:[witness]};
+      s=run(s,'test.resolve',{battleId:id});
+    };
+    encounter('unseen','dead');
+    expect(s.swarmMemory?.engagements??0).toBe(0);
+    encounter('first','f');
+    expect(known(s,'planet:C')).toEqual([1]);
+    s=run(s,'test.kill',{fleetId:'r'});
+    encounter('second','f');
+    expect(heavyContacts(s,data,'A',null)).toBe(true);
+    expect(heavyContacts(s,data,'C',null)).toBe(false);
+  });
+
   it('боя не было — знания нет, сколько бы узлов ни стояло рядом', () => {
     const s = linked();
     expect(s.swarmNet).toEqual({ holders: {} });

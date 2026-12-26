@@ -24,7 +24,11 @@ globalThis.fetch = async (input, init) => {
   throw new Error('Unexpected external request in local auth test');
 };
 const html = readFileSync('prototype/dist/cloudflare/index.html');
-const env = { DB: db, ASSETS: { fetch: async () => new Response(html, { headers: { 'Content-Type': 'text/html' } }) }, MAIL_FROM: 'Test <test@example.test>', RESEND_API_KEY: 'test-mail-key-no-external-access', REGISTRATION_SECRET: 'local-browser-test-only-secret-12345' };
+const env = { DB: db, ASSETS: { fetch: async request => {
+ const path=new URL(request.url).pathname;
+ if(/^\/assets\/[\w.-]+\.webp$/.test(path))return new Response(readFileSync('prototype/dist/cloudflare'+path),{headers:{'Content-Type':'image/webp'}});
+ return new Response(html,{headers:{'Content-Type':'text/html'}});
+} }, MAIL_FROM: 'Test <test@example.test>', RESEND_API_KEY: 'test-mail-key-no-external-access', REGISTRATION_SECRET: 'local-browser-test-only-secret-12345' };
 const server = createServer(async (req, res) => {
   try {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);

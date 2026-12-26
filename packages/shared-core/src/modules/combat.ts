@@ -1,3 +1,4 @@
+import {tethered} from '../util/moduleOrders';
 import type { GameModule, HandlerContext, ActionHandler } from '../kernel/module';
 import type {
   Battle,
@@ -1367,6 +1368,7 @@ export const combatModule: GameModule = {
       if (fleet.orbit !== 'near') {
         return h.reject('E_WRONG_ORBIT'); // must be stationed in orbit, not in transit
       }
+      if((fleet.silentUntil??0)>h.ctx.now)return h.reject('E_FLEET_BUSY');
       const code = assaultPlanet(h, fleet);
       if (code) {
         return h.reject(code);
@@ -1428,6 +1430,7 @@ export const combatModule: GameModule = {
       }
 
       const leaving = bulk ? ids.map((id) => ownFleet(h.state, id)!) : [fleet];
+      if(leaving.some(f=>tethered(h.state,f,h.ctx.data)))return h.reject('E_CANNOT_RETREAT');
       const leavingIds = new Set(leaving.map((f) => f.id));
       // Validate and execute the whole group on one draft. A refused route rolls
       // back every toll and movement, so a bulk order can never partly succeed.

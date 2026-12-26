@@ -28,6 +28,10 @@ import { esc } from './format';
 type Contact = ReturnType<typeof swarmDossier>[number];
 
 /** Сводка одной строкой — для шапки, в том числе свёрнутой. */
+export function spineDossierHtml(): string {
+  return `<h4>${esc(t('data.piercing-spines'))}</h4><p>${esc(t('swarm.spine.desc'))}</p>`;
+}
+
 export function swarmDossierBadge(contacts: readonly Contact[]): string {
   const { seen, live } = swarmDossierSummary(contacts);
   return seen === 0 ? t('swarm.intel.badge.none') : t('swarm.intel.badge', { seen, live });
@@ -86,7 +90,7 @@ export function swarmDossierHtml(
         `<p>${esc(t('swarm.intel.lore'))}</p>` +
         `<p>${esc(t('swarm.intel.network'))}</p>` +
         (colony ? `<p>${esc(t('swarm.intel.colony'))}</p>` +
-          `<h4>${esc(t('data.piercing-spines'))}</h4><p>${esc(t('swarm.spine.desc'))}</p>` +
+          spineDossierHtml() +
           `<h4>${esc(t('data.siege-borer'))}</h4><p>${esc(t('swarm.borer.desc'))}</p>` : '') +
         `<h4>${esc(t('data.brood-chamber'))}</h4>` +
         `<p>${esc(t('swarm.intel.economy'))}</p><p>${esc(t('swarm.intel.brood'))}</p>` +

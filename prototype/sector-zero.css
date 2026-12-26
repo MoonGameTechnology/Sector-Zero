@@ -657,3 +657,22 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 #sz-workshop .ha-ship-grid { grid-template-columns: minmax(0, 1fr); }
 #sz-workshop .sz-subtabs:has([data-id=ship]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 1000px) { #sz-workshop .ha-ship-grid.sz-g3 { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); } }
+
+/* Expedition and reinforcement presets. */
+.sz-kits {display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:10px auto}
+#sz-workshop .sz-kits button {flex:1 1 98px;font-size:13px;padding:8px 6px}
+#sz-workshop button.sz-info {background:none;border:0;text-align:left;color:inherit;padding:0;min-height:32px;font-size:inherit;line-height:1.28;margin:0}
+#sz-workshop .sz-card summary {cursor:pointer;color:var(--sf-accent);margin:10px 0 2px;font-size:13px}
+#sz-workshop .sz-card-type {flex-wrap:wrap;gap:4px}
+.sz-detail {max-width:min(400px,90vw);border:1px solid #54c9dd;background:#091d29;color:#d9eef3;padding:22px;border-radius:16px;box-shadow:0 12px 64px #010811cc}
+.sz-detail::backdrop {background:#000b}
+.sz-detail p {font-size:15px;line-height:1.5}
+.sz-mechanic {color:#ffd99b}
+.sz-guard,.sz-kit-panel {color:#b5d7df;white-space:normal;line-height:1.45;font-size:13px;padding:8px 10px;margin:6px 0;background:#0d2b37;border:1px solid #23566c;border-radius:9px}
+.sz-kit-panel p {margin:4px 0}
+.sz-kit-panel .chip {margin:3px;white-space:normal;max-width:100%;height:auto;min-height:36px}
+.sz-kit-panel button[aria-pressed=true] {border-color:#62e1dd;background:#174954;color:#b1ffff}
+.sz-guard.risk {color:#ffcf94;border-color:#956839;background:#2e261e}
+.sz-drills { margin-top:12px; padding:12px; border-top:1px solid #47778c; color:#bcd8e4; font-size:14px; text-align:left; line-height:1.45 } .sz-drills p{margin:6px 0}.sz-drills .done{color:#71e6c6}.sz-drills b{color:#fff}.sz-drills summary{cursor:pointer;color:#79e3ff;min-height:40px;line-height:40px}.sz-drills h4{margin:4px 0}
+@media(prefers-reduced-motion:no-preference){#maploading::after{content:"";position:absolute;inset:0;pointer-events:none;background:var(--sz-planet,none) no-repeat center/contain;opacity:.38;mix-blend-mode:screen}#maploading .ml-content{z-index:1}}
+.sz-bay-preview{font-size:13px;color:#afcbd8;text-align:left;line-height:1.55}.sz-bay-preview summary{color:#61e8ed;padding:8px 0;cursor:pointer}.sz-bay-preview p{margin:5px 0}.sz-module-readout{font-size:13px;line-height:1.45;overflow-wrap:anywhere}

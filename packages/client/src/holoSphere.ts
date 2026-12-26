@@ -2,6 +2,8 @@
 const TAU = Math.PI * 2;
 export const SPHERE_FRAMES = 16;
 const MERIDIANS = 8;
+const FRAME_MS = 96;
+export const SPHERE_PERIOD_MS = MERIDIANS * SPHERE_FRAMES * FRAME_MS;
 
 export type WireSegment = readonly [number, number, number, number];
 export interface SphereWire {
@@ -11,7 +13,7 @@ export interface SphereWire {
 
 /** One meridian-spacing cycle; eight cycles make a complete 12.288s revolution. */
 export function sphereFrame(timeMs: number): number {
-  return ((Math.floor(timeMs / 96) % SPHERE_FRAMES) + SPHERE_FRAMES) % SPHERE_FRAMES;
+  return ((Math.floor(timeMs / FRAME_MS) % SPHERE_FRAMES) + SPHERE_FRAMES) % SPHERE_FRAMES;
 }
 
 /** Orthographic projection with a tilted axis; depth selects the front/back line weight. */

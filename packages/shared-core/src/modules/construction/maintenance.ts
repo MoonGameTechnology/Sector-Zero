@@ -7,6 +7,7 @@ import { buildingLevel } from '../../data/schemas';
 import { battleLocations } from '../../state/battle';
 import { forkSiteInBattle } from '../../state/forkSite';
 import { fortressSiteOf, serviceSitesForFleet, indexServiceSites } from '../../state/fortress';
+import {legendary} from '../../util/moduleOrders';
 import { bestFleetStat, effectiveStats } from '../../util/loadout';
 import { mergeStacks } from '../../util/stacks';
 import { recordValues } from '../../util/records';
@@ -159,6 +160,10 @@ export function registerConstructionMaintenance(api: ModuleSetupApi, clearInfect
       // его стеков — там же и так же, как собственный `repair_bay` чинит свой стек.
       // Складывается с доком и с `hullRepair`: это разные источники. Нет тендера — 0.
       const tender = bestFleetStat(fleet.units, 'fleetHullRepair', data);
+      const focus = tender>0&&fleet.repairFocus&&legendary(fleet,'repair_tender',data)
+        ? fleet.units.find(s=>s.unit===fleet.repairFocus && s.count>0) : undefined;
+      // Preserve the sum of HP per hour. Never create an extra repair tick on a switch.
+      const pool = focus?fleet.units.reduce((hp,s)=>hp+s.count*(effectiveStats(data.units[s.unit]!,s,data).hp??0),0)*tender:0;
 
       for (const stack of fleet.units) {
         const unitDef = data.units[stack.unit];
@@ -172,10 +177,16 @@ export function registerConstructionMaintenance(api: ModuleSetupApi, clearInfect
           const since = Math.max(fleet.lastCombatExitAt ?? -Infinity, fleet.lastDamagedAt ?? -Infinity);
           const repairHours = activeHours(since, fittedCycleMs([stack], 'hullRepair', h.ctx));
           const innate = unitDef.stats.hullRepair ?? 0;
-          const gain = (hullRate + tender + innate) * hours + ((eff.hullRepair ?? 0) - innate) * repairHours;
+          const withoutTender = (hullRate+innate)*hours + ((eff.hullRepair ?? 0) - innate) * repairHours;
+          const gain = tender===0 ? withoutTender : (hullRate + (focus?(stack===focus&&fullHp>0?pool/fullHp:0):tender) + innate) * hours + ((eff.hullRepair ?? 0) - innate) * repairHours;
           if (fullHp <= 0 || stack.hp >= fullHp) stack.hp = undefined;
           else if (gain > 0) {
             const cur = Math.min(fullHp, stack.hp + gain * fullHp);
+            const log=h.state.expedition;
+            if(log&&fleet.owner==='p1'&&tender>0){
+              const restored=Math.max(0,cur-stack.hp-withoutTender*fullHp);
+              if(restored>0)log.tenderHp=(log.tenderHp??0)+restored;
+            }
             stack.hp = cur >= fullHp ? undefined : cur;
           }
         }

@@ -56,7 +56,7 @@ function fakePage() {
     removeAttribute: (name: string) => attrs.delete(name),
     busy: () => attrs.get('aria-busy') ?? null,
   });
-  const screen = { style: { display: 'none' } };
+  const screen = { style: { display: 'none', setProperty: vi.fn() } };
   const bar = { max: 1, value: 0 };
   const status = { textContent: '' };
   const percent = { textContent: '' };
@@ -79,6 +79,7 @@ function fakePage() {
   };
   const keys: Array<{ type: string; fn: Listener; capture: unknown }> = [];
   vi.stubGlobal('document', {
+    baseURI: 'https://sector.test/index.html',
     getElementById: (id: string) => els[id] ?? null,
     get activeElement() {
       return doc.activeElement;
@@ -165,6 +166,7 @@ describe('REFM-241 — когда заставка встаёт', () => {
     expect([page.bar.value, page.bar.max]).toEqual([0, 3]);
     expect(page.percent.textContent).toBe(t('map-loading.progress', { n: 0 }));
     expect(page.status.textContent).toBe('фон');
+    expect(page.screen.style.setProperty).toHaveBeenCalledWith('--sz-planet', expect.stringMatching(/^url\(.*startup-planet\.webp.*\)$/));
     expect(ran).toEqual([]);
 
     await finish();

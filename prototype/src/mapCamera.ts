@@ -25,11 +25,13 @@ import {
   dragCam as camDragCam,
   settleCam as camSettleCam,
   fitTransform as camFitTransform,
+  maxScaleForBounds,
   MIN_SCALE,
 } from '../../packages/client/src/camera';
 import { data } from './gameData';
 import { isFrontier } from './mapCatalog';
 import { jumpStep, type JumpKind } from './mapJump';
+import { worldArtSizes } from './semanticZoom';
 import { mapScale, screenRadius } from './mapRadius';
 import { openingView, openingZoom, pickHome } from './openingView';
 import { leftCardSlackFor, panelSlackFor, type Slack } from './panelSlack';
@@ -115,12 +117,16 @@ export function insets(): { left: number; right: number; top: number; bottom: nu
 export const mapBounds = () => ({ minX: MINX, minY: MINY, maxX: MAXX, maxY: MAXY });
 
 // Camera: pan offset + zoom over the base fit (scale range MIN_SCALE..MAX_SCALE lives in
-// the module: 1 = whole-map fit, 6 = one province + neighbours). Node/label sizes stay
-// constant in screen px; only positions transform (node-graph style zoom). On a phone the
+// the module: 1 = whole-map fit, 6 = one province + neighbours). Labels stay constant in
+// screen px. Nodes grow on the closest half of each map's zoom range. On a phone the
 // opening view zooms onto the home region; double-tap resets, pinch out to the overview.
 const camera = { scale: 1, x: 0, y: 0 };
 /** Камера для чтения: менять её можно только дверями модуля. */
 export const cam: Readonly<typeof camera> = camera;
+
+export function mapArtSizes(detail: number) {
+  return worldArtSizes(detail, cam.scale, maxScaleForBounds(mapBounds()));
+}
 
 export function world(p: { x: number; y: number }): { x: number; y: number } {
   return camWorldToScreen(p, cam, insets(), mapBounds());

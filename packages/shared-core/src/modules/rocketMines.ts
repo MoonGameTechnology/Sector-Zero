@@ -88,8 +88,10 @@ function targetPoint(
     if (!location) continue;
     const known = identified(at);
     if (known && stance !== 'war') continue;
-    if (mode === 'confirmed') {
-      if (known) confirmed.push({ ...at, id: fleet.id });
+    if (mode !== 'any') {
+      // Only visually identified hull classes. Never inspect a hidden manifest.
+      if (known && (mode==='confirmed'||fleet.units.some(u=>u.count>0&&
+        (u.unit==='swarm_brood_mother'||u.unit==='shuttle_carrier')))) confirmed.push({ ...at, id: fleet.id });
     } else {
       sources.push({ x: at.x, y: at.y, id: fleet.id });
       emitters.push({
@@ -100,7 +102,7 @@ function targetPoint(
       });
     }
   }
-  if (mode === 'confirmed') {
+  if (mode !== 'any') {
     confirmed.sort(
       (a, b) => distance(a, position) - distance(b, position) || (a.id < b.id ? -1 : 1),
     );
@@ -604,7 +606,7 @@ export const rocketMinesModule: GameModule = {
     });
     api.onAction('fleet.deployRocketMine', (action, h) => {
       const p = action.payload as { fleetId?: string; mode?: string } | null;
-      if (typeof p?.fleetId !== 'string' || (p.mode !== 'any' && p.mode !== 'confirmed'))
+      if (typeof p?.fleetId !== 'string' || (p.mode !== 'any' && p.mode !== 'confirmed' && p.mode!=='carrier'))
         return h.reject('E_BAD_PAYLOAD');
       const fleet = requireOwnedUnengagedFleet(h, p.fleetId, action.playerId);
       const layer = rocketMinelayer(fleet, h.ctx.data);
@@ -674,7 +676,7 @@ export const rocketMinesModule: GameModule = {
     });
     api.onAction('rocketMine.mode', (action, h) => {
       const p = action.payload as { mineId?: string; mode?: string } | null;
-      if (typeof p?.mineId !== 'string' || (p.mode !== 'any' && p.mode !== 'confirmed'))
+      if (typeof p?.mineId !== 'string' || (p.mode !== 'any' && p.mode !== 'confirmed' && p.mode!=='carrier'))
         return h.reject('E_BAD_PAYLOAD');
       const mine = ownMine(h, p.mineId, action.playerId);
       const control = mine && h.state.ordnance?.controls?.[mine.id];

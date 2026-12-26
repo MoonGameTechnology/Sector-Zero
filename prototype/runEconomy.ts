@@ -117,6 +117,8 @@ export function measureRunEconomy(
       },
     });
     const drive = () => {
+      // Preserve the historic hourly benchmark. Actual driver order and finer
+      // scheduling have a separate control in campaignSimulation.test.ts.
       drivers.runAI();
       drivers.autoEngage();
       drivers.checkFleetClashes();

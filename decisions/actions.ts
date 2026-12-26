@@ -521,9 +521,11 @@ export const equipHeroAbility = (playerId: string, heroId: string, abilityId: st
 export const unequipHeroAbility = (playerId: string, heroId: string, abilityId: string) =>
   act(playerId, 'hero.unequip', { heroId, abilityId });
 
-export const deployRocketMine = (playerId: string, fleetId: string, mode: 'any' | 'confirmed') =>
+export const fleetModuleOrder = (playerId:string,fleetId:string,module:string,target:string) =>
+  act(playerId,'fleet.moduleOrder',{fleetId,module,target});
+export const deployRocketMine = (playerId: string, fleetId: string, mode: 'any' | 'confirmed'|'carrier') =>
   act(playerId, 'fleet.deployRocketMine', { fleetId, mode });
-export const setRocketMineMode = (playerId: string, mineId: string, mode: 'any' | 'confirmed') =>
+export const setRocketMineMode = (playerId: string, mineId: string, mode: 'any' | 'confirmed'|'carrier') =>
   act(playerId, 'rocketMine.mode', { mineId, mode });
 export const disarmRocketMine = (playerId: string, mineId: string) =>
   act(playerId, 'rocketMine.disarm', { mineId });

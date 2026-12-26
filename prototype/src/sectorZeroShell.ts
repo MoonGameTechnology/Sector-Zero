@@ -199,6 +199,7 @@ export function initSectorZeroShell(hooks: SectorZeroShellHost): void {
     }
   });
   sectorPreparation = initSectorZeroPreparation({
+    start:()=>pveState(data,nextSectorMission,nextSectorDifficulty),
     data,
     // Решения UI принимаются по capability, а не по имени площадки (`platform-adapters.md`).
     // Суверены тратятся там, где у них есть кран — покупка ИЛИ ролик (`SZE-3.5`).

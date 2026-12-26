@@ -22,7 +22,7 @@ export interface Snapshot {
   garrison: number;
   buildings: Array<{ type: string; level: number }>;
   /** Last identified physical environment; absent on older saved snapshots. */
-  environment?: { kind?: string; terrain?: string; annihilated?: true };
+  environment?: { kind?: string; terrain?: string; planetType?: string; annihilated?: true };
   /** Когда мир последний раз был опознан (время мира, мс): окно «i» пишет «разведка Nч
    *  назад» (UIX-10.12). Нет у снимков, снятых без времени: память с сервера после
    *  перезагрузки и снимки, сохранённые раньше. */
@@ -35,7 +35,7 @@ export function snapshotOf(p: Planet): Snapshot {
     owner: p.owner,
     garrison: p.garrison.reduce((n, st) => n + st.count, 0),
     buildings: p.buildings.map((b) => ({ type: b.type, level: b.level })),
-    environment: { kind: p.kind, terrain: p.terrain, ...(p.annihilated && { annihilated: true }) },
+    environment: { kind: p.kind, terrain: p.terrain, ...(p.planetType && {planetType:p.planetType}), ...(p.annihilated && { annihilated: true }) },
   };
 }
 

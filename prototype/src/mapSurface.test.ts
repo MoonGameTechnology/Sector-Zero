@@ -64,7 +64,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  for (const m of ['./mapLayer', './borderLayer', './holographicSurface', './mapEffects', '../../packages/client/src/provinceSelection'])
+  for (const m of ['./mapPalette','./ringSpill','./ringLight','./regionalArt','./energyNexus','./mapLayer', './borderLayer', './holographicSurface', './mapEffects', '../../packages/client/src/provinceSelection'])
     vi.doUnmock(m);
 });
 
@@ -95,6 +95,11 @@ async function boot() {
   vi.stubGlobal('document', { getElementById: () => null });
   live = { frame: fakeCanvas(), env: makeEnv() };
   const { frame, env } = live;
+  vi.doMock('./mapPalette',()=>({LOCK:'#39e6ea'}));
+  vi.doMock('./ringSpill',()=>({drawRingSpills:mark('drawRingSpills')}));
+  vi.doMock('./ringLight',()=>({drawRingLights:mark('drawRingLights')}));
+  vi.doMock('./regionalArt',()=>({drawRegionalTerrain:mark('drawRegionalTerrain')}));
+  vi.doMock('./energyNexus',()=>({drawEnergyFields:mark('drawEnergyFields')}));
   vi.doMock('./mapLayer', () => ({
     mapView: VIEW,
     holographicFrame: FRAME,
@@ -122,6 +127,7 @@ async function boot() {
   }));
   const surface = await import('./mapSurface');
   surface.initMapSurface({
+    world: () => ({planets:{}}),
     ctx: () => frame.ctx,
     vw: () => VW,
     vh: () => VH,
@@ -147,7 +153,7 @@ describe('REFM-235 — поверхность карты', () => {
     expect(names()).toEqual([
       'save', 'setTransform', 'blitBorderLayer',
       'save', 'clipGlassSurface', 'strokeLiveBorders',
-      'save', 'drawTerrainField', 'restore',
+      'save', 'drawTerrainField', 'drawRingSpills', 'drawRingLights', 'restore',
       'drawGlassWave', 'drawProvinceSelection', 'drawCaptureFlashes',
       'restore', 'drawGlassRim', 'restore',
     ]);
@@ -178,7 +184,7 @@ describe('REFM-235 — поверхность карты', () => {
     expect(names()).toEqual([
       'save', 'setTransform', 'blitBorderLayer',
       'save', 'clipGlassSurface', 'strokeLiveBorders',
-      'save', 'restore',
+      'save', 'drawRingSpills', 'drawRingLights', 'restore',
       'drawCaptureFlashes', 'restore', 'restore',
     ]);
   });

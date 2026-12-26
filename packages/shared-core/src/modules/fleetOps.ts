@@ -475,6 +475,7 @@ export const fleetOpsModule: GameModule = {
         return h.reject('E_SAME_FLEET');
       }
       const f = fleetForOrder(h.state, payload.fleetId, action.playerId, h.ctx.data);
+      if(f?.owner===action.playerId&&(f.silentUntil??0)>h.ctx.now)return h.reject('E_FLEET_BUSY');
       const target = ownFleet(h.state, payload.targetId);
       // Ракету корабли не бьют (решение владельца 2026-10-06, SM-3.7b), а её id предсказуем:
       // цель-ракета — тот же отказ, что несуществующий флот, иначе код отказа выдал бы пуск,

@@ -6,6 +6,7 @@
  * Действует ЛУЧШИЙ носитель (`bestFleetStat`), а не сумма: два одинаковых модуля механику
  * не удваивают.
  */
+import {moduleOrder} from '../util/moduleOrders';
 import { fleetPositionAt } from '../state/fleetPosition';
 import type { Fleet } from '../state/gameState';
 import { strikePosition } from '../state/strikePosition';
@@ -36,6 +37,7 @@ export const loadoutEffectsModule: GameModule = {
   id: 'loadoutEffects',
   version: '1.1.0',
   setup(api) {
+    api.onAction('fleet.moduleOrder',(a,h)=>moduleOrder(h,a.playerId,a.payload));
     api.onAction('fleet.radarPulse', (action, h) => {
       const fleetId = (action.payload as { fleetId?: unknown } | null)?.fleetId;
       if (typeof fleetId !== 'string') return h.reject('E_BAD_PAYLOAD');
@@ -59,6 +61,8 @@ export const loadoutEffectsModule: GameModule = {
       }
       contacts.sort((a, b) => a.x - b.x || a.y - b.y || (a.kind === b.kind ? 0 : a.kind === 'missile' ? -1 : 1));
       fleet.radarPulse = { at: h.ctx.now, contacts };
+      const log=h.state.expedition;
+      if(log&&fleet.owner==='p1') log.scans=(log.scans??0)+1;
       fleet.radarPulseReadyAt = h.ctx.now + fittedCycleMs(fleet.units, 'radarPulseRange', h.ctx);
     });
 

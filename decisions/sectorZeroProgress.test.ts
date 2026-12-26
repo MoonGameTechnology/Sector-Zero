@@ -1061,17 +1061,17 @@ describe('звёзды кораблей (решение владельца 2026-
     const costs: number[] = [];
     for (let i = 0; i < 10 && hullStarCost('scout', scout, data) !== null; i++) {
       costs.push(hullStarCost('scout', scout, data)!);
-      scout = change(scout, { kind: 'hull-star', hull: 'scout', slot: 'utility' });
+      scout = change(scout, { kind: 'hull-star', hull: 'scout', slot: i<2?'utility':'defense' });
     }
     expect(costs).toEqual(data.sectorZeroStars.hulls.warrants.slice(0, 5));
     const slots = sectorHullSlots('scout', scout, data);
     expect(slots.weapon + slots.defense + slots.utility).toBe(6);
     let frigate = rich();
     frigate = change(frigate, { kind: 'hull-star', hull: 'frigate', slot: 'weapon' });
-    frigate = change(frigate, { kind: 'hull-star', hull: 'frigate', slot: 'weapon' });
+    frigate = change(frigate, { kind: 'hull-star', hull: 'frigate', slot: 'defense' });
     expect(hullStarCost('frigate', frigate, data)).toBeNull();
     expect(changeSectorZeroProgress(frigate, { kind: 'hull-star', hull: 'frigate', slot: 'weapon' }, data)).toBeNull();
-    expect(sectorHullSlots('frigate', frigate, data).weapon).toBe((data.units.frigate!.slots.weapon ?? 0) + 2);
+    expect(sectorHullSlots('frigate', frigate, data).weapon).toBe((data.units.frigate!.slots.weapon ?? 0) + 1);
   });
 
   it('звезда стоит Варранты и приходит без броска; не хватает — профиль не трогается', () => {

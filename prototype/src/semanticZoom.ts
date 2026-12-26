@@ -10,8 +10,8 @@
  * 2. **Доля ЗАЖАТА в [0,1].** Ею умножают `globalAlpha`, а он вне этого отрезка либо
  *    молча обрезается, либо роняет кадр — «чуть-чуть отрицательная» прозрачность это
  *    поломка, а не бледная картинка.
- * 3. Арт узла и залп осады используют один масштаб: от 45% до 100%. На общем плане
- *    отдельный коэффициент mapLod.art полностью исключает дорогой арт узла.
+ * 3. Арт узла и залп осады используют общий радиус. После перехода от схемы к деталям
+ *    космические объекты плавно увеличиваются во второй половине зума камеры.
  * 4. **СВОЙ мир подписан и на схеме** — не ниже 0.9, когда чужие подписи уже ушли: это
  *    якорь игрока, как название города на глобусе. Чужая подпись уходит вместе с
  *    детализацией. На общем плане, где проступают имена игроков, уходят и свои
@@ -33,10 +33,18 @@ export function artScale(detail: number): number {
   return 0.45 + 0.55 * detail;
 }
 
-/** Stars and black holes grow smoothly through the closest half of the map's zoom range. */
-export function celestialZoomScale(zoom: number, maxZoom: number): number {
-  const close = Math.max(0, Math.min(1, (2 * zoom / maxZoom) - 1));
-  return 1 + 0.4 * close * close * (3 - 2 * close);
+/** Экранные размеры узлов и привязанных к ним эффектов. Орбиты и дальности живут в геометрии карты. */
+export function worldArtSizes(detail: number, zoom: number, maxZoom: number) {
+  const ns = artScale(detail);
+  const close = Math.max(0, Math.min(1, 2 * zoom / maxZoom - 1));
+  const blend = close * close * (3 - 2 * close);
+  const nodeRadius = (13 + 7 * blend) * ns;
+  // Сохраняем исходную кривую роста звёзд и добавляем к ней ещё 20% на предельном зуме.
+  const deadScale = ns * (1 + 0.4 * blend) * (1 + 0.2 * blend);
+  const celestialRadius = 20 * deadScale;
+  // До применения масштаба класса белый карлик получает +30% вместо +20% (1.3 / 1.2).
+  const whiteDwarfRadius = celestialRadius * (1 + close / 12);
+  return { ns, nodeRadius, celestialRadius, whiteDwarfRadius, deadScale };
 }
 
 /** Непрозрачность подписи узла; ноль значит «не рисовать вовсе» (правило 4). */

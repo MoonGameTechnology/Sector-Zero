@@ -28,6 +28,7 @@ import { rgba } from '../../packages/client/src/holoDraw';
 import { patrolMarks } from '../../decisions/patrolMarks';
 import { seenSortieMarks } from '../../decisions/seenSortieMarks';
 import { routeShown, routeStroke } from '../../decisions/fleetRoute';
+import {legendary} from '../../packages/shared-core/src/util/moduleOrders';
 import { swarmNetMarks } from '../../decisions/swarmNetMarks';
 import { auraEffect, type AuraField } from './heroAura';
 import { isOrdnanceFleet } from '../../packages/shared-core/src/state/ordnance';
@@ -174,12 +175,13 @@ export function drawSwarmNet(): void {
   if (!npc) return;
   const marks = swarmNetMarks(s, data, known);
   if (marks.nodes.length === 0) return;
-  const col = ownerColor(npc);
+  const pulse=Object.values(s.fleets).some(f=>f.owner===game.me()&&f.radarPulse&&s.time-f.radarPulse.at<900000&&legendary(f,'radar_module',data));
+  const col = pulse?'#ffd272':ownerColor(npc);
   const at = marks.nodes.map((n) => world({ x: n.x, y: n.y }));
   cx.save();
-  cx.setLineDash([2, 6]);
-  cx.lineWidth = 1;
-  cx.strokeStyle = rgba(col, 0.28);
+  cx.setLineDash(pulse?[7,3]:[2,6]);
+  cx.lineWidth = pulse?2.5:1;
+  cx.strokeStyle = rgba(col,pulse?.95:.28);
   for (const [a, b] of marks.links) {
     cx.beginPath();
     cx.moveTo(at[a]!.x, at[a]!.y);

@@ -39,8 +39,8 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
       message: 'fleet.move needs a `to` node or a `toEdge`',
     }),
   'fleet.stop': z.object({ fleetId: id }),
-  'fleet.deployRocketMine': z.object({ fleetId: id, mode: z.enum(['any', 'confirmed']) }),
-  'rocketMine.mode': z.object({ mineId: id, mode: z.enum(['any', 'confirmed']) }),
+  'fleet.deployRocketMine': z.object({ fleetId: id, mode: z.enum(['any', 'confirmed','carrier']) }),
+  'rocketMine.mode': z.object({ mineId: id, mode: z.enum(['any', 'confirmed','carrier']) }),
   'rocketMine.disarm': z.object({ mineId: id }),
   // Пуск ракет из ангара (missiles-roadmap): база и цель — ровно по одной, это гейт
   // обработчика; залп — до 12 ракет одним приказом.
@@ -63,6 +63,7 @@ export const actionPayloadSchemas: Record<string, z.ZodType> = {
   'battle.attack': z.object({ battleId: id, side: id.optional() }),
   'battle.retreat': z.object({ battleId: id, to: id }),
   // minefield.ts (SM-3.4): поставить минное поле на узле, где стоит флот
+  'fleet.moduleOrder': z.object({fleetId:id,module:id,target:z.string().max(200)}),
   'fleet.radarPulse': z.object({ fleetId: id }),
   'fleet.layMines': z.object({ fleetId: id }),
   // army.ts
