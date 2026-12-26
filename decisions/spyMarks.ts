@@ -15,12 +15,12 @@
  *    мира впереди и не помнит, куда шпион летел дальше, поэтому вызывающий передаёт
  *    последний виденный путь туда (`outbound`), и лейн разворота меряется, как его летели.
  * 3. **На месте — значок у мира, а не корабль.** Шпионы, что стоят в мире (дома, ждут приказа
- *    или работают), сходятся в один значок «🕵 N» у его имени — как ангар (`hangarBadge.ts`):
- *    на карте на сто игроков отдельные корабли у каждого мира забили бы экран. Порядок
+ *    или работают), сходятся в одну метку у мира, агенты на борту привязаны к флоту.
+ *    На карте на сто игроков отдельные корабли у каждого мира забили бы экран. Порядок
  *    шпионов значка — по номеру, одинаковый на всех клиентах.
  * 4. **Вербовка и «на дне» не рисуются:** такого шпиона нет нигде на карте.
- * 5. **Вспышка — по событию своего шпиона:** удача — зелёная, провал или потеря — красная,
- *    прибытие — бирюзовая, остальное — без вспышки.
+ * 5. **Вспышка — по событию своего шпиона:** итог операции, тревога или прибытие.
+ *    Подробности отрисовки выбирает клиент.
  */
 import type {
   GameState,
@@ -182,13 +182,18 @@ export function spyFlashOf(
 ): SpyFlashKind | null {
   if (payload.owner !== me || typeof payload.planetId !== 'string') return null;
   switch (type) {
+    case 'intel.stolen':
+    case 'intel.deepened':
     case 'espionage.succeeded':
     case 'espionage.counter.caught':
       return 'win';
+    case 'intel.lost':
+    case 'espionage.detected':
     case 'espionage.failed':
     case 'espionage.caught':
     case 'espionage.counter.lost':
       return 'fail';
+    case 'espionage.posted':
     case 'espionage.arrived':
     case 'espionage.started':
     case 'espionage.waiting':

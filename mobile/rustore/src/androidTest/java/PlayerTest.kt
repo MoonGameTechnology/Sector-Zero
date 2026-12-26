@@ -57,7 +57,14 @@ class PlayerTest {
             instrumentation.runOnMainSync { web.reload() }
             waitFor("document.body && !document.body.classList.contains('app-starting') && document.querySelector('#sz-continue')?.offsetWidth")
             tap("#sz-continue")
-            waitFor("document.querySelector('#top')?.offsetWidth")
+            waitFor("document.querySelector('#top')?.offsetWidth && !document.querySelector('#maploading')?.offsetWidth")
+            // Cross the real Activity to WebView boundary. Android Back must route to
+            // the standard game hint / exit pair, even after reloading the campaign.
+            evaluate("window.backCount = 0; window.addEventListener('sector-zero-back', () => window.backCount++)")
+            instrumentation.runOnMainSync { player.onBackPressed() }
+            waitFor("window.backCount === 1 && document.querySelector('#top')?.offsetWidth")
+            instrumentation.runOnMainSync { player.onBackPressed() }
+            waitFor("window.backCount === 2 && document.querySelector('#sz-home')?.offsetWidth && document.querySelector('#sz-continue')?.offsetWidth")
         } finally {
             instrumentation.runOnMainSync { player.finish() }
         }

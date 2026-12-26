@@ -15,6 +15,7 @@ function expose(h: HandlerContext, fleetId: unknown): void {
   if (typeof fleetId !== 'string') return;
   const fleet = h.state.fleets[fleetId];
   if (!fleet || fleetCloakRating(fleet, h.ctx.data) <= 0) return;
+  delete fleet.silentUntil;
   fleet.cloakBrokenUntil = Math.max(fleet.cloakBrokenUntil ?? 0, h.ctx.now + CLOAK_BREAK_MS);
 }
 

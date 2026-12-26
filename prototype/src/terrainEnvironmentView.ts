@@ -9,7 +9,7 @@ import {
 import { isCelestialRing, ringBodyOf } from '../../decisions/celestialRing';
 import type { TerrainField } from './holographicSurface';
 
-interface EnvironmentKnowledge { kind?: string; terrain?: string }
+interface EnvironmentKnowledge { kind?: string; terrain?: string; planetType?:string }
 export interface TerrainEnvironmentProjection { scale: number; x: number; y: number }
 
 /** The environment the viewer may know, as is rather than a copy: the live one when

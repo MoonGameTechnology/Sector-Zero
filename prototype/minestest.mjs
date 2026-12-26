@@ -105,6 +105,8 @@ try {
       await page.evaluate(() => window.__minesTest.arm());
       const [mineId] = await page.evaluate(() => window.__minesTest.rockets());
       assert.ok(mineId);
+      await page.locator('[data-rm="mode"][data-mode="carrier"]').click();
+      assert.equal(await page.evaluate((id) => window.__minesTest.mode(id), mineId), 'carrier');
       await page.locator('[data-rm="mode"][data-mode="any"]').click();
       assert.equal(await page.evaluate((id) => window.__minesTest.mode(id), mineId), 'any');
       if (viewport.width > 600) {

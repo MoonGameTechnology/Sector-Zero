@@ -53,6 +53,7 @@ import { mineCard } from '../../decisions/mineCard';
 import { minelayerOffer } from '../../decisions/minefields';
 import { missileCard } from '../../decisions/missileCard';
 import { holdsPatrol } from '../../decisions/patrolMarks';
+import {tacticalPanel} from './tacticalPanel';
 import { rocketMineCard } from '../../decisions/rocketMineCard';
 import { sovereignRepairCost } from '../../decisions/sectorZeroProgress';
 import {
@@ -589,6 +590,7 @@ export function fleetPanelHtml(f: Fleet): string {
   // Artillery rules of engagement moved to the ☰ command bar («🔥 Режим огня»
   // button + popover menu) — the bottom sheet keeps information, not controls.
 
+  h += tacticalPanel(s,f,data,fleetKnown);
   h += fleetHangarHtml(f, false);
 
   // The player's projection hero rides here → name it and flag its fleet aura.
@@ -1048,7 +1050,7 @@ function fleetConsoleHtml(f: Fleet): string {
   const heroName = fleetHeroName(f);
   const heroPct = mods?.fire.sources.find((x) => x.source === 'hero')?.pct;
   body +=
-    `<div class="fc-foot">` + fleetRouteHtml(f, boosted) +
+    `<div class="fc-foot">` + tacticalPanel(game.world(),f,data,fleetKnown)+fleetRouteHtml(f, boosted) +
     (heroName !== null
       ? `<span class="fc-aura">${holoIcon('sun')}<b>${esc(heroName)}</b>` +
         (heroPct ? `<span>${esc(t('fleet.console.aura', { p: pctText(heroPct) }))}</span>` : '') +

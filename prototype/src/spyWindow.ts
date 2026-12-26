@@ -48,7 +48,8 @@ import { dossierBodyHtml, dossierTitle, lineName, xpText } from './spyDossier';
 import { INFO_ICON } from './infoIcon';
 import { espionageShown } from '../../decisions/sectorZeroTools';
 import { spyFlashOf } from '../../decisions/spyMarks';
-import { flashSpy } from './mapSpies';
+import { clearSpyMarks, flashSpy } from './mapSpies';
+import { spySignal } from './spyDisplay';
 import { t } from '../../localization/runtime';
 import { curIc, esc, gameStamp, round1 } from './format';
 import { liveTimerHtml, patchLiveTimers, type LiveFormats } from './liveTimers';
@@ -540,7 +541,12 @@ let spyLog: SpyRecord[] = [];
 export function pushSpyLog(text: string, type = '', payload: Record<string, unknown> = {}): void {
   spyLog = pushSpyRecord(spyLog, spyRecordOf(type, payload, game.state().time, text));
   const flash = spyFlashOf(type, payload, game.me()); // SPM-1: вспышка у мира на карте
-  if (flash) flashSpy(game.state().planets[String(payload.planetId)]?.position, flash);
+  if (flash) {
+    const spy = typeof payload.spyId === 'number' ? spyById(payload.spyId) : undefined;
+    const aboard = spy && spy.state !== 'travel' && type !== 'espionage.detected' ? spy.fleetId : undefined;
+    flashSpy(game.state().planets[String(payload.planetId)]?.position, flash, spySignal(type, payload, flash),
+      aboard, payload.agentLost === true);
+  }
   refreshSpyWindow();
 }
 /** Строка ленты и журнала о пути своего шпиона (`decisions/spyJourney.ts`); `null` —
@@ -596,6 +602,7 @@ export function spyArchive(): SpyRecord[] {
 }
 /** Поставить архив: из сейва — его записи, в новой партии — пустой. */
 export function restoreSpyArchive(records: readonly SpyRecord[] = []): void {
+  clearSpyMarks();
   spyLog = [...records];
 }
 

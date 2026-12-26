@@ -7,6 +7,7 @@ import {
   chevronAlpha,
   detailAt,
   sphereBloom,
+  worldArtSizes,
 } from './semanticZoom';
 
 describe('семантический зум — доля детализации', () => {
@@ -47,6 +48,26 @@ describe('семантический зум — размер арта', () => {
     expect(artScale(d)).toBe(artScale(d));
     expect(artScale(d)).toBeGreaterThan(artScale(0));
     expect(artScale(d)).toBeLessThan(artScale(1));
+  });
+});
+
+describe('крупный план космических объектов', () => {
+  it.each([6, 18, 48])('учитывает предел зума карты ×%i и сохраняет общий план', (max) => {
+    for (const zoom of [1, max / 2]) {
+      const sizes = worldArtSizes(0.5, zoom, max);
+      expect(sizes.nodeRadius).toBeCloseTo(13 * artScale(0.5));
+      expect(sizes.celestialRadius).toBeCloseTo(20 * artScale(0.5));
+      expect(sizes.whiteDwarfRadius).toBeCloseTo(sizes.celestialRadius);
+    }
+    const mid = worldArtSizes(1, max * 0.75, max);
+    expect(mid.nodeRadius).toBeCloseTo(16.5);
+    expect(mid.celestialRadius).toBeCloseTo(26.4);
+    const full = worldArtSizes(1, max, max);
+    expect(full.nodeRadius).toBe(20);
+    expect(full.celestialRadius).toBeCloseTo(33.6);
+    expect(full.whiteDwarfRadius).toBeCloseTo(36.4);
+    expect(full.deadScale).toBeCloseTo(1.68);
+    expect(worldArtSizes(1, max * 2, max)).toEqual(full);
   });
 });
 

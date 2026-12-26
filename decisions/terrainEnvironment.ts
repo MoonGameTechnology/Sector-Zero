@@ -123,7 +123,7 @@ function pointDistance(x: number, y: number, a: TerrainPoint, b: TerrainPoint): 
   const t = length2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / length2)) : 0;
   return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
 }
-function polygonDistance(x: number, y: number, poly: readonly TerrainPoint[]): { inside: boolean; distance: number } {
+export function polygonDistance(x: number, y: number, poly: readonly TerrainPoint[]): { inside: boolean; distance: number } {
   let inside = false, distance = Infinity;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[j]!, b = poly[i]!;

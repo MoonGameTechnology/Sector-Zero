@@ -1,5 +1,6 @@
 import type { HandlerContext, ModuleSetupApi } from '../../kernel/module';
 import type { Hero, PlanetId } from '../../state/gameState';
+import {safeYard} from '../../util/moduleOrders';
 import { hoursToMs } from '../../action/types';
 import { canDemobilizeHero } from '../../state/heroFlagship';
 import { bossFallen } from '../../state/heroes';
@@ -76,6 +77,7 @@ export function registerHeroDeployment(api: ModuleSetupApi, bodies: DeploymentBo
     const owned = (id: PlanetId | undefined): id is PlanetId =>
       id !== undefined && h.state.planets[id]?.owner === owner && !isForkSite(h.state.planets[id]);
     const at =
+      (hero.returnYard&&hero.modules?.includes('revival_pod')&&hero.moduleSnapshot?.rarity.revival_pod==='legendary'&&safeYard(h.state,owner,hero.returnYard,h.ctx.data)?hero.returnYard:undefined) ??
       [hero.home, hero.location].find(owned) ?? Object.keys(h.state.planets).sort().find(owned);
     if (at === undefined) return;
     const fleetId = bodies.formHeroShip(h, hero, at);

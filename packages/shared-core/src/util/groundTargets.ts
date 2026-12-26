@@ -47,6 +47,11 @@ export interface TargetedVolley {
   pools: ClassPools;
 }
 
+export function heavyLineShare(targets: readonly UnitStack[], data: GameData): number {
+  const parts = formationShares(targets, data);
+  return targets.reduce((n, s, i) => n + (data.units[s.unit]?.hullClass === 'heavy' ? parts[i]! : 0), 0);
+}
+
 export function targetedVolley(
   shooters: readonly UnitStack[],
   targets: readonly UnitStack[],
@@ -65,8 +70,7 @@ export function targetedVolley(
   // Keep the capped damage and veteran credit on the same per-stack basis.
   let heavy = 0;
   if (role === 'attack' && shooters.some(s => s.modules?.includes('swarm_spine'))) {
-    const parts = formationShares(targets, data);
-    targets.forEach((s, i) => { if (data.units[s.unit]?.hullClass === 'heavy') heavy += parts[i]!; });
+    heavy = heavyLineShare(targets, data);
   }
   const fire = (stats: Record<string, number>, cls: TargetClass) =>
     statVs(stats, role, cls) + (cls === 'other' ? heavy * (stats.heavyAttack ?? 0) : 0);

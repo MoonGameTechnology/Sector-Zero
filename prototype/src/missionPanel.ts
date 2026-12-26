@@ -15,6 +15,7 @@ import type { ChapterStep } from '../../decisions/chapterChain';
 import { esc } from './format';
 
 export interface MissionPanelHost {
+  report?:()=>string;
   root: HTMLElement;
   /** Missions of the current run (the same rows as the chip and the map marks). */
   rows: () => MissionRow[];
@@ -196,7 +197,7 @@ export function initMissionPanel(host: MissionPanelHost): MissionPanel {
       host.training(),
       chain ? chapterChainHtml(chain, host.extractors?.() ?? []) : '',
       host.captiveLoaders?.() ?? [],
-    );
+    )+(host.report?.()??'');
     if (html === lastHtml) return;
     lastHtml = html;
     panel.innerHTML = html;

@@ -67,7 +67,7 @@ export function cloakBroken(state: Pick<GameState, 'time'>, fleet: Fleet): boole
  *  флот виден как обычно. */
 export function fleetCloak(state: Pick<GameState, 'time'>, fleet: Fleet, data: GameData): number {
   const rating = fleetCloakRating(fleet, data);
-  return rating > 0 && !cloakBroken(state, fleet) ? rating : 0;
+  return rating > 0 && !cloakBroken(state, fleet) ? Math.min(CLOAK_CAP,rating*((fleet.silentUntil??0)>state.time?2:1)) : 0;
 }
 
 /** Радиус чужого глаза или радара для флота с полем `cloak`. */

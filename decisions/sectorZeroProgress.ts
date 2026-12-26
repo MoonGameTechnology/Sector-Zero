@@ -6,7 +6,7 @@ import { seedColony } from '../packages/shared-core/src/util/swarmColony';
 import { COMIC_ID } from './chapterComics';
 import { bossBounty, bossTask } from './runBoss';
 import { forgeOutcome } from './sectorZeroForge';
-import { dailyOffers } from './sectorZeroShop';
+import { dailyOffers,spentModule } from './sectorZeroShop';
 import { addHeroTokens, heroStarCost, heroTokenUse, rollHeroTokens } from './heroTokens';
 import { emptySwarmCodex, learnSwarm, parseSwarmCodex, type SwarmCodex } from './swarmCodex';
 import {
@@ -159,6 +159,9 @@ export interface SectorZeroProgress {
    *  поднимают. */
   blueprints: Record<string, number>;
   loadouts: Record<string, string[]>;
+  /** Missing entry inherits expedition loadout. Empty list is an explicit bare hull. */
+  production?: Record<string,string[]>;
+  priorityModule?: string;
   /** Звёзды КОРАБЛЕЙ (решение владельца 2026-09-26), `корпус → слоты по порядку звёзд`:
    *  каждая звезда открыла один слот того типа, который выбрал игрок. Звёзд — сколько
    *  записей. Цены и потолок — `data.sectorZeroStars.hulls`. */
@@ -216,6 +219,7 @@ const NO_CHAPTER: SectorChapter = { id: '', objectives: [] };
 
 /** Итог засчитанного забега по частям (PVR-5.4): сам забег отдельно от надбавки за задачи. */
 export interface RunSummary {
+  report?: GameState['expedition'];
   /** Номер засчитанной попытки: экран итогов сверяет его со своим забегом. */
   attempt: number;
   chapter: string;
@@ -529,7 +533,26 @@ export function hullStarCost(hull: string, progress: SectorZeroProgress, data: G
   return rule.warrants[stars] ?? null;
 }
 
+export function productionSets(p:SectorZeroProgress){
+  return {...p.loadouts,...p.production};
+}
+// Single-type items always use their typed slots first. A universal bay may
+// absorb any overflow but never makes an additional copy legal.
+export function extraBay(hull:string,p:SectorZeroProgress,slot:ShipSlot,data:GameData){
+  const capacity=sectorHullSlots(hull,p,data)[slot];
+  const ids=sectorModulesFor(hull,[],data).filter(id=>data.modules[id]?.slot===slot);
+  return ids.length>capacity?ids:[];
+}
+export function redundantBay(hull:string,p:SectorZeroProgress,data:GameData){
+  const choices=p.hullStars[hull]??[];
+  return choices.findIndex(slot=>!extraBay(hull,p,slot,data).length &&
+    sectorHullSlots(hull,p,data)[slot]>sectorModulesFor(hull,[],data).filter(id=>data.modules[id]?.slot===slot).length);
+}
+
 export type SectorProgressAction =
+  | {kind:'link-kit';hull:string}
+  | {kind:'repair-bay';hull:string;slot:ShipSlot}
+  | {kind:'priority'|'convert-copy';id:string}
   | { kind: 'unlock-module'; id: string }
   | { kind: 'refresh-shop' }
   | { kind: 'ad-sovereigns' }
@@ -547,7 +570,7 @@ export type SectorProgressAction =
   | { kind: 'buy'; id: string; pay: 'warrants' | 'sovereigns' | 'ad' }
   /** Модуль на корпус — или снять, если уже стоит. `replace` — надетый модуль, вместо
    *  которого встаёт этот (замена из открытого отсека, как в окне производства). */
-  | { kind: 'fit'; hull: string; id: string; replace?: string }
+  | { kind: 'fit'; hull: string; id: string; replace?: string; production?:boolean }
   /** Звезда корабля: открыть корпусу ещё один слот выбранного типа за Варранты. */
   | { kind: 'hull-star'; hull: string; slot: ShipSlot }
   /** Модуль на корабль героя `hero` — или снять, если уже стоит (PVR-6.24); `replace` —
@@ -612,6 +635,7 @@ export function changeSectorZeroProgress(
       if (!check.can || !check.to) return null;
       next.blueprints[check.to] = check.blueprints - 1;
       if (next.blueprints[check.to] === 0) delete next.blueprints[check.to];
+      if(check.to==='legendary'&&next.priorityModule===action.id)delete next.priorityModule;
       next.moduleCopies[action.id] = check.copies - RARITY_COPIES;
       if (next.moduleCopies[action.id] === 0) delete next.moduleCopies[action.id];
       next.moduleRarity[action.id] = check.to;
@@ -665,7 +689,8 @@ export function changeSectorZeroProgress(
     case 'buy': {
       // Выдача и списание живут ВМЕСТЕ: разведи их — и однажды товар выдастся без оплаты.
       const offer = own(data.sectorZeroShop.offers, action.id);
-      if (!offer || next.shopSold.includes(action.id)) return null;
+      if (!offer || next.shopSold.includes(action.id) ||
+        (offer.kind==='module'&&spentModule(next,offer.grants,data)))return null;
       // Продаётся только то, что СЕГОДНЯ на витрине (сутки и раунд профиля). Иначе ротация
       // держалась бы одним интерфейсом, и вчерашний или никогда не выставлявшийся лот
       // покупался бы в обход неё (ревью Sector Zero).
@@ -713,27 +738,59 @@ export function changeSectorZeroProgress(
       next.shopSold.push(action.id);
       break;
     }
+    case 'priority':
+    case 'convert-copy':{
+      if(!next.modules.includes(action.id)||spentModule(next,action.id,data))return null;
+      if(action.kind==='priority'){
+        if(next.priorityModule===action.id)delete next.priorityModule;
+        else next.priorityModule=action.id;
+      }else{
+        const from=next.modules.find(id=>spentModule(next,id,data)&&(next.moduleCopies[id]??0)>0);
+        if(!from)return null;
+        if(--next.moduleCopies[from]! === 0)delete next.moduleCopies[from];
+        next.moduleCopies[action.id]=(next.moduleCopies[action.id]??0)+1;
+      }
+      break;
+    }
+    case 'link-kit':{
+      if(!sectorHullIds(data).includes(action.hull))return null;
+      if(next.production?.[action.hull]){
+        delete next.production[action.hull];
+        if(!Object.keys(next.production).length)delete next.production;
+      }else (next.production??={})[action.hull]=[...(next.loadouts[action.hull]??[])];
+      break;
+    }
+    case 'repair-bay':{
+      if(!sectorHullIds(data).includes(action.hull)||!SHIP_SLOTS.includes(action.slot))return null;
+      const i=redundantBay(action.hull,next,data);
+      if(i<0||!extraBay(action.hull,next,action.slot,data).length)return null;
+      next.hullStars[action.hull]![i]=action.slot;
+      break;
+    }
     case 'fit': {
       if (!sectorHullIds(data).includes(action.hull) || !next.modules.includes(action.id))
         return null;
-      const equipped = next.loadouts[action.hull] ?? [];
+      if(action.production&&!next.production?.[action.hull])return null;
+      const sets=action.production?next.production!:next.loadouts;
+      const equipped = sets[action.hull] ?? [];
       const hull = withBonusSlots(data.units[action.hull]!, sectorHullBonus(action.hull, next));
       const fits = (rest: string[]): boolean => canEquip(action.hull, hull, rest, action.id, data).ok;
       if (action.replace !== undefined) {
         const swapped = replaceModule(equipped, action.replace, action.id, fits);
         if (!swapped) return null;
-        next.loadouts[action.hull] = swapped;
+        sets[action.hull] = swapped;
       } else if (equipped.includes(action.id))
-        next.loadouts[action.hull] = equipped.filter((id) => id !== action.id);
+        sets[action.hull] = equipped.filter((id) => id !== action.id);
       else {
         if (!fits(equipped)) return null;
-        next.loadouts[action.hull] = [...equipped, action.id];
+        sets[action.hull] = [...equipped, action.id];
       }
       break;
     }
     case 'hull-star': {
       // Звезда без броска (решение владельца 2026-09-26): заплатил — слот твой.
       if (!sectorHullIds(data).includes(action.hull) || !SHIP_SLOTS.includes(action.slot)) return null;
+      if(!extraBay(action.hull,next,action.slot,data).length)return null;
       const cost = hullStarCost(action.hull, next, data);
       if (cost === null || cost > next.warrants) return null;
       next.warrants -= cost;
@@ -853,6 +910,15 @@ function parseRunSummary(v: unknown): RunSummary | null {
       }
     return out;
   };
+  const report:GameState['expedition']={};
+  if(r.report&&typeof r.report==='object'){
+    const world = (r.report as Record<string,unknown>).lostWorld;
+    if (typeof world === 'string' && world.length <= 120) report.lostWorld = world;
+    for(const key of ['recon','escort','intercept','scans','orders','tenderHp','spinesWave','heavy','lostAt','heavyPercent','escortedPercent'] as const){
+      const count=n((r.report as Record<string,unknown>)[key]);
+      if(count!==null)report[key]=count;
+    }
+  }
   const rawLoot = r.loot as Record<string, unknown> | undefined;
   const veterans = n(r.veterans);
   const kills = n(r.kills);
@@ -862,6 +928,7 @@ function parseRunSummary(v: unknown): RunSummary | null {
   const boss =
     bossReward && typeof rawBoss!.hero === 'string' ? { hero: rawBoss!.hero, reward: bossReward } : null;
   return {
+    ...(r.report && typeof r.report==='object'?{report}:{}),
     attempt: attempt!,
     chapter: r.chapter,
     won: r.won === true,
@@ -995,14 +1062,18 @@ export function parseSectorZeroProgress(
         fresh.hullStars[hull] = [...(fresh.hullStars[hull] ?? []), slot];
       }
     }
-    for (const [hull, ids] of Object.entries(p.loadouts ?? {})) {
+    if(typeof p.priorityModule==='string'&&fresh.modules.includes(p.priorityModule)&&!spentModule(fresh,p.priorityModule,data))
+      fresh.priorityModule=p.priorityModule;
+    for(const field of ['loadouts','production'] as const)
+    for (const [hull, ids] of Object.entries(p[field] ?? {})) {
+      if(!Array.isArray(ids))continue;
       if (!hulls.includes(hull)) continue;
       const def = withBonusSlots(data.units[hull]!, sectorHullBonus(hull, fresh));
       const equipped: string[] = [];
       for (const id of strings(ids))
         if (fresh.modules.includes(id) && canEquip(hull, def, equipped, id, data).ok)
           equipped.push(id);
-      fresh.loadouts[hull] = equipped;
+      (fresh[field]??={})[hull] = equipped;
     }
     const shelvedSkills = record(shelved.skills);
     for (const [id, raw] of merged('heroes')) {
@@ -1182,7 +1253,10 @@ export function settleSectorZeroRun(
     ...runLoot({
       seed: progress.seed,
       attempt,
-      modules: progress.modules,
+      // If the entire collection is complete, retain the copies as exchange stock.
+      modules: data && progress.modules.some(id=>!spentModule(progress,id,data))
+        ? progress.modules.filter(id=>!spentModule(progress,id,data!)):progress.modules,
+      priority:progress.priorityModule,
       won: !!won,
       share,
       newTasks,
@@ -1234,6 +1308,7 @@ export function settleSectorZeroRun(
         }
       : progress.chapterScouted,
     lastRun: {
+      ...(state.expedition?{report:{...state.expedition,tenderHp:Math.floor(state.expedition.tenderHp??0)}}:{}),
       attempt,
       chapter: chapter.id,
       won: !!won,
@@ -1280,6 +1355,7 @@ export function prepareSectorZeroRun(
 ): GameState {
   const next: GameState = JSON.parse(JSON.stringify(state));
   seedColony(next, data);
+  next.expedition={};
   const player = next.players.p1;
   if (!player) return next;
   // Звёздность едет в забег ТЕМ ЖЕ снимком, что арсенал и совет учёных (SZE-1.1):
@@ -1336,7 +1412,7 @@ export function prepareSectorZeroRun(
     abilities: sectorHeroAbilities(progress.selectedHero, data),
     equipped: [...selected.equipped],
     // Набор корабля героя (PVR-6.24): с ним корабль и ВОЗРОДИТСЯ после гибели (`heroShipStack`).
-    ...(selected.ship?.length ? { modules: [...selected.ship] } : {}),
+    ...(selected.ship?.length ? { modules: [...selected.ship],moduleSnapshot:{stars:starsOf(selected.ship,stars)??{},rarity:rarityOf(selected.ship,rarity)??{}} } : {}),
     // Отсеки за звёзды героя едут тем же снимком: ядро считает их в отсеках корабля
     // (`heroModuleSlots`), и набор из подготовки — не «лишний» и после гибели встаёт обратно.
     ...(starSlots ? { moduleSlots: starSlots } : {}),

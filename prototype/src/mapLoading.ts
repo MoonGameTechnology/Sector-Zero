@@ -15,6 +15,9 @@ import { t } from '../../localization/runtime';
 import { MapPreparation, type PreparationJob } from './mapPreparation';
 
 /** Что заставке нужно от игры. */
+import startupPlanet from '../art/startup-planet.webp';
+import { motionOn } from './graphicsPrefs';
+
 export interface MapLoadingHost {
   /** Игрок в матче: локальном или сетевом после допуска. */
   entered(): boolean;
@@ -108,6 +111,7 @@ export function prepareEnteringMap(): boolean {
     mapNeedsPreparation = false;
     mapLoadingViewport = viewport;
     screen.style.display = 'flex';
+    screen.style.setProperty('--sz-planet', motionOn() ? 'url("'+new URL(startupPlanet,document.baseURI).href+'")' : 'none');
     canvas.setAttribute('aria-busy', 'true');
     if (!restarting) {
       const quotes = [

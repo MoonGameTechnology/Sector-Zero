@@ -59,6 +59,7 @@ import {
 } from '../../decisions/sectorZeroMenu';
 import {
   freshSectorZeroProgress,
+  productionSets,
   prepareSectorZeroRun,
   settleSectorZeroRun,
 } from '../../decisions/sectorZeroProgress';
@@ -204,7 +205,7 @@ export function beginAttempt(testing: boolean): void {
   pveDifficulty = nextSectorDifficulty;
   sectorAttempt = testing ? 0 : sectorProgress.nextAttempt;
   if (!testing) saveSectorProgress({ ...sectorProgress, nextAttempt: sectorAttempt + 1 });
-  runShipLoadouts = JSON.parse(JSON.stringify(sectorProgress.loadouts));
+  runShipLoadouts = JSON.parse(JSON.stringify(productionSets(sectorProgress)));
   sectorMission = nextSectorMission;
 }
 
@@ -555,7 +556,7 @@ function restorePortable(): boolean {
   if (sectorProgress.nextAttempt <= sectorAttempt) {
     saveSectorProgress({ ...sectorProgress, nextAttempt: sectorAttempt + 1 });
   }
-  runShipLoadouts = JSON.parse(JSON.stringify(sectorProgress.loadouts));
+  runShipLoadouts = JSON.parse(JSON.stringify(productionSets(sectorProgress)));
   game.show();
   saveRun();
   game.note(t('setup.pve.restored-portable', { n: game.world().pve?.waveNumber ?? 0 }));
