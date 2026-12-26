@@ -69,6 +69,8 @@ import {
 import { forkMarks, roadStrokes, type ForkMark, type NetPoint } from '../../decisions/roadNetwork';
 import type { TerrainEnvironment } from '../../decisions/terrainEnvironment';
 import { hasOwnTerrainArt, knownEnvironment, projectTerrainTile, terrainArtCentre, terrainKnowledge, TerrainEnvironmentSceneCache } from './terrainEnvironmentView';
+import { campaignLandmarks,campaignMap } from './campaignArt';
+import { scarAt } from './regionalPlan';
 import { gridGap, gridLines, gridOffset } from './backdropGrid';
 import { OverviewRingSprites } from './overviewRingSprites';
 import { canvasCompatibilityOptions } from './canvasCompatibility';
@@ -524,6 +526,9 @@ interface ScreenRect {
  * `decisions/mapLayerView.ts`).
  */
 export interface MapLayerGeometry {
+  readonly campaign?:boolean;
+  readonly landmarks: readonly { at: string; labelKey: string }[];
+  readonly routes: RoadDrawing['strokes'];
   /** The bake's space: map point `p` lies at `at.a·p + (at.x, at.y)` in it. */
   readonly at: MapProjection;
   /** One permitted world-space scene, reused by the bake and all its exposed strips. */
@@ -608,6 +613,9 @@ function measureMapLayer(): MapLayerGeometry {
   return {
     at,
     environment: null,
+    campaign:campaignMap(s.mapId),
+    landmarks: campaignLandmarks(s.mapId,nodes,seeds),
+    routes: roadDrawingOf(s).strokes,
     lod: currentMapLod(),
     rings: !mapCostly,
     seeds,
@@ -830,7 +838,7 @@ function paintMapLayer(g: CanvasRenderingContext2D, view: ScreenRect, zooming: b
       if (!meets(i, reach)) continue;
       const n = geo.nodes[geo.shape.cells[i]!.idx]!;
       const visible = terrainKnowledge(s.planets[n.id], known(n.id), memory.get(n.id), surveyed(n.id));
-      if (!hasOwnTerrainArt(visible.kind)) continue;
+      if (!hasOwnTerrainArt(visible.kind) || (visible.kind === 'rift' && scarAt(geo, n.id))) continue;
       const field = terrainGeometry.project(n.id, visible.kind, sectorTypeOf(n.id)?.color ?? '#9fb6bd',
         cellPoly(geo, i), visible.known, inBake(terrainArtCentre(geo.nodes, n, visible.kind)));
       if (!field) continue;

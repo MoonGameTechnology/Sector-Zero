@@ -37,6 +37,7 @@ import type { Fleet, GameState, Hero, PlayerId, ResourceBag, UnitStack } from '.
 import type { ModePve } from '../data/schemas';
 import { hoursToMs } from '../action/types';
 import { setStance } from '../state/diplomacy';
+import { heavyLineShare } from '../util/groundTargets';
 import { mergeStacks } from '../util/stacks';
 import { campaignWaveId, producedForcesAt, waveStagingWorld } from '../util/pveStaging';
 import { colonyIncome, hatch, heavyContacts, incubate, nursery } from '../util/swarmColony';
@@ -278,6 +279,58 @@ export const pveModule: GameModule = {
   // 1.7.0 — FORT-6.1: крепость на развилке не держит место в раздаче усилений.
   version: '1.9.0',
   setup(api) {
+    // These optional drills never pay out or affect the Swarm's decisions. Only
+    // real trips and battles involving the player contribute to the debrief.
+    api.on('fleet.arrived',(event,h)=>{
+      const s=h.state,log=s.expedition;
+      if(!log||!s.pve)return;
+      const {fleetId,at,from}=event.payload as {fleetId:string;at:string;from?:string};
+      const f=s.fleets[fleetId];
+      if(!from||from===at||f?.owner!=='p1'||!s.planets[at])return;
+      if(s.planets[at]!.owner!=='p1'&&f.units.some(u=>u.count>0&&['scout','picket_frigate','scout_drone'].includes(u.unit))) log.recon=1;
+      if(f.landing?.some(u=>u.count>0)&&f.units.reduce((n,u)=>n+u.count,0)>1)log.escort=1;
+    });
+    api.on('battle.resolved',(event,h)=>{
+      const s=h.state,log=s.expedition;
+      if(!log||!s.pve)return;
+      const {phase,location,winners,losers}=event.payload as {phase:string;location:string;winners?:string[];losers?:string[]};
+      if(phase==='orbital'&&s.planets[location]?.owner==='p1'&&winners?.includes('p1')&&losers?.includes(s.pve.npcPlayerId))log.intercept=(log.intercept??0)+1;
+    });
+    api.on('planet.captured',(event,h)=>{
+      const s=h.state,log=s.expedition;
+      const capture = event.payload as { from?: string; owner: string; planetId: string };
+      if (log && s.pve && capture.from === 'p1' && !Object.values(s.planets).some(p=>p.owner==='p1')) {
+        log.lostAt = h.ctx.now;
+        if (capture.owner === s.pve.npcPlayerId) log.lostWorld = capture.planetId;
+        else delete log.lostWorld;
+      }
+    });
+    for(const kind of ['battle.started','battle.joined']){
+      api.on(kind,(event,h)=>{
+        const s=h.state,log=s.expedition;
+        if(!log||!s.pve||log.spinesWave!==undefined)return;
+        const b=s.battles[(event.payload as {battleId:string}).battleId];
+        if(!b||b.phase!=='orbital'||!b.sides.some(x=>x.owner==='p1'))return;
+        const line: UnitStack[] = [];
+        let heavy=0,spines=false;
+        for(const side of b.sides){
+          if(side.ref.kind!=='fleet')continue;
+          for(const u of s.fleets[side.ref.fleetId]?.units??[]){
+            if (side.owner === 'p1' && u.count > 0) {
+              line.push(u);
+              if (h.ctx.data.units[u.unit]?.hullClass === 'heavy') heavy += u.count;
+            }
+            if(side.owner===s.pve.npcPlayerId&&u.unit==='swarm_brood_mother'&&u.modules?.includes('swarm_spine')) spines=true;
+          }
+        }
+        if (spines) {
+          log.spinesWave = s.pve.waveNumber;
+          log.heavy = heavy;
+          log.heavyPercent = Math.round(100 * heavyLineShare(line, h.ctx.data));
+          log.escortedPercent = Math.round(100 * heavyLineShare([...line, { unit: 'frigate', count: 1 }], h.ctx.data));
+        }
+      });
+    }
     api.hook<ResourceBag>('economy.production', (bag, args, h) =>
       colonyIncome(h.state, (args as { planetId: string }).planetId, bag));
 

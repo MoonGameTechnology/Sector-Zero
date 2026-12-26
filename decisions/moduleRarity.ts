@@ -158,6 +158,8 @@ export function runLoot(input: {
   won: boolean;
   /** Доля пройденного забега ({@link lootShare}): 1 — дубль «за забег» наверняка. */
   share?: number;
+  /** One existing victory copy can follow a player's choice. */
+  priority?: string;
   newTasks: number;
   firstWinBlueprint: Rarity | null;
   /** Отпечаток итогового мира (`hashState`): один и тот же у живого мира и у его снимка. */
@@ -173,7 +175,8 @@ export function runLoot(input: {
   if (input.modules.length > 0)
     for (let i = 0; i < count; i++) {
       const id =
-        input.modules[Math.floor(hashUnit(`${key}copy\u0000${i}`) * input.modules.length)]!;
+        i===0 && input.won && input.priority && input.modules.includes(input.priority)
+        ? input.priority : input.modules[Math.floor(hashUnit(`${key}copy\u0000${i}`) * input.modules.length)]!;
       copies[id] = (copies[id] ?? 0) + 1;
     }
   const blueprints: Record<string, number> = {};

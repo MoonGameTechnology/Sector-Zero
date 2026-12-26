@@ -17,6 +17,7 @@ const CLIENT_ACTION_TYPES = [
   'battle.retreat',
   'fleet.layMines',
   'fleet.radarPulse',
+  'fleet.moduleOrder',
   'army.prepare',
   'army.load',
   'army.unload',

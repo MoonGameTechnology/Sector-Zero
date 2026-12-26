@@ -24,6 +24,7 @@
  * игрового цикла. Включение способа — смена флага, а не переписывание витрины.
  */
 import type { GameData } from '../packages/shared-core/src/index';
+import {profileRarity} from './moduleRarity';
 import { hashUnit } from './sectorZeroForge';
 import { HERO_MAX_STARS, heroTokenUse } from './heroTokens';
 import { SHOP_AD_REFRESHES_PER_DAY, lastRunWarrants } from './sectorZeroRules';
@@ -98,6 +99,10 @@ export function offerOwned(
  * Отказ НЕ прячет цену: `EC-2.3` требует, чтобы игрок понимал стоимость до того, как
  * сможет заплатить, — иначе неясно, на что копить и ради чего смотреть рекламу.
  */
+export function spentModule(p:SectorZeroProgress,id:string,data:GameData) {
+  return p.modules.includes(id)&&profileRarity(p,id,data)==='legendary';
+}
+
 export function shopRows(
   progress: SectorZeroProgress,
   data: GameData,
@@ -109,7 +114,7 @@ export function shopRows(
   for (const { id } of dailyOffers(progress.seed, progress.day, data, progress.shopRound)) {
     const offer = data.sectorZeroShop.offers[id];
     // Купленный сегодня лот ушёл с прилавка (`shopSold`) — до смены суток его нет.
-    if (!offer || progress.shopSold.includes(id)) continue;
+    if (!offer || progress.shopSold.includes(id) || (offer.kind==='module' && spentModule(progress,offer.grants,data))) continue;
     const owned = offerOwned(offer, progress);
     // Жетоны героя непройденной главы закрыты: герой придёт наградой за главу.
     const locked =

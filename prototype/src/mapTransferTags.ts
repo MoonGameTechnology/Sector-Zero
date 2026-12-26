@@ -26,9 +26,8 @@ import {
 } from '../../decisions/transferTags';
 import { orbitRingRadius } from './fleetGeometry';
 import { countdownHMS } from './format';
-import { insets, viewWidth, visible, world } from './mapCamera';
+import { insets, mapArtSizes, viewWidth, visible, world } from './mapCamera';
 import { ASSAULT_TONE, ownerColor, TAU } from './mapPalette';
-import { artScale } from './semanticZoom';
 
 const TIME_FONT = '700 12px ui-monospace,Menlo,monospace';
 const TITLE_FONT = '600 9.5px ui-monospace,Menlo,monospace';
@@ -201,8 +200,8 @@ export function drawTransferTags(
   if (marks.length === 0) return;
   const titleAlpha = tagTitleAlpha(detail);
   const rowH = tagRowHeight(titleAlpha);
-  const sphereR = 13 * artScale(detail);
-  const clockR = sphereR + CLOCK_GAP * artScale(detail);
+  const { nodeRadius: sphereR, ns } = mapArtSizes(detail);
+  const clockR = sphereR + CLOCK_GAP * ns;
   const frame = insets();
   const view = { left: 0, top: frame.top, right: viewWidth(), bottom: frame.bottom };
   const own = ownerColor(viewer);

@@ -487,6 +487,7 @@ export const orbitalModule: GameModule = {
       }
       const fleet = requireOwnedIdleFleet(h, fleetId, action.playerId);
       if (on) {
+        if((fleet.silentUntil??0)>h.ctx.now)return h.reject('E_FLEET_BUSY');
         if (fleet.orbit !== 'near') {
           return h.reject('E_WRONG_ORBIT');
         }

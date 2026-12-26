@@ -37,6 +37,17 @@ const oneLocale = {
   },
 };
 
+// Reuse the campaign veil during map preparation on the size-limited platform.
+// Standalone, Android and Cloudflare keep the animated startup planet.
+const compactIntro = {
+  name: 'compact-intro',
+  setup(b) {
+    b.onResolve({ filter: /\/art\/startup-planet\.webp$/ }, () => ({
+      path: here('./art/terrain/veil.webp'),
+    }));
+  },
+};
+
 export const platformBuildOptions = {
   entryPoints: [here('./src/bootstrap.ts')],
   bundle: true,
@@ -57,7 +68,7 @@ export const platformBuildOptions = {
   // `YAG-1.1c`: в архиве площадки только Sector Zero. Код основной игры стоит за этим
   // флагом и выпадает из бандла (как это устроено — у объявления флага в `main.ts`).
   define: { __PLAYER_BUILD__: 'true', __SECTOR_ZERO_ONLY__: 'true', __EXTERNAL_LOCALES__: 'true' },
-  plugins: [oneLocale],
+  plugins: [oneLocale, compactIntro],
 };
 
 /** Путь файла языка в архиве — его же запрашивает `bootstrap.ts` (`localeAssetPath`). */

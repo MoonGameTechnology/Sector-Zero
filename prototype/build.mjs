@@ -741,7 +741,17 @@ console.log('wrote prototype/dist/yandex/ (' + (platformBytes / 1024).toFixed(0)
 
 // Cloudflare Workers serves this hosted player build plus same-origin account APIs.
 mkdirSync('prototype/dist/cloudflare', { recursive: true });
-const cloudPage = stripDevMarkup(page(await bundle(true, true)));
+// The hosted build can share cacheable textures. The offline HTML still embeds everything.
+const cloudBuild = await build({ ...bundleOptions(true,true),outdir:'prototype/dist/cloudflare',
+  loader:{'.webp':'file','.svg':'dataurl'}, assetNames:'assets/[name]-[hash]' });
+const cloudScript=cloudBuild.outputFiles.find(file=>file.path.endsWith('.js'));
+for (const file of cloudBuild.outputFiles) {
+  if(file===cloudScript) continue;
+  if(file.contents.length>25*1024*1024)throw new Error('Cloudflare asset too large '+file.path);
+  mkdirSync(file.path.slice(0,file.path.lastIndexOf('/')), {recursive:true});
+  writeFileSync(file.path,file.contents);
+}
+const cloudPage = stripDevMarkup(page(cloudScript.text));
 const cloudBytes = Buffer.byteLength(cloudPage);
 // Wrangler checks the uncompressed size per static asset, not the upload gzip.
 if (cloudBytes > 25 * 1024 * 1024) throw new Error(`Cloudflare index exceeds 25 MiB (${cloudBytes} bytes)`);

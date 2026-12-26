@@ -862,7 +862,7 @@ function onSideClick(ev: MouseEvent): void {
     const order = act === 'radarpulse' ? pulseFleetRadar : layMinesFleet;
     playerOrder(order(ME, arg || selFleet!));
   } else if (act === 'rmmode') {
-    if (selFleet && (arg === 'any' || arg === 'confirmed'))
+    if (selFleet && (arg === 'any' || arg === 'confirmed'||arg==='carrier'))
       playerOrder(setRocketMineMode(ME, selFleet, arg));
   } else if (act === 'rmdisarm') {
     if (selFleet) playerOrder(disarmRocketMine(ME, selFleet));

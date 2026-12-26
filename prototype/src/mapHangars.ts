@@ -7,11 +7,10 @@ import { hangarBadges, type BadgeHit, type HangarBadge } from '../../decisions/h
 import { data } from './game';
 import { fleetHangar, planetHangar, type HangarView } from './hangarPanel';
 import { selSquadron } from './interaction';
-import { visible, world, viewWidth } from './mapCamera';
+import { mapArtSizes, visible, world, viewWidth } from './mapCamera';
 import { fleetBadgeBox } from './fleetBadges';
 import { worldName } from './planetName';
 import { drawSpyMarks } from './mapSpies';
-import { artScale } from './semanticZoom';
 
 /** Что значкам нужно от игры. */
 export interface MapHangarsHost {
@@ -68,7 +67,8 @@ const BADGE_FONT = '700 11px ui-monospace,Menlo,monospace';
 export function drawHangarBadges(lod: MapLod, now = performance.now()): void {
   hits = [];
   bySpot = new Map();
-  if (lod.art > 0) drawBaseBadges(lod);
+  const R = mapArtSizes(lod.detail).nodeRadius;
+  if (lod.art > 0) drawBaseBadges(lod, R);
   drawSpyMarks(
     game,
     lod,
@@ -77,14 +77,14 @@ export function drawHangarBadges(lod: MapLod, now = performance.now()): void {
       return h ? h.x + h.halfW : undefined;
     },
     now,
+    R,
   );
 }
 
-function drawBaseBadges(lod: MapLod): void {
+function drawBaseBadges(lod: MapLod, R: number): void {
   const s = game.world();
   const me = game.me();
   const cx = game.ctx();
-  const R = 13 * artScale(lod.detail);
   cx.save();
   cx.textAlign = 'left';
   cx.textBaseline = 'middle';

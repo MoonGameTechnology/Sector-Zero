@@ -18,7 +18,7 @@ export interface FleetFlight {
   arrivesAt: number;
 }
 
-export type RocketMineMode = 'any' | 'confirmed';
+export type RocketMineMode = 'any' | 'confirmed'|'carrier';
 
 /** Юнит ракетной мины (SM-3.7a): стоящая мина — отряд во `fleets`, как обычная (SM-3.6). */
 export const ROCKET_MINE_UNIT = 'rocket_mine';

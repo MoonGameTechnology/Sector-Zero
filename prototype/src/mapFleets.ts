@@ -49,7 +49,7 @@ import { ctx, data, type SECTOR_TYPES } from './game';
 import { fxBlur, fxBreath, glowOn, motionOn } from './graphicsPrefs';
 import { drawHolographicBattle } from './holographicEffects';
 import { selFleet, selFleets } from './interaction';
-import { visible, visibleOnMap, world, worldDist } from './mapCamera';
+import { mapArtSizes, visible, visibleOnMap, world, worldDist } from './mapCamera';
 import { haloText } from './mapWorldLabels';
 import { battleKnown, fleetSeen, known } from './mapFog';
 import { drawBattlePulse, targetBrackets } from './mapOverlays';
@@ -58,7 +58,7 @@ import { ORBIT_R_MAX, ringShown } from './orbitRing';
 import { isWingUnit } from './planetSummary';
 import { phaseOfId } from './pulseFx';
 import { drawOrbitalFire } from './orbitalFire';
-import { artScale, chevronAlpha } from './semanticZoom';
+import { chevronAlpha } from './semanticZoom';
 import { dominantUnit, glyphHalo, glyphScale, unitArchetype, unitShape, unitSizeClass } from './unitGlyphs';
 import { timeLeft } from './worldQueries';
 
@@ -262,6 +262,7 @@ export function drawFleets(now: number, lod: MapLod, auras: readonly AuraField[]
   const cx = game.ctx();
   const ME = game.me();
   const detail = lod.detail;
+  const impactRadius = detail > 0 ? mapArtSizes(detail).nodeRadius * (11.6 / 13) : lod.markerRadius;
   prepareTransits(s, ME, now);
   prepareUndocking(s, ME, now, detail > 0 && lod.showFleetCounts);
   // Portraits are resolved only from our own roster, even in full-state solo games.
@@ -344,8 +345,7 @@ export function drawFleets(now: number, lod: MapLod, auras: readonly AuraField[]
         strokeAttackPath(cx, [A, pc], now);
         if (motionOn()) {
           const clock = game.clock() + phaseOfId(f.id) * 1000;
-          const radius = detail > 0 ? 11.6 * artScale(detail) : lod.markerRadius;
-          drawOrbitalFire(cx, A, pc, clock, radius, detail > 0.45);
+          drawOrbitalFire(cx, A, pc, clock, impactRadius, detail > 0.45);
         }
       }
     }

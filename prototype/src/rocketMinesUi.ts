@@ -15,9 +15,9 @@ interface MineUiDeps {
   portrait(moduleId: string): string;
 }
 /** Режимы пуска и их ключи — одни для окна носителя и для карточки мины-отряда в панели. */
-export const MINE_MODES = ['confirmed', 'any'] as const;
-export const MODE_KEY = { any: 'mine.mode.any', confirmed: 'mine.mode.confirmed' } as const;
-export const HINT_KEY = { any: 'mine.mode.any-hint', confirmed: 'mine.mode.confirmed-hint' } as const;
+export const MINE_MODES = ['confirmed','carrier','any'] as const;
+export const MODE_KEY = {carrier:'kit.carrier', any: 'mine.mode.any', confirmed: 'mine.mode.confirmed' } as const;
+export const HINT_KEY = {carrier:'kit.carrier-hint', any: 'mine.mode.any-hint', confirmed: 'mine.mode.confirmed-hint' } as const;
 const modes = MINE_MODES;
 
 /** The minelayer's card in the existing codex surface: deploy, installations and the
@@ -86,12 +86,12 @@ export function rocketMinesUi(deps: MineUiDeps) {
     if (!button || button.disabled || !selected) return;
     event.stopImmediatePropagation();
     const mode = button.dataset.mode;
-    if (button.dataset.rm === 'deploy' && (mode === 'any' || mode === 'confirmed')) {
+    if (button.dataset.rm === 'deploy' && (mode === 'any' || mode === 'confirmed'||mode==='carrier')) {
       deps.issue(deployRocketMine(deps.viewer(), selected.fleetId, mode));
     } else if (
       button.dataset.rm === 'mode' &&
       button.dataset.id &&
-      (mode === 'any' || mode === 'confirmed')
+      (mode === 'any' || mode === 'confirmed'||mode==='carrier')
     ) {
       deps.issue(setRocketMineMode(deps.viewer(), button.dataset.id, mode));
     } else if (button.dataset.rm === 'disarm' && button.dataset.id) {

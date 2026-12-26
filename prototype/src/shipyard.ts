@@ -47,6 +47,7 @@ import { moduleGroups } from '../../decisions/moduleGroups';
 import { slotCallouts, type SlotCallout } from '../../decisions/slotCallouts';
 import { moduleCardArt, moduleIcon, SLOT_ICON, SLOT_KEY } from './moduleIcons';
 import { roundedModuleStat } from '../../decisions/perHourShare';
+import {moduleReadout} from './moduleReadout';
 import { effectChip, STAT_KEY } from './moduleEffect';
 import { fitStripHtml, groundProfileHtml, swapChipsHtml } from './productionFitStats';
 import {
@@ -415,9 +416,12 @@ export function loadoutPaneHtml(
       ? `<button class="cn-unfit btn-quiet" data-cnunfit aria-expanded="${draft.unfit ? 'true' : 'false'}">${draft.unfit ? t('yard.modules.unfit-hide') : t('yard.modules.unfit', { n: unfit.length })}</button>` +
         (draft.unfit ? `<div class="cn-pal">${unfit.map((id) => paletteCard(option.get(id)!)).join('')}</div>` : '')
       : '';
+    const details=cur&&state.pve&&data.modules[cur]
+      ? moduleReadout(cur,data,boosts.moduleStars?.[cur],boosts.moduleRarity?.[cur]):null;
+    const dossier=details?`<div class="cn-note sz-module-readout">${[details.effect,...details.cycles,details.ability].filter(Boolean).map(esc).join('<br>')}</div>`:'';
     panel =
       `<div class="cn-sh"><div class="cn-ph"><span aria-hidden="true">${SLOT_ICON[bay.type] ?? '＋'}</span> ${t('yard.modules.for-slot', { s: t(SLOT_KEY[bay.type] ?? bay.type) })}</div>` +
-      `</div><div class="cn-pal">${borrowed}${borrowed && fitting ? `<div class="cn-pg">${esc(t('corp.fit.personal'))}</div>` : ''}${fitting || (borrowed ? '' : `<div class="cn-none">${t('yard.modules.none')}</div>`)}</div>${fold}${liveNote}`;
+      `</div>${dossier}<div class="cn-pal">${borrowed}${borrowed && fitting ? `<div class="cn-pg">${esc(t('corp.fit.personal'))}</div>` : ''}${fitting || (borrowed ? '' : `<div class="cn-none">${t('yard.modules.none')}</div>`)}</div>${fold}${liveNote}`;
   }
   // stats: live preview of the fitted hull
   const maxStat = Math.max(1, ...m.preview.map((p) => p.effective));
