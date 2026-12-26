@@ -42,10 +42,19 @@ class PlayerTest {
                 waitFor("$node?.offsetWidth && !$node.disabled")
                 evaluate("$node.click()")
             }
-            waitFor("document.body && !document.body.classList.contains('app-starting') && window.SectorZeroStore")
+            waitFor("document.querySelector('#sz-home')?.offsetWidth && !document.body.classList.contains('app-starting')")
+            if (BuildConfig.OFFLINE_STORE) {
+                check(evaluate("!window.SectorZeroStore && !document.querySelector('#dev-notice, #dev-badge') && !!document.querySelector('#sz-data')") == "true")
+                tap("#sz-data summary")
+                waitFor("document.querySelector('#sz-data').open && document.querySelector('#sz-data p').offsetWidth")
+                tap("#sz-data summary")
+            } else waitFor("!!window.SectorZeroStore")
             tap("#sz-prep")
             tap("[data-prep=tab][data-id=shop]")
-            waitFor("document.querySelector('[data-prep=ad-sovereigns]')?.offsetWidth")
+            if (BuildConfig.OFFLINE_STORE) {
+                waitFor("document.querySelector('[data-prep=back]')?.offsetWidth")
+                check(evaluate("document.querySelector('[data-prep=ad-sovereigns]') === null") == "true")
+            } else waitFor("document.querySelector('[data-prep=ad-sovereigns]')?.offsetWidth")
             check(evaluate("document.querySelector('[data-prep=store-buy]') === null") == "true")
             tap("[data-prep=back]")
             tap("#sz-new")

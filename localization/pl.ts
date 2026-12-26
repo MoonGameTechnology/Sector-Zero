@@ -5342,4 +5342,8 @@ export const pl: Record<string, string> = {
   "kit.bays": "Moduły do nowego gniazda",
   "kit.extra": "W tym za moduły",
   "kit.mix": "Udział ciężkich okrętów w szyku przy kontakcie — {a}%. Z dodatkową fregatą — {b}%.",
+  "offline-store.data": "Zapisy i dane",
+  "offline-store.local": "Rozdział, profil, nagrody, ustawienia i zdarzenia w grze są zapisane na tym urządzeniu. Gra nie wymaga konta i nie wysyła tych danych do twórcy. Brak reklam i płatności.",
+  "offline-store.erase": "Wyczyszczenie danych lub odinstalowanie gry usuwa postęp. Brak przywracania z chmury.",
+  "offline-store.support": "Kontakt do pomocy znajdziesz na stronie gry w RuStore. Ty wybierasz, co wysłać.",
 };

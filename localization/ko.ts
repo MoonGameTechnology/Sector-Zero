@@ -6296,4 +6296,8 @@ export const ko: Record<string, string> = {
   "kit.bays": "새 슬롯 호환 모듈",
   "kit.extra": "모듈 비용 포함",
   "kit.mix": "조우 시 대형함의 진형 비율은 {a}%입니다. 호위함을 한 척 더 추가하면 {b}%입니다.",
+  "offline-store.data": "저장 및 데이터",
+  "offline-store.local": "챕터, 프로필, 보상, 설정 및 게임 이벤트는 이 기기에 저장됩니다. 계정이 필요 없으며 이 데이터는 개발자에게 전송되지 않습니다. 광고와 결제가 없습니다.",
+  "offline-store.erase": "앱 데이터를 지우거나 게임을 삭제하면 진행 상황이 사라집니다. 클라우드 복구가 지원되지 않습니다.",
+  "offline-store.support": "고객 지원 연락처는 RuStore 게임 페이지에 있습니다. 보낼 정보는 직접 선택합니다.",
 };

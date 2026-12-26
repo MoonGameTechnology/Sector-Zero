@@ -6554,4 +6554,8 @@ export const en: Record<string, string> = {
   "kit.bays": "Modules that fit a new bay",
   "kit.extra": "Included module cost",
   "kit.mix": "Heavy share of the formation at contact — {a}%. With one more frigate — {b}%.",
+  "offline-store.data": "Saves and data",
+  "offline-store.local": "Your chapter, profile, rewards, settings and game events stay on this device. The game requires no account and sends none of this data to the developer. There are no ads or payments.",
+  "offline-store.erase": "Clearing app data or uninstalling deletes progress. No cloud recovery is available.",
+  "offline-store.support": "Find support contacts on the RuStore listing. You choose what to send when you contact support.",
 };

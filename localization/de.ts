@@ -5313,4 +5313,8 @@ export const de: Record<string, string> = {
   "kit.bays": "Module für einen neuen Slot",
   "kit.extra": "Davon für Module",
   "kit.mix": "Anteil schwerer Schiffe beim Kontakt — {a} %. Mit einer weiteren Fregatte — {b} %.",
+  "offline-store.data": "Spielstände und Daten",
+  "offline-store.local": "Kapitel, Profil, Belohnungen, Einstellungen und Spielereignisse bleiben auf diesem Gerät. Das Spiel benötigt kein Konto und sendet diese Daten nicht an den Entwickler. Keine Werbung oder Zahlungen.",
+  "offline-store.erase": "Wenn du die App-Daten löschst oder die App deinstallierst, geht dein Fortschritt verloren. Keine Wiederherstellung aus der Cloud.",
+  "offline-store.support": "Die Kontaktdaten stehen bei RuStore. Du entscheidest, welche Angaben du dem Support sendest.",
 };

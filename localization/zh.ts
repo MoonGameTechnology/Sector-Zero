@@ -6296,4 +6296,8 @@ export const zh: Record<string, string> = {
   "kit.bays": "新槽位适用的模块",
   "kit.extra": "其中模块费用",
   "kit.mix": "遭遇时重型舰船在阵型中的占比为 {a}%。再增加一艘护卫舰后为 {b}%。",
+  "offline-store.data": "存档与数据",
+  "offline-store.local": "章节、个人资料、奖励、设置和游戏事件均保存在此设备上。游戏无需账号，也不会将这些数据发送给开发者。无广告或付费内容。",
+  "offline-store.erase": "清除应用数据或卸载游戏会删除进度。无法从云端恢复。",
+  "offline-store.support": "支持联系方式可在 RuStore 游戏页面找到。你可自行决定发送哪些信息。",
 };

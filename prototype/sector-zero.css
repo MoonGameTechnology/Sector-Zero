@@ -676,3 +676,7 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 .sz-drills { margin-top:12px; padding:12px; border-top:1px solid #47778c; color:#bcd8e4; font-size:14px; text-align:left; line-height:1.45 } .sz-drills p{margin:6px 0}.sz-drills .done{color:#71e6c6}.sz-drills b{color:#fff}.sz-drills summary{cursor:pointer;color:#79e3ff;min-height:40px;line-height:40px}.sz-drills h4{margin:4px 0}
 @media(prefers-reduced-motion:no-preference){#maploading::after{content:"";position:absolute;inset:0;pointer-events:none;background:var(--sz-planet,none) no-repeat center/contain;opacity:.38;mix-blend-mode:screen}#maploading .ml-content{z-index:1}}
 .sz-bay-preview{font-size:13px;color:#afcbd8;text-align:left;line-height:1.55}.sz-bay-preview summary{color:#61e8ed;padding:8px 0;cursor:pointer}.sz-bay-preview p{margin:5px 0}.sz-module-readout{font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+
+#sz-data { color:var(--sf-text); font-size:14px; line-height:1.55; }
+#sz-data summary { color:var(--sf-hi); cursor:pointer; padding:12px 0; min-height:44px; }
+#sz-data p { margin:0 0 12px; }

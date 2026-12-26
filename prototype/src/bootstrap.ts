@@ -59,6 +59,11 @@ document.body.classList.add('app-starting');
 preferPhonePortrait();
 document.addEventListener('submit', (e) => e.preventDefault());
 installCollectionArt(document.documentElement.style);
+// The standalone store edition starts in the device language. Saved choices take precedence.
+if (document.getElementById('sz-data')) {
+  const language = platformLocale(navigator.language);
+  if (language) suggestLocale(language);
+}
 if (!__EXTERNAL_LOCALES__) labelStaticDom();
 
 /**
