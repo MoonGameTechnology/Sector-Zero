@@ -50,6 +50,12 @@ class PlayerTest {
                 tap("#sz-data summary")
             } else waitFor("!!window.SectorZeroStore")
             tap("#sz-prep")
+            tap("[data-prep=hull][data-id=cruiser]")
+            tap("[data-prep=bay][data-slot=utility]")
+            tap("[data-info=cargo_bay]")
+            tap("dialog.sz-detail[open] button")
+            waitFor("!document.querySelector('dialog.sz-detail[open]')")
+            tap("[data-prep=tab][data-id=heroes]")
             tap("[data-prep=tab][data-id=shop]")
             if (BuildConfig.OFFLINE_STORE) {
                 waitFor("document.querySelector('[data-prep=back]')?.offsetWidth")

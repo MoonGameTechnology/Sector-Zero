@@ -40,6 +40,12 @@ try {
   assert.match(await page.locator('#sz-data summary').innerText(), /data/i);
   await language('ru');
   await tap('#sz-prep');
+  await tap('[data-prep=hull][data-id=cruiser]');
+  await tap('[data-prep=bay][data-slot=utility]');
+  await tap('[data-info=cargo_bay]');
+  await tap('dialog.sz-detail[open] button');
+  assert.equal(await page.locator('dialog.sz-detail[open]').count(), 0);
+  await tap('[data-prep=tab][data-id=heroes]');
   await tap('[data-prep=tab][data-id=shop]');
   assert.equal(await page.locator('[data-prep=store-buy], [data-prep=store-restore], [data-prep=ad-sovereigns]').count(), 0);
   await tap('[data-prep=back]');
