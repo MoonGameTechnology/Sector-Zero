@@ -21,6 +21,7 @@ describe('награды героя Sector Zero — проводка', () => {
     const resume = openBody.indexOf('heroReceipts?.resume();');
     expect(replay).toBeGreaterThan(0);
     expect(resume).toBeGreaterThan(replay);
-    expect(openBody.slice(replay, resume)).toMatch(/launchSectorRun\(\);\s+return;/);
+    expect(openBody.slice(0, replay)).toContain('const replayRule = replay ? game.world().sortie?.rule : undefined;');
+    expect(openBody.slice(replay, resume)).toMatch(/launchSectorRun\(replayRule\);\s+return;/);
   });
 });
