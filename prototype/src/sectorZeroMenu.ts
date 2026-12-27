@@ -325,6 +325,7 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
 
   // Панель карты главы: открывается выбором главы на маршруте и закрывается крестиком.
   const mapPanel = el('sz-map-panel');
+  const storageInfo = document.getElementById('sz-data') as HTMLDetailsElement | null;
   /** Карта, что сейчас нарисована, и её глава — тап по кольцу ищет задачу здесь. */
   let shownMap: { view: ChapterMapView; index: number } | null = null;
   const taskBox = el('sz-map-task');
@@ -384,10 +385,15 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
     if (window.matchMedia?.('(max-width: 760px)').matches)
       mapPanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
-  el('sz-map-close').addEventListener('click', () => {
+  function closeMap(): void {
     mapPanel.hidden = true;
     h.root.classList.remove('sz-map-open');
-  });
+    if (peek !== null) {
+      peek = null;
+      renderChapter();
+    }
+  }
+  el('sz-map-close').addEventListener('click', closeMap);
   let preview: RunPreview | null = null;
   let loading = false;
   let generation = 0;
@@ -466,6 +472,8 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
     newButton.focus({ preventScroll: true });
   }
   function hide(): void {
+    closeMap();
+    if (storageInfo) storageInfo.open = false;
     generation++;
     h.root.style.display = 'none';
     document.body.classList.remove('sector-zero-home');
@@ -689,13 +697,16 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
     // then returns to the shared hub only when this menu was opened from there.
     canGoBack: (): boolean =>
       h.root.style.display === 'flex' &&
-      (h.preparation.isOpen() || codexOpen() || albumOpen() || !confirmation.hidden || !resetConfirm.hidden || !h.standalone),
+      (h.preparation.isOpen() || codexOpen() || albumOpen() || !confirmation.hidden || !resetConfirm.hidden ||
+        !mapPanel.hidden || !!storageInfo?.open || !h.standalone),
     back: (): void => {
       if (h.preparation.isOpen()) h.preparation.close();
       else if (codexOpen()) closeCodex();
       else if (albumOpen()) closeAlbum();
       else if (!confirmation.hidden) cancel();
       else if (!resetConfirm.hidden) cancelReset();
+      else if (!mapPanel.hidden) closeMap();
+      else if (storageInfo?.open) storageInfo.open = false;
       else if (!h.standalone) {
         hide();
         h.back();

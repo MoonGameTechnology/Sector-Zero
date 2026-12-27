@@ -488,6 +488,22 @@ try {
     const cruiserBay = page.locator('[data-prep="bay"][data-slot="utility"]');
     await page.locator('[data-prep="kit"][data-id="yard"]').click();
     await cruiserBay.click();
+    // Вкладки используют общий экран, но корабль, комплект и отсек выбираются независимо.
+    const workshopScroll = page.locator('#sector-zero');
+    await workshopScroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.locator('[data-prep="tab"][data-id="heroes"]').click();
+    assert.equal(await workshopScroll.evaluate((el) => el.scrollTop), 0, 'герои открываются сверху');
+    const flagshipBay = page.locator('[data-prep="bay"][data-slot="utility"]');
+    await flagshipBay.click();
+    await page.locator('#sz-workshop .sz-cards [data-prep="fit-hero"][data-id="cargo_bay"]').click();
+    assert.match(await flagshipBay.getAttribute('class'), /\b(filled|full)\b/, 'флагман можно снарядить из «Героев»');
+    await flagshipBay.click();
+    await page.locator('#sz-workshop .sz-bayhead [data-prep="fit-hero"][data-id="cargo_bay"]').click();
+    await page.locator('[data-prep="bay"][data-slot="defense"]').click();
+    await page.locator('[data-prep="tab"][data-id="ships"]').click();
+    assert.equal(await page.locator('[data-prep="hull"][data-id="cruiser"].selected').count(), 1);
+    assert.equal(await page.locator('[data-prep="kit"][data-id="yard"].selected').count(), 1);
+    assert.equal(await cruiserBay.getAttribute('aria-pressed'), 'true', 'отсек крейсера сохранился');
     await page.locator('#sz-workshop .sz-cards [data-prep="fit"][data-id="cargo_bay"]').click();
     await page.locator('[data-prep="kit"][data-id="start"]').click();
     assert.doesNotMatch(await cruiserBay.getAttribute('aria-label') ?? await cruiserBay.textContent(), /Грузовой|Cargo/i);

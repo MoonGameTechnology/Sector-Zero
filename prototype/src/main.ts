@@ -559,7 +559,7 @@ import {
   netViewSettled,
   type NetViewShown,
 } from '../../decisions/netViewClock';
-import { mountLocaleMenu } from './localeMenu';
+import { dismissLocaleMenu, localeMenuOpen, mountLocaleMenu } from './localeMenu';
 import { mapLod, mapSpacing, type MapLod } from '../../packages/client/src/mapLod';
 import { joinLanding } from '../../decisions/joinLanding';
 import { refusalText as errText } from '../../decisions/refusalText';
@@ -3028,7 +3028,7 @@ const BUILD_TAG = (() => {
   return b ? buildLabel(b) : '';
 })();
 // --- Android Back / Escape = close the top UI layer (APK + desktop) -----------
-// The APK's WebView maps the hardware Back to history.back(); desktop maps Escape
+// Android sends sector-zero-back, browsers use popstate, desktop maps Escape
 // (below). While ANY closable layer is open — OR a match is simply live — we keep
 // ONE sentinel entry pushed: Back pops the sentinel (popstate), we close the
 // topmost layer and re-arm. With nothing left to close AND a match running, the
@@ -3096,6 +3096,7 @@ const flexed = (id: string): boolean => document.getElementById(id)?.style.displ
 
 const BACK_LAYERS: BackLayer[] = [
   ...NATIVE_BACK_LAYERS,
+  { id: 'locale-menu', isOpen: localeMenuOpen, close: dismissLocaleMenu },
   { id: 'comic', isOpen: () => comicPlayer.isOpen(), close: () => comicPlayer.skip() }, // z90
   { id: 'maploading', isOpen: () => mapPreparation.active, close: leaveLoadingMap }, // z70
   { id: 'intro', isOpen: () => shown('intro'), close: () => hide('intro') }, // z61, above the cabinet it explains
@@ -3144,6 +3145,7 @@ const BACK_LAYERS: BackLayer[] = [
   { id: 'pushask', isOpen: () => push?.asking() ?? false, close: () => push?.dismiss() }, // z48
   { id: 'troopswin', isOpen: () => troopsWindow.isOpen(), close: () => troopsWindow.close() }, // z47
   { id: 'pingmenu', isOpen: () => pings?.menuOpen() ?? false, close: () => pings?.closeMenu() }, // z47
+  { id: 'tech-overlay', isOpen: techTree.overlayOpen, close: techTree.closeOverlay },
   { id: 'tech', isOpen: () => techWin.classList.contains('show'), close: () => techWin.classList.remove('show') }, // z47
   { id: 'steward', isOpen: () => stewWin?.classList.contains('show') === true, close: () => stewWin?.classList.remove('show') }, // z47
   // Окно боя — та же ступень z47, что и «Хранитель»: оно модалка поверх карты, и Back
@@ -3242,7 +3244,9 @@ function topLayerOpen(): boolean {
 /** Close the TOPMOST open layer; returns false when nothing was open. Порядок —
  *  в `BACK_LAYERS` выше (визуальная стопка), сама лестница — в `backLayers.ts`. */
 function closeTopLayer(): boolean {
-  return closeTop(BACK_LAYERS) !== null;
+  if (closeTop(BACK_LAYERS) === null) return false;
+  backHintAt = -Infinity;
+  return true;
 }
 
 /** Что остаётся, когда нижняя панель телефона ведёт к карте: выделение, экран настройки и
@@ -3324,6 +3328,7 @@ function stepBack(rearm: boolean): void {
     return;
   }
   if (act === 'exit') {
+    backHintAt = -Infinity;
     $('tomenu').click();
     return;
   }
@@ -4064,9 +4069,12 @@ host.onPlatformPause?.((paused) => runPauseEvent(paused ? 'platform-pause' : 'pl
 // что и браузерный; без обработчика она выкинула бы игрока из игры посреди забега. Выход
 // площадки сохраняет всё сразу — тем же путём, что уход со страницы.
 host.onHistoryBack?.(() => stepBack(false));
-window.addEventListener('sector-zero-back', () => {
-  const dialog=document.querySelector<HTMLDialogElement>('.sz-detail[open]');
-  if(dialog)dialog.close();else stepBack(false);
+window.addEventListener('sector-zero-back', (event) => {
+  // Let Android offer to exit only at the unoccluded root. The home screen
+  // stays mounted under settings, the language list and save confirmation.
+  if (sectorZeroMenu.isOpen() && !topLayerOpen()) return;
+  event.preventDefault();
+  stepBack(false);
 });
 host.onExit?.(() => {
   runPauseEvent('hidden');

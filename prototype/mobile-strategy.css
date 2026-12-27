@@ -164,16 +164,36 @@ body.mobile-ui #tech .tt-qx { width: 44px; height: 44px; font-size: 12px; }
 body.mobile-ui #tech .tt-tabs { gap: 3px; padding: 9px 6px 7px; }
 body.mobile-ui #tech .tt-tab { min-width: 0; padding: 6px 0 5px; gap: 3px; }
 body.mobile-ui #tech .tt-tab svg { width: 20px; height: 20px; }
-body.mobile-ui #tech .tt-tname { font-size:var(--fs-caption); }
+body.mobile-ui #tech .tt-tname { font-size:var(--fs-caption); white-space: normal; overflow-wrap: anywhere; }
 body.mobile-ui #tech .tt-tname .full { display: none; }
 body.mobile-ui #tech .tt-tname .short { display: inline; }
 body.mobile-ui #tech .tt-tprog { padding: 0 4px; }
 body.mobile-ui #tech .tt-cnt { display: none; }
+/* Шесть подписей не помещаются рядом на узких телефонах. На низком
+   экране список веток уходит влево, оставляя место для самих технологий. */
+@media (max-width: 375px), (max-height: 460px) {
+  body.mobile-ui #tech .tt-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 8px; }
+  body.mobile-ui #tech .tt-tab { grid-template-columns: 24px minmax(0, 1fr); align-items: center; min-height: 44px; }
+  body.mobile-ui #tech .tt-tprog { grid-column: 1 / -1; }
+}
+@media (max-height: 460px) and (min-width: 460px) {
+  body.mobile-ui #tech .tt-pstrip { display: flex; align-items: center; overflow-x: auto; }
+  body.mobile-ui #tech .tt-pchips { flex: none; flex-wrap: nowrap; }
+  body.mobile-ui #tech .tt-main { display: grid; grid-template-columns: 34% minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  body.mobile-ui #tech .tt-tabs {
+    grid-row: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
+  body.mobile-ui #tech .tt-bline { max-height: 14vh; overflow-y: auto; }
+}
 body.mobile-ui #tech .tt-tree { padding: 8px 8px 14px; }
 body.mobile-ui #tech .tt-row { gap: 8px; margin-bottom: 18px; }
-/* Четыре темы в ряд на всю ширину листа: узкая плитка резала имена многоточием. */
-body.mobile-ui #tech .tt-item { width: calc((100% - 24px) / 4); max-width: 92px; padding: 7px 3px 6px; }
-body.mobile-ui #tech .tt-item b { font-size:var(--fs-caption); overflow-wrap: anywhere; }
+/* Ширина зависит от числа тем на уровне. На узком экране переносим всю плитку. */
+body.mobile-ui #tech .tt-item { flex: 1 1 98px; max-width: 130px; min-width: 0; padding: 7px 3px 6px; }
+body.mobile-ui #tech .tt-item b { font-size:var(--fs-caption); overflow-wrap: anywhere; -webkit-line-clamp: unset; }
 body.mobile-ui #tech .tt-ico { width: 40px; height: 40px; }
 body.mobile-ui #tech .tt-mwin {
   width: calc(100% - 8px);

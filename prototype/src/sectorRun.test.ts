@@ -432,13 +432,19 @@ describe('REFM-210 — журнал забега', () => {
     expect(env.emitted).toEqual(['pve_failed']);
   });
 
-  it('пройденный полигон зовёт свой финал', async () => {
+  it('финал полигона вызывается один раз за прохождение, включая повторное', async () => {
     const env = await boot();
-    env.run.enterRun('training');
-    end(env, 'p1');
-    env.run.tickRunSave(10_000);
-    expect(env.host.trainingWon).toHaveBeenCalledTimes(1);
+    for (let pass = 1; pass <= 2; pass++) {
+      env.run.leaveRun();
+      env.run.enterRun('training');
+      end(env, 'p1');
+      env.run.tickRunSave(10_000);
+      env.run.tickRunSave(11_000);
+      expect(env.host.trainingWon).toHaveBeenCalledTimes(pass);
+    }
     expect(env.host.finalScenes).not.toHaveBeenCalled();
+    await env.run.resetSectorZero();
+    expect(env.run.isTraining()).toBe(false);
   });
 });
 
@@ -548,6 +554,72 @@ describe('REFM-210 — «Продолжить»', () => {
     expect(await env.run.loadSavedRun()).toBeNull();
     expect(env.profile.sectorProgress.settledThrough).toBe(attempt);
     expect([cell.has(RUN_SAVE_KEY), cell.has(PORTABLE_RUN_KEY)]).toEqual([false, false]);
+  });
+
+  it('после сброса финал первой попытки снова засчитывается и убирает «Продолжить»', async () => {
+    const env = await boot();
+    const { run, profile, host } = env;
+    for (let campaign = 1; campaign <= 2; campaign++) {
+      startRun(env);
+      expect(run.sectorAttempt).toBe(1);
+      run.saveRun();
+      await run.runWrite;
+      end(env, 'p1');
+      run.awardSectorRun(); // Экран итогов начисляет награду до кадрового такта.
+      run.tickRunSave(10_000);
+      run.tickRunSave(11_000);
+      await run.runWrite;
+      expect(profile.sectorProgress.settledThrough).toBe(1);
+      expect(host.chapterWon).toHaveBeenCalledTimes(campaign);
+      expect([cell.has(RUN_SAVE_KEY), cell.has(PORTABLE_RUN_KEY)]).toEqual([false, false]);
+      expect(await run.loadSavedRun()).toBeNull();
+      if (campaign === 1) {
+        await run.resetSectorZero();
+        run.tickRunSave(12_000);
+        expect(profile.sectorProgress.settledThrough).toBe(0);
+        expect(run.sectorRunActive).toBe(false);
+      }
+    }
+    expect(env.emitted).toEqual(['pve_completed', 'pve_completed']);
+  });
+
+  it.each(['full', 'portable'])('не предлагает уже зачтённый бой из уцелевшего журнала (%s)', async (kind) => {
+    const first = await boot();
+    startRun(first);
+    first.run.saveRun();
+    await first.run.runWrite;
+    const full = cell.get(RUN_SAVE_KEY)!;
+    const portable = cell.get(PORTABLE_RUN_KEY)!;
+    end(first, 'p3');
+    first.run.tickRunSave(10_000);
+    await first.run.runWrite;
+    // Профиль пережил сбой, но на диске остался снимок до поражения.
+    if (kind === 'full') cell.set(RUN_SAVE_KEY, full);
+    cell.set(PORTABLE_RUN_KEY, portable);
+    const env = await reload();
+    expect(env.profile.sectorProgress.settledThrough).toBe(1);
+    expect(await env.run.loadSavedRun()).toBeNull();
+    expect(env.run.restoreRun()).toBe(false);
+  });
+
+  it('заменённый снимок не перекрывает новую попытку, если в хранилище влез только её дескриптор', async () => {
+    const first = await boot();
+    startRun(first);
+    first.run.saveRun();
+    await first.run.runWrite;
+    const old = cell.get(RUN_SAVE_KEY)!;
+    first.run.chooseDifficulty('strong');
+    startRun(first);
+    first.run.saveRun();
+    await first.run.runWrite;
+    await first.profile.progressWrite;
+    cell.set(RUN_SAVE_KEY, old);
+    const env = await reload();
+    expect(await env.run.loadSavedRun()).toMatchObject({ difficulty: 'strong' });
+    expect(env.run.restoreRun()).toBe(true);
+    expect(env.run.sectorAttempt).toBe(2);
+    expect(env.host.step).toHaveBeenCalledTimes(1);
+    await env.run.runWrite;
   });
 
   it('«Начать всё заново» снимает забег, стирает журнал и выбор главы, профиль — с тем же сидом', async () => {

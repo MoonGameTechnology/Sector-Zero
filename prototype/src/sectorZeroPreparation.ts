@@ -150,6 +150,7 @@ const oddsHtml = (chance: number, warrants: number): string => {
 
 export function initSectorZeroPreparation(h: PreparationHost) {
   const panel = document.getElementById('sz-workshop')!;
+  const scroller = document.getElementById('sector-zero')!;
   const home = document.getElementById('sz-home')!;
   let tab: 'ships' | 'heroes' | 'shop' = 'ships';
   let hull = sectorHullIds(h.data).includes('cruiser')
@@ -160,13 +161,14 @@ export function initSectorZeroPreparation(h: PreparationHost) {
   /** Вкладка страницы героя (PVR-6.25). Переживает смену героя: сравнивая героев, игрок
    *  остаётся в том же разделе. */
   let heroTab: HeroArsenalTab = 'ship';
-  /** Узел дерева, чья карточка открыта; у каждого героя своё дерево — сбрасывается при смене. */
   /** Во вкладке «Корабли» открыт корабль ЭТОГО героя, а не корпус флота (PVR-6.24). У
    *  каждого героя свой корабль со своим набором — полка «Корабли героев». */
   let shipHero: string | null = null;
-  /** Открытый отсек корабля (переделка по окну производства): индекс в раскладке
-   *  `loadoutBays`. Сбрасывается сменой корабля — у другого корабля другие отсеки. */
-  let bay: number | undefined;
+  // Просмотр героя не меняет цель в «Кораблях». Отрисовка и установка берут одного капитана.
+  const currentCaptain = () => tab === 'heroes' ? heroId : shipHero;
+  // Индекс отсека в loadoutBays относится к конкретному кораблю на своей вкладке.
+  const selectedBays: Partial<Record<'ships' | 'heroes', number>> = {};
+  let shelvesLeft = 0;
   /** Модуль и тип открытого отсека на момент перерисовки: «Заменить» ставит модуль вместо
    *  него, снятие освобождает отсек этого типа. */
   let bayModule: string | null = null;
@@ -231,8 +233,9 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     // набором, только набор у каждого героя свой, а слотов прибавляют его звёзды. Полка
     // «Корабли героев» показывает корабли ВСЕХ героев отряда (решение владельца 2026-09-26),
     // в забег по-прежнему едет корабль выбранного.
-    if (embedded) shipHero = heroId;
-    const captainId = shipHero !== null && p.heroes[shipHero] ? shipHero : null;
+    const context = embedded ? 'heroes' : 'ships';
+    const requested = currentCaptain();
+    const captainId = requested !== null && p.heroes[requested] ? requested : null;
     const captain = captainId !== null ? p.heroes[captainId] : undefined;
     const onHero = captainId !== null && captain !== undefined;
     const unit = onHero ? sectorHeroShipUnit(captainId, data) : hull;
@@ -306,10 +309,10 @@ export function initSectorZeroPreparation(h: PreparationHost) {
       const to = focus;
       const empty = layout.findIndex((b) => !b.module && ('put' in to || b.type === to.freed));
       const at = 'put' in to && empty < 0 ? layout.findIndex((b) => b.module === to.put) : empty;
-      if (at >= 0) bay = at;
+      if (at >= 0) selectedBays[context] = at;
       focus = null;
     }
-    const sel = selectedBay(layout.map((b) => (b.module ? { moduleId: b.module } : {})), bay);
+    const sel = selectedBay(layout.map((b) => (b.module ? { moduleId: b.module } : {})), selectedBays[context]);
     const open = layout[sel];
     bayModule = open?.module ?? null;
     bayType = open?.type ?? null;
@@ -702,7 +705,7 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     const focusId = active?.dataset.id;
     // Лента корпусов на телефоне прокручивается вбок: перерисовка не возвращает её в начало,
     // иначе выбранный корабль справа уезжал бы за край после каждого нажатия.
-    const shelvesLeft = panel.querySelector('.sz-shelves')?.scrollLeft ?? 0;
+    shelvesLeft = panel.querySelector('.sz-shelves')?.scrollLeft ?? shelvesLeft;
     // Двойная награда за забег (`YAG-3.2`) — рядом с самой наградой, и на кнопке видно,
     // СКОЛЬКО придёт (п. 4.5.1: и что будет реклама, и что игрок получит).
     const twice = doubleReward(p, h.platform);
@@ -787,7 +790,9 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     if(kind==='kit'||kind==='link-kit'){
       if(kind==='link-kit'||(id==='yard'&&!h.progress().production?.[hull]))h.change({kind:'link-kit',hull});
       production=id==='yard';
-      bay=undefined;render();return;
+      delete selectedBays.ships;
+      render();
+      return;
     }
     if(kind==='priority'||kind==='convert-copy'){
       h.change({kind,id});render();return;
@@ -803,20 +808,22 @@ export function initSectorZeroPreparation(h: PreparationHost) {
       close();
       return;
     }
-    if (kind === 'tab')
+    if (kind === 'tab') {
+      // Вкладки делят один скроллер. После длинного списка модулей покажем начало новой.
+      if (id !== tab) scroller.scrollTop = 0;
       tab = id === 'heroes' ? 'heroes' : id === 'shop' ? 'shop' : 'ships';
-    else if (kind === 'hull') {
+    } else if (kind === 'hull') {
       hull = id;
       production=false;
       shipHero = null;
-      bay = undefined;
+      delete selectedBays.ships;
     } else if (kind === 'hero-ship') {
       shipHero = id;
-      bay = undefined;
-    } else if (kind === 'bay') bay = Number(id);
+      delete selectedBays.ships;
+    } else if (kind === 'bay' && tab !== 'shop') selectedBays[tab] = Number(id);
     else if (kind === 'hero') {
       heroId = id;
-      bay = undefined;
+      delete selectedBays.heroes;
     } else if (kind === 'hero-tab') heroTab = id === 'ship' ? 'ship' : id === 'stars' ? 'stars' : 'battle';
     else {
       let action: SectorProgressAction | null = null;
@@ -901,9 +908,10 @@ export function initSectorZeroPreparation(h: PreparationHost) {
       // «Заменить» (`fit:swap`) ставит модуль на место модуля открытого отсека.
       const replace = kind?.endsWith(':swap') && bayModule !== null ? { replace: bayModule } : {};
       if (kind === 'fit' || kind === 'fit:swap') action = { kind: 'fit', hull, id, production:production&&!!h.progress().production?.[hull],...replace };
-      else if (kind === 'fit-hero' || kind === 'fit-hero:swap')
-        action = { kind: 'fit-hero', hero: shipHero ?? h.progress().selectedHero, id, ...replace };
-      else if (kind?.startsWith('hull-star:'))
+      else if (kind === 'fit-hero' || kind === 'fit-hero:swap') {
+        const hero = currentCaptain();
+        if (hero !== null) action = { kind: 'fit-hero', hero, id, ...replace };
+      } else if (kind?.startsWith('hull-star:'))
         action = { kind: 'hull-star', hull: id, slot: kind.slice('hull-star:'.length) as ShipSlot };
       else if (kind === 'ability') action = { kind, hero: heroId, id };
       else if (
@@ -934,7 +942,9 @@ export function initSectorZeroPreparation(h: PreparationHost) {
     open: (selection?: { hero: string }): void => {
       h.sync();
       heroId = selection && h.data.heroes[selection.hero] && !h.data.heroes[selection.hero]!.boss ? selection.hero : h.progress().selectedHero;
-      if (selection) { tab = 'heroes'; heroTab = 'ship'; bay = undefined; }
+      delete selectedBays.heroes;
+      if (selection) { tab = 'heroes'; heroTab = 'ship'; }
+      scroller.scrollTop = 0;
       message = '';
       home.hidden = true;
       panel.hidden = false;

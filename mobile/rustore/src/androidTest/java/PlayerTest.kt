@@ -42,16 +42,39 @@ class PlayerTest {
                 waitFor("$node?.offsetWidth && !$node.disabled")
                 evaluate("$node.click()")
             }
+            fun backUntil(closed: String) {
+                instrumentation.runOnMainSync { player.onBackPressed() }
+                waitFor(closed)
+            }
+            fun atRoot() {
+                // Check the exit contract without showing or accepting the system dialog.
+                check(evaluate("window.dispatchEvent(new Event('sector-zero-back', {cancelable:true}))") == "true")
+            }
             waitFor("document.querySelector('#sz-home')?.offsetWidth && !document.body.classList.contains('app-starting')")
+            atRoot()
+            tap("#sz-settings")
+            waitFor("document.querySelector('#settings.show')")
+            backUntil("!document.querySelector('#settings.show')")
+            tap("#sz-lang")
+            waitFor("document.querySelector('.locmenu')")
+            backUntil("!document.querySelector('.locmenu')")
+            tap("#sz-mission-1")
+            waitFor("!document.querySelector('#sz-map-panel').hidden")
+            backUntil("document.querySelector('#sz-map-panel').hidden")
+            atRoot()
             if (BuildConfig.OFFLINE_STORE) {
                 check(evaluate("!window.SectorZeroStore && !document.querySelector('#dev-notice, #dev-badge') && !!document.querySelector('#sz-data')") == "true")
                 tap("#sz-data summary")
                 waitFor("document.querySelector('#sz-data').open && document.querySelector('#sz-data p').offsetWidth")
-                tap("#sz-data summary")
+                backUntil("!document.querySelector('#sz-data').open")
+                atRoot()
             } else waitFor("!!window.SectorZeroStore")
             tap("#sz-prep")
             tap("[data-prep=hull][data-id=cruiser]")
             tap("[data-prep=bay][data-slot=utility]")
+            tap("[data-info=cargo_bay]")
+            waitFor("document.querySelector('dialog.sz-detail[open]')")
+            backUntil("!document.querySelector('dialog.sz-detail[open]') && document.querySelector('#sz-workshop').offsetWidth")
             tap("[data-info=cargo_bay]")
             tap("dialog.sz-detail[open] button")
             waitFor("!document.querySelector('dialog.sz-detail[open]')")
@@ -71,6 +94,10 @@ class PlayerTest {
             waitFor("localStorage.getItem('void.run.v1')")
             instrumentation.runOnMainSync { web.reload() }
             waitFor("document.body && !document.body.classList.contains('app-starting') && document.querySelector('#sz-continue')?.offsetWidth")
+            tap("#sz-new")
+            waitFor("document.querySelector('#sz-cancel')?.offsetWidth")
+            backUntil("!document.querySelector('#sz-cancel').offsetWidth && document.querySelector('#sz-continue').offsetWidth")
+            atRoot()
             tap("#sz-continue")
             waitFor("document.querySelector('#top')?.offsetWidth && !document.querySelector('#maploading')?.offsetWidth")
             // Cross the real Activity to WebView boundary. Android Back must route to

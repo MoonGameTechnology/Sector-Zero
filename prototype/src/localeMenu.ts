@@ -23,18 +23,32 @@ function close(): void {
   open = null;
 }
 
+function placeList(list: HTMLElement, button: HTMLElement): void {
+  // Кнопка измерена в экранных px, список — с учётом зума интерфейса.
+  const r = button.getBoundingClientRect();
+  const zoom = list.currentCSSZoom || 1;
+  const top = Math.min(r.bottom + 6, Math.max(0, window.innerHeight - 80));
+  list.style.top = `${Math.round(top / zoom)}px`;
+  list.style.maxHeight = `${Math.floor((window.innerHeight - top - 8) / zoom)}px`;
+  list.style.right = `${Math.round(Math.max(8, window.innerWidth - r.right) / zoom)}px`;
+  list.style.minWidth = `${Math.round(r.width / zoom)}px`;
+}
+window.addEventListener('resize', () => {
+  if (open) placeList(open.list, open.button);
+});
+
 document.addEventListener('pointerdown', (e) => {
   if (!open) return;
   const target = e.target as Node;
   if (!open.list.contains(target) && !open.button.contains(target)) close();
 });
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && open) {
-    const button = open.button;
-    close();
-    button.focus({ preventScroll: true });
-  }
-});
+// Escape, browser Back and Android Back must all dismiss exactly one layer.
+export const localeMenuOpen = (): boolean => open !== null;
+export function dismissLocaleMenu(): void {
+  const button = open?.button;
+  close();
+  button?.focus({ preventScroll: true });
+}
 
 /** Подключить кнопку: подпись — текущий язык, клик раскрывает список. */
 export function mountLocaleMenu(button: HTMLElement, host: LocaleMenuHost): void {
@@ -67,15 +81,9 @@ export function mountLocaleMenu(button: HTMLElement, host: LocaleMenuHost): void
       list.append(item);
     }
     document.body.append(list);
-    // Список встаёт под кнопкой, прижатый к её правому краю, и не вылезает за экран.
-    // Кнопка меряется в экранных px, а список под зумом ПК (UIX-2.1) — в своих: делим.
-    const r = button.getBoundingClientRect();
-    const zoom = list.currentCSSZoom || 1;
-    list.style.top = `${Math.round((r.bottom + 6) / zoom)}px`;
-    list.style.right = `${Math.round(Math.max(8, window.innerWidth - r.right) / zoom)}px`;
-    list.style.minWidth = `${Math.round(r.width / zoom)}px`;
+    placeList(list, button);
     button.setAttribute('aria-expanded', 'true');
     open = { list, button };
-    list.querySelector<HTMLElement>('.lm-item.on')?.focus({ preventScroll: true });
+    list.querySelector<HTMLElement>('.lm-item.on')?.focus();
   });
 }

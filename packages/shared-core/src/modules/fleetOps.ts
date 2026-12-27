@@ -35,6 +35,7 @@ import { heroByFleet } from '../state/heroes';
 import { combatantKey, shipsEngaged } from '../state/battle';
 import { orderBattleAttack } from '../util/battleClocks';
 import { isHostile, ownFleet } from '../util/combat';
+import { legendary } from '../util/moduleOrders';
 import { fleetForOrder, garrisonUnderAssault, nextFleetSeq } from '../util/fleet';
 import { sumUnitStat, takeFromStacks, loadoutKey, moduleValueKey } from '../util/stacks';
 import { emplacedFleet, fuseFleets, inheritFleetClocks } from '../util/fleetMerge';
@@ -447,7 +448,14 @@ export const fleetOpsModule: GameModule = {
         ...(fleet.edge ? { edge: { ...fleet.edge } } : {}),
         ...(fleet.orbit ? { orbit: fleet.orbit } : {}),
       };
-      inheritFleetClocks(h, h.state.fleets[id]!, fleet);
+      const detached = h.state.fleets[id]!;
+      inheritFleetClocks(h, detached, fleet);
+      // The flagship always stays. Siege platforms, unlike hero modules,
+      // can move to either or both groups along with the cruisers.
+      if (fleet.shellPriority) {
+        if (legendary(detached, 'siege_platform', h.ctx.data)) detached.shellPriority = fleet.shellPriority;
+        if (!legendary(fleet, 'siege_platform', h.ctx.data)) delete fleet.shellPriority;
+      }
       if (movement) {
         h.schedule(movement.arrivesAt, 'fleet.arrival', {
           fleetId: id,

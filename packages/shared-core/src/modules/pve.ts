@@ -299,7 +299,14 @@ export const pveModule: GameModule = {
     api.on('planet.captured',(event,h)=>{
       const s=h.state,log=s.expedition;
       const capture = event.payload as { from?: string; owner: string; planetId: string };
-      if (log && s.pve && capture.from === 'p1' && !Object.values(s.planets).some(p=>p.owner==='p1')) {
+      // Occupation destroys the paid brood even if the Swarm retakes the site before release.
+      const colony = s.swarmColony;
+      if (colony?.brood?.site === capture.planetId && capture.owner !== colony.owner) {
+        delete colony.brood;
+      }
+      // Match victory and boon eligibility: a surviving fortress is not a province.
+      if (log && s.pve && capture.from === 'p1' &&
+          !Object.values(s.planets).some((p) => p.owner === 'p1' && !isForkSite(p))) {
         log.lostAt = h.ctx.now;
         if (capture.owner === s.pve.npcPlayerId) log.lostWorld = capture.planetId;
         else delete log.lostWorld;
