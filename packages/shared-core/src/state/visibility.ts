@@ -1255,6 +1255,7 @@ function project(
   // где подтверждённый факт отделён от гипотезы, — а не читал счётчик наблюдений прямо
   // из состояния. Отдать его клиенту значило бы выдать и то, чего Рой ещё не показал.
   delete (view as Partial<GameState>).expedition;
+  delete (view as Partial<GameState>).sortie;
   delete (view as Partial<GameState>).swarmColony;
   delete (view as Partial<GameState>).swarmMemory;
   // PVR-4.3: идущий проект адаптации снимается по той же причине, что и память.

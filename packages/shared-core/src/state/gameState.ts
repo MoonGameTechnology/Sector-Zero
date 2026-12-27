@@ -947,6 +947,14 @@ export interface GameVersion {
 }
 
 export interface GameState {
+  /** Optional contract pinned to a single Sector Zero attempt. Absent on legacy worlds. */
+  sortie?: {
+    kind: 'rescue' | 'survey' | 'intercept';
+    rule: 'standard' | 'scarcity' | 'cadets';
+    target?: string;
+    status: 'open' | 'returning' | 'paid' | 'failed';
+    carrier?: string;
+  };
   /** Optional, aggregate-only observations for new offline campaign runs. */
   expedition?: {
     recon?:number;

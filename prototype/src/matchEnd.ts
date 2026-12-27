@@ -17,6 +17,7 @@ import type { RunSummary } from '../../decisions/sectorZeroProgress';
 import { t } from '../../localization/runtime';
 import type { GameState, OperationState } from '../../packages/shared-core/src/index';
 import type { MatchEnd } from './endScreen';
+import { matchJournal } from './matchJournal';
 import { matchXp, metaLevel, recordMatch, type MetaState } from './meta';
 
 /** Долговечная метка выдачи: за какой конец матча и сколько уже заплачено. */
@@ -200,7 +201,10 @@ export function initMatchEnd(host: MatchEndHost): MatchEndWatch {
       const runSummary = host.runSummary?.() ?? undefined;
       return {
         won, draw, why: endReasonText(s.match.reason, s.operation), xp: 0, levelUp: null,
-        runReward, ...(runSummary ? { runSummary } : {}), dismissed: false,
+        runReward, ...(runSummary ? { runSummary } : {}),
+        // Записи после итогов (например, просмотр карты) в разбор уже не попадут.
+        ...(runSummary && !won && !draw ? { runEvents: matchJournal.lines.slice() } : {}),
+        dismissed: false,
       };
     }
     // Полигон не платит карьерный опыт основной игры (§14.7) — это не партия, а симуляция.

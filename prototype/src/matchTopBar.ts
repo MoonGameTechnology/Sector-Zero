@@ -33,6 +33,8 @@ import type { RunPauseEvent } from '../../decisions/runPause';
 import { RUN_SPEED_DEV } from '../../decisions/runTempo';
 import { swarmDossier } from '../../decisions/swarmDossier';
 import { swarmJournal } from '../../decisions/swarmJournal';
+import { swarmWarnings } from '../../decisions/swarmWarnings';
+import { warningHeadline, warningHtml } from './swarmWarnings';
 import { swarmLoreKnown } from '../../decisions/swarmLore';
 import { waveReadout } from '../../decisions/waveReadout';
 import { hourBucket } from './alerts';
@@ -172,7 +174,9 @@ let swarmDossierOpener: HTMLElement | null = null;
 function openSwarmDossier(opener: HTMLElement): void {
   swarmDossierOpener = opener;
   swarmDossierWin.classList.add('show');
+  lastSwarmDossierRefresh = -Infinity;
   renderSwarmDossier();
+  $('swarm-dossier-body').scrollTop = 0;
   $('swarm-dossier-close').focus({ preventScroll: true });
 }
 export function closeSwarmDossier(): void {
@@ -183,6 +187,11 @@ export function closeSwarmDossier(): void {
 /** Смена матча: досье старого матча не остаётся открытым поверх нового. */
 export function hideSwarmDossier(): void {
   swarmDossierWin.classList.remove('show');
+  lastSwarmDossierRefresh = -Infinity;
+  lastSwarmDossierContactKey = '';
+  lastSwarmDossierHtml = '';
+  lastSwarmDossierBadge = '';
+  $('swarm-dossier-body').scrollTop = 0;
 }
 let railDossier: HTMLElement;
 let swarmTab: HTMLElement;
@@ -216,19 +225,30 @@ export function renderSwarmDossier(now = performance.now()): void {
   }
   if (pinned) swarmDossierWin.classList.add('show');
   if (!game.inMatch()) swarmDossierWin.classList.remove('show');
-  if (!swarmDossierWin.classList.contains('show')) {
-    lastSwarmDossierRefresh = -Infinity;
+  const open = swarmDossierWin.classList.contains('show');
+  if (open) {
+    swarmDossierWin.classList.toggle('scan-motion', pinned && motionOn());
+    swarmDossierWin.classList.toggle('updating', pinned && now < swarmDossierScanUntil);
+  }
+  // The folded panel and phone tab still need fresh warnings. Only build
+  // the roster and its HTML when open, and never scan on every frame.
+  if (now - lastSwarmDossierRefresh < SWARM_DOSSIER_REFRESH_MS) return;
+  lastSwarmDossierRefresh = now;
+  const warnings = game.inMatch() && s.pve ? swarmWarnings(s, ME, data, fleetSeen, known) : [];
+  const headline = warnings[0] ? warningHeadline(warnings[0], game.placeName) : '';
+  const tabLabel = [t('swarm.intel.title'), headline].filter(Boolean).join(' · ');
+  if (swarmTab.title !== tabLabel) {
+    swarmTab.title = tabLabel;
+    swarmTab.setAttribute('aria-label', tabLabel);
+  }
+  swarmTab.classList.toggle('sd-alert', !!headline);
+  swarmDossierWin.classList.toggle('sd-alert', !!headline);
+  if (!open) {
     lastSwarmDossierContactKey = '';
     swarmDossierScanUntil = 0;
     swarmDossierWin.classList.remove('updating');
     return;
   }
-  swarmDossierWin.classList.toggle('scan-motion', pinned && motionOn());
-  swarmDossierWin.classList.toggle('updating', pinned && now < swarmDossierScanUntil);
-  // Coalesce incoming state changes before building contacts/HTML, not only DOM writes.
-  // The simulation and fog keep their full cadence; only this desktop panel is sampled.
-  if (pinned && now - lastSwarmDossierRefresh < SWARM_DOSSIER_REFRESH_MS) return;
-  lastSwarmDossierRefresh = now;
   const contacts = swarmDossier(s, ME, vision?.identify ?? new Set());
   // A live observation's clock advances continuously. It must not spin the scanner.
   const contactKey = JSON.stringify(
@@ -251,12 +271,12 @@ export function renderSwarmDossier(now = performance.now()): void {
   lastSwarmDossierContactKey = contactKey;
   // PVR-4.5: журнал строится из ПРОЕКЦИИ — в ней лежит только свой журнал, чужой снят
   // фильтром зрителя, а память и проект Роя не приезжают вовсе.
-  const badge = swarmDossierBadge(contacts);
+  const badge = headline || swarmDossierBadge(contacts);
   if (badge !== lastSwarmDossierBadge) {
     $('swarm-dossier-badge').textContent = badge;
     lastSwarmDossierBadge = badge;
   }
-  const html = swarmDossierHtml(
+  const html = warningHtml(warnings, game.placeName) + swarmDossierHtml(
     contacts,
     swarmJournal(s.swarmJournal?.[ME]),
     swarmLoreKnown(sectorProgress, sectorRunActive),
@@ -273,6 +293,7 @@ export function renderSwarmDossier(now = performance.now()): void {
     body.scrollTop = scroll;
     lastSwarmDossierHtml = html;
   }
+  if (warnings.length) patchLiveTimers($('swarm-dossier-body'), s.time);
 }
 
 // --- status line, top-bar row 1, purse and badges -------------------------------------------
@@ -375,11 +396,13 @@ export function renderTopBar(missions: MissionRow[]): void {
       return `<span class="dl-siege${tip ? ' pn-tip' : ''}"${tip}>☠ <span>${esc(place)} </span>${liveTimerHtml(m.until, 'hms')}</span>`;
     })
     .join('');
-  const missionsDone = missions.filter((m) => m.complete).length;
+  const signal = s.sortie;
+  const missionsDone = missions.filter((m) => m.complete).length + (signal?.status === 'paid' ? 1 : 0);
+  const missionCount = missions.length + (signal ? 1 : 0);
   const missionHtml =
-    missions.length === 0
+    missionCount === 0
       ? ''
-      : `<button type="button" class="dl-missions" data-missions="1" aria-expanded="${game.missionsOpen()}" title="${t('hud.missions.title')}"><i aria-hidden="true">⚑</i><span>${t('hud.missions.label')}</span><b>${missionsDone}/${missions.length}</b></button>`;
+      : `<button type="button" class="dl-missions" data-missions="1" aria-expanded="${game.missionsOpen()}" title="${t('hud.missions.title')}"><i aria-hidden="true">⚑</i><span>${t('hud.missions.label')}</span><b>${missionsDone}/${missionCount}</b></button>`;
   // Глава IV (PVR-7.5): чип «⬡ Союзник · шаг операции» — вход в окно связи, только после
   // встречи. После самой встречи он мигает, пока игрок его не заметит.
   const allyView = sectorRunActive ? allyPanelView(s, ME, data) : null;

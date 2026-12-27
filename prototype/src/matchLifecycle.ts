@@ -68,6 +68,7 @@ import {
   setSandboxButton,
 } from './sandbox';
 import { clearSeatNicks } from './seatNicks';
+import { drawSortie, installSortie, type Trial } from '../../decisions/sortie';
 import { chapterWorld, sectorProgress } from './sectorProfile';
 import {
   beginAttempt,
@@ -319,7 +320,7 @@ export function startMatch(
 }
 
 /** Запуск ЗАБЕГА: игрок против Роя, плюс неподвижный пиратский гарнизон карты. */
-export function startPvEMatch(dev = false): void {
+export function startPvEMatch(dev = false, trial: Trial = 'standard'): void {
   const testing = !__PLAYER_BUILD__ && dev;
   saveRun(); // preserve a paused normal attempt before replacing the in-memory world
   beginAttempt(testing);
@@ -331,6 +332,10 @@ export function startPvEMatch(dev = false): void {
       attempt: sectorAttempt,
     });
   const st = prepareSectorZeroRun(chapterWorld(sectorMission, pveDifficulty), sectorProgress, data);
+  if (!testing) {
+    const rule = st.mapId && sectorProgress.chaptersWon.includes(st.mapId) ? trial : 'standard';
+    installSortie(st, drawSortie(st, sectorProgress.seed, sectorAttempt, rule));
+  }
   // Гарнизон без полевого ИИ ждёт игрока; сложность управляет штурмом Роя.
   const aiSeats = runAiSeats(st, 'p1', pveDifficulty);
   // Режим берётся из САМОЙ КАРТЫ, а не зашит здесь: карта объявляет, подо что её играют

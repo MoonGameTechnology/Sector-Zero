@@ -97,6 +97,7 @@ try {
       await page.goto(pathToFileURL(resolve('prototype/dist', file)).href + '?join=foreign&reset=foreign');
       await waitForApp(page);
       assert.equal(await page.locator('#sz-new').isVisible(), true);
+      assert.equal(await page.locator('#sz-trials').isVisible(), false);
       assert.equal(await page.locator('#hub').isVisible(), false);
       assert.equal(await page.locator('#connect').isVisible(), false);
       if (width === 360 || file === 'sector-zero.html' && width === 1280) await checkMenu(page);
@@ -110,7 +111,12 @@ try {
       await page.locator('#sector-zero').waitFor({ state: 'hidden' });
       await page.locator('#top').waitFor({ state: 'visible' });
       await page.locator('#maploading').waitFor({ state: 'hidden' });
-      if (width === 360) await checkTech(page);
+      if (width === 360) {
+        await page.locator('#devline .dl-missions').tap();
+        await page.locator('#missionpanel .mp-signal').waitFor();
+        await page.locator('#missionpanel .mp-close').tap();
+        await checkTech(page);
+      }
       assert.deepEqual(errors, [], 'inline game must boot without console errors');
       assert.deepEqual(requests, [], 'inline game must need no network requests');
     });

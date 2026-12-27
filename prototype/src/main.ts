@@ -223,6 +223,7 @@ import {
 import { PRODUCTION_UNITS } from './productionRoster';
 import { tileLock, type TileLock } from './catalogTile';
 import { mountPrivacyLinks } from './accountDeletion';
+import { sortieHtml, createSortieNotice } from './sortieView';
 import { initMissionPanel } from './missionPanel';
 import { orbitSeats, type OrbitSeats } from '../../decisions/orbitSeats';
 import { pirateEncounter } from '../../decisions/pirateEncounter';
@@ -3476,7 +3477,9 @@ initSectorProfile({
 
 // --- панель задач забега (заказ владельца 2026-09-24) ---------------------------------
 // Разметка и клики — `missionPanel.ts`; здесь только проводка к камере и чипу.
+const showSortieNotice = createSortieNotice(note);
 const missionPanel = initMissionPanel({
+  signal: () => isSectorZeroRun() ? sortieHtml(s, fleetLabelOf) : '',
   root: $('missionpanel'),
   report:()=>fieldReport(s.expedition,false,s),
   rows: runMissionRows,
@@ -3528,7 +3531,7 @@ initSectorZeroShell({
   world: () => s,
   me: () => ME,
   comics: { player: comicPlayer, queue: comicQueue, art: comicArt },
-  startRun: () => startPvEMatch(),
+  startRun: trial => startPvEMatch(false, trial),
   startDev: __PLAYER_BUILD__ ? undefined : () => startPvEMatch(true),
   startTraining: () => startTraining(),
   leaveWorld: () => {
@@ -3757,6 +3760,7 @@ function frame(nowReal: number, nativeGap: number) {
   // Строка статуса, шапка, плашки ресурсов и значки внимания — у владельца полосы (REFM-222).
   renderTopBar(missions);
   missionPanel.render(missions);
+  if (isSectorZeroRun() && inMatch() && !mapPreparation.active) showSortieNotice(s, sectorAttempt);
   renderQuickDock(); // колонка ПК, возврат к выделению телефона и список «◇ Авиация»
 
   // Служебное наложение (FPS, задержка, десинк) — `netOverlay.ts` (REFM-192): десинк

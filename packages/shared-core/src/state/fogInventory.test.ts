@@ -73,6 +73,7 @@ const GAME_STATE_EXPOSURE: Record<keyof GameState, Exposure> = {
   match: 'filtered', // статус/победитель публичны, чужие строки счёта — нет
   rng: 'stripped', // кости мира: держащий поток предсказывает будущие броски
   expedition: 'stripped',
+  sortie: 'stripped',
   swarmColony: 'stripped', // Industrial sites and paid broods are private.
   swarmMemory: 'stripped', // PVR-4.2: вывод Роя игрок читает журналом, не состоянием
   swarmAdapts: 'stripped', // PVR-4.3: идущий проект — не разведан, пока не проявился
@@ -570,6 +571,7 @@ function maximalState(): GameState {
     // секрет было бы неправдой о поле — оно его не носит.
     pve: { waveNumber: 3, totalWaves: 10, npcPlayerId: 'swarm', nextWaveAt: 7 },
     expedition: { orders: 23 },
+    sortie: { kind: 'rescue', rule: 'standard', target: 'b', status: 'returning', carrier: 'f1' },
     swarmColony: { owner: 'CANARY_swarm', heart: 'CANARY_nest', pits: [], synapses: [] },
     swarmMemory: { engagements: 1, observations: [{ ordinal: 1, kind: 'strike', engagement: 'strike:s1' }] },
     swarmAdapts: [

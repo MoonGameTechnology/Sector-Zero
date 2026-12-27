@@ -484,6 +484,25 @@ describe('REFM-210 — «Продолжить»', () => {
     expect(env.profile.sectorProgress.chaptersWon).toEqual([]);
   });
 
+  it('продолжение главы II не выдаёт новый эскорт поверх прежнего полного снимка', async () => {
+    const first = await boot();
+    first.run.chooseMission(1);
+    first.run.chooseDifficulty('weak');
+    startRun(first);
+    // До усиления обычной главы у отряда было два крейсера и разведывательный дрон.
+    const wing = first.world().fleets.p1_1!;
+    wing.units = wing.units.filter((u) => u.unit !== 'frigate');
+    wing.units.find((u) => u.unit === 'cruiser')!.count = 2;
+    first.run.saveRun();
+    await first.run.runWrite;
+    await first.profile.progressWrite;
+    const resumed = await reload();
+    expect(await resumed.run.loadSavedRun()).toMatchObject({ difficulty: 'weak' });
+    expect(resumed.run.restoreRun()).toBe(true);
+    expect(resumed.world().mapId).toBe('pve-2');
+    expect(resumed.world().fleets.p1_1!.units).toEqual(wing.units);
+  });
+
   it('после перезагрузки поднимает тот же забег с той же попыткой', async () => {
     const { attempt, env } = await savedRun();
     const { run, profile, host } = env;

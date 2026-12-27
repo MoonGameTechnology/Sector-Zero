@@ -335,6 +335,8 @@ export function drawWorlds(now: number, lod: MapLod): void {
   cx.textAlign = 'left';
   const sizes = mapArtSizes(detail);
   const { ns, nodeRadius: R, celestialRadius, deadScale } = sizes;
+  const selected = selPlanet && s.planets[selPlanet];
+  const focus = selected ? world(selected.position) : undefined;
   pruneFractures(s, ME, now, known, motionOn());
   drawCastBeams(s, ME, now, fleetSeen, fleetAnchor, known, world,
     (from, to, age) => paintConvergence(cx, from, to, age));
@@ -819,12 +821,17 @@ export function drawWorlds(now: number, lod: MapLod): void {
     const alpha = cx.globalAlpha;
     cx.globalAlpha = callout * dim * (fracture?.label ?? 1);
     setLabelStyle(cx, isWorld, !!look.owner, col);
-    // Keep the right-hand combat slot clear. Use the actual left edge for label hit testing.
-    const below = isWorld && !stale && (planetInCombat(n.id) || lossAtPlanet(n.id));
-    const labelOffset = sector === 'dead_world' ? 45 * deadScale + 6 : R + 12;
-    const x = below ? c.x : c.x + labelOffset;
+    // Keep both the combat slot and the selected world's brackets clear.
+    // Only measure nearby names. The same placement drives drawing and missile taps.
+    const title = placeName(n.id);
+    const right = c.x + (sector === 'dead_world' ? 45 * deadScale + 6 : R + 12);
+    const coversFocus = focus !== undefined && n.id !== selPlanet &&
+      Math.abs(c.y - focus.y) < R + 20 && right < focus.x + R + 10 &&
+      right + cx.measureText(title).width > focus.x - R - 10;
+    const below = coversFocus || (isWorld && !stale && (planetInCombat(n.id) || lossAtPlanet(n.id)));
+    const x = below ? c.x : right;
     const y = below ? c.y + orbitRingRadius(p) + 25 : c.y - 1;
-    drawWorldLabel(cx, n.id, placeName(n.id), x, y, below);
+    drawWorldLabel(cx, n.id, title, x, y, below);
     // A remembered quiet sector still says its data is old: the dimming alone is easy to miss.
     if (line.do === 'stats' || (stale && detail > 0)) {
       const icons = look.buildings.map((b) => BUILD_ICON[b.type] ?? '▪').join('');

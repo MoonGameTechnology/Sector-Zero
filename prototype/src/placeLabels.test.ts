@@ -32,7 +32,12 @@ describe('SZ-map-ids — места называются именами', () => 
     expect((MAIN + RADAR + OVERLAYS + AIM + MARKS + WORLDS).match(/fillText\(\s*(?:[np]\.)?id\b/g) ?? []).toEqual([]);
     // Три подписи: схема, поле астероидов, выноска мира. Помнимый мир подписан выноской,
     // как при разведке, а метка тумана имени не пишет: имя скрыто вместе с миром.
-    expect(WORLDS.match(/drawWorldLabel\(cx, n\.id, placeName\(n\.id\)/g)?.length).toBe(3);
+    expect(WORLDS.match(/drawWorldLabel\(cx, n\.id,/g)?.length).toBe(3);
+    expect(WORLDS.match(/drawWorldLabel\(cx, n\.id, placeName\(n\.id\)/g)?.length).toBe(2);
+    // В третьей выноске измеряем и рисуем одно и то же локализованное название.
+    expect(WORLDS).toMatch(
+      /const title = placeName\(n\.id\);[^{}]*cx\.measureText\(title\)[^{}]*drawWorldLabel\(cx, n\.id, title, x, y, below\);/,
+    );
   });
 
   it('заголовок карточки мира — имя, а не id узла (UIX-5.2)', () => {

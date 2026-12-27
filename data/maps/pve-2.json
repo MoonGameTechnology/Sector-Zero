@@ -588,5 +588,25 @@
         }
       ]
     }
+  },
+  "difficultyStart": {
+    "weak": {
+      "fleets": {
+        "p1_1": [
+          {
+            "unit": "cruiser",
+            "count": 4
+          },
+          {
+            "unit": "scout_drone",
+            "count": 1
+          },
+          {
+            "unit": "frigate",
+            "count": 4
+          }
+        ]
+      }
+    }
   }
 }

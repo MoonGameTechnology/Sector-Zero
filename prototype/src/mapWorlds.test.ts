@@ -730,6 +730,32 @@ describe('REFM-235 — искусство секторов', () => {
   });
 });
 
+it('moves a neighboring base label and its missile hit area off the selected world', async () => {
+  const { worlds, camera, geo, frame, home, next, interaction, env, at, name, patchPlanet } = await boot();
+  const { missileWorldLabelAt } = await import('./mapWorldLabels');
+  const focus = at(home.position);
+  // A pirate base to the left of the selected home, as in chapter I on a phone.
+  const neighbor = { x: focus.x - 55, y: focus.y - 4 };
+  const position = camera.unworld(neighbor);
+  patchPlanet(next.id, { position, kind: 'pirate_base', buildings: [], garrison: [] });
+  env.nodes = env.nodes.filter((n) => n.id === home.id || n.id === next.id)
+    .map((n) => n.id === next.id ? { ...n, sector: 'pirate_base', ...position } : n);
+  const title = name(next.id);
+  const offset = camera.mapArtSizes(1).nodeRadius + 12;
+  worlds.drawWorlds(0, LOD());
+  expect(call(frame.calls, 'fillText', title, neighbor.x + offset, neighbor.y - 1)).toBeTruthy();
+  frame.calls.length = 0;
+  interaction.pickWorld(home.id);
+  interaction.arm('strikeAim', { from: { planetId: home.id }, squadronId: 'aim', missile: 1 });
+  worlds.drawWorlds(0, LOD());
+  const y = neighbor.y + geo.orbitRingRadius(env.world.planets[next.id]!) + 25;
+  // The fake canvas measures this name at 40 px.
+  expect(call(frame.calls, 'fillText', title, neighbor.x - 20, y)).toBeTruthy();
+  expect(call(frame.calls, 'fillText', name(home.id), focus.x + offset, focus.y - 1)).toBeTruthy();
+  expect(missileWorldLabelAt(neighbor.x - 10, y)).toBe(next.id);
+  expect(missileWorldLabelAt(focus.x, focus.y)).toBeUndefined();
+});
+
 describe('REFM-235 — крепости на развилках', () => {
   it('своя — силуэтом поменьше; чужая неопознанная — нет; выбранная площадка и развилка — в уголках', async () => {
     const { worlds, palette, frame, home, env, at, interaction, game } = await boot();

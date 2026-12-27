@@ -248,9 +248,27 @@ describe('PVR-6.32 — старт главы под сложность забе�
     expect(cruisersOf(weak) - cruisersOf(base)).toBe(6);
   });
 
+  it('обычная глава II усиливает только выездную эскадру и сохраняет её десант', () => {
+    const base = pveState(data, 1);
+    const weak = pveState(data, 1, 'weak');
+    const wing = weak.fleets.p1_1!;
+    expect(wing.units.map(({ unit, count }) => [unit, count])).toEqual([
+      ['cruiser', 4],
+      ['scout_drone', 1],
+      ['frigate', 4],
+    ]);
+    expect(cruisersOf(weak) - cruisersOf(base)).toBe(2);
+    // Вне кораблей этого отряда мир должен совпасть целиком, включая гарнизоны и Рой.
+    wing.units = base.fleets.p1_1!.units;
+    expect(weak).toEqual(base);
+  });
+
   it('матёрый Рой получает базовый старт, а главы без блока — свою карту как есть', () => {
-    expect(pveState(data, 0, 'strong')).toEqual(pveState(data, 0));
-    expect(pveState(data, 1, 'weak')).toEqual(pveState(data, 1));
+    for (let chapter = 0; chapter < PVE_MISSION_COUNT; chapter++) {
+      const base = pveState(data, chapter);
+      expect(pveState(data, chapter, 'strong')).toEqual(base);
+      if (chapter >= 2) expect(pveState(data, chapter, 'weak')).toEqual(base);
+    }
   });
 });
 

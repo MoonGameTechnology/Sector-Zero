@@ -1,3 +1,4 @@
+import { TRIALS, type Trial } from '../../decisions/sortie';
 import { setCurrencyLabel } from './currencyIcons';
 import { heroRewards } from '../../decisions/heroRewards';
 import { initHeroRewards } from './heroRewards';
@@ -122,7 +123,7 @@ export interface SectorZeroShellHost {
     art: { registry: ComicRegistry };
   };
   /** Новая попытка главы — уже после её комикса. */
-  startRun(): void;
+  startRun(trial: Trial): void;
   /** Дев-забег без профиля; нет — в сборке для игроков. */
   startDev?: () => void;
   /** Учебный полигон — уже после его комикса. */
@@ -252,6 +253,7 @@ export function initSectorZeroShell(hooks: SectorZeroShellHost): void {
       tasks: chapterShown(index).length,
       pool: pveChapter(index).objectives.length,
       cleared: sectorProgress.chaptersWon.includes(pveChapter(index).id),
+      trials: TRIALS.filter(rule => sectorProgress.trialsWon?.includes(`${pveChapter(index).id}/${rule}`)),
       ...heroReward(index),
       briefs: missionBriefs(chapterShown(index), pveChapter(index).slots?.base),
       // Остаток запаса — подписи меток «позже» на карте главы (их награду не показываем:
@@ -355,7 +357,7 @@ export function initSectorZeroShell(hooks: SectorZeroShellHost): void {
       return panels ? game.comics.player.play(panels, 'album') : Promise.resolve();
     },
     setMission: chooseMission,
-    start: () => launchSectorRun(),
+    start: trial => launchSectorRun(trial),
     startTraining: () => playChapterComic('training-1', 'intro', () => game.startTraining()),
     startDev: game.startDev,
     resume: restoreRun,
@@ -460,8 +462,8 @@ export function playTaskComic(
 
 /** Новая попытка главы — и меню, и «Сыграть главу снова»: сперва комикс главы (в первый
  *  раз), потом забег. Дев-забег комикс не показывает: он не пишет профиль. */
-export function launchSectorRun(): void {
-  playChapterComic(pveChapter(nextSectorMission).id, 'intro', () => game.startRun());
+export function launchSectorRun(trial: Trial = 'standard'): void {
+  playChapterComic(pveChapter(nextSectorMission).id, 'intro', () => game.startRun(trial));
 }
 
 /** `replay` — сразу новая попытка той же главы (кнопка итогов «Сыграть главу снова»). Идёт
@@ -470,6 +472,7 @@ export function launchSectorRun(): void {
 export function openSectorZero(preparation: boolean | { hero: string } = false, replay = false): void {
   claimSectorZero();
   recordSectorZeroEntry();
+  const replayRule = replay ? game.world().sortie?.rule : undefined;
   game.leaveWorld();
   // Close the map's layers before the new screen takes over. Do not route the
   // setup's Back button through the multiplayer hub on the way here.
@@ -485,7 +488,7 @@ export function openSectorZero(preparation: boolean | { hero: string } = false, 
       if (replay && sectorZeroMenu.isOpen()) {
         chooseMission(chapter);
         sectorZeroMenu.hide();
-        launchSectorRun();
+        launchSectorRun(replayRule);
         return;
       }
       heroReceipts?.resume();

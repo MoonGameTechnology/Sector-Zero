@@ -101,6 +101,12 @@ describe('economy of a fresh Sector Zero run, without paid supply', () => {
     expect(probe.supplyUsed).toBe(0);
   });
 
+  it.each([1, 6] as const)('chapter II cannot be cleared by idling (%i steps/hour)', (steps) => {
+    const probe = measureRunEconomy(1, 'weak', 'idle', true, undefined, steps);
+    expect(probe.result).toBe('pve-failed');
+    expect(probe.supplyUsed).toBe(0);
+  });
+
   it('chapter II can be won on a fresh profile by defending home and taking Dust Reach', () => {
     const probe = measureRunEconomy(1, 'weak', 'defense', true, {
       fleetId: 'p1_1', target: 'dust_reach', hour: 24,

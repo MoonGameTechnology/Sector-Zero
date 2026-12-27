@@ -22,17 +22,17 @@ const settleBlock = (): string =>
 
 describe('комиксы глав — проводка', () => {
   it('новый забег — из меню и с итогов — идёт через комикс главы', () => {
-    expect(SHELL).toContain('start: () => launchSectorRun(),');
-    expect(SHELL).toMatch(/sectorZeroMenu\.hide\(\);\n\s+launchSectorRun\(\);/);
+    expect(SHELL).toContain('start: trial => launchSectorRun(trial),');
+    expect(SHELL).toMatch(/sectorZeroMenu\.hide\(\);\n\s+launchSectorRun\(replayRule\);/);
     // Мимо комикса забег стартует только в дев-забеге (он не пишет профиль) и из самого
     // `launchSectorRun`: объявление + дев-вход + хук запуска, который оболочка зовёт ровно
     // один раз — после комикса.
     expect(`${MAIN}\n${LIFE}`.match(/\bstartPvEMatch\(/g)).toHaveLength(3);
-    expect(MAIN).toContain('startRun: () => startPvEMatch(),');
+    expect(MAIN).toContain('startRun: trial => startPvEMatch(false, trial),');
     expect(MAIN).toContain('startDev: __PLAYER_BUILD__ ? undefined : () => startPvEMatch(true),');
     expect(SHELL.match(/\bgame\.startRun\(/g)).toHaveLength(1);
     expect(SHELL).toContain(
-      "playChapterComic(pveChapter(nextSectorMission).id, 'intro', () => game.startRun());",
+      "playChapterComic(pveChapter(nextSectorMission).id, 'intro', () => game.startRun(trial));",
     );
   });
 
