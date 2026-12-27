@@ -32,6 +32,7 @@
  * Either way every number lives in content (`data/modes.json`), so balancing waves is
  * a JSON edit, never a code change.
  */
+import { sortieArrival, sortieCombat, sortieWave } from '../util/sortie';
 import type { GameModule, HandlerContext } from '../kernel/module';
 import type { Fleet, GameState, Hero, PlayerId, ResourceBag, UnitStack } from '../state/gameState';
 import type { ModePve } from '../data/schemas';
@@ -277,8 +278,21 @@ export const pveModule: GameModule = {
   id: 'pve',
   // 1.6.0 — PVR-4.7: the boss joins the last wave when the host asks for it.
   // 1.7.0 — FORT-6.1: крепость на развилке не держит место в раздаче усилений.
-  version: '1.9.0',
+  version: '1.10.0',
   setup(api) {
+    api.on('fleet.merged', (event, h) => {
+      const job = h.state.sortie;
+      if (job?.kind !== 'rescue') return;
+      const { from, into, owner, at } = event.payload as { from: string; into: string; owner: string; at: string };
+      if (owner !== 'p1') return;
+      if (job.carrier === from) job.carrier = into;
+      // A rendezvous can consume the arriving fleet before our arrival observer runs.
+      sortieArrival(h.state, into, at);
+    });
+    api.on('fleet.destroyed', (event, h) => {
+      const job = h.state.sortie;
+      if (job?.status === 'returning' && job.carrier === (event.payload as { fleetId: string }).fleetId) job.status = 'failed';
+    });
     // These optional drills never pay out or affect the Swarm's decisions. Only
     // real trips and battles involving the player contribute to the debrief.
     api.on('fleet.arrived',(event,h)=>{
@@ -287,6 +301,7 @@ export const pveModule: GameModule = {
       const {fleetId,at,from}=event.payload as {fleetId:string;at:string;from?:string};
       const f=s.fleets[fleetId];
       if(!from||from===at||f?.owner!=='p1'||!s.planets[at])return;
+      sortieArrival(s, fleetId, at);
       if(s.planets[at]!.owner!=='p1'&&f.units.some(u=>u.count>0&&['scout','picket_frigate','scout_drone'].includes(u.unit))) log.recon=1;
       if(f.landing?.some(u=>u.count>0)&&f.units.reduce((n,u)=>n+u.count,0)>1)log.escort=1;
     });
@@ -294,7 +309,10 @@ export const pveModule: GameModule = {
       const s=h.state,log=s.expedition;
       if(!log||!s.pve)return;
       const {phase,location,winners,losers}=event.payload as {phase:string;location:string;winners?:string[];losers?:string[]};
-      if(phase==='orbital'&&s.planets[location]?.owner==='p1'&&winners?.includes('p1')&&losers?.includes(s.pve.npcPlayerId))log.intercept=(log.intercept??0)+1;
+      if(phase==='orbital'&&s.planets[location]?.owner==='p1'&&winners?.includes('p1')&&losers?.includes(s.pve.npcPlayerId)){
+        log.intercept=(log.intercept??0)+1;
+        sortieCombat(s);
+      }
     });
     api.on('planet.captured',(event,h)=>{
       const s=h.state,log=s.expedition;
@@ -394,6 +412,8 @@ export const pveModule: GameModule = {
     // opening wave the first time its world clock moves — including a match restored
     // from a snapshot taken before this module existed.
     api.on('time.advanced', (event, h) => {
+      const job = h.state.sortie;
+      if (job?.status === 'returning' && !h.state.fleets[job.carrier ?? '']) job.status = 'failed';
       const cfg = pveOf(h);
       if (!cfg) return; // not a PvE match — this module is inert here
       if (h.state.pve) return; // already seeded; waves ride the schedule from now on
@@ -430,6 +450,7 @@ export const pveModule: GameModule = {
         return;
       }
       pve.waveNumber += 1;
+      sortieWave(h.state, pve.waveNumber);
 
       // Only legacy saves can use the fallback rally point. A failed
       // incubation in a campaign must never fall back to a free fleet.

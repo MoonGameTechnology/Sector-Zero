@@ -16,6 +16,7 @@ import { esc } from './format';
 
 export interface MissionPanelHost {
   report?:()=>string;
+  signal?: () => string;
   root: HTMLElement;
   /** Missions of the current run (the same rows as the chip and the map marks). */
   rows: () => MissionRow[];
@@ -187,7 +188,8 @@ export function initMissionPanel(host: MissionPanelHost): MissionPanel {
 
   function render(rows: MissionRow[]): void {
     if (!open) return;
-    if (rows.length === 0) {
+    const signal = host.signal?.() ?? '';
+    if (rows.length === 0 && !signal) {
       toggle(false);
       return;
     }
@@ -195,7 +197,7 @@ export function initMissionPanel(host: MissionPanelHost): MissionPanel {
     const html = missionPanelHtml(
       rows,
       host.training(),
-      chain ? chapterChainHtml(chain, host.extractors?.() ?? []) : '',
+      (chain ? chapterChainHtml(chain, host.extractors?.() ?? []) : '') + signal,
       host.captiveLoaders?.() ?? [],
     )+(host.report?.()??'');
     if (html === lastHtml) return;

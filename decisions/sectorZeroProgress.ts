@@ -130,6 +130,8 @@ export interface SectorZeroProgress {
   objectivesDone: Record<string, string[]>;
   /** Главы, выигранные хоть раз (id карты): отметка «пройдена» на маршруте глав. */
   chaptersWon: string[];
+  /** Cleared chapter and replay condition, e.g. pve-2/scarcity. Cosmetic only. */
+  trialsWon?: string[];
   /** Стартовый пакет учебного полигона уже выдан (§14.7): пакет платится один раз на
    *  профиль, повтор обучения его не повторяет. Нет поля — ещё не выдан. */
   trainingRewarded?: true;
@@ -981,6 +983,8 @@ export function parseSectorZeroProgress(
       if (list.length > 0 && chapter !== '__proto__') fresh.objectivesDone[chapter] = list;
     }
     fresh.chaptersWon = strings(p.chaptersWon);
+    const trials = strings(p.trialsWon).filter(key => /^pve-[1-6]\/(scarcity|cadets)$/.test(key));
+    if (trials.length) fresh.trialsWon = [...new Set(trials)];
     if (p.trainingRewarded === true) fresh.trainingRewarded = true;
     fresh.comicsSeen = strings(p.comicsSeen).filter((id) => COMIC_ID.test(id));
     for (const [chapter, ids] of Object.entries(p.chapterScouted ?? {})) {
@@ -1244,6 +1248,9 @@ export function settleSectorZeroRun(
     runPayout(progress, state, state.pve, chapter, data, !!won);
   const bossHero = bossTask(state)?.hero;
   const firstWin = !!won && !!chapter.id && !progress.chaptersWon.includes(chapter.id);
+  const rule = state.sortie?.rule;
+  const trial = won && chapter.id && chapter.id === state.mapId && progress.chaptersWon.includes(chapter.id)
+    && (rule === 'scarcity' || rule === 'cadets') ? `${chapter.id}/${rule}` : null;
   // Дубли и чертежи (SZE-5.3): бросок от сида профиля, номера попытки и отпечатка итогового
   // мира (AUD-26) — повторный засчёт того же забега невозможен (проверка выше), перезагрузка
   // итог не перекатывает, а номер попытки удачу не выбирает.
@@ -1294,6 +1301,7 @@ export function settleSectorZeroRun(
       chapter.id && tasks.done.length > done.length
         ? { ...progress.objectivesDone, [chapter.id]: tasks.done }
         : progress.objectivesDone,
+    ...(trial ? { trialsWon: [...new Set([...(progress.trialsWon ?? []), trial])] } : {}),
     chaptersWon: firstWin ? [...progress.chaptersWon, chapter.id] : progress.chaptersWon,
     swarmCodex: data ? learnSwarm(progress.swarmCodex, state, 'p1', data) : progress.swarmCodex,
     chapterScouted: chapter.id

@@ -964,6 +964,38 @@ describe('досье Роя', () => {
     m.renderTopBar([]);
   });
 
+  it.each([false, true])('показывает и снимает сигнал Роя под туманом, ПК %s', async (desktop) => {
+    const { m, el, env, rec } = await boot({ desktop }, { folded: desktop });
+    env.s = pve(env.s);
+    env.s.pve!.npcPlayerId = 'p2';
+    env.s.players.p2!.faction = 'swarm';
+    env.s.fleets.enemy = fleet('enemy', 'p2', null, {
+      movement: { from: 'N', to: 'A', departedAt: env.s.time, arrivesAt: env.s.time + HOUR },
+      units: [{ unit: 'swarm_brood_mother', count: 1 }],
+    });
+    m.renderSwarmDossier(0);
+    const tab = el('swarm-tab');
+    const header = t('swarm.signal.incoming');
+    if (desktop) {
+      expect(el('swarm-dossier-badge').textContent).toContain(header);
+      el('swarm-dossier-fold').click();
+    } else {
+      expect(tab.attrs['aria-label']).toContain(header);
+      expect(tab.classList.contains('sd-alert')).toBe(true);
+      tab.click();
+    }
+    const body = el('swarm-dossier-body');
+    expect(body.innerHTML).toContain('data-jump="A"');
+    body.click(hit('[data-jump]', { dataset: { jump: 'A' } }));
+    expect(rec.jumps).toEqual(['A']);
+    expect(el('swarm-dossier').classList.contains('show')).toBe(desktop);
+    env.seen = false;
+    m.renderSwarmDossier(performance.now() + 1000);
+    expect(tab.classList.contains('sd-alert')).toBe(false);
+    if (!desktop) tab.click();
+    expect(body.innerHTML).not.toContain('sd-warning');
+  });
+
   it('смена матча прячет досье старого матча', async () => {
     const { m, el, env } = await boot();
     env.s = pve(env.s);

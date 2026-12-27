@@ -477,6 +477,11 @@ ${offlineStore ? '' : `<div id="dev-badge" data-i18n="dev-notice.badge"></div>
             <p id="sz-difficulty-about" aria-live="polite"><span id="sz-difficulty-what"></span> <span data-i18n="sector-zero.difficulty.same"></span></p>
             <p id="sz-difficulty-hint" hidden data-i18n="sector-zero.difficulty.hint"></p>
           </fieldset>
+          <fieldset id="sz-trials" class="sz-difficulty" hidden>
+            <legend data-i18n="sortie.trials"></legend>
+            <div class="sz-options"></div>
+            <p id="sz-trial-about" aria-live="polite"></p>
+          </fieldset>
           ${offlineStore ? `<details id="sz-data" class="sz-difficulty">
             <summary data-i18n="offline-store.data"></summary>
             <p data-i18n="offline-store.local"></p>

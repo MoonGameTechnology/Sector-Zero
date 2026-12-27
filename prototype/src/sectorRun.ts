@@ -24,6 +24,8 @@ import {
   trainingObjectives,
 } from '../../packages/client/src/gameData';
 import { extractionNeedMs, type GameState } from '../../packages/shared-core/src/index';
+import { installSortie } from '../../decisions/sortie';
+import { SORTIE_WAVE } from '../../packages/shared-core/src/util/sortie';
 import { chapterChain, type ChapterStep } from '../../decisions/chapterChain';
 import { bossMissionRow, missionRows, type MissionRow } from '../../decisions/missionView';
 import { runPauseStep, type RunPauseEvent } from '../../decisions/runPause';
@@ -557,6 +559,10 @@ function restorePortable(): boolean {
       sectorProgress,
       data,
     );
+    if (save.sortie) {
+      installSortie(world, save.sortie);
+      if (world.sortie?.status === 'open' && save.wave >= SORTIE_WAVE[world.sortie.kind]) world.sortie.status = 'failed';
+    }
     game.install(world, runAiSeats(world, 'p1', parseRunDifficulty(save.difficulty)), save.mode);
     game.step(); // засеять PvE: волна 0, следующая назначена
     const resumed = resumePortableRun(game.world(), save, game.me(), pve.boons ?? []);

@@ -16,7 +16,8 @@ import {
   setMatchTravelSpeed,
   setMatchVeteranPower,
 } from './protoKernel';
-import { buildBuilding, mergeFleet, moveFleet, buildUnit } from '../../decisions/actions';
+import { startFleetMerges } from '../../decisions/startFleets';
+import { buildBuilding, mergeFleet, moveFleet, buildUnit, splitFleet } from '../../decisions/actions';
 import { RUN_TRAVEL_SPEED } from '../../decisions/runTempo';
 function sample(departure: number) {
   const diff = 'weak',
@@ -75,7 +76,43 @@ function sample(departure: number) {
   };
 }
 describe('Chapter II via the player simulation, 10-minute decisions', () => {
+  it('can split the loaded sortie from the combined starting fleet in the game', () => {
+    setMatchMode(pveModeId(1));
+    setMatchPveBoss(false);
+    const start = prepareSectorZeroRun(
+      pveState(data, 1, 'weak'),
+      freshSectorZeroProgress(data, 'economy-probe'),
+      data,
+    );
+    const sim = createSoloSim(start, 'p1');
+    // Match the first tick and automatic merges in startPvEMatch.
+    sim.step(1, false, new Map(), new Set());
+    for (const { from, into } of startFleetMerges(sim.state(), 'p1'))
+      expect(sim.order(mergeFleet('p1', from, into)).error).toBeUndefined();
+    const flagship = 'sector-zero:flagship';
+    const wing = start.fleets.p1_1!;
+    const split = sim.order(splitFleet('p1', flagship, wing.units, wing.landing));
+    expect(split.error).toBeUndefined();
+    const event = split.events.find((e) => e.type === 'fleet.split');
+    const { to } = event!.payload as { to: string };
+    expect(sim.state().fleets[to]!.landing).toMatchObject([{ unit: 'militia', count: 1 }]);
+    expect(sim.order(moveFleet('p1', to, 'dust_reach')).error).toBeUndefined();
+    expect(sim.state().fleets[flagship]!.units).toContainEqual(
+      expect.objectContaining({ unit: 'cruiser', count: 2 }),
+    );
+  });
+
+  it('defending without a sortie still loses the last world', () => {
+    const run = sample(0);
+    expect(run.accepted || run.held).toBe(false);
+    expect(run.inf).toBeGreaterThan(0);
+    expect(run.result).toBe('pve-failed');
+    expect(run.summary?.report?.lostWorld).toBe('landing');
+  });
+
   it.each([
+    [8, 'pve-cleared'],
+    [16, 'pve-cleared'],
     [20, 'pve-cleared'],
     [24, 'pve-failed'],
   ] as const)('departure at hour %i', (departure, reason) => {

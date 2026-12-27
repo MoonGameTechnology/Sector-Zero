@@ -1,5 +1,7 @@
 /** Sector Zero's home screen. Rendering and DOM only; the host owns the run and
  * storage. Reading a save never resumes it, and replacing it is an explicit act. */
+import { TRIALS, type Trial } from '../../decisions/sortie';
+import { trialName, trialDetails } from './sortieView';
 import { currencyIcon, setCurrencyLabel } from './currencyIcons';
 import { t } from '../../localization/runtime';
 import { esc } from './format';
@@ -146,6 +148,7 @@ export interface SectorZeroMenuHooks {
     tasks: number;
     pool: number;
     cleared: boolean;
+    trials?: Trial[];
     /** Герой-награда главы (`heroRecruits.ts`): имя и пришёл ли он уже. Нет — у главы награды-героя нет. */
     hero?: { name: string; joined: boolean };
     /** Задачи следующего забега с наградой (`missionView.ts`) — названиями, а не числом. */
@@ -161,7 +164,7 @@ export interface SectorZeroMenuHooks {
   comicAlbum(): ComicAlbumRows;
   /** Показать открытый эпизод альбома; промис — когда игрок его закрыл. */
   playAlbum(id: string): Promise<void>;
-  start(): void;
+  start(trial: Trial): void;
   /** Учебный полигон «Протокол допуска» (§14) — не глава и не забег: свой мир, без профиля. */
   startTraining(): void;
   startDev?: () => void;
@@ -285,12 +288,33 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
   const lostNodes = [...el('sz-route').querySelectorAll<HTMLButtonElement>('[data-lost]')];
   /** Узел, который игрок сейчас разглядывает (закрытый); `null` — карточка выбранной главы. */
   let peek: number | null = null;
+  let trial: Trial = 'standard';
+  const trialBox = el<HTMLFieldSetElement>('sz-trials');
+  const trialButtons = TRIALS.map(rule => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.trial = rule;
+    button.addEventListener('click', () => {
+      trial = rule;
+      renderChapter();
+    });
+    trialBox.querySelector('.sz-options')!.append(button);
+    return { rule, button };
+  });
   function renderChapter(): void {
     const index = peek ?? current();
     const keys = peek === null ? CHAPTER_KEYS[index] : undefined;
     el('sz-chapter-name').textContent = keys ? t(keys.name) : t('sector-zero.mission.lost');
     el('sz-chapter-brief').textContent = keys ? t(keys.brief) : t('sector-zero.mission.lost.brief');
     const info = keys ? h.chapterInfo(index) : null;
+    trialBox.hidden = !info?.cleared;
+    trialBox.disabled = loading;
+    if (info && !info.cleared) trial = 'standard';
+    for (const { rule, button } of trialButtons) {
+      button.textContent = (info?.trials?.includes(rule) ? '✓ ' : '') + trialName(rule);
+      button.setAttribute('aria-pressed', String(rule === trial));
+    }
+    el('sz-trial-about').textContent = trialDetails(trial);
     el('sz-chapter-stats').textContent = info
       ? [
           t('sector-zero.chapter.waves', { n: info.waves }),
@@ -480,6 +504,7 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
   }
   async function open(): Promise<void> {
     const ownGeneration = ++generation;
+    trial = 'standard';
     h.root.style.display = 'flex';
     h.preparation.close();
     if (codexOpen()) closeCodex();
@@ -515,7 +540,7 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
     if (loading) return;
     if (!preview) {
       hide();
-      h.start();
+      h.start(trial);
       return;
     }
     actions.hidden = true;
@@ -588,7 +613,7 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
   el('sz-replace').addEventListener('click', () => {
     if (loading || confirmation.hidden) return;
     hide();
-    h.start();
+    h.start(trial);
   });
   continueButton.addEventListener('click', () => {
     if (loading || !preview) return;
@@ -605,6 +630,7 @@ export function initSectorZeroMenu(h: SectorZeroMenuHooks) {
     button.addEventListener('click', () => {
       if (loading) return;
       peek = null;
+      trial = 'standard';
       h.setMission(Number(button.dataset.mission ?? 0));
       render();
       openMap();

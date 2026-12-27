@@ -1,4 +1,3 @@
-import {fieldReport} from './fieldReport';
 /**
  * Экран итогов матча — исход, цифры и «что дальше» (REFM-20).
  *
@@ -16,6 +15,9 @@ import {fieldReport} from './fieldReport';
  * Форма REFM: разметка и подсчёт места чистые (`endScreenHtml`, `placementOf`), уход из
  * матча — дело хоста (сеть, туры, хаб), модуль только сообщает, что выбрал игрок.
  */
+import { sortieSummary } from './sortieView';
+import { defeatReportHtml, fieldReport } from './fieldReport';
+import type { LogEntry } from './eventLogView';
 import { currencyHtml, currencyIcon } from './currencyIcons';
 import { createMatchRewardsPanel, type MatchRewardsReader } from './metaMatchRewards';
 import { createMatchLikesPanel, httpMatchLikes, type MatchLikesClient } from './matchLikesPanel';
@@ -47,6 +49,8 @@ export interface MatchEnd {
   runReward?: number;
   /** Разбивка засчитанного забега Sector Zero (PVR-5.4). Нет — показывается одна сумма. */
   runSummary?: RunSummary;
+  /** Только текущая партия. Снимок видимого игроку журнала не входит в профиль. */
+  runEvents?: readonly LogEntry[];
   /** Итог учебного полигона (§14): без опыта, счёта и места; «ещё раз» — повтор полигона. */
   training?: boolean;
   /** Стартовый пакет полигона, выданный ЭТОЙ победой (§14.7). Нет — не победа или пакет
@@ -161,6 +165,9 @@ export function endScreenHtml(
     stat('troops', t('end.units'), mine?.units ?? 0) +
     (tally ? stat('lost', t('end.lost'), tally.lost) + stat('destroyed', t('end.destroyed'), tally.destroyed) : '') +
     `</ul></section>` +
+    (!view.net && end.runSummary && !end.won && !end.draw
+      ? defeatReportHtml(state, end.runEvents)
+      : '') +
     operationResultHtml(state, me) +
     rewardLine(end,state) +
     (view.rewardsHtml ?? '') +
@@ -323,7 +330,7 @@ export function runSummaryHtml(r: RunSummary,state?:GameState): string {
   return (
     `<div class="es-run"><ul>${rows}</ul>` +
     `<div class="es-total"><span>${t('sector-zero.end.total')}</span><b>${t('sector-zero.end.reward', { n: r.total })} · +${r.warrants} ${currencyIcon('warrants')}</b></div>` +
-    `${loot}${next}${fieldReport(r.report,true,state)}</div>`
+    `${loot}${next}${sortieSummary(state)}${fieldReport(r.report,true,state)}</div>`
   );
 }
 

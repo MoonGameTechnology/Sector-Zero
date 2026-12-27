@@ -680,3 +680,19 @@ body.sector-zero-home #top, body.sector-zero-home #speedbar, body.sector-zero-ho
 #sz-data { color:var(--sf-text); font-size:14px; line-height:1.55; }
 #sz-data summary { color:var(--sf-hi); cursor:pointer; padding:12px 0; min-height:44px; }
 #sz-data p { margin:0 0 12px; }
+
+/* Replay conditions stay below the chapter and difficulty controls. */
+#sz-trials[hidden] { display: none; }
+#sz-trials .sz-options { flex-wrap: wrap; }
+#sz-trials button { flex: 1 1 92px; min-width: 0; overflow-wrap: anywhere; }
+#sz-trial-about { margin: 8px 0 0; color: #b0c7ce; font-size: 13px; line-height: 1.5; }
+#missionpanel .mp-signal, .es-signal {
+  margin: 6px 0 10px; padding: 10px 12px; border-left: 2px solid #f1c979;
+  border-radius: 0 8px 8px 0; background: #d9973020; color: #ffe3a5;
+  font-size: var(--fs-caption); line-height: 1.45; overflow-wrap: anywhere;
+}
+#missionpanel .mp-signal.paid { border-color: #8ff5c8; background: #57cf9220; color: #8ff5c8; }
+#missionpanel .mp-signal small { display: block; color: #afc7ce; font-size: inherit; }
+#missionpanel .mp-signal p, .es-signal p { margin: 3px 0; color: #e5eff1; }
+#missionpanel .mp-signal .mp-row { display: flex; justify-content: space-between; min-height: 44px; margin: 6px 0; }
+#missionpanel .mp-signal em { display: block; font-style: normal; }

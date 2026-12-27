@@ -39,11 +39,14 @@
  * одного факта, которую запрещает рабочее соглашение.
  */
 
+import { parseSortie, type SortieSave } from './sortie';
+
 /** Версия формата. Чужая версия читается как «сохранения нет» — см. {@link parsePortableRun}. */
 export const PORTABLE_RUN_VERSION = 1;
 
-/** Забег в переносимом виде. Семь полей, из них три необязательных. */
+/** Забег в переносимом виде. Сигнал и испытание есть только в новых попытках. */
 export interface PortableRunSave {
+  sortie?: SortieSave;
   v: number;
   /** Режим, под которым забег вооружён (`data.modes` id) — он же выбирает карту. */
   mode: string;
@@ -63,6 +66,7 @@ export interface PortableRunSave {
 /** Минимум, который нужен описателю от состояния. Своя форма, а не импорт `GameState`:
  *  `decisions/` остаются чистыми, а тест не собирает мир целиком. */
 export interface RunFacts {
+  sortie?: SortieSave;
   mapId?: string;
   pve?: { waveNumber?: number };
   players?: Record<string, { technologies?: { completed?: string[] } } | undefined>;
@@ -89,6 +93,7 @@ export function describeRun(
   const wave = facts.pve?.waveNumber;
   return {
     v: PORTABLE_RUN_VERSION,
+    ...(facts.sortie ? { sortie: parseSortie(facts.sortie) } : {}),
     mode: meta.mode,
     difficulty: meta.difficulty,
     wave: Number.isSafeInteger(wave) && wave! > 0 ? wave! : 0,
@@ -134,6 +139,7 @@ export function parsePortableRun(raw: string | null | undefined): PortableRunSav
     : [];
   return {
     v: save.v,
+    ...(save.sortie ? { sortie: parseSortie(save.sortie) } : {}),
     mode: save.mode,
     difficulty: save.difficulty,
     wave: save.wave!,

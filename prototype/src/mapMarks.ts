@@ -12,6 +12,7 @@
  * задачи с цепочкой главы модуль получает хуками {@link initMapMarks}: они живут в
  * `main.ts`, и импорт оттуда был бы циклом. Рисовалки зовёт кадр `renderMap()`.
  */
+import { sortieGoal } from './sortieView';
 import { strokeAttackPath } from './attackPath';
 import { commanderFace } from './commanderPortrait';
 import { legEndT, roadAhead, type Fleet, type GameState } from '../../packages/shared-core/src/index';
@@ -99,6 +100,8 @@ export function drawMissionTargets(): void {
   if (!sectorRunActive) return;
   const chainAt = game.chain()?.find((st) => st.active)?.target;
   const ids = new Set([...game.missionRows().flatMap(r => r.targets), ...(chainAt ? [chainAt] : [])]);
+  const sideGoal = sortieGoal(s);
+  if (sideGoal) ids.add(sideGoal);
   if (ids.size === 0) return;
   cx.save();
   for (const id of ids) {
