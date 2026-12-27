@@ -52,6 +52,10 @@ jobs:
       - run: gradle -p mobile/rustore testDebugUnitTest assembleDebug
       - run: pnpm smoke:browser:install
       - run: node prototype/rustoretest.mjs mobile/rustore/build/outputs/apk/debug/SectorZeroRuStore-debug.apk
+      - name: Check the unsigned offline release and play its bundled game
+        run: |
+          gradle -p mobile/rustore -PofflineStore=true assembleRelease
+          node prototype/offlineStoreTest.mjs mobile/rustore/build/outputs/apk/release/SectorZeroRuStore-release-unsigned.apk
       - name: Compile the official Pay SDK and callback manifest with test-only placeholders
         env:
           RUSTORE_MODE: sandbox
@@ -76,3 +80,4 @@ jobs:
             adb shell svc wifi disable
             adb shell svc data disable
             gradle -p mobile/rustore connectedDebugAndroidTest
+            gradle -p mobile/rustore -PofflineStore=true connectedDebugAndroidTest

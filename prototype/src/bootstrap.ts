@@ -57,8 +57,17 @@ async function loadActiveLocale(): Promise<void> {
 
 document.body.classList.add('app-starting');
 preferPhonePortrait();
-document.addEventListener('submit', (e) => e.preventDefault());
+// Prevent navigation from regular forms. A native dialog submission only closes
+// the modal. Cancelling it leaves the whole game underneath inert.
+document.addEventListener('submit', (event) => {
+  if (!(event.target instanceof HTMLFormElement && event.target.method === 'dialog')) event.preventDefault();
+});
 installCollectionArt(document.documentElement.style);
+// The standalone store edition starts in the device language. Saved choices take precedence.
+if (document.getElementById('sz-data')) {
+  const language = platformLocale(navigator.language);
+  if (language) suggestLocale(language);
+}
 if (!__EXTERNAL_LOCALES__) labelStaticDom();
 
 /**

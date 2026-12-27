@@ -3,12 +3,14 @@ import { expect, it } from 'vitest';
 
 it('ships only Sector Zero entry points', () => {
   expect(readdirSync('prototype/dist').filter((f) => f.endsWith('.html')).sort()).toEqual([
-    'sector-zero-dev.html', 'sector-zero.html',
+    'sector-zero-dev.html', 'sector-zero-offline.html', 'sector-zero.html',
   ]);
-  for (const file of ['sector-zero-dev.html', 'sector-zero.html', 'yandex/index.html']) {
+  for (const file of ['sector-zero-dev.html', 'sector-zero-offline.html', 'sector-zero.html', 'yandex/index.html']) {
     const html = readFileSync(`prototype/dist/${file}`, 'utf8');
     expect(html).toContain('data-entry="sector-zero"');
     expect(html).toContain('Sector Zero');
+    expect(html.includes('id="sz-data"')).toBe(file === 'sector-zero-offline.html');
+    if (file === 'sector-zero-offline.html') expect(html).not.toContain('id="dev-notice"');
   }
 });
 

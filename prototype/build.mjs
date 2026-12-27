@@ -78,7 +78,7 @@ const matchTabs = () => `<div class="mtabs">
           <button class="mtab" type="button" data-tab="archived"><span data-i18n="welcome.browse.tab.archived"></span><i class="mcount"></i></button>
         </div>`;
 
-const page = (js, entry = 'sector-zero', external = false) => `<!doctype html>
+const page = (js, entry = 'sector-zero', external = false, offlineStore = false) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <style>html{background:#02080e}</style>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -86,12 +86,12 @@ const page = (js, entry = 'sector-zero', external = false) => `<!doctype html>
 <title>${entry === 'sector-zero' ? 'Sector Zero' : 'Averion: Galactic War'}</title>${external ? `${SDK_LOADER}\n<link rel="stylesheet" href="assets/app.css">` : `<style>${minifiedCss(allCss)}</style>`}</head>
 <body data-entry="${entry}" class="app-booting">
 ${startupScreens}
-<div id="dev-badge" data-i18n="dev-notice.badge"></div>
+${offlineStore ? '' : `<div id="dev-badge" data-i18n="dev-notice.badge"></div>
 <dialog id="dev-notice" aria-labelledby="dev-notice-title" aria-describedby="dev-notice-body">
   <h2 id="dev-notice-title" data-i18n="dev-notice.title"></h2>
   <p id="dev-notice-body" data-i18n="dev-notice.body"></p>
   <button id="dev-notice-ack" type="button" data-i18n="dev-notice.ack"></button>
-</dialog>
+</dialog>`}
 <canvas id="map" tabindex="-1"></canvas>
 <section id="comic" role="dialog" aria-modal="true" tabindex="-1" data-i18n-aria="sector-zero.comic.title">
   <button id="comic-skip" type="button" data-i18n="sector-zero.comic.skip"></button>
@@ -477,6 +477,12 @@ ${startupScreens}
             <p id="sz-difficulty-about" aria-live="polite"><span id="sz-difficulty-what"></span> <span data-i18n="sector-zero.difficulty.same"></span></p>
             <p id="sz-difficulty-hint" hidden data-i18n="sector-zero.difficulty.hint"></p>
           </fieldset>
+          ${offlineStore ? `<details id="sz-data" class="sz-difficulty">
+            <summary data-i18n="offline-store.data"></summary>
+            <p data-i18n="offline-store.local"></p>
+            <p data-i18n="offline-store.erase"></p>
+            <p data-i18n="offline-store.support"></p>
+          </details>` : ''}
         </div>
         <div id="sz-confirm" hidden role="group" aria-labelledby="sz-confirm-title">
           <h2 id="sz-confirm-title" data-i18n="sector-zero.confirm.title"></h2>
@@ -716,6 +722,7 @@ const playerJs = await bundle(true);
 writeFileSync('prototype/dist/sector-zero-dev.html', page(devJs));
 const sectorZeroHtml = stripDevMarkup(page(playerJs));
 writeFileSync('prototype/dist/sector-zero.html', sectorZeroHtml);
+writeFileSync('prototype/dist/sector-zero-offline.html', stripDevMarkup(page(playerJs, 'sector-zero', false, true)));
 console.log('wrote prototype/dist/sector-zero.html (' + (Buffer.byteLength(sectorZeroHtml) / 1024).toFixed(0) + ' KB)');
 const platformFiles = await bundlePlatform();
 mkdirSync('prototype/dist/yandex/assets', { recursive: true });

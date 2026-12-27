@@ -60,7 +60,7 @@ class GameActivity : Activity() {
                 return WebResourceResponse("text/plain","UTF-8",404,"Not Found", emptyMap(),null)
             }
         }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+        if (!BuildConfig.OFFLINE_STORE && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "SectorZeroStore", setOf(ORIGIN)) {
                 _, message, origin, main, reply ->
                 if (main && origin.toString().trimEnd('/') == ORIGIN && web.url == GAME &&

@@ -5322,4 +5322,8 @@ export const es: Record<string, string> = {
   "kit.bays": "Módulos para una nueva ranura",
   "kit.extra": "Incluye módulos",
   "kit.mix": "Proporción de naves pesadas al contacto — {a} %. Con una fragata más — {b} %.",
+  "offline-store.data": "Partidas y datos",
+  "offline-store.local": "El capítulo, el perfil, las recompensas, los ajustes y los eventos se guardan en este dispositivo. El juego no requiere cuenta ni envía estos datos al desarrollador. Sin anuncios ni pagos.",
+  "offline-store.erase": "Si borras los datos o desinstalas el juego, perderás el progreso. No hay recuperación en la nube.",
+  "offline-store.support": "Los contactos de soporte están en la ficha de RuStore. Tú decides qué información enviar.",
 };
