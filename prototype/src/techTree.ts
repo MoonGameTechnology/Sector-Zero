@@ -304,6 +304,8 @@ export function initTechTree(host: TechHost): {
   open: (focus?: string) => void;
   repaint: () => void;
   isOpen: () => boolean;
+  overlayOpen: () => boolean;
+  closeOverlay: () => void;
 } {
   let tab = 'space'; // активная вкладка-ветка
   let modalId: string | null = null; // открытое досье узла
@@ -392,6 +394,14 @@ export function initTechTree(host: TechHost): {
     repaint();
   }
 
+  // Досье узла и листы телефона взаимоисключающие. Закрываем их тем же
+  // способом и по кнопке, и по «Назад», оставляя открытой текущую ветку.
+  function closeOverlay(): void {
+    modalId = null;
+    sheet = null;
+    repaint();
+  }
+
   host.root().addEventListener('click', (e) => {
     const tg = e.target as HTMLElement;
     if (tg === host.root() || tg.classList.contains('tw-close')) {
@@ -399,11 +409,7 @@ export function initTechTree(host: TechHost): {
       host.root().classList.remove('show');
       return;
     }
-    if (tg.closest('[data-mclose]')) {
-      modalId = null;
-      repaint();
-      return;
-    }
+    if (tg.closest('[data-mclose]') || tg.closest('[data-sheetclose]')) return closeOverlay();
     // «Исследовать» есть и в окошке узла (.tt-mbtn), и в строке очереди (.tt-qgo) —
     // спрашиваем по САМОМУ приказу (data-go), а не по классу кнопки.
     const speed = tg.closest<HTMLElement>('[data-speedact]');
@@ -438,11 +444,6 @@ export function initTechTree(host: TechHost): {
     if (sh === 'queue' || sh === 'council') {
       sheet = sheet === sh ? null : sh;
       modalId = null;
-      repaint();
-      return;
-    }
-    if (tg.closest('[data-sheetclose]')) {
-      sheet = null;
       repaint();
       return;
     }
@@ -503,5 +504,7 @@ export function initTechTree(host: TechHost): {
     },
     repaint,
     isOpen: () => host.root().classList.contains('show'),
+    overlayOpen: () => (modalId !== null || sheet !== null) && host.root().classList.contains('show'),
+    closeOverlay,
   };
 }

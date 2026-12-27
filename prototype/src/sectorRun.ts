@@ -155,6 +155,7 @@ export let nextSectorDifficulty = parseRunDifficulty(readRaw('void.pveDifficulty
 export let nextSectorMission = pveMissionIndex(Number(readRaw('void.pveMission') ?? 0));
 export let runWrite = Promise.resolve();
 let clearedAttempt = 0;
+let trainingWinShown = false;
 /** Terminal journal still protects an award until the profile is durable. This is
  * separate from clearedAttempt, which also controls end-of-run scenes and analytics. */
 let protectedTerminalAttempt = 0;
@@ -211,9 +212,13 @@ export function beginAttempt(testing: boolean): void {
 
 /** Мир установлен — забег пошёл: глава, стенд разработчика или учебный полигон. */
 export function enterRun(kind: 'run' | 'dev' | 'training'): void {
-  setRunActive(true);
+  // Номер попытки уникален только внутри кампании. После сброса или смены
+  // профиля новая первая попытка не должна наследовать финал прежнего мира.
+  clearedAttempt = 0;
+  trainingWinShown = false;
   sectorDevActive = kind === 'dev';
   trainingActive = kind === 'training';
+  setRunActive(true);
 }
 
 /** Установка любой партии: флаги забега живут ровно один матч. */
@@ -343,7 +348,10 @@ export function tickRunSave(nowReal: number): void {
   if (sectorDevActive) return;
   const s = game.world();
   const ME = game.me();
-  if (isTraining() && s.match.status === 'ended' && s.match.winner === ME) game.trainingWon();
+  if (isTraining() && !trainingWinShown && s.match.status === 'ended' && s.match.winner === ME) {
+    trainingWinShown = true;
+    game.trainingWon();
+  }
   if (isSectorZeroRun() && s.match.status === 'ended') {
     if (sectorAttempt > 0 && clearedAttempt !== sectorAttempt) {
       const won = s.match.winner === ME || (s.match.winners ?? []).includes(ME);
@@ -382,9 +390,19 @@ export function tickRunSave(nowReal: number): void {
 export async function loadSavedRun(): Promise<RunPreview | null> {
   await progressWrite;
   await runWrite;
-  savedRun = parseSealedRunSave(await runSaveStore.load(), sectorProgress.seed);
-  // Persistence can be unavailable. A paused run still exists in this tab.
-  if (runInProgress() && !sectorDevActive) savedRun = currentRunSave();
+  // При недоступном хранилище мир на паузе всё ещё есть в этой вкладке.
+  const live = runInProgress() && !sectorDevActive ? currentRunSave() : null;
+  savedRun = live ?? parseSealedRunSave(await runSaveStore.load(), sectorProgress.seed);
+  savedPortable = null;
+  const portable = live ? null : parseSealedPortableRun(await portableRunStore.load(), sectorProgress.seed);
+  const attempt = savedRun?.sectorZeroAttempt;
+  const settled = attempt !== undefined && attempt <= sectorProgress.settledThrough;
+  // При замене экспедиции в хранилище мог поместиться только новый дескриптор.
+  // Старый мир уступает ему, кроме финала, награда за который ещё не записана.
+  if (
+    attempt !== undefined && portable?.attempt !== undefined && portable.attempt > attempt &&
+    (settled || (savedRun?.state as GameState)?.match?.status !== 'ended')
+  ) savedRun = null;
   if (
     savedRun &&
     savedRun.mode === pveModeId() &&
@@ -416,14 +434,18 @@ export async function loadSavedRun(): Promise<RunPreview | null> {
     savedPortable = null;
     return null;
   }
-  const full = sectorZeroRunPreview(savedRun, pveModeId() ?? '');
-  if (full) return full;
-  // Полного снимка нет или он не читается (игру обновили, форма мира сменилась) —
-  // карточка по дескриптору: тот же забег, та же волна, но мир соберётся заново.
-  savedPortable = parseSealedPortableRun(await portableRunStore.load(), sectorProgress.seed);
+  // Старый снимок до финала мог пережить сбой очистки. Такое «Продолжить»
+  // вернуло бы игрока в уже зачтённый бой без права на награду.
+  if (settled) savedRun = null;
   const mode = pveModeId() ?? '';
-  const known = pveMissionOfMap(savedPortable?.map) !== null;
-  return portableRunPreview(known ? savedPortable : null, mode, data.modes[mode]?.pve?.waves ?? 0);
+  const full = sectorZeroRunPreview(savedRun, mode);
+  if (full) return full;
+  // Без точного снимка мир соберётся заново по дескриптору той же попытки.
+  if (portable?.attempt !== undefined && portable.attempt <= sectorProgress.settledThrough) return null;
+  if (pveMissionOfMap(portable?.map) === null) return null;
+  const preview = portableRunPreview(portable, mode, data.modes[mode]?.pve?.waves ?? 0);
+  if (preview) savedPortable = portable;
+  return preview;
 }
 
 /** Хранимый для «Продолжить» забег забывается: меню перечитает журнал. */
@@ -440,7 +462,7 @@ export function forgetSavedRun(): void {
 export async function resetSectorZero(): Promise<void> {
   await progressWrite;
   await runWrite;
-  if (runInProgress()) setRunActive(false);
+  if (sectorRunActive) leaveRun();
   await runSaveStore.clear();
   await portableRunStore.clear();
   protectedTerminalAttempt = 0;
@@ -486,7 +508,7 @@ export function restoreRun(): boolean {
     return restorePortable();
   }
   pveDifficulty = parseRunDifficulty(save.difficulty);
-  setRunActive(true);
+  enterRun('run');
   sectorAttempt = save.sectorZeroAttempt ?? sectorProgress.nextAttempt;
   sectorMission = pveMissionIndex(save.sectorZeroMission ?? sectorMission);
   if (sectorProgress.nextAttempt <= sectorAttempt) {
@@ -550,8 +572,7 @@ function restorePortable(): boolean {
     return false;
   }
   pveDifficulty = parseRunDifficulty(save.difficulty);
-  setRunActive(true);
-  sectorDevActive = false;
+  enterRun('run');
   sectorAttempt = save.attempt ?? sectorProgress.nextAttempt;
   if (sectorProgress.nextAttempt <= sectorAttempt) {
     saveSectorProgress({ ...sectorProgress, nextAttempt: sectorAttempt + 1 });

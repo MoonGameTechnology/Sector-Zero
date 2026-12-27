@@ -170,7 +170,11 @@ export function hatch(state: GameState, data: GameData, wave: number, now: numbe
   const batch = c?.brood;
   if (!c || !batch || batch.wave !== wave) return;
   delete c.brood;
-  if (nursery(state, c) !== batch.site) return;
+  // Site preference only applies when paying. Recheck this site and its
+  // capacity, even if a different nursery has become preferable since then.
+  const site = state.planets[batch.site];
+  const pit = c.pits.includes(batch.site) && site?.owner === c.owner && alive(site, 'biomass_pit');
+  if (!pit && !(batch.site === c.heart && heartAlive(state, c))) return;
   const net = swarmNet(state, data, c.owner, now);
   const groups = Math.min(batch.groups, capacity(state, c, net, batch.site, batch.planned));
   if (groups === 0) return;

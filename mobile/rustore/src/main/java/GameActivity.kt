@@ -145,13 +145,13 @@ class GameActivity : Activity() {
         }
     }
     override fun onBackPressed() {
-        web.evaluateJavascript("document.querySelector('#sector-zero:not([hidden]) #sz-home:not([hidden])')?.offsetWidth > 0") {
-            if (it == "true") {
+        // A cancelled event means the game consumed Back. Never infer this
+        // from the visibility of the screen behind a dialog.
+        web.evaluateJavascript("window.dispatchEvent(new Event('sector-zero-back', {cancelable:true}))") {
+            if (it == "true" && foreground && !isFinishing && !isDestroyed) {
                 AlertDialog.Builder(this).setTitle(R.string.exit_title)
                     .setPositiveButton(R.string.exit) { _, _ -> finish() }
                     .setNegativeButton(R.string.stay, null).show()
-            } else {
-                web.evaluateJavascript("window.dispatchEvent(new Event('sector-zero-back'))", null)
             }
         }
     }

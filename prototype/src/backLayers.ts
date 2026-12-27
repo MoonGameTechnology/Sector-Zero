@@ -87,6 +87,9 @@ export const EXTRA_LAYERS: readonly string[] = [
   'defector-offer',
   'chat-diplomacy',
   'profile-award',
+  'module-detail', // диалог характеристик модуля в подготовке
+  'tech-overlay', // досье технологии или открытый лист очереди/совета
+  'locale-menu', // список языков добавляется прямо в body
   'chain',
   'aim',
   'rail',

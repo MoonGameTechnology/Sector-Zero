@@ -39,6 +39,13 @@ export function fuseFleets(h: HandlerContext, fromId: string, intoId: string, ow
   into.units = mergeStacks(into.units, from.units);
   into.landing = mergeStacks(into.landing ?? [], from.landing ?? []);
   inheritFleetClocks(h, into, from);
+  // A change of fleet id must not end the flagship's silent run or discard
+  // its group's orders. Keep the receiving group's explicit priority on conflict.
+  if (from.silentUntil !== undefined && from.silentUntil > h.ctx.now) {
+    into.silentUntil = Math.max(into.silentUntil ?? 0, from.silentUntil);
+  }
+  if (from.repairFocus) into.repairFocus ??= from.repairFocus;
+  if (from.shellPriority) into.shellPriority ??= from.shellPriority;
   // Both enabled modes survive, regardless of which fleet keeps its identity.
   // Keep one existing reload deadline: merging must neither restart the wait nor
   // create an immediate/second volley. Of two live clocks the LATER one stays: ships
