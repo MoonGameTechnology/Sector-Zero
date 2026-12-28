@@ -54,6 +54,14 @@ export function autoProbeKey(f: Fleet, now: number, hereOwner: string | null): s
   return `${Math.floor(now / HOUR)}|${f.orbit ?? ''}|${f.location ?? ''}|${hereOwner ?? ''}`;
 }
 
+/** The chosen difficulty belongs to the opponent. Field NPCs such as the
+ * chapter V ally retain their usual local controller, including on Continue. */
+export function localAiSeats(s: GameState, ai: ReadonlyMap<string, AiProfile>): Map<string, AiProfile> {
+  const local = new Map(ai);
+  for (const p of Object.values(s.players)) if (p.npc && p.ai) local.set(p.id, 'weak');
+  return local;
+}
+
 /** Что драйверы берут у клиента. Состоянием и путями приказов они не владеют. */
 export interface SoloHost {
   state(): GameState;
@@ -73,6 +81,8 @@ export interface SoloHost {
 }
 
 export interface SoloDrivers {
+  /** Stop when advancing the world opens a comic or the kernel cannot advance. */
+  step(target: number, advanceTo: (at: number) => boolean): void;
   /** Ход ИИ за кадр: одно планирование и порции построенного плана (зависимая пара
    *  приказов одной сущности — всегда в одной порции). */
   runAI(): void;
@@ -106,17 +116,29 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
    *  собраться в один кадр. */
   const AI_SLICES_PER_FRAME = 32;
 
+  function roster(): string[] {
+    const current = host.state();
+    // Непилотируемые обитатели карты не занимают очередь хода: появление/удаление
+    // такого NPC иначе сдвигает фазы всех ботов, хотя самому NPC ходить нечем.
+    // Кресла людей остаются в расписании для делегирования Хранителю; NPC — только
+    // при явном включении в контроллеры хоста.
+    const botSeats = host.aiSeats();
+    return Object.keys(current.players).filter((id) => !current.players[id]!.npc || botSeats.has(id));
+  }
+
+  const policyFor = (seat: string): string | null => {
+    if (host.state().players[seat]?.status !== 'active') return null;
+    const profile = host.aiSeats().get(seat);
+    if (profile) return `expand:${profile}`;
+    const posture =
+      seat === host.me() ? stewardActive(host.state(), seat, host.state().time) : null;
+    return posture ? `steward:${posture}` : null;
+  };
+
   function runAI(): void {
     const current = host.state();
     if (current.match.status === 'ended') return;
-    const policyFor = (seat: string): string | null => {
-      if (host.state().players[seat]?.status !== 'active') return null;
-      const profile = host.aiSeats().get(seat);
-      if (profile) return `expand:${profile}`;
-      const posture =
-        seat === host.me() ? stewardActive(host.state(), seat, host.state().time) : null;
-      return posture ? `steward:${posture}` : null;
-    };
+    const seats = roster();
     // Поза берётся из ТОЙ ЖЕ политики, по которой планировщик гейтит план, а не
     // выводится заново: `expand:<профиль>` → 'expand', `steward:<поза>` → поза. Иначе
     // план строится под одну позу, а проверка на устаревание идёт по другой.
@@ -134,12 +156,6 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
     // FPS мир идёт с той же быстротой»). Семантика просрочки не тронута: она защищает
     // от приказов, построенных под устаревший мир, — здесь лишь не даём ей срабатывать
     // из-за медленного устройства.
-    // Непилотируемые обитатели карты не занимают очередь хода: появление/удаление
-    // такого NPC иначе сдвигает фазы всех ботов, хотя самому NPC ходить нечем.
-    // Кресла людей остаются в расписании для делегирования Хранителю; NPC — только
-    // при явном включении в контроллеры хоста.
-    const botSeats = host.aiSeats();
-    const seats = Object.keys(current.players).filter((id) => !current.players[id]!.npc || botSeats.has(id));
     let planned = false;
     for (let slices = 0; slices < AI_SLICES_PER_FRAME; ) {
       const step = ai.step(current.time, seats, policyFor, planFor);
@@ -180,6 +196,10 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
     }
     for (const f of Object.values(s.fleets)) {
       if (f.location == null || f.movement || f.battleId) continue;
+      // A landing already has an order. Probing again caches E_FLEET_BUSY for
+      // the hour, denying a legal retry if a ship interrupts it and is killed
+      // in orbit. Whether a frame ran during the landing must not decide that.
+      if (f.assaultLanding && f.owner === s.pve?.npcPlayerId) continue;
       if (sentinels.has(f.id) || post(f) || isMineFleet(f, data)) continue;
       const mine = f.owner === host.me();
       // Чужие всегда давят цикл захвата; свой флот — только если игрок сам включил
@@ -285,14 +305,45 @@ export function initSoloDrivers(host: SoloHost): SoloDrivers {
     }
   }
 
+  /**
+   * A real frame can straddle a wave, fleet arrival or an AI seat's turn. Stop
+   * at that game instant before consuming the rest of the frame. In particular
+   * an order must not acquire its departure timestamp from the rendering FPS.
+   * Keep the ordinary single advance when nothing is due. Non-campaign hosts
+   * keep their existing per-frame behaviour.
+   */
+  function step(target: number, advanceTo: (at: number) => boolean): void {
+    for (;;) {
+      const current = host.state();
+      const now = current.time;
+      let at = target;
+      if (current.pve) {
+        const delay = ai.nextDelay(now, roster(), policyFor);
+        if (delay !== null && delay > 0) at = Math.min(at, now + delay);
+        const event = current.scheduled[0];
+        if (event && event.at > now) at = Math.min(at, event.at);
+      }
+      if (!advanceTo(at) || host.state().match.status === 'ended') return;
+      // Retreat before the next round and before the fleet's other orders.
+      driveAutoRetreat();
+      autoEngage();
+      checkFleetClashes();
+      driveChains();
+      runAI();
+      if (at >= target || host.state().time <= now) return;
+    }
+  }
+
   return {
+    step,
     runAI,
     autoEngage,
     checkFleetClashes,
     driveChains,
     driveAutoRetreat,
     reset: () => {
-      ai.reset(host.state().time);
+      const s = host.state();
+      ai.reset(s.time, s.pve ? s.startedAt ?? 0 : s.time);
       probed.clear();
       unclashed.clear();
     },

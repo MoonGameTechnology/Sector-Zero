@@ -2,6 +2,7 @@
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 const stepsPerHour = process.argv.includes('--ten-minutes') ? 6 : 1;
+const clock = process.argv.includes('--campaign-clock') ? 'campaign' : 'historical';
 const baseline = process.argv.indexOf('--maps-from');
 const ref = baseline >= 0 ? process.argv[baseline + 1] : null;
 if (baseline >= 0 && !ref) throw new Error('--maps-from requires a Git revision');
@@ -36,5 +37,5 @@ const { measureRunEconomy } = await import(
 for (let mission = 0; mission < 6; mission++)
   for (const difficulty of ['weak', 'strong']) {
     for (const policy of ['idle', 'industry', 'defense', 'fleet'])
-      console.log(JSON.stringify(measureRunEconomy(mission, difficulty, policy, true, undefined, stepsPerHour)));
+      console.log(JSON.stringify(measureRunEconomy(mission, difficulty, policy, true, undefined, stepsPerHour, clock)));
   }

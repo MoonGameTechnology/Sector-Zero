@@ -3568,6 +3568,7 @@ export const ja: Record<string, string> = {
   'threat.contact': '◆ 新規レーダー接触 ({size}) · {at}',
   'threat.contact-air': '▲ 航空機をレーダー検知 ({size}) · {at}',
   'threat.here': '⚠ {node}: 敵がここにいます！',
+  'threat.approach': '敵接近中',
   'threat.incoming': '⚠ {node}: 敵が接近中、{dur}後に到着',
 
   // --- yard — «Верфь»: корпус и модули, конструктор дивизий, стоимость и заказ.

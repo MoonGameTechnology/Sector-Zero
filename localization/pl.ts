@@ -3011,6 +3011,7 @@ export const pl: Record<string, string> = {
   'tgt.wait': '⏱{n}godz.',
   'threat.contact': '◆ nowy kontakt radarowy ({size}) · {at}',
   'threat.here': '⚠ {node}: wróg na miejscu!',
+  'threat.approach': 'Wróg nadlatuje',
   'threat.incoming': '⚠ {node}: wróg zbliża się, dolot za {dur}',
   'yard.again': 'Tak jak poprzednio',
   'yard.arsenal.note':

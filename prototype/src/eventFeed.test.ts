@@ -194,6 +194,9 @@ interface FakeNode {
   className: string;
   textContent: string;
   classes: Set<string>;
+  dataset: Record<string, string>;
+  append(...items: (string | FakeNode)[]): void;
+  querySelectorAll(selector: string): FakeNode[];
   classList: { add(c: string): void };
   addEventListener(type: string, fn: () => void): void;
   click(): void;
@@ -205,8 +208,17 @@ function stubToasts() {
   const kids: FakeNode[] = [];
   const node = (className = ''): FakeNode => {
     const on: Array<() => void> = [];
+    const children: FakeNode[] = [];
     const n: FakeNode = {
       className,
+      dataset: {},
+      append: (...items) => {
+        for (const item of items) {
+          if (typeof item === 'string') n.textContent += item;
+          else children.push(item);
+        }
+      },
+      querySelectorAll: selector => children.filter(child => '.' + child.className === selector),
       textContent: '',
       classes: new Set(),
       classList: { add: (c) => void n.classes.add(c) },
@@ -222,7 +234,9 @@ function stubToasts() {
   const isToast = (n: FakeNode) => n.className.split(' ').includes('toast');
   const host = {
     appendChild: (n: FakeNode) => void kids.push(n),
-    querySelectorAll: () => kids.filter(isToast),
+    querySelectorAll: (selector: string) => selector === '.combat-alert'
+      ? kids.filter(kid => kid.classes.has('combat-alert'))
+      : kids.filter(isToast),
     querySelector: () => kids.find(isToast) ?? null,
   };
   const warning = node('save-warning');
@@ -269,6 +283,113 @@ describe('REFM-230 — строка ленты', () => {
   });
 });
 
+async function combatScenario(fogEnabled = true) {
+  const page = stubToasts();
+  const { feed, fog, env, format, lines } = await boot({ fog: fogEnabled });
+  const { refreshCombatToasts } = await import('./toastStack');
+  const { initWorldQueries } = await import('./worldQueries');
+  initWorldQueries({
+    world: () => env.s, me: () => 'p1', note: feed.note, placeName: id => id,
+    playerOrder: () => false, buildingLocked: () => null,
+  });
+  format.setRunClock(() => true);
+  const s = env.s;
+  const start = (id: string, planetId: string, duration = 5_400_000) => {
+    const f = fleet(id, 'p2', planetId);
+    s.fleets[id] = f;
+    const doneAt = s.time + duration;
+    f.assaultLanding = { planetId, startAt: s.time, doneAt };
+    feed.handleEvents([ev('assault.landing', { owner: f.owner, fleetId: id, planetId, doneAt })]);
+    return f;
+  };
+  return {
+    ...page, s, env, feed, lines, start, fog,
+    tick: () => refreshCombatToasts(s, 'p1'),
+    timers: () => page.toasts().flatMap(n => n.querySelectorAll('.pn-timer')),
+  };
+}
+
+describe('Боевые предупреждения над картой', () => {
+  it('подлёт прерывается при смене курса и не выдаёт новый маршрут', async () => {
+    const { feed, s, tick, timers, lines, toasts } = await combatScenario(false);
+    const f = fleet('G', 'p2', 'N');
+    f.location = null;
+    const doneAt = s.time + 3_600_000;
+    f.movement = { from: 'N', to: 'A', departedAt: s.time, arrivesAt: doneAt };
+    s.fleets.G = f;
+    const msg = t('threat.incoming', { node: 'A', dur: '0:24' });
+    feed.note(msg, 'A', {
+      alert: { kind: 'incoming', fleetId: f.id, owner: f.owner, planetId: 'A', doneAt },
+    });
+    expect(timers()[0]?.textContent).toBe('0:24');
+    s.time += 450_000;
+    tick();
+    expect(timers()[0]?.textContent).toBe('0:21');
+    f.movement.to = 'E';
+    tick();
+    expect(toasts()).toHaveLength(0);
+    expect(lines()).toEqual([msg]);
+  });
+
+  it('считает по игровым часам, сохраняя исходную запись и цель нажатия', async () => {
+    const { start, timers, tick, toasts, env, s, lines, feed } = await combatScenario();
+    start('G', 'A');
+    const initial = lines();
+    expect(initial[0]).toContain('0:36');
+    const timer = timers()[0]!;
+    expect(timer.textContent).toBe('0:36');
+    env.clock += 1000; // на паузе идёт только реальное время
+    tick();
+    expect(timer.textContent).toBe('0:36');
+    s.time += 300_000;
+    tick();
+    expect(timer.textContent).toBe('0:34');
+    s.time += 1_200_000;
+    tick();
+    expect(timer.textContent).toBe('0:26');
+    expect(lines()).toEqual(initial);
+    expect(feed.eventLog[0]?.text).toBe(initial[0]);
+    toasts()[0]!.click();
+    tick();
+    expect(env.jumps).toEqual(['A']);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('отслеживает каждую высадку по флоту и сроку, не затрагивая другие события', async () => {
+    const { start, timers, tick, feed, s, toasts } = await combatScenario();
+    const first = start('G', 'A');
+    start('H', 'A', 3_600_000);
+    feed.note('другое событие');
+    expect(timers().map(n => n.textContent)).toEqual(['0:36', '0:24']);
+    delete first.assaultLanding;
+    tick();
+    expect(timers().map(n => n.textContent)).toEqual(['0:24']);
+    s.time += 3_600_000;
+    tick();
+    expect(toasts().map(n => n.textContent)).toEqual(['другое событие']);
+    start('J', 'A', 0); // в этом же шаге уже истёк срок
+    expect(timers()).toHaveLength(0);
+  });
+
+  it('скрытые высадки не анонсирует и убирает таймер при потере видимости', async () => {
+    const { start, lines, tick, toasts, s, fog } = await combatScenario();
+    start('F', 'E');
+    expect(lines()).toHaveLength(0);
+    expect(toasts()).toHaveLength(0);
+    start('G', 'A');
+    expect(toasts()).toHaveLength(1);
+    s.planets.A!.owner = 'p3';
+    s.fleets.F1!.location = 'E';
+    fog.forgetVision();
+    fog.refreshVision();
+    expect(fog.known('A')).toBe(false);
+    tick();
+    expect(toasts()).toHaveLength(0);
+    tick();
+    expect(toasts()).toHaveLength(0);
+  });
+});
+
 describe('REFM-230 — тост', () => {
   it('с якорем зовёт перейти и по нажатию переносит камеру; без якоря — только закрывается', async () => {
     const page = stubToasts();
@@ -290,6 +411,26 @@ describe('REFM-230 — тост', () => {
     for (const m of ['1', '2', '3', '4']) feed.note(m);
     expect(page.toasts().map((n) => n.textContent)).toEqual(['2', '3', '4']);
     expect(page.kids[0]).toBe(page.warning);
+  });
+
+  it('считает время стартовых уведомлений только после показа карты', async () => {
+    const page = stubToasts();
+    const { feed } = await boot();
+    const { deferMapNotices, revealMapNotices } = await import('./toastStack');
+    const { TOAST_LIFE_MS, TOAST_FADE_MS } = await import('./toastView');
+    deferMapNotices();
+    feed.note('первое');
+    feed.note('высадка');
+    vi.advanceTimersByTime(2 * TOAST_LIFE_MS);
+    expect(page.toasts()).toHaveLength(2);
+    page.toasts()[0]!.click();
+    revealMapNotices();
+    vi.advanceTimersByTime(TOAST_LIFE_MS - 1);
+    expect(page.toasts().map(n => n.textContent)).toEqual(['высадка']);
+    expect(page.toasts()[0]!.classes.has('out')).toBe(false);
+    revealMapNotices();
+    vi.advanceTimersByTime(1 + TOAST_FADE_MS);
+    expect(page.toasts()).toHaveLength(0);
   });
 
   it('тост гаснет по сроку жизни и уходит после затухания', async () => {

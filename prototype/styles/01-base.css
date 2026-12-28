@@ -427,6 +427,8 @@ body.mobile-ui #devline .dl-wave .dl-short{display:inline;}
   box-shadow:0 0 14px rgba(40,200,210,.14);animation:toast-in .18s ease-out;max-width:100%;
   overflow-wrap:anywhere;line-height:1.45;}
 #toasts .toast.jump{border-color:var(--cyan);}
+#toasts .toast.combat-alert{border-color:#ffc878;background:#271c14;color:#ffdc9e;}
+#toasts .combat-alert .pn-timer{white-space:nowrap;font-weight:800;color:#fff4d8;}
 /* PT-07: хранилище браузера не принимает записи. Плашка — первая в стопке тостов и не
    гаснет сама: её снимает удачная запись или ✕. */
 /* Ширина своя (max-content под потолком): стопка стоит от середины экрана, и без неё

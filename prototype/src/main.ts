@@ -182,6 +182,7 @@ import { fitTransform as camFitTransform } from '../../packages/client/src/camer
 import { buildLabel, currentBuild } from './updater';
 import { initApkUpdater } from './apkUpdate';
 import { measureViewport } from './viewport';
+import { deferMapNotices, revealMapNotices } from './toastStack';
 import { hideMapLoading, initMapLoading, leaveLoadingMap, mapPreparation, needMapPreparation, prepareEnteringMap } from './mapLoading';
 import { forgetBorderLayer, initBorderLayer } from './borderLayer';
 import { drawAbilityRings, drawCombatRanges, drawSelectionBox, drawCorridors, drawFleetRoutes, drawPatrolRings, drawRallyPoint, drawSeenAircraft, drawStrikeTrails, drawSwarmNet, initMapOverlays } from './mapOverlays';
@@ -201,7 +202,7 @@ import { mapRestsAt, wakeOnInput } from './mapRest';
 import { skinIcon } from './holographicIcons';
 import type { PingMarkerKind } from '../../decisions/pingKind';
 import { initPingUi } from './pingUi';
-import { initSoloDrivers } from './soloDrivers';
+import { initSoloDrivers, localAiSeats } from './soloDrivers';
 import { initMatchEnd } from './matchEnd';
 import { catalogPortraitHtml } from './shipArt';
 import { isWingUnit } from './planetSummary';
@@ -1576,6 +1577,7 @@ initMapLoading({
   viewport: () => `${VW}:${VH}:${DPR}:${holographicMapOn()}`,
   jobs: () => [...mapPreparationJobs(), { label: t('map-loading.ready'), run: prepareWorldArt }],
   failed: forgetMapBake,
+  revealed: revealMapNotices,
   leave: () => $('tomenu').click(), // the same intentional leave/solo pause as the HUD button
 });
 
@@ -2264,10 +2266,10 @@ initMatchLifecycle({
     installMapGeometry(s);
     syncPlayerNames(s);
     ME = 'p1';
-    AI_PLAYERS = new Map(ai);
-    for (const p of Object.values(s.players)) if (p.npc && p.ai) AI_PLAYERS.set(p.id, 'weak');
+    AI_PLAYERS = localAiSeats(s, ai);
   },
   resetScreen: () => {
+    deferMapNotices();
     pirateIntro.reset();
     solo.reset();
     worldMemo = null;
@@ -3660,19 +3662,14 @@ function frame(nowReal: number, nativeGap: number) {
     // Время растёт от РЕАЛЬНОГО, помноженного на скорость: при просадке FPS мир идёт
     // с той же быстротой, а не медленнее (правило 3).
     const target = advanceTarget(s.time, dt, speed, HOUR);
-    apply(advance(s, target));
-    // Прибытие к Эхо — до исполнения следующего приказа цепочки (наземного штурма).
-    // Очередь становится busy сразу, ещё до открытия картинки в микрозадаче.
-    playTaskComic(runMissionRows(), runChain());
-    // RETR-2 ПЕРВЫМ среди драйверов: смысл приказа — выйти из боя до следующего
-    // раунда, а не после того, как флот отработает остальные намерения.
-    if (!comicQueue.isBusy()) {
-      solo.driveAutoRetreat();
-      solo.autoEngage();
-      solo.checkFleetClashes();
-      solo.driveChains(); // CC-1: продвинуть цепочки приказов (ждать → курс → штурм/обстрел)
-      solo.runAI();
-    }
+    solo.step(target, (at) => {
+      const next = advance(s, at);
+      apply(next);
+      // Прибытие к Эхо — до исполнения следующего приказа цепочки (наземного штурма).
+      // Очередь становится busy сразу, ещё до открытия картинки в микрозадаче.
+      playTaskComic(runMissionRows(), runChain());
+      return !next.error && !comicQueue.isBusy();
+    });
   }
   // ORD-2: отложенного ШТУРМА у клиента больше нет вовсе — он уехал в ядро цепочкой
   // «дойти → штурмовать», и её гоняют оба хоста (сервер и соло-драйвер). Поэтому

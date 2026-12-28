@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -12,7 +13,17 @@ import java.util.concurrent.TimeUnit
 /** Exercise the launch intent, actual WebViewAssetLoader and origin-restricted AndroidX port.
  * The runner disables networking before installing this preview. No SDK callbacks are injected. */
 class PlayerTest {
-    @Test fun offlineCampaignAndShop() {
+    @Test fun offlineCampaignAndShop() = play()
+
+    // The host runs both halves separately. A force-stop kills the instrumentation too.
+    @Test fun offlineLoadAndRestore() {
+        val phase = InstrumentationRegistry.getArguments().getString("soakPhase")
+        assumeTrue(phase != null)
+        check(BuildConfig.OFFLINE_STORE)
+        play(checkNotNull(phase))
+    }
+
+    private fun play(phase: String? = null) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val launch = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
@@ -51,6 +62,10 @@ class PlayerTest {
                 check(evaluate("window.dispatchEvent(new Event('sector-zero-back', {cancelable:true}))") == "true")
             }
             waitFor("document.querySelector('#sz-home')?.offsetWidth && !document.body.classList.contains('app-starting')")
+            if (phase != null) {
+                exerciseLoad(player, phase, ::evaluate, ::waitFor, ::tap)
+                return
+            }
             atRoot()
             tap("#sz-settings")
             waitFor("document.querySelector('#settings.show')")

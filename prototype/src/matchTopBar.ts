@@ -72,6 +72,7 @@ import { atLimit, callsign, liveStanding, standingShown, topSignature } from './
 import { stewFmtDur } from './stewardScreen';
 import { swarmDossierBadge, swarmDossierHtml } from './swarmDossier';
 import { threatAlerts, threatScanDue, threatsHeard, type ThreatSighting } from './threatAlerts';
+import { refreshCombatToasts } from './toastStack';
 import { DAY, HOUR } from './time';
 
 declare const __PLAYER_BUILD__: boolean;
@@ -234,6 +235,7 @@ export function renderSwarmDossier(now = performance.now()): void {
   // the roster and its HTML when open, and never scan on every frame.
   if (now - lastSwarmDossierRefresh < SWARM_DOSSIER_REFRESH_MS) return;
   lastSwarmDossierRefresh = now;
+  refreshCombatToasts(s, ME);
   const warnings = game.inMatch() && s.pve ? swarmWarnings(s, ME, data, fleetSeen, known) : [];
   const headline = warnings[0] ? warningHeadline(warnings[0], game.placeName) : '';
   const tabLabel = [t('swarm.intel.title'), headline].filter(Boolean).join(' · ');
@@ -597,12 +599,26 @@ export function updateThreatAlerts(): void {
     }
   }
   for (const a of threatAlerts(sightings, s.time, threatMemory)) {
-    note(
-      a.left === null
-        ? t('threat.here', { node: game.placeName(a.node) })
-        : t('threat.incoming', { node: game.placeName(a.node), dur: stewFmtDur(a.left) }),
-      a.node,
-    );
+    const node = game.placeName(a.node);
+    if (a.left === null) {
+      note(t('threat.here', { node }), a.node);
+      continue;
+    }
+    const f = s.fleets[a.fleetId];
+    const leg = f?.movement;
+    // The scan also reports estimated multi-hop journeys and lane stops.
+    // Only the observed leg terminating at this world has an exact deadline.
+    const msg = t('threat.incoming', { node, dur: stewFmtDur(a.left) });
+    if (f && leg?.to === a.node && (leg.endT ?? 1) >= 1 && leg.arrivesAt === s.time + a.left) {
+      note(msg, a.node, {
+        alert: {
+          kind: 'incoming', fleetId: a.fleetId, planetId: a.node,
+          owner: f.owner, doneAt: leg.arrivesAt,
+        },
+      });
+    } else {
+      note(msg, a.node, { compact: `⚠ ${node} · ${t('threat.approach')}` });
+    }
   }
   // Глава VI (PVR-8.4, §8.7): союзник докладывает наблюдаемую угрозу месту эвакуации —
   // видимый курс главных сил к найденным докам, один раз на флот (`refugeThreat.ts`). Чип

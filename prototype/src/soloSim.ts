@@ -73,16 +73,14 @@ export function createSoloSim(start: GameState, me: string): SoloSim {
       assault = autoAssault;
       events = [];
       driverOrders = [];
-      const out = advance(s, target);
-      s = out.state;
-      events.push(...out.events);
-      if (withDrivers) {
-        drivers.driveAutoRetreat();
-        drivers.autoEngage();
-        drivers.checkFleetClashes();
-        drivers.driveChains();
-        drivers.runAI();
-      }
+      const advanceTo = (at: number) => {
+        const out = advance(s, at);
+        s = out.state;
+        events.push(...out.events);
+        return !out.error;
+      };
+      if (withDrivers) drivers.step(target, advanceTo);
+      else advanceTo(target);
       return { events, driverOrders };
     },
     order(action) {

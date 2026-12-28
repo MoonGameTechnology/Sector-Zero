@@ -94,7 +94,7 @@ import { counterLine, spyRepaint } from './spyLog';
 import { spyDeed } from '../../decisions/spyDeed';
 import { squadronCallsignOf } from './squadronPanel';
 import { stewardMine } from './stewardLog';
-import { clearEventNotices, queueNotice, toast } from './toastStack';
+import { clearEventNotices, combatToast, queueNotice, toast, type CombatNotice } from './toastStack';
 import { deathCount, lossOwner, recordLoss, tallyDeath } from './warTally';
 import { timeLeft } from './worldQueries';
 
@@ -212,7 +212,11 @@ let lastNoteAtMs = 0;
 /** Append a line to the session log (bounded). Patches the feed if it's on screen.
  *  `quiet` — только журнал, без всплывашки: разведка пишет строку на каждую новую цель,
  *  и тосты поверх карты засыпали бы её как раз тогда, когда флот идёт в чужие земли. */
-export function note(msg: string, at?: string, opts?: { quiet?: boolean }) {
+export function note(
+  msg: string,
+  at?: string,
+  opts?: { quiet?: boolean; alert?: CombatNotice; compact?: string },
+) {
   // Защита от повторов и пределы лент — `noteLog.ts` (REFM-101): повтор глушится по
   // РЕАЛЬНОМУ времени, а запись хранит ИГРОВОЕ: окно называет день у первой записи дня, а у
   // остальных — время суток (UIX-5.3, UIX-10.9).
@@ -222,7 +226,10 @@ export function note(msg: string, at?: string, opts?: { quiet?: boolean }) {
   lastNoteAtMs = nowMs;
   const time = game.world().time;
   matchJournal.record(at ? { time, msg, at } : { time, msg });
-  if (!opts?.quiet) toast(msg, at);
+  if (opts?.quiet) return;
+  if (opts?.alert)
+    combatToast(game.world(), game.me(), opts.alert, game.placeName(opts.alert.planetId));
+  else toast(opts?.compact ?? msg, at);
 }
 
 export { aimHint, dropAimHint, toast } from './toastStack';
@@ -851,18 +858,27 @@ export function handleEvents(events: DomainEvent[]) {
           p.planetId as string,
         );
         break;
-      case 'assault.landing':
+      case 'assault.landing': {
         // MSB-9: высадка идёт полтора часа, и прилёт врага её срывает — защитнику нужно
         // узнать о ней сразу, иначе ответить нечем. Видна всем, кто видит мир.
         if (!admits('assault.landing', p)) break;
+        const landing: CombatNotice = {
+          kind: 'landing',
+          fleetId: p.fleetId as string,
+          planetId: p.planetId as string,
+          owner: p.owner as string,
+          doneAt: p.doneAt as number,
+        };
         note(
           t('log.assault.landing', {
-            at: game.placeName(p.planetId as string),
-            t: timeLeft(p.doneAt as number),
+            at: game.placeName(landing.planetId),
+            t: timeLeft(landing.doneAt),
           }),
-          p.planetId as string,
+          landing.planetId,
+          { alert: landing },
         );
         break;
+      }
       case 'assault.interrupted':
         if (!admits('assault.interrupted', p)) break;
         note(

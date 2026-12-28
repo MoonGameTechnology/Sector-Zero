@@ -79,5 +79,7 @@ jobs:
           script: |
             adb shell svc wifi disable
             adb shell svc data disable
+            gradle -p mobile/rustore -PofflineStore=true assembleDebug assembleDebugAndroidTest
+            node mobile/rustore/soak.mjs 300
             gradle -p mobile/rustore connectedDebugAndroidTest
             gradle -p mobile/rustore -PofflineStore=true connectedDebugAndroidTest

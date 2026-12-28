@@ -3568,6 +3568,7 @@ export const ko: Record<string, string> = {
   'threat.contact': '◆ 새 레이더 접촉 ({size}) · {at}',
   'threat.contact-air': '▲ 레이더상 항공기 ({size}) · {at}',
   'threat.here': '⚠ {node}: 적이 여기 있어요!',
+  'threat.approach': '적 접근 중',
   'threat.incoming': '⚠ {node}: 적이 접근 중, {dur} 후 도착해요',
 
   // --- yard — «Верфь»: корпус и модули, конструктор дивизий, стоимость и заказ.
