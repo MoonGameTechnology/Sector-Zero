@@ -139,7 +139,7 @@ function drawEngageForecast(foe: Fleet, x: number, y: number): void {
   });
   if (mine.length === 0 || sumUnits(foe.units) <= 0) return;
   const hostile = battleHostility(s);
-  const card = battleForecast(engageRoster(s, ME, mine, foe, data, hostile, fleetCombatOrdersEnabled()), data, hostile);
+  const card = battleForecast(engageRoster(s, ME, mine, foe, data, hostile, fleetCombatOrdersEnabled(), fleetSeen), data, hostile);
   if (!card) return;
   const ink = card.tone === 'positive' ? LOCK : card.tone === 'negative' ? HOSTILE : R_ARTY;
   cx.save();
@@ -276,16 +276,9 @@ export function drawCastAim(): void {
   cx.restore();
 }
 
-/** Закрытое небо карты (`closedSky.ts`): над звездой, чёрной дырой и их кольцом авиация не
- *  летает. Мозаика за матч не меняется, а мир — новый объект на каждом тике, поэтому ответ
- *  помнится на карту и число провинций, а не на кадр: сборка обходит все пары провинций. */
-let skyMemo: { key: string; sky: ClosedSky } | null = null;
+// closedSky keys its cache by geometry and terrain, including newly discovered hazards.
 export function mapSky(s: GameState): ClosedSky {
-  const key = s.mapId === undefined ? '' : `${s.mapId}|${Object.keys(s.planets).length}`;
-  if (key && skyMemo?.key === key) return skyMemo.sky;
-  const sky = closedSky(s, data);
-  if (key) skyMemo = { key, sky };
-  return sky;
+  return closedSky(s, data);
 }
 
 /**

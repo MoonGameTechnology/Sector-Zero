@@ -153,6 +153,7 @@ describe('SHU-6.7 — круг висящего патруля', () => {
       source: { kind: 'patrol', id: 'strike:1' },
       x: 300,
       y: 0,
+      direct: 0,
       identify: 30,
       signature: 60,
     });
@@ -185,6 +186,22 @@ describe('SHU-6.7 — круг висящего патруля', () => {
     s.fleets.ring = cruiser('ring', { location: 'G' });
     expect(isVisibleTo(s, 'p1', { fleetId: 'ring' }, data)).toBe(false);
     expect(radarSignatures(s, 'p1', data)).toEqual([{ location: 'G', size: 'S' }]);
+  });
+
+  it('patrol radar sees a blind veil without identifying the world or its fleet', () => {
+    const s = world([patrolOf()]);
+    const k = s.planets.K!;
+    k.kind = 'blind_veil';
+    s.fleets.hidden = cruiser('hidden', { location: 'K' });
+    for (const y of [-20, 0]) {
+      k.position.y = y;
+      const view = visibleState(s, 'p1', data);
+      expect(sensorCoverage(s, 'p1', data).radar.has('K')).toBe(true);
+      expect(view.planets.K?.owner).toBeNull();
+      expect(view.fleets.hidden).toBeUndefined();
+      expect(view.signatures.some(c => c.location === 'K')).toBe(false);
+      expect(sensorCoverage(s, 'p1', data).identify.has('K')).toBe(false);
+    }
   });
 
   it('ЧУЖОЙ ФЛОТ В КРУГЕ ОПОЗНАН — даже на линии вдали от миров; вне круга — нет', () => {
@@ -272,4 +289,18 @@ describe('SHU-6.7 — приёмка через ядро', () => {
     expect(visibleState(home, 'p1', data).fleets.road).toBeUndefined();
     expect(visibleState(home, 'p1', data).remembered).toContain('K');
   });
+});
+
+it.each(['patrol', 'out', 'back'] as const)('blind veil blocks radar identification on %s', leg => {
+  const foe = { ...patrolOf(leg, 'p2'), id: 'strike:2', to: { x: leg === 'patrol' ? 300 : 370, y: -20 },
+    base: { kind: 'planet' as const, id: 'F' } };
+  const s = world([patrolOf(), foe]);
+  s.time = 5 * H;
+  Object.assign(s.planets.K!, { kind: 'blind_veil', owner: null });
+  Object.assign(s.planets.F!, { owner: 'p2', kind: 'planet', position: { x: 230, y: -20 } });
+  s.fleets = {};
+  const v = visibleState(s, 'p1', data);
+  expect(v.seenPatrols ?? []).toHaveLength(0);
+  expect(v.seenSorties ?? []).toHaveLength(0);
+  expect(v.signatures).toEqual([]);
 });

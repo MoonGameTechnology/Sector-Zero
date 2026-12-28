@@ -4789,6 +4789,8 @@ export const es: Record<string, string> = {
   'side.world.hold.set': '🚩 Marcar como punto de retención',
   'side.world.make-capital': '★ Nombrar capital',
   'side.world.output': 'Producción base',
+  'side.world.veil': 'La nebulosa oculta las naves al radar. Siguen siendo visibles de cerca.',
+  'side.world.lens': 'El alcance del radar de las naves inmóviles aumenta un 50 % en las tormentas de iones.',
   'side.world.ping': '📍 Ping',
   'side.world.owner': '👤 {name}',
   'side.world.rally': 'Punto de reunión',

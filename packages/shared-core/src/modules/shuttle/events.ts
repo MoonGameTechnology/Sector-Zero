@@ -42,7 +42,7 @@ import {
 import { dockHullRate, fleetHangarRepairRate } from '../../util/repair';
 import { fleetPositionAt } from '../../state/fleetPosition';
 import { forkSiteInBattle } from '../../state/forkSite';
-import { hangarUsed, squadronDurability, squadronReach, stacksSize, trimHangar } from '../../state/shuttle';
+import { fleetHangarCapacity, hangarUsed, squadronDurability, squadronReach, stacksSize, trimHangar } from '../../state/shuttle';
 import { closedSky, crossesClosedSky } from '../../state/closedSky';
 import { indexServiceSites, serviceSitesForFleet } from '../../state/fortress';
 import { isAllied } from '../../util/combat';
@@ -52,8 +52,11 @@ import { timeScaleOf } from '../../action/types';
 /** Полёт: прибытие, возобновление патруля, погоня, тик патруля, ракета в круге патруля. */
 export function registerFlightEvents(api: ModuleSetupApi): void {
   api.on('fleet.merged', (event, h) => {
-    const { from, into } = event.payload as { from: string; into: string };
+    const { from, into, owner } = event.payload as { from: string; into: string; owner: string };
     for (const strike of h.state.strikes ?? []) {
+      // Эскадра сохраняет и базу возврата, и занятые места в общем трюме.
+      if (strike.owner === owner && strike.base.kind === 'fleet' && strike.base.id === from)
+        strike.base.id = into;
       if (strike.leg === 'out' && strike.target.kind === 'fleet' && strike.target.id === from &&
           isVisibleTo({ ...h.state, time: h.ctx.now }, strike.owner, { fleetId: into }, h.ctx.data))
         strike.target.id = into;
@@ -315,7 +318,7 @@ export function registerBaseUpkeep(api: ModuleSetupApi): void {
         })),
       ...recordValues(h.state.fleets)
         .filter(withHangar)
-        .map((fleet) => fleetBase(fleet, h.state, h.ctx.data, h.ctx.now)),
+        .map((fleet) => fleetBase(fleet, h.state, h.ctx.data, h.ctx.now, fleetHangarCapacity(fleet, h.ctx.data))),
     ];
     for (const base of bases) {
       if (base.hangar.length === 0) continue;

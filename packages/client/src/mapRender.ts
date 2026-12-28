@@ -17,7 +17,7 @@ import { buildTerrainEnvironment, type TerrainEnvironment } from '../../../decis
 import { ambushOf } from '../../../decisions/forkAmbush';
 import { drawAmbushMark, drawForkMark } from './forkMark';
 import { effectiveStats, fleetPositionAt, isProvinceSite, isMineFleet, isMissileFleet, mosaicClip, type GameData, type GameState, type PlayerId } from '@void/shared-core';
-import { worldToScreen, fitTransform, inView, projection, type Cam, type Viewport, type Bounds } from './camera';
+import { worldToScreen, fitTransform, inView, maxScaleForBounds, projection, type Cam, type Viewport, type Bounds } from './camera';
 import { blitGlow, blitSphere, rgba } from './holoDraw';
 import { drawTerritory, type TerritorySeed } from './territory';
 import { theme } from './theme';
@@ -27,7 +27,7 @@ import { dominantUnit, glyphHalo, glyphScale, unitArchetype, unitShape, unitSize
 import { drawShipShape } from './shipShapes';
 import { drawMineShape } from './mineShape';
 import { drawMissile } from './ordnanceView';
-import { mapLod, mapSpacing, drawSchematicNode } from './mapLod';
+import { mapLod, mapSpacing, drawSchematicNode, shipZoom } from './mapLod';
 import { placePoly, TerritoryGeometryCache, type ShapeCell, type ShapePlacement, type TerritoryShape } from './territoryGeometry';
 import { drawTerrainEnvironment } from './terrainEnvironmentDraw';
 
@@ -296,6 +296,7 @@ export function renderMap(
 
   // Same holographic hulls and modifiers as the playable client. The caller supplies
   // its server-filtered state; this pass never reconstructs hidden fleet composition.
+  const hullZoom = shipZoom(cam.scale, maxScaleForBounds(bounds));
   for (const f of Object.values(state.fleets)) {
     const pt = fleetPositionAt(state, f, opts.now);
     if (!pt) continue;
@@ -343,7 +344,7 @@ export function renderMap(
     g.save();
     g.translate(c.x, c.y);
     g.strokeStyle = col;
-    const k = glyphScale(unitSizeClass(dom.def.stats.hp));
+    const k = glyphScale(unitSizeClass(dom.def.stats.hp)) * (shape === 'station' ? 1 : hullZoom);
     if (lod.detail > 0) {
       const stack = f.units.find((st) => st.unit === dom.unit && st.count > 0)!;
       if (glyphHalo(unitArchetype(dom.def), (effectiveStats(dom.def, stack, opts.data).shield ?? 0) > 0)) {

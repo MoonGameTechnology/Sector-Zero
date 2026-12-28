@@ -6,6 +6,17 @@ export const LOD_SPAN = 0.25;
 const REFERENCE_GAP = 64;
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 
+/** Use the closest half of each map's zoom range, independent of map dimensions. */
+export function closeZoom(zoom: number, maxZoom: number) {
+  const close = clamp01(2 * zoom / maxZoom - 1);
+  return { close, blend: close * close * (3 - 2 * close) };
+}
+
+/** A camera multiplier for mobile hulls only. Panel icons keep their base class size. */
+export function shipZoom(zoom: number, maxZoom: number): number {
+  return 1 + 0.18 * closeZoom(zoom, maxZoom).blend;
+}
+
 export function detailAt(scale: number): number {
   return clamp01((scale - LOD_FROM) / LOD_SPAN);
 }

@@ -45,6 +45,7 @@ export function engageRoster(
   data: GameData,
   hostile: Hostility,
   individualOrders = true,
+  visible: (fleet: Fleet) => boolean = () => true,
 ): ForecastSide[] {
   const sides: ForecastSide[] = [];
   const taken = new Set<string>();
@@ -67,7 +68,7 @@ export function engageRoster(
   if (fight) {
     for (const side of fight.sides) {
       const f = side.ref.kind === 'fleet' ? state.fleets[side.ref.fleetId] : undefined;
-      if (!f || !alive(f)) continue;
+      if (!f || !alive(f) || !visible(f)) continue;
       const ordered = individualOrders && selected.some(member => member.id === f.id);
       add(f, ordered || attacks(side) ? 'attacker' : 'defender', ordered || (side.stance ? attacks(side) : undefined));
     }
@@ -89,7 +90,7 @@ export function engageRoster(
     for (const id of Object.keys(state.fleets).sort()) {
       const f = state.fleets[id]!;
       if (taken.has(id) || f.location !== at || shipsEngaged(state, f)) continue;
-      if (!alive(f) || isMineFleet(f, data) || !hasEnemy(f.owner)) continue;
+      if (!alive(f) || isMineFleet(f, data) || !hasEnemy(f.owner) || !visible(f)) continue;
       add(f, individualOrders ? 'defender' : 'attacker', individualOrders ? false : undefined);
       joined = true;
     }

@@ -1,23 +1,24 @@
 /** Челноки: зональное ПВО и перехват. Разрезан из `../shuttle.ts` (SLIM). */
+import { hoursToMs } from '../../action/types';
 import { fittedCycleMs } from '../../util/moduleCycles';
 import type { ModuleSetupApi } from '../../kernel/module';
 import {
   type BaseView,
   absorbIntoStrike,
   fleetBase,
-  interceptReach,
   nearestHostileStrike,
   planetBase,
   refuelUntil,
   withHangar,
 } from './kit';
-import type { Fleet } from '../../state/gameState';
+import type { Fleet, ShuttleStrike } from '../../state/gameState';
 import type { HandlerContext } from '../../kernel/module';
 import { fleetPDRange, fleetPointDefense } from '../../util/pointDefense';
-import { hangarMachines, hullShare, squadronRefueling } from '../../state/shuttle';
+import { closedSky, type ClosedSky } from '../../state/closedSky';
+import { hullShare, squadronReach, squadronRefueling } from '../../state/shuttle';
 import { applyDamageToSide, hookedDamage, isHostile } from '../../util/combat';
 import { cappedUnitStat } from '../../util/stacks';
-import { clearMine } from './flight';
+import { baseBlock, clearMine } from './flight';
 import { distance } from '../../state/route';
 import { effectiveStats } from '../../util/loadout';
 import { fleetNodeAt, fleetPositionAt } from '../../state/fleetPosition';
@@ -26,8 +27,92 @@ import { isMissileFleet } from '../../state/ordnance';
 import { recordValues } from '../../util/records';
 import { strikePosition } from '../../state/strikePosition';
 
+const airScanStep = (h: HandlerContext): number => Math.max(1, Math.ceil(hoursToMs(h.ctx, 1 / 60)));
+
+function inAirRange(
+  h: HandlerContext, fleet: Fleet, at: number,
+  pos: ReturnType<typeof fleetPositionAt>, range: number,
+): (strike: ShuttleStrike) => boolean {
+  return st => {
+    if (!pos || !st.units.length || !isHostile(h, fleet.owner, st.owner)) return false;
+    const target = strikePosition(st, h.state, at);
+    const radius = st.leg === 'patrol' ? (st.patrol?.radius ?? 0) : 0;
+    return !!target && distance(pos, target) <= range + radius;
+  };
+}
+
+function interceptBases(h: HandlerContext, strikes: readonly ShuttleStrike[]) {
+  const { data, now } = h.ctx;
+  const bases: BaseView[] = [
+    ...recordValues(h.state.planets).filter(withHangar).map(planet => planetBase(planet, data)),
+    ...recordValues(h.state.fleets).filter(f => !f.battleId && withHangar(f))
+      .map(f => fleetBase(f, h.state, data, now)),
+  ];
+  // Геометрию строим только при контакте и один раз на все базы.
+  let sky: ClosedSky | undefined;
+  const getSky = () => sky ??= closedSky(h.state, data);
+  return bases.flatMap(base => {
+    if (!base.owner || baseBlock(base)) return [];
+    const wings = base.hangar.filter(squad => squad.units.some(st =>
+      st.count > 0 && (data.units[st.unit]?.stats.shuttleDamage ?? 0) > 0,
+    )).map(squad => ({ squad, reach: squadronReach(squad, data) }));
+    if (!wings.length) return [];
+    const contact = (at: number) => {
+      let reach = 0;
+      for (const wing of wings) {
+        if (!squadronRefueling(wing.squad, at)) reach = Math.max(reach, wing.reach);
+      }
+      const hit = nearestHostileStrike(h, base, reach, at, getSky, strikes);
+      if (!hit) return null;
+      const hunters = wings.filter(w => w.reach >= hit.range && !squadronRefueling(w.squad, at));
+      return { target: hit.target, hunters: hunters.map(w => w.squad) };
+    };
+    return [{ base, contact }];
+  });
+}
+
 /** Зональное ПВО и перехват. */
 export function registerAirDefense(api: ModuleSetupApi): void {
+  // Как у ракетных мин, первая засечка идёт по сетке игровых минут. Мир
+  // останавливаем только на реальном контакте, не на каждом пустом поиске.
+  // Общая перезарядка ПВО/ПРО может закончиться между минутами.
+  api.hook<number>('time.stop', (stop, args, h) => {
+    const strikes = h.state.strikes;
+    if (!strikes?.length) return stop;
+    const { from, to } = args as { from: number; to: number };
+    const step = airScanStep(h);
+    const first = (Math.floor(from / step) + 1) * step;
+    const lastFlight = strikes.reduce((last, st) => Math.max(last, st.arrivesAt), from);
+    for (const fleet of recordValues(h.state.fleets)) {
+      const ready = fleet.pdCooldownUntil ?? 0;
+      const limit = Math.min(to, stop);
+      if (fleet.battleId || ready >= limit || (first >= limit && ready <= from)) continue;
+      if (fleetPointDefense(fleet, h.ctx.data) <= 0) continue;
+      const range = fleetPDRange(fleet, h.ctx.data);
+      let at = ready > from ? ready : first;
+      // После конца обоих маршрутов позиции неизменны до следующего события.
+      const lastMove = Math.max(lastFlight, fleet.movement?.arrivesAt ?? 0);
+      while (at < limit) {
+        const pos = fleetPositionAt(h.state, fleet, at);
+        if (strikes.some(inAirRange(h, fleet, at, pos, range))) {
+          stop = at;
+          break;
+        }
+        if (at >= lastMove) break;
+        at = (Math.floor(at / step) + 1) * step;
+      }
+    }
+    // Дежурное звено должно успеть взлететь даже при одном длинном
+    // шаге хоста. Пустая минута не создаёт события для остальных модулей.
+    if (first < Math.min(to, stop)) {
+      const bases = interceptBases(h, strikes);
+      for (let at = first; bases.length && at < Math.min(to, stop) && at <= lastFlight; at += step) {
+        if (bases.some(b => b.contact(at))) return at;
+      }
+    }
+    return stop;
+  });
+
   /**
    * ТОЧЕЧНАЯ ОБОРОНА — единственная контрмера челнокам (SHU-1.2; полный перехват с
    * подъёмом своих перехватчиков — SHU-1.3). Реактивно, на `time.advanced`: флот с
@@ -57,6 +142,7 @@ export function registerAirDefense(api: ModuleSetupApi): void {
     if (strikes.length === 0 && mines.length === 0) return;
     const missiles =
       mines.length > 0 ? recordValues(h.state.fleets).filter((f) => isMissileFleet(f, data)) : [];
+    const scan = h.ctx.now % airScanStep(h) === 0;
     const seenMines = new Map<string, Set<string>>();
     const minesSeenBy = (owner: string): Set<string> => {
       let seen = seenMines.get(owner);
@@ -76,12 +162,7 @@ export function registerAirDefense(api: ModuleSetupApi): void {
       if (!myPos) continue;
       const range = fleetPDRange(fleet, data);
 
-      const targets = strikes.filter((st) => {
-        if (st.units.length === 0 || !isHostile(h, fleet.owner, st.owner)) return false;
-        const p = strikePosition(st, h.state, h.ctx.now);
-        const patrolRadius = st.leg === 'patrol' ? (st.patrol?.radius ?? 0) : 0;
-        return !!p && distance(myPos, p) <= range + patrolRadius;
-      });
+      const targets = strikes.filter(inAirRange(h, fleet, h.ctx.now, myPos, range));
       const inRange = (f: Fleet): boolean => {
         const p = fleetPositionAt(h.state, f, h.ctx.now);
         return !!p && distance(myPos, p) <= range;
@@ -99,12 +180,17 @@ export function registerAirDefense(api: ModuleSetupApi): void {
               minesSeenBy(fleet.owner).has(m.id),
           );
       if (targets.length + mineTargets.length === 0) continue;
+      // При подлёте короче минуты даём залп в момент удара. Чужой вылет
+      // вне радиуса и произвольный шаг сервера не запускают стрельбу.
+      if (!scan && !mineTargets.length && fleet.pdCooldownUntil !== h.ctx.now &&
+          !targets.some(st => st.arrivesAt === h.ctx.now)) continue;
 
       const perTarget = pd / (targets.length + mineTargets.length);
+      const node = fleetNodeAt(h.state, fleet, h.ctx.now) ?? '';
       for (const target of targets) {
         const dealt = hookedDamage(h, perTarget, {
           phase: 'pointDefense',
-          location: fleet.location ?? '',
+          location: node,
           attacker: fleet.owner,
           defender: target.owner,
           attackerFleet: fleet.id, // зональное ПВО ведёт сам корабль (CORE-DMG-3)
@@ -122,9 +208,6 @@ export function registerAirDefense(api: ModuleSetupApi): void {
           downed,
         });
       }
-      // Узел стрелка — и на дороге: позиционные хуки (сектор, ауры героя) пустую строку
-      // пропускают (замечание Codex на #1626).
-      const node = fleetNodeAt(h.state, fleet, h.ctx.now) ?? '';
       for (const mine of mineTargets) {
         const dealt = hookedDamage(h, perTarget, {
           phase: 'pointDefense',
@@ -168,27 +251,15 @@ export function registerAirDefense(api: ModuleSetupApi): void {
     const strikes = h.state.strikes ?? [];
     if (strikes.length === 0) return;
     const data = h.ctx.data;
-    // Без машин в ангаре перехватывать нечем (сила 0 ниже), поэтому вид базы — только там.
-    const bases: BaseView[] = [
-      ...recordValues(h.state.planets)
-        .filter(withHangar)
-        .map((planet) => planetBase(planet, data)),
-      ...recordValues(h.state.fleets)
-        .filter(withHangar)
-        .map((fleet) => fleetBase(fleet, h.state, data, h.ctx.now)),
-    ];
-    for (const base of bases) {
-      if (base.owner === null || base.position === null) continue;
-      // Охотники — эскадры, что не заправляются; машины без `shuttleDamage` в них не идут.
-      const hunters = base.hangar.filter(
-        (squad) =>
-          !squadronRefueling(squad, h.ctx.now) &&
-          squad.units.some(
-            (st) => st.count > 0 && (data.units[st.unit]?.stats.shuttleDamage ?? 0) > 0,
-          ),
-      );
-      if (hunters.length === 0) continue;
-      const machines = hangarMachines({ hangar: hunters });
+    const now = h.ctx.now;
+    const scan = now % airScanStep(h) === 0;
+    const candidates = scan ? strikes : strikes.filter(st => st.arrivesAt === now);
+    if (!candidates.length) return;
+    for (const { base, contact } of interceptBases(h, candidates)) {
+      const hit = contact(now);
+      if (!hit) continue;
+      const { target, hunters } = hit;
+      const carrier = base.ref.kind === 'fleet' ? h.state.fleets[base.ref.id] : undefined;
       const healthyMachines = hunters.flatMap((squad) => {
         const health = hullShare(squad.units, squad.damage, data);
         return squad.units.map(stack => ({ ...stack,
@@ -197,21 +268,9 @@ export function registerAirDefense(api: ModuleSetupApi): void {
       });
       const power = cappedUnitStat(healthyMachines, data, 'shuttleDamage');
       if (power <= 0) continue; // в ангаре нет охотников
-      const reach = interceptReach(machines, data);
-      if (reach <= 0) continue;
-
-      const target = nearestHostileStrike(strikes, base, reach, h);
-      if (!target) continue;
-
       const dealt = hookedDamage(h, power, {
         phase: 'intercept',
-        // CORE-DMG-3: у базы-НОСИТЕЛЯ узел тоже есть — он был потерян пустой строкой,
-        // и вместе с ним для этого канала пропадали все позиционные хуки (сектор,
-        // ауры героя), хотя перехват идёт над вполне конкретной клеткой.
-        location:
-          base.ref.kind === 'planet'
-            ? base.ref.id
-            : (h.state.fleets[base.ref.id]?.location ?? ''),
+        location: carrier ? (fleetNodeAt(h.state, carrier, now) ?? '') : base.ref.id,
         attacker: base.owner,
         defender: target.owner,
         // Перехватчики с МИРА — не флот; с носителя — он самый.

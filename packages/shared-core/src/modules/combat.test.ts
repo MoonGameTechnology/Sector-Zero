@@ -1037,6 +1037,26 @@ describe('fleet retreat', () => {
     expect(r.state.fleets.A?.retreatHasteUntil).toBeGreaterThan(0);
   });
 
+  it.each([1, 24])('haste ends after three game hours even midway along a lane at ×%i', scale => {
+    const { state } = engaged([['fighter', 1]]);
+    state.planets.Q = planet('Q', 'p1', 240, 0);
+    state.planets.P!.links = ['Q'];
+    state.planets.Q.links = ['P'];
+    const k = createKernel([...combatFamily, movementModule]);
+    const go = { ...retreat('A'), payload: { fleetId: 'A', to: 'Q' } };
+    const flight = okApply(k.applyAction(state, go, ctx(0, scale))).state;
+    const until = 3 * HOUR / scale;
+    expect(flight.fleets.A!.retreatHasteUntil).toBe(until);
+    const boostedEta = flight.fleets.A!.movement!.arrivesAt;
+    expect(boostedEta).toBeGreaterThan(until);
+    const normal = okAdvance(k.advanceTo(flight, ctx(until, scale))).state;
+    const leg = normal.fleets.A!.movement!;
+    expect(leg.startT).toBeCloseTo(until / boostedEta);
+    expect(leg.arrivesAt).toBeCloseTo(until + (boostedEta - until) * 1.5);
+    expect(okAdvance(k.advanceTo(normal, ctx(boostedEta, scale))).state.fleets.A!.movement).toBeTruthy();
+    expect(okAdvance(k.advanceTo(normal, ctx(leg.arrivesAt, scale))).state.fleets.A!.location).toBe('Q');
+  });
+
   it('the boost actually speeds the next move (via the fleet.speed hook)', () => {
     const kernelM = createKernel([...combatFamily, movementModule]);
     const scene = (haste: boolean) => {
@@ -1722,11 +1742,13 @@ describe('combat — высадка: заявка, перемирие и бер�
     const started = okApply(kernel.applyAction(st, assault('A'), ctx(0)));
     // Под конец окна срыва к флоту подсадили основную силу (слияние флотов).
     const reinforced = structuredClone(started.state);
-    reinforced.fleets.A!.landing = stacks([['marine', 6]]);
+    reinforced.fleets.A!.landing = [{ unit: 'marine', count: 6, hp: 96, shieldHp: 12 }];
     const r = okAdvance(kernel.advanceTo(reinforced, ctx(LANDED)));
     const ashore = (r.state.planets.P?.beachheads ?? []).flatMap((b) => b.units);
     expect(marines(ashore)).toBe(2);
     expect(marines(r.state.fleets.A?.landing)).toBe(4);
+    expect(ashore[0]).toMatchObject({ hp: 32, shieldHp: 4 });
+    expect(r.state.fleets.A?.landing?.[0]).toMatchObject({ hp: 64, shieldHp: 8 });
   });
 
   it('перемирие на плацдарме закрывает бой и НЕ заводит его заново', () => {

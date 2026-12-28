@@ -361,6 +361,23 @@ describe('missile launch', () => {
     );
   });
 
+  it.each([{ x: 320.5, intercepted: true }, { x: 321.5, intercepted: false }])(
+    'checks terminal defense at the guided point with a defender at $x', ({ x, intercepted }) => {
+      const start = world();
+      start.planets.C!.position.x = x;
+      start.fleets.guard = { ...start.fleets.target!, id: 'guard', location: 'C', units: [{ unit: 'defense', count: 1 }] };
+      const launched = ok(start, 'missile.launch', launch());
+      const eta = missiles(launched)[0]!.flight!.arrivesAt;
+      const last = advance(launched, eta - HOUR / 60).state;
+      const moving = ok(last, 'fleet.move', { fleetId: 'target', to: 'C' }, 'q');
+      const hit = advance(moving, eta);
+      const shots = hit.events.filter(e => e.type === 'missileDefense.fired');
+      expect(shots).toHaveLength(intercepted ? 1 : 0);
+      if (intercepted) expect(shots[0]!.payload).toMatchObject({ toPoint: { x: expect.closeTo(201, 4), y: 0 } });
+      expect(hit.state.fleets.target!.units[0]!.hp ?? 400).toBe(intercepted ? 400 : 300);
+    },
+  );
+
   it('hits the fleet that stands still', () => {
     const s = ok(world(), 'missile.launch', launch());
     const fl = missiles(s)[0]!.flight!;

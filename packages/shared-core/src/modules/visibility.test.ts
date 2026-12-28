@@ -114,6 +114,29 @@ describe('visibilityModule (fog-of-war memory, variant B)', () => {
     }
   });
 
+  it('remembers only the optical pass through a nebula on both split and offline travel', () => {
+    const kernel = createKernel([visibilityModule]);
+    const radar = parseGameData({ ...data, units: { cruiser: { ...data.units.cruiser, radarRange: 200 } } });
+    const s = baseState();
+    s.match.terrainSensors = true;
+    s.sight = { world: 0, fleet: 20, radarScale: 1 };
+    s.planets.B!.kind = 'nebula';
+    s.planets.B!.position.x = 150;
+    s.planets.C!.position.x = 300;
+    s.fleets.scout = { id: 'scout', owner: 'p1', location: null,
+      movement: { from: 'A', to: 'C', departedAt: 0, arrivesAt: 300 },
+      units: [{ unit: 'cruiser', count: 1 }], traits: [] };
+    const step = (world: GameState, t: number) => {
+      const advanced = kernel.advanceTo(world, { ...ctx(t), data: radar });
+      if (!advanced.ok) throw new Error(advanced.code);
+      return advanced.state;
+    };
+    expect(step(s, 100).fog?.p1?.B).toBeUndefined();
+    const whole = step(s, 300), split = step(step(s, 150), 300);
+    expect(whole.fog?.p1?.B?.at).toBe(170);
+    expect(whole.fog?.p1?.B).toEqual(split.fog?.p1?.B);
+  });
+
   it('records a fly-by between ticks with the same result on a split advance', () => {
     const kernel = createKernel([visibilityModule]);
     const s = baseState();
@@ -447,4 +470,18 @@ describe('обследование: тип провинции раскрывае
     expect(view.planets.C?.kind).toBeUndefined();
     expect(visibleState(state, 'p2', data).surveyed).toEqual({ p2: { C: { kind: 'nebula', at: 1 } } });
   });
+});
+
+it('retains the last spy scan across expiry and reload without tracking hidden changes', () => {
+  const s = baseState();
+  s.intel = { p1: [{ kind: 'planet', target: 'C', until: 50 }] };
+  const k = createKernel([visibilityModule]);
+  const r = k.advanceTo(s, ctx(30));
+  if (!r.ok) throw Error(r.code);
+  r.state.planets.C!.garrison[0]!.count = 57;
+  const a = k.advanceTo(r.state, ctx(50));
+  if (!a.ok) throw Error(a.code);
+  const v = visibleState(JSON.parse(JSON.stringify(a.state)), 'p1', data);
+  expect(v.remembered).toContain('C');
+  expect(v.planets.C?.garrison[0]?.count).toBe(9);
 });

@@ -49,7 +49,7 @@ import { ctx, data, type SECTOR_TYPES } from './game';
 import { fxBlur, fxBreath, glowOn, motionOn } from './graphicsPrefs';
 import { drawHolographicBattle } from './holographicEffects';
 import { selFleet, selFleets } from './interaction';
-import { mapArtSizes, visible, visibleOnMap, world, worldDist } from './mapCamera';
+import { mapArtSizes, mapShipZoom, visible, visibleOnMap, world, worldDist } from './mapCamera';
 import { haloText } from './mapWorldLabels';
 import { battleKnown, fleetSeen, known } from './mapFog';
 import { drawBattlePulse, targetBrackets } from './mapOverlays';
@@ -262,6 +262,7 @@ export function drawFleets(now: number, lod: MapLod, auras: readonly AuraField[]
   const cx = game.ctx();
   const ME = game.me();
   const detail = lod.detail;
+  const hullZoom = mapShipZoom();
   const impactRadius = detail > 0 ? mapArtSizes(detail).nodeRadius * (11.6 / 13) : lod.markerRadius;
   prepareTransits(s, ME, now);
   prepareUndocking(s, ME, now, detail > 0 && lod.showFleetCounts);
@@ -299,7 +300,7 @@ export function drawFleets(now: number, lod: MapLod, auras: readonly AuraField[]
   let pace: ReturnType<typeof fleetProvincePace>;
   let scale: number | undefined;
   const fleets = Object.values(s.fleets);
-  spaceApproaches(s, fleets, detail, (f) => !isOrdnanceFleet(f, data) && fleetSeen(f), fleetOriginPx, (f) => fleetLanePoint(f)!.t);
+  spaceApproaches(s, fleets, detail, (f) => !isOrdnanceFleet(f, data) && fleetSeen(f), fleetOriginPx, (f) => fleetLanePoint(f)!.t, hullZoom);
   for (const f of fleets) {
     // Мину рисует `drawMinefields` своим знаком (SM-3.6), ракету — `drawMissiles` (SM-3.7b).
     if (isOrdnanceFleet(f, data)) continue;
@@ -350,20 +351,26 @@ export function drawFleets(now: number, lod: MapLod, auras: readonly AuraField[]
       }
     }
 
+    const dom = dominantUnit(f.units, data);
+    const zoom = mobile ? hullZoom : 1;
+    const reveal = hullReveal(f.id, now) * arrival;
+    const domK = glyphScale(dom ? unitSizeClass(dom.def.stats.hp ?? 0) : 'S') * zoom * (0.55 + 0.45 * reveal);
+
     // Standing orders are private, including in solo where the full world is in memory.
     if (f.movement && wakes && f.owner === ME && mobile && !f.battleId) {
       if (scale === undefined) {
         scale = worldDist(1);
         pace = fleetProvincePace(s, ME, ctx(s.time, s).config);
       }
-      paintFleetWake(cx, s, f.id, fleetLanePoint(f)!, A, scale, pace, col, game.clock(), phase, glowOn());
+      paintFleetWake(cx, s, f.id, fleetLanePoint(f)!, A, scale, pace, col, game.clock(), phase, glowOn(), domK);
     } else if (f.movement) {
       for (let i = 1; i <= 4; i++) {
+        const distance = i * (8 + engine * 2) + 9 * (zoom - 1);
         cx.fillStyle = rgba(col, 0.33 - 0.055 * i);
         cx.beginPath();
         cx.arc(
-          A.x - Math.cos(A.ang) * i * (8 + engine * 2),
-          A.y - Math.sin(A.ang) * i * (8 + engine * 2),
+          A.x - Math.cos(A.ang) * distance,
+          A.y - Math.sin(A.ang) * distance,
           2.8 - 0.35 * i,
           0,
           TAU,
@@ -372,13 +379,10 @@ export function drawFleets(now: number, lod: MapLod, auras: readonly AuraField[]
       }
     }
 
-    const dom = dominantUnit(f.units, data);
     const shape = (dom && unitShape(dom.def, dom.unit, s.players[f.owner]?.faction)) || 'cruiser';
     const readiness = fortressReadiness(s, f.id);
     const repair = fortressRepairLights(s, f, ME, data);
     const arch = dom ? unitArchetype(dom.def) : 'combat';
-    const reveal = hullReveal(f.id, now) * arrival;
-    const domK = glyphScale(dom ? unitSizeClass(dom.def.stats.hp ?? 0) : 'S') * (0.55 + 0.45 * reveal);
     noteHitPose(f.id, A, shape, domK * (detail < 0.5 ? 0.8 : 1), col);
     if (dom && mobile && motionOn())
       rememberHull(f, A, shape, col, domK * (detail < 0.5 ? 0.8 : 1), detail >= 0.5);
@@ -467,7 +471,7 @@ export function drawFleets(now: number, lod: MapLod, auras: readonly AuraField[]
     // `combatRanges.ts`) — ровно для тех же выбранных флотов. Здесь стояла ВТОРАЯ копия
     // того же кольца, другим цветом и пунктиром: два кольца одного радиуса каждый кадр
     // (REFM-123). Осталась только рамка выбора.
-    if (selFleet === f.id || selFleets.has(f.id)) targetBrackets(A.x, A.y, 15, now);
+    if (selFleet === f.id || selFleets.has(f.id)) targetBrackets(A.x, A.y, 15 * zoom, now);
 
     cx.globalAlpha = 1; // end of the per-fleet LOD cross-fade
   }

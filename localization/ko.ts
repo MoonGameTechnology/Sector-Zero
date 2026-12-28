@@ -5623,6 +5623,8 @@ export const ko: Record<string, string> = {
   'side.world.hold.set': '🚩 방어 거점으로 지정',
   'side.world.make-capital': '★ 수도로 지정',
   'side.world.output': '기본 생산',
+  'side.world.veil': '성운 속 함선은 레이더에 잡히지 않습니다. 가까이에서는 볼 수 있습니다.',
+  'side.world.lens': '이온 폭풍 속에 정박하면 함선의 레이더 탐지 거리가 50% 증가합니다.',
   'side.world.ping': '📍 핑',
   'side.world.owner': '👤 {name}',
   'side.world.rally': '집결지',

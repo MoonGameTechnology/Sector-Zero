@@ -7,6 +7,7 @@
  * не удваивают.
  */
 import {moduleOrder} from '../util/moduleOrders';
+import { pointInVeil } from '../state/exploration';
 import { fleetPositionAt } from '../state/fleetPosition';
 import type { Fleet } from '../state/gameState';
 import { strikePosition } from '../state/strikePosition';
@@ -49,7 +50,7 @@ export const loadoutEffectsModule: GameModule = {
       if (!origin) return h.reject('E_FLEET_BUSY');
       const contacts: NonNullable<Fleet['radarPulse']>['contacts'] = [];
       const record = (kind: 'missile' | 'shuttle', at: { x: number; y: number } | null) => {
-        if (at && inRadius(origin, at, range)) contacts.push({ kind, x: Math.round(at.x), y: Math.round(at.y) });
+        if (at && inRadius(origin, at, range) && !pointInVeil(h.state, at)) contacts.push({ kind, x: Math.round(at.x), y: Math.round(at.y) });
       };
       for (const target of Object.values(h.state.fleets)) {
         if (isMissileFleet(target, h.ctx.data) && isHostile(h, fleet.owner, target.owner))

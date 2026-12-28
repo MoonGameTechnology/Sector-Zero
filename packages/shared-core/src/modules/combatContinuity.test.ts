@@ -80,6 +80,28 @@ function survivor(state: GameState, owner: string): BattleSide | undefined {
 }
 
 describe('combat lifecycle preserves personal clocks', () => {
+  it('a fleet whose only enemy retreated is released, while the other duel keeps its clocks', () => {
+    const s = world();
+    s.fleets.d = { ...s.fleets.a!, id: 'd', owner: 'd' };
+    s.battles['battle:0']!.sides.push({ ref: { kind: 'fleet', fleetId: 'd' }, owner: 'd', role: 'defender' });
+    setStance(s, 'd', 'a', 'peace');
+    setStance(s, 'd', 'b', 'peace');
+    const left = retreat(s, 'c').state;
+    expect(left.fleets.d!.battleId).toBeNull();
+    expect(left.battles['battle:0']!.sides.map(x => x.owner)).toEqual(['a', 'b']);
+    expect(left.fleets.a!.lastCombatExitAt).toBeUndefined();
+    expect(advance(left, HOUR).state.fleets.b!.units[0]!.hp).toBe(988);
+  });
+
+  it('two passive fleets are not left in a battle with no future shot after the attacker leaves', () => {
+    const s = world();
+    s.battles['battle:0']!.sides[2]!.stance = 'defense';
+    const left = retreat(s, 'a').state;
+    expect(left.battles['battle:0']).toBeUndefined();
+    expect(left.fleets.b!.battleId).toBeNull();
+    expect(left.fleets.c!.battleId).toBeNull();
+  });
+
   it('retreating reinforcement leaves hostile survivors fighting on their original clocks', () => {
     const before = world();
     const beforeHash = hashState(before);

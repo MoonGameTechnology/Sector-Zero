@@ -5,8 +5,10 @@ import { builtPage, launchBrowser, serve, waitForApp } from './harnessKit.mjs';
 
 // Supply the previous inline player HTML to test a real upgrade, or exercise a
 // normal cold restart. Only the player creates saves, via normal menu actions.
-const current = builtPage('sector-zero.html');
-const previous = process.argv[2] ? readFileSync(process.argv[2]) : current;
+const offline = process.argv.includes('--offline');
+const priorFile = process.argv.slice(2).find(arg => arg !== '--offline');
+const current = builtPage(offline ? 'sector-zero-offline.html' : 'sector-zero.html');
+const previous = priorFile ? readFileSync(priorFile) : current;
 const server = await serve({ '/previous': previous, '/current': current });
 const browser = await launchBrowser();
 try {
@@ -24,17 +26,19 @@ try {
       return page;
     };
     const game = await open('/previous');
-    // The standalone client starts in English regardless of the browser locale.
-    // Exercise the language picker, including its reload and persisted choice.
+    // In the offline APK the requested locale may already be active.
+    // A tap on the current locale closes the menu without reloading.
     if (phone) {
       await game.locator('#sz-lang').tap();
-      await Promise.all([game.waitForEvent('load'), game.locator('.lm-item[data-locale="ru"]').tap()]);
+      const item = game.locator('.lm-item[data-locale="ru"]');
+      if (await item.getAttribute('aria-selected') === 'true') await item.tap();
+      else await Promise.all([game.waitForEvent('load'), item.tap()]);
       await waitForApp(game);
     }
     await game.locator('#sz-mission-' + mission).click();
     await game.locator('#sz-new').click();
     await game.locator('#comic').waitFor({ state: 'visible' });
-    if (!process.argv[2]) {
+    if (!priorFile) {
       await game.locator('#comic-caption').waitFor({ state: 'visible' });
       await game.waitForFunction(() => document.getElementById('comic-img').naturalWidth > 0);
     }
@@ -49,7 +53,10 @@ try {
     assert.ok(old.sectorZeroAttempt > 0 && old.profileSeed && old.seal);
     await game.close();
     const next = await open('/current');
-    if (phone) assert.equal(await next.evaluate(() => localStorage.getItem('vd.locale')), 'ru');
+    if (phone) {
+      if (!offline) assert.equal(await next.evaluate(() => localStorage.getItem('vd.locale')), 'ru');
+      assert.equal(await next.evaluate(() => document.documentElement.lang), 'ru');
+    }
     await next.locator('#sz-continue').click();
     await next.locator('.dl-wave').first().waitFor({ state: 'visible' });
     await next.locator('#maploading').waitFor({ state: 'hidden' });
@@ -58,6 +65,10 @@ try {
     for (const field of ['profileSeed', 'sectorZeroAttempt', 'sectorZeroMission', 'difficulty', 'mode'])
       assert.equal(resumed[field], old[field], field);
     assert.equal(resumed.state.seed, old.state.seed);
+    if (!priorFile) assert.equal(old.state.match.terrainSensors, true);
+    assert.equal(resumed.state.match.terrainSensors, old.state.match.terrainSensors);
+    const portable = await next.evaluate(() => JSON.parse(localStorage.getItem('void.run.portable.v1')));
+    assert.equal(portable.terrainSensors, old.state.match.terrainSensors);
     assert.deepEqual(resumed.state.fleets['sector-zero:flagship'].units, old.state.fleets['sector-zero:flagship'].units);
     if (phone) {
       await next.setViewportSize({ width: 320, height: 568 });

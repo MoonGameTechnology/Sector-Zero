@@ -24,6 +24,7 @@
  */
 
 import { planetNameFade } from '../../decisions/empireName';
+import { closeZoom } from '../../packages/client/src/mapLod';
 
 /** Порог подписей и анимации в нормализованном масштабе (расстояние / 64 CSS px). */
 export { LOD_FROM, LOD_SPAN, detailAt } from '../../packages/client/src/mapLod';
@@ -36,8 +37,7 @@ export function artScale(detail: number): number {
 /** Экранные размеры узлов и привязанных к ним эффектов. Орбиты и дальности живут в геометрии карты. */
 export function worldArtSizes(detail: number, zoom: number, maxZoom: number) {
   const ns = artScale(detail);
-  const close = Math.max(0, Math.min(1, 2 * zoom / maxZoom - 1));
-  const blend = close * close * (3 - 2 * close);
+  const { close, blend } = closeZoom(zoom, maxZoom);
   const nodeRadius = (13 + 7 * blend) * ns;
   // Сохраняем исходную кривую роста звёзд и добавляем к ней ещё 20% на предельном зуме.
   const deadScale = ns * (1 + 0.4 * blend) * (1 + 0.2 * blend);

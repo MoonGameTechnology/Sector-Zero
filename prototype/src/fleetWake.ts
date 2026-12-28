@@ -63,6 +63,7 @@ export function wakePath(anchor: Anchor, road: readonly RoadPoint[], t: number, 
 export function paintFleetWake(
   cx: CanvasRenderingContext2D, state: GameState, id: string, lane: Lane, anchor: Anchor,
   scale: number, pace: ProvincePace | undefined, color: string, clock: number, phase: number, glow: boolean,
+  hullScale: number,
 ): void {
   const { from, to, t } = lane;
   const road = laneRoad(state, from, to);
@@ -73,7 +74,8 @@ export function paintFleetWake(
   const length = 10 + speed * (27 + 9 * power);
   const time = clock / 1000 + phase;
   const pulse = 0.94 + 0.05 * Math.sin(time * 13.8) + 0.04 * Math.sin(time * 33);
-  const nozzle = 7.65;
+  // The stern sits about nine units behind the pivot in the 24 × 24 hull box.
+  const nozzle = 9 * hullScale;
   const { globalAlpha, globalCompositeOperation, lineCap, lineWidth, strokeStyle, fillStyle } = cx;
   cx.globalCompositeOperation = 'lighter';
   cx.lineCap = 'round';

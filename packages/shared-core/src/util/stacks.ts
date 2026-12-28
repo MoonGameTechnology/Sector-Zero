@@ -218,6 +218,19 @@ export function takeFromStacks(
   return taken;
 }
 
+/** Разделить один отряд без изменения снимка. Здоровье, щиты и метки бойцов
+ * делятся так же, как при отделении кораблей. Целый отряд сохраняет свою группу. */
+export function splitStackAt(stack: UnitStack, n: number): [UnitStack | undefined, UnitStack | undefined] {
+  const rest = { ...stack };
+  if (n <= 0) return [undefined, rest];
+  if (n >= stack.count) {
+    if (stack.modules) rest.modules = [...stack.modules];
+    return [rest, undefined];
+  }
+  const [taken] = takeFromStacks([rest], stack.unit, n);
+  return [taken, rest];
+}
+
 /** Fold one stack list into another. Two stacks coalesce only when they share unit,
  *  loadout, service grade ({@link serviceKey}) AND are both full-health (no `hp`/`shieldHp` pool) — the same rule
  *  `findHealthyStack` uses. Merging on `hp` equality alone would fuse two damaged

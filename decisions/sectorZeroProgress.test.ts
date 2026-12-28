@@ -131,6 +131,23 @@ describe('Sector Zero persistent preparation', () => {
     expect(s.fleets[own[0]!.fleetId!]?.owner).toBe('p1');
   });
 
+  it('opts new runs into terrain sensors and preserves the rule across saves without upgrading old runs', () => {
+    const base = pveState(data);
+    const started = prepareSectorZeroRun(base, fresh(), data);
+    const resume = (state: typeof base) => parseRunSave(serializeRunSave({
+      v: RUN_SAVE_VERSION,
+      mode: pveModeId()!,
+      difficulty: 'strong',
+      state,
+      sectorZeroAttempt: 1,
+    }));
+    expect(resume(started)).toHaveProperty('state.match.terrainSensors', true);
+    for (const legacy of [base, prepareSectorZeroRun(base, fresh(), data, false)]) {
+      expect(resume(legacy)).toHaveProperty('state.match', base.match);
+      expect(resume(legacy)).not.toHaveProperty('state.match.terrainSensors');
+    }
+  });
+
   it('applies ship sets to the next attempt only, without altering the Swarm or an existing save', () => {
     const base = pveState(data);
     const p = change(fresh(), { kind: 'fit', hull: 'cruiser', id: 'ion_engine' });

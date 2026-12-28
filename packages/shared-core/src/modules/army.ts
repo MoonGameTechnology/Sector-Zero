@@ -1,6 +1,6 @@
-import type { GameModule, HandlerContext } from '../kernel/module';
+import type { EventHandler, GameModule, HandlerContext } from '../kernel/module';
 import type { Fleet, LoadingClaim, Planet, UnloadingClaim } from '../state/gameState';
-import type { GameData } from '../data/schemas';
+import { peekValues } from '../util/draft';
 import { hoursToMs } from '../action/types';
 import { defHasTrait } from '../data/traits';
 import { findHealthyStack, mergeStacks } from '../util/stacks';
@@ -59,15 +59,6 @@ export { LOAD_HOURS };
  *  же: заявка, а не опека — войска на борту, пока срок не вышел, и улёт её отменяет. */
 export const UNLOAD_HOURS = LOAD_HOURS;
 
-/** Hold space this fleet's in-progress lifts have already spoken for. */
-function claimedCargo(fleet: Fleet, data: GameData): number {
-  let n = 0;
-  for (const claim of fleet.loading ?? []) {
-    n += claim.count * (data.units[claim.unit]?.stats.cargoSize ?? 1);
-  }
-  return n;
-}
-
 function scheduleLoad(h: HandlerContext, fleet: Fleet, planet: Planet, unit: string, count: number,
   sources: NonNullable<LoadingClaim['sources']>, first?: LoadingClaim['first']): void {
   const doneAt = h.ctx.now + hoursToMs(h.ctx, LOAD_HOURS);
@@ -92,6 +83,16 @@ function scheduleLoad(h: HandlerContext, fleet: Fleet, planet: Planet, unit: str
     doneAt,
   });
 }
+
+/** Точка сбора остаётся у кораблей, даже если они слились вдали от своей базы. */
+const redirectGroundRally: EventHandler = (event, h) => {
+  const p = event.payload as { from: string; into: string; owner: string } | null;
+  if (!p?.from || !p.into) return;
+  for (const planet of peekValues(h.state.planets)) {
+    if (planet.owner === p.owner && planet.groundRally?.fleetId === p.from)
+      h.state.planets[planet.id]!.groundRally!.fleetId = p.into;
+  }
+};
 
 /** Reserve only the new recruits, using the same timed claims as manual loading. */
 function loadNewTroops(h: HandlerContext, planet: Planet, unit: string, count: number, modules?: string[],
@@ -128,7 +129,7 @@ function loadNewTroops(h: HandlerContext, planet: Planet, unit: string, count: n
  */
 export const armyModule: GameModule = {
   id: 'army',
-  version: '1.6.0',
+  version: '1.6.1',
   setup(api) {
     api.onAction('army.rally', (action, h) => {
       const p = action.payload as { planetId?: unknown; fleetId?: unknown; enabled?: unknown } | null;
@@ -145,6 +146,7 @@ export const armyModule: GameModule = {
         return h.reject('E_NO_FLEET');
       planet.groundRally = { fleetId: fleet.id, enabled: p.enabled };
     });
+    api.on('fleet.merged', redirectGroundRally);
     api.on('unit.built', (event, h) => {
       const p = event.payload as { planetId: string; owner: string; unit: string; count: number;
         modules?: string[]; moduleSnapshot?: { stars: Record<string, number>; rarity: Record<string, string> } };
@@ -282,10 +284,9 @@ export const armyModule: GameModule = {
         // Берём, сколько ЕСТЬ и сколько влезает: за час гарнизон мог поредеть в бою,
         // а трюм — заполниться соседней заявкой. Частичная погрузка честнее отказа:
         // приказ был «подними столько», и он поднимает столько, сколько осталось.
-        // Заявки здесь не вычитаются (как и до SHU-5.1: `loading` переписывается после
-        // цикла, и созревшие вычли бы сами себя), а шаттлы в ангаре и в полёте — да:
-        // трюм у них с десантом общий.
-        const room = fleetHoldFree(h.state, fleet, h.ctx.data) + claimedCargo(fleet, h.ctx.data);
+        // Считаем без заявок до округления свободного места к нулю. После потерь
+        // бронь может превышать весь трюм. Места авиации по-прежнему заняты.
+        const room = fleetHoldFree(h.state, { ...fleet, loading: [] }, h.ctx.data);
         const size = def.stats.cargoSize;
         const take = Math.min(claim.count, have, size > 0 ? Math.floor(room / size) : claim.count);
         if (take <= 0) continue;

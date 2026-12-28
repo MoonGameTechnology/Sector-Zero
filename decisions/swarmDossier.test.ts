@@ -14,6 +14,11 @@ describe('Swarm dossier observations', () => {
     expect(hidden[0]).toMatchObject({ live: false, location: 'A', units: [{ unit: 'swarm_drone', count: 7 }] });
     const live = swarmDossier(s, 'p1', new Set(['B']));
     expect(live[0]).toMatchObject({ live: true, location: 'B', units: [{ unit: 'swarm_guard', count: 15 }] });
+    s.match.terrainSensors = true;
+    s.planets.B = { id: 'B', kind: 'nebula', position: { x: 0, y: 0 }, owner: null,
+      resources: {}, buildings: [], links: [], traits: [], garrison: [] };
+    expect(swarmDossier(s, 'p1', new Set(['B']), () => false)).toEqual(hidden);
+    expect(swarmDossier(s, 'p1', new Set(['B']), () => true)).toEqual(live);
     delete s.fleets.encounter;
     expect(swarmDossier(s, 'p1', new Set())).toEqual(hidden);
   });

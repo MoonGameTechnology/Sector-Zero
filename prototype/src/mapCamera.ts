@@ -36,6 +36,7 @@ import { mapScale, screenRadius } from './mapRadius';
 import { openingView, openingZoom, pickHome } from './openingView';
 import { leftCardSlackFor, panelSlackFor, type Slack } from './panelSlack';
 import { matchMode } from './protoKernel';
+import { shipZoom } from '../../packages/client/src/mapLod';
 
 /** Что камере нужно от игры. Экран, раскладка, мир и побочные действия перехода — в `main.ts`. */
 export interface MapCameraHost {
@@ -126,6 +127,10 @@ export const cam: Readonly<typeof camera> = camera;
 
 export function mapArtSizes(detail: number) {
   return worldArtSizes(detail, cam.scale, maxScaleForBounds(mapBounds()));
+}
+
+export function mapShipZoom(): number {
+  return shipZoom(cam.scale, maxScaleForBounds(mapBounds()));
 }
 
 export function world(p: { x: number; y: number }): { x: number; y: number } {

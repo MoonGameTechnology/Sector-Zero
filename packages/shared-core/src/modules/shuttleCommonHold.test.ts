@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { createKernel } from '../kernel/kernel';
 import { shuttleModule } from './shuttle';
 import { armyModule } from './army';
+import { combatModule } from './combat';
 import { constructionModule } from './construction';
 import { fleetOpsModule } from './fleetOps';
 import {
@@ -27,7 +28,7 @@ import {
 } from '../state/gameState';
 import { parseGameData, type GameData } from '../data/schemas';
 import type { Action, Context } from '../action/types';
-import { fleetHoldFree, hangarSize } from '../state/shuttle';
+import { fleetHoldFree, hangarSize, trimHangar } from '../state/shuttle';
 
 const data: GameData = parseGameData({
   version: '0.1.0',
@@ -223,6 +224,138 @@ describe('SHU-5.1 — общий трюм', () => {
     expect(code(s, act('fleet.split', { fleetId: 'CR', take: [{ unit: 'cruiser', count: 1 }] }))).toBe(
       'E_NO_CAPACITY',
     );
+  });
+
+  it('уцелевшая половина десантного звена сохраняет свою долю здоровья и щитов', () => {
+    const wing = {
+      id: 'wing',
+      units: [{ unit: 'lander', count: 2, hp: 14, shieldHp: 4 }],
+      cargo: [{ unit: 'infantry', count: 2, hp: 12, shieldHp: 6 }],
+    };
+    const [saved] = trimHangar([wing], 1, data);
+    expect(saved?.units[0]).toMatchObject({ count: 1, hp: 7, shieldHp: 2 });
+    expect(saved?.cargo?.[0]).toMatchObject({ count: 1, hp: 6, shieldHp: 3 });
+    expect(wing.units[0]?.hp).toBe(14);
+    expect(wing.cargo[0]?.count).toBe(2);
+  });
+
+  it('точка сбора следует за транспортом после слияния', () => {
+    const s = world();
+    s.fleets.CR2 = fleetAt('CR2', 'p1', 'HOME');
+    const rally = apply(s, act('army.rally', { planetId: 'HOME', fleetId: 'CR', enabled: true }));
+    const merged = apply(rally, act('fleet.merge', { from: 'CR', into: 'CR2' }));
+    expect(merged.planets.HOME!.groundRally).toEqual({ fleetId: 'CR2', enabled: true });
+    expect(rally.planets.HOME!.groundRally?.fleetId).toBe('CR');
+  });
+
+  it('слияние сохраняет срок погрузки обоих флотов и не забирает один отряд дважды', () => {
+    const s = world();
+    s.fleets.CR2 = fleetAt('CR2', 'p1', 'HOME');
+    const first = apply(s, loadTroops(2));
+    const both = apply(advance(first, 0.25), act('army.load', { fleetId: 'CR2', unit: 'infantry', count: 1 }));
+    const merged = apply(both, act('fleet.merge', { from: 'CR', into: 'CR2' }));
+    expect(merged.fleets.CR2!.loading).toHaveLength(2);
+    expect(both.fleets.CR!.loading).toHaveLength(1);
+    expect(both.scheduled.find(e => e.type === 'army.load.done')?.payload).toMatchObject({ fleetId: 'CR' });
+    const early = advance(merged, 0.75);
+    expect(early.planets.HOME!.garrison[0]!.count).toBe(3);
+    expect(early.fleets.CR2!.loading).toHaveLength(1);
+    const done = advance(early, 0.25);
+    expect(done.planets.HOME!.garrison[0]!.count).toBe(2);
+    expect(done.fleets.CR2!.landing!.reduce((n, st) => n + st.count, 0)).toBe(4);
+    expect(done.fleets.CR2!.loading).toBeUndefined();
+  });
+
+  it('выгрузка переживает два слияния в исходный срок', () => {
+    const s = world();
+    s.fleets.CR2 = fleetAt('CR2', 'p1', 'HOME');
+    s.fleets.CR3 = fleetAt('CR3', 'p1', 'HOME');
+    const started = apply(s, act('army.unload', { fleetId: 'CR', unit: 'infantry', count: 1 }));
+    const joined = apply(advance(started, 0.25), act('fleet.merge', { from: 'CR', into: 'CR2' }));
+    const merged = apply(advance(joined, 0.5), act('fleet.merge', { from: 'CR2', into: 'CR3' }));
+    expect(merged.fleets.CR3!.landing?.[0]?.count).toBe(1);
+    const done = advance(merged, 0.25);
+    expect(done.fleets.CR3!.landing).toEqual([]);
+    expect(done.fleets.CR3!.unloading).toBeUndefined();
+    expect(done.planets.HOME!.garrison.reduce((n, st) => n + st.count, 0)).toBe(6);
+  });
+
+  it('при разделении сохраняет трюм для уже начатой погрузки и авиации', () => {
+    const s = world();
+    s.fleets.CR!.units[0]!.count = 2;
+    const loading = apply(s, loadTroops(3));
+    const take = [{ unit: 'cruiser', count: 1 }];
+    expect(code(loading, act('fleet.split', { fleetId: 'CR', take }))).toBe('E_NO_CAPACITY');
+    const split = apply(loading, act('fleet.split', { fleetId: 'CR', take, takeLanding: [{ unit: 'infantry', count: 1 }] }));
+    const done = advance(split, 1);
+    expect(done.fleets.CR!.landing?.[0]?.count).toBe(3);
+    expect(aboard(done)).toEqual(['sq:1', 'sq:2']);
+  });
+
+  it('после слияния вылет сохраняет место и возвращается к своему носителю', () => {
+    const s = world();
+    s.fleets.CR2 = fleetAt('CR2', 'p1', 'HOME');
+    const flight = apply(s, strike('sq:1'));
+    const merged = apply(flight, act('fleet.merge', { from: 'CR', into: 'CR2' }));
+    expect(flight.strikes?.[0]?.base.id).toBe('CR');
+    expect(fleetHoldFree(merged, merged.fleets.CR2!, data)).toBe(7);
+    const home = advance(merged, 3);
+    expect(home.fleets.CR2!.hangar?.map(sq => sq.id).sort()).toEqual(['sq:1', 'sq:2']);
+    expect(home.strikes ?? []).toHaveLength(0);
+  });
+
+  it('бронь незавершённой погрузки после потерь не уничтожает авиацию, уже стоящую в трюме', () => {
+    const s = world();
+    s.fleets.CR!.units[0]!.count = 2;
+    const loading = structuredClone(apply(s, loadTroops(5)));
+    loading.fleets.CR!.units[0]!.count = 1;
+    const midway = advance(loading, 0.5);
+    expect(aboard(midway)).toEqual(['sq:1', 'sq:2']);
+    const done = advance(midway, 0.5);
+    expect(aboard(done)).toEqual(['sq:1', 'sq:2']);
+    expect(done.planets.HOME!.garrison[0]?.count).toBe(3);
+    expect(fleetHoldFree(done, done.fleets.CR!, data)).toBe(0);
+  });
+
+  it('после потери транспорта погрузка ограничена фактической вместимостью', () => {
+    const s = world();
+    s.fleets.CR!.units[0]!.count = 2;
+    s.fleets.CR!.hangar = [];
+    const loading = structuredClone(apply(s, loadTroops(5)));
+    loading.fleets.CR!.units[0]!.count = 1;
+    const done = advance(loading, 1);
+    expect(done.fleets.CR!.landing!.reduce((n, st) => n + st.count, 0)).toBe(5);
+    expect(done.planets.HOME!.garrison[0]?.count).toBe(1);
+  });
+
+  it('при разделении оставляет выгружаемых раненых на месте, переводит свободных', () => {
+    const s = world();
+    s.fleets.CR!.units[0]!.count = 2;
+    s.fleets.CR!.landing = [{ unit: 'infantry', count: 1, hp: 4 }, { unit: 'infantry', count: 1 }];
+    const unloading = apply(s, act('army.unload', { fleetId: 'CR', unit: 'infantry', count: 1 }));
+    const split = (count: number) => act('fleet.split', { fleetId: 'CR', take: [{ unit: 'cruiser', count: 1 }],
+      takeLanding: [{ unit: 'infantry', count }] });
+    expect(code(unloading, split(2))).toBe('E_NO_ARMY');
+    const done = advance(apply(unloading, split(1)), 1);
+    expect(done.fleets.CR!.landing).toEqual([]);
+    expect(done.planets.HOME!.garrison.some(st => st.hp === 4)).toBe(true);
+  });
+
+  it('при штурме нельзя отделить высаживающийся десант, свободное сопровождение отделяется', () => {
+    const s = world();
+    s.fleets.CR!.units[0]!.count = 2;
+    s.fleets.CR!.orbit = 'near';
+    s.planets.HOME!.owner = 'p2';
+    const combat = createKernel([combatModule, fleetOpsModule]);
+    const attack = combat.applyAction(s, act('fleet.assault', { fleetId: 'CR' }), at(s));
+    if (!attack.ok) throw new Error(attack.code);
+    const take = [{ unit: 'cruiser', count: 1 }];
+    const landing = attack.state;
+    expect(landing.fleets.CR!.assaultLanding).toBeDefined();
+    expect(code(landing, act('fleet.split', { fleetId: 'CR', take,
+      takeLanding: [{ unit: 'infantry', count: 1 }] }))).toBe('E_FLEET_BUSY');
+    const split = apply(landing, act('fleet.split', { fleetId: 'CR', take }));
+    expect(split.fleets.CR!.assaultLanding).toEqual(landing.fleets.CR!.assaultLanding);
   });
 
   it('a boarding order follows the carrier into a merged fleet with its original deadline', () => {

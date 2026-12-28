@@ -46,6 +46,8 @@ export const PORTABLE_RUN_VERSION = 1;
 
 /** Забег в переносимом виде. Сигнал и испытание есть только в новых попытках. */
 export interface PortableRunSave {
+  /** Absent in older runs, which keep the original sensor rules. */
+  terrainSensors?: true;
   sortie?: SortieSave;
   v: number;
   /** Режим, под которым забег вооружён (`data.modes` id) — он же выбирает карту. */
@@ -66,6 +68,7 @@ export interface PortableRunSave {
 /** Минимум, который нужен описателю от состояния. Своя форма, а не импорт `GameState`:
  *  `decisions/` остаются чистыми, а тест не собирает мир целиком. */
 export interface RunFacts {
+  match?: { terrainSensors?: boolean };
   sortie?: SortieSave;
   mapId?: string;
   pve?: { waveNumber?: number };
@@ -93,6 +96,7 @@ export function describeRun(
   const wave = facts.pve?.waveNumber;
   return {
     v: PORTABLE_RUN_VERSION,
+    ...(facts.match?.terrainSensors === true && { terrainSensors: true }),
     ...(facts.sortie ? { sortie: parseSortie(facts.sortie) } : {}),
     mode: meta.mode,
     difficulty: meta.difficulty,
@@ -139,6 +143,7 @@ export function parsePortableRun(raw: string | null | undefined): PortableRunSav
     : [];
   return {
     v: save.v,
+    ...(save.terrainSensors === true && { terrainSensors: true }),
     ...(save.sortie ? { sortie: parseSortie(save.sortie) } : {}),
     mode: save.mode,
     difficulty: save.difficulty,

@@ -557,7 +557,10 @@ describe('SHU-6.2 — тик патруля', () => {
     st.leg = leg;
     st.at = { ...P }; // hold the airborne test target at the same coordinate
     s = withFleet(s, 'PK', 'picket', { x: P.x, y: P.y + distance });
-    const shots = payloads(run(s, 1.61).events, 'pd.fired');
+    // A sub-minute update cannot make the ship fire before the next scan.
+    const early = run(s, 1.61);
+    expect(payloads(early.events, 'pd.fired')).toHaveLength(0);
+    const shots = payloads(run(early.state, 1.62).events, 'pd.fired');
     expect(shots.some(p => p.fleetId === 'PK' && p.strikeId === st.id)).toBe(fires);
   });
 

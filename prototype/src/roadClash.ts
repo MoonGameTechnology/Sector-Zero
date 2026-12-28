@@ -78,6 +78,7 @@ export function spaceApproaches(
   seen: (f: Fleet) => boolean,
   position: (f: Fleet) => Point | null,
   fraction: (f: Fleet) => number,
+  hullZoom: number,
 ): void {
   closing.clear();
   const lanes = new Map<string, { f: Fleet; t: number; forward: boolean }[]>();
@@ -105,8 +106,8 @@ export function spaceApproaches(
       const bearing =
         distance > 0.001 ? Math.atan2(q.y - p.y, q.x - p.x) : (approaching.get(a.f.id) ?? 0);
       const side = badgeDirection(bearing) * smooth((145 - distance) / 55);
-      const left = bow(a.f, detail),
-        right = bow(b.f, detail);
+      const left = bow(a.f, detail) * hullZoom,
+        right = bow(b.f, detail) * hullZoom;
       const shift = Math.max(0, 1 - distance / (2 * (left + right))) ** 2;
       closing.set(a.f.id, { side, push: left * shift });
       closing.set(b.f.id, { side: -side, push: right * shift });
@@ -203,12 +204,12 @@ export function roadClash(id: string): Clash | undefined {
   return clashes.get(id);
 }
 
-export function clashAnchor(f: Fleet, center: Point, detail: number) {
+export function clashAnchor(f: Fleet, center: Point, detail: number, hullZoom: number) {
   const c = f.battleId && clashes.get(f.battleId);
   if (!c) return null;
   const slot = c.slots.get(f.id);
   if (!slot) return null;
-  const radius = bow(f, detail) + c.spread;
+  const radius = bow(f, detail) * hullZoom + c.spread;
   const ang = c.axis + slot.heading;
   return { x: center.x - Math.cos(ang) * radius, y: center.y - Math.sin(ang) * radius, ang };
 }

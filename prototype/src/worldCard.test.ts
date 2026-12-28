@@ -211,6 +211,20 @@ afterEach(() => {
 });
 
 describe('шапка известного мира', () => {
+  it('объясняет новую дальность и маскировку только в разведанном секторе нового забега', async () => {
+    const { env, m, card } = await boot();
+    const planet = env.s.planets.N!;
+    planet.kind = 'ion_storm';
+    expect(card('N')).not.toContain('дальность корабельного радара');
+    env.s.match.terrainSensors = true;
+    expect(card('N')).toContain('дальность корабельного радара увеличивается на 50%');
+    planet.kind = 'nebula';
+    expect(card('N')).toContain('Туманность скрывает корабли');
+    expect(m.unknownPlanetHtml(planet)).not.toContain('Туманность скрывает корабли');
+    planet.kind = 'dense_nebula';
+    expect(card('N')).not.toContain('Туманность скрывает корабли');
+  });
+
   it('имя места из игры, хозяина подпись не называет; код узла — только в режиме отладки', async () => {
     const { env, card } = await boot();
     const html = card('A');

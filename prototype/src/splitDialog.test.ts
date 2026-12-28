@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { splitDialogLives, splitRows, splitDialogHtml } from './splitDialog';
-import { cargoSplit, splitSlots } from '../../decisions/splitPlan';
+import { cargoSplit, fleetSplitCargo, fleetSplitSlots, normalizeSlotTake, splitSlots } from '../../decisions/splitPlan';
+import type { Fleet } from '../../packages/shared-core/src/state/gameState';
+import { data } from './gameData';
 import { t } from '../../localization/runtime';
 
 /** Флот без трюма и без десанта — фон для проверок, где важны только корабли. */
@@ -164,6 +166,33 @@ describe('окно деления — разметка', () => {
       hooks,
     );
     expect(html).toMatch(/data-sx="confirm"[^>]*disabled/);
+  });
+
+  it('исключает высаживаемый отряд из отбора и оставляет места для погрузки', () => {
+    const fleet: Fleet = {
+      id: 'f1', owner: 'p1', location: 'home_a', movement: null, battleId: null, traits: [],
+      units: [{ unit: 'cruiser', count: 2 }, { unit: 'scout_drone', count: 1 }],
+      landing: [{ unit: 'militia', count: 2 }],
+    };
+    const troop = fleetSplitSlots(fleet, data).slots.find(s => s.kind === 'landing')!;
+    const timer = { startAt: 0, doneAt: 3600000 };
+    fleet.loading = [{ unit: 'militia', count: 3, from: 'home_a', ...timer }];
+    fleet.unloading = [{ unit: 'militia', count: 2, to: 'home_a', ...timer }];
+
+    const { slots, reserved } = fleetSplitSlots(fleet, data);
+    expect(reserved).toBe(5);
+    const ship = slots.find(s => s.unit === 'cruiser')!;
+    const take = normalizeSlotTake({ [troop.key]: 2, [ship.key]: 2 }, slots);
+    expect(take[troop.key]).toBeUndefined();
+    const cargo = fleetSplitCargo(slots, take, data, 0, reserved);
+    const html = splitDialogHtml({ fleetId: fleet.id, rows: splitRows(slots, take), cargo }, hooks);
+    expect(html).toContain('<b>5/0</b>');
+    expect(html).toContain(t('split.hold.full'));
+    expect(html).toMatch(/data-sx="confirm"[^>]*disabled/);
+
+    expect(fleetSplitCargo(slots, { [ship.key]: 1 }, data, 0, reserved)).toMatchObject({
+      fits: true, keptUsed: 5, keptCapacity: 5,
+    });
   });
 
   it('ШАТТЛЫ БЕЗ ДЕСАНТА: трюм виден, и перегруз назван местом, а не десантом', () => {

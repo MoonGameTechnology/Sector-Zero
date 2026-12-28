@@ -510,3 +510,37 @@ describe('REFM-233 — стык прицелов с main.ts', () => {
     expect(SRC).not.toMatch(/from '\.\/main'/);
   });
 });
+
+it('скрытое подкрепление не меняет прогноз соло', async () => {
+  const { aim, pick, geo, fog, env, frame, own, put } = await boot();
+  const location = Object.values(env.world.fleets).find(f => f.owner === 'p2')!.location!;
+  const enemy = foeAt(env.world, location);
+  env.world = atWar({ ...env.world, fleets: { [own.id]: { ...own, units: [{ unit: 'frigate', count: 5 }] } } });
+  const target = put({ ...enemy, units: [{ unit: 'frigate', count: 1,
+    marks: [{ owner: 'p1', hero: 'pursuit', start: 0, end: 1, until: env.world.time + 50000 }] }] });
+  pick.pickFleets([own.id], () => true);
+  pick.arm('engageAim', true);
+  const read = () => {
+    const p = geo.fleetAnchor(target)!;
+    env.pointer = { x: p.x + 2, y: p.y };
+    frame.calls.length = 0;
+    aim.drawAimPreview(0);
+    return frame.named('fillText').map(c => c.args[0]);
+  };
+  const before = read();
+  expect(before.length).toBeGreaterThan(0);
+  const hidden = put({ ...enemy, id: 'extra', units: [{ unit: 'frigate', count: 16 }] });
+  expect(fog.fleetSeen(hidden)).toBe(false);
+  expect(read()).toEqual(before);
+});
+
+it('прицел обновляет запрет полёта при разведке без изменения числа узлов', async () => {
+  const { aim, env } = await boot();
+  const p = Object.values(env.world.planets)[0]!;
+  const partial: GameState = { ...env.world, mapId: 'duel-1',
+    planets: { a: { ...p, id: 'a', kind: 'planet', position: { x: 0, y: 0 } },
+      b: { ...p, id: 'b', kind: undefined, position: { x: 100, y: 0 } } } };
+  expect(aim.mapSky(partial).closed).toHaveLength(0);
+  partial.planets.b!.kind = 'black_hole';
+  expect(aim.mapSky(partial).closed).toHaveLength(1);
+});

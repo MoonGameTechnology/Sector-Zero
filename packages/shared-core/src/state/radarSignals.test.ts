@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseGameData, safeParseGameData } from '../data/schemas';
 import { createInitialState, type Fleet, type GameState } from './gameState';
 import { radarSignatures, visibleState } from './visibility';
-import { detectSignals } from './radarSignals';
+import { detectSignals, fleetSignalStrength, signatureSize, SIG_MEDIUM, SIG_LARGE } from './radarSignals';
 
 const data = parseGameData({
   version: 'radar-test',
@@ -73,6 +73,32 @@ function scenario(level = 1): GameState {
   s.planets.home!.buildings = [{ type: 'radar', level, hp: 10 }];
   return s;
 }
+
+describe('fleet emissions', () => {
+  it('sums the signatures of each ship, ignoring empty stacks', () => {
+    const units = [{ unit: 'scout', count: 3 }, { unit: 'heavy', count: 2 }];
+    expect(fleetSignalStrength({ units }, data)).toBe(3 + 2 * 13);
+    expect(fleetSignalStrength({ units: [] }, data)).toBe(0);
+    expect(fleetSignalStrength({ units: [{ unit: 'heavy', count: 0 }] }, data)).toBe(0);
+  });
+
+  it('ships of unknown types still emit one unit each', () => {
+    expect(fleetSignalStrength(fleet('x', 'home', 4, 'unknown'), data)).toBe(4);
+  });
+
+  it('equal hull counts can yield different contacts', () => {
+    const strength = (unit: string) => fleetSignalStrength(fleet('x', 'home', 3, unit), data);
+    expect(strength('heavy')).toBeGreaterThan(strength('scout'));
+    expect(signatureSize(strength('heavy'))).not.toBe(signatureSize(strength('scout')));
+  });
+
+  it.each([
+    [0, 'S'], [SIG_MEDIUM - 1, 'S'], [SIG_MEDIUM, 'M'],
+    [SIG_LARGE - 1, 'M'], [SIG_LARGE, 'L'], [999, 'L'],
+  ] as const)('classifies strength %i as %s', (value, size) => {
+    expect(signatureSize(value)).toBe(size);
+  });
+});
 
 describe('radar signal detection', () => {
   it('rejects invalid radar tiers and preserves legacy catalogs without a tier', () => {

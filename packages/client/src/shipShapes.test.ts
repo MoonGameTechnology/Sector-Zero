@@ -11,6 +11,24 @@ it('gives the brood producer its Matriarch silhouette', () => {
 });
 
 describe('approved ship hulls', () => {
+  it('keeps coordinates and relative offsets within a 24-unit hull box', () => {
+    for (const [id, shape] of Object.entries(SHIP_SHAPES)) {
+      for (const path of Object.values(shape)) {
+        // A missing command between concatenated path segments can join two numbers.
+        const values = path.match(/-?(?:\d*\.)?\d+/g)!.map(Number);
+        expect(Math.max(...values.map(Math.abs)), id).toBeLessThanOrEqual(24);
+      }
+    }
+  });
+
+  it('distinguishes recon drones and evacuation transports without changing Swarm ownership', () => {
+    expect(unitShape(data.units.scout_drone!, 'scout_drone')).toBe('drone');
+    expect(unitShape(data.units.scout_drone!, 'scout_drone', 'swarm')).toBe('swarmScout');
+    expect(unitShape(data.units.evac_transport!, 'evac_transport')).toBe('evacuation');
+    const hulls = Object.values(SHIP_SHAPES).map((shape) => shape.hull);
+    expect(new Set(hulls).size).toBe(hulls.length);
+  });
+
   it('skins the shipped PvE enemy by its owner, even while waves use shared unit definitions', () => {
     const state = pveState(data);
     const fleet = state.fleets.p3_2!;
@@ -99,19 +117,26 @@ describe('approved ship hulls', () => {
     expect(dominantUnit([{ unit: 'unknown', count: 1 }], data)).toBeNull();
   });
 
-  it('reuses vector paths across frames and keeps the same contour at both LODs', () => {
+  it.each(['frigate', 'cruiser'] as const)('reuses the %s contour at both LODs', (id) => {
     const ctor = vi.fn(function (this: { source: string }, source: string) {
       this.source = source;
     });
     vi.stubGlobal('Path2D', ctor);
-    const g = { fill: vi.fn(), stroke: vi.fn(), shadowBlur: 6 };
-    drawShipShape(g as unknown as CanvasRenderingContext2D, 'frigate', true);
-    const paths = shipPaths('frigate');
+    const color = '#ff5a4d';
+    const g = { fill: vi.fn(), stroke: vi.fn(), shadowBlur: 6, strokeStyle: color, lineWidth: 0 };
+    const widths: number[] = [];
+    g.stroke.mockImplementation(() => widths.push(g.lineWidth));
+    drawShipShape(g as unknown as CanvasRenderingContext2D, id, true);
+    const paths = shipPaths(id);
     expect(ctor).toHaveBeenCalledTimes(3);
     expect(g.stroke.mock.calls.map((c) => c[0])).toEqual([paths.hull, paths.detail, paths.engines]);
+    expect(g.strokeStyle).toBe(color);
+    const svg = unitGlyphSvg(data.units[id]!, { unitId: id, color });
+    expect([...svg.matchAll(/stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]))).toEqual(widths);
     g.stroke.mockClear();
-    drawShipShape(g as unknown as CanvasRenderingContext2D, 'frigate', false);
+    drawShipShape(g as unknown as CanvasRenderingContext2D, id, false);
     expect(g.stroke.mock.calls.map((c) => c[0])).toEqual([paths.hull]);
+    expect(g.lineWidth).toBeGreaterThanOrEqual(widths[0]!);
     expect(g.fill).toHaveBeenLastCalledWith(paths.hull, 'evenodd');
     expect(ctor).toHaveBeenCalledTimes(3);
   });

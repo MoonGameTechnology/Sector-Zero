@@ -5623,6 +5623,8 @@ export const ja: Record<string, string> = {
   'side.world.hold.set': '🚩 保有ポイントに指定',
   'side.world.make-capital': '★ 首都に指定',
   'side.world.output': '基礎生産',
+  'side.world.veil': '星雲内の艦船はレーダーに映りません。近距離では目視できます。',
+  'side.world.lens': 'イオン嵐の中で停泊すると、艦載レーダーの探知距離が50%伸びます。',
   'side.world.ping': '📍 ピン',
   'side.world.owner': '👤 {name}',
   'side.world.rally': '集結地点',

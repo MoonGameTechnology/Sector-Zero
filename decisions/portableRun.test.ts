@@ -16,6 +16,15 @@ const facts = (waveNumber: number, completed: string[]): RunFacts => ({
 });
 
 describe('YAG-2.1 — дескриптор описывает забег, а не мир', () => {
+  it('сохраняет правило датчиков новой главы и не включает его для старой или испорченной записи', () => {
+    const meta = { mode: 'pve', difficulty: 'normal' };
+    const legacy = describeRun(facts(4, []), 'p1', isBoon, meta);
+    const current = describeRun({ ...facts(4, []), match: { terrainSensors: true } }, 'p1', isBoon, meta);
+    expect(parsePortableRun(serializePortableRun(current))?.terrainSensors).toBe(true);
+    expect(parsePortableRun(serializePortableRun(legacy))?.terrainSensors).toBeUndefined();
+    expect(parsePortableRun(JSON.stringify({ ...legacy, terrainSensors: 'true' }))?.terrainSensors).toBeUndefined();
+  });
+
   it('берёт волну, сложность и ТОЛЬКО усиления из завершённых технологий', () => {
     const save = describeRun(
       facts(6, ['metallurgy', 'boon_shield', 'logistics', 'boon_swarm']),

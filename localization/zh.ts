@@ -5623,6 +5623,8 @@ export const zh: Record<string, string> = {
   'side.world.hold.set': '🚩 设为驻守点',
   'side.world.make-capital': '★ 设为首都',
   'side.world.output': '基础产出',
+  'side.world.veil': '星云会让雷达无法探测舰船。近距离仍可目视发现。',
+  'side.world.lens': '舰船停留在离子风暴中时，舰载雷达探测距离增加50%。',
   'side.world.ping': '📍 标记',
   'side.world.owner': '👤 {name}',
   'side.world.rally': '集结点',

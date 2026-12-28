@@ -137,6 +137,8 @@ describe('остаток залпа уходит в живые цели (рез�
     // Залп 12: по 6 в main и bait. bait держит 2 — его остаток 4 уходит в main.
     expect(result.state.fleets.bait).toBeUndefined();
     expect(result.state.fleets.main!.units[0]!.hp).toBe(1000 - 6 - 4);
+    const round = result.events.find(e => e.type === 'combat.round')!.payload as { sides: { damage: number }[] };
+    expect(round.sides.slice(1).map(s => s.damage)).toEqual([10, 2]);
     // Заслуга — ровно залп: 2 в приманку и 10 в основной флот.
     expect(result.state.fleets.a!.units[0]!.damageDealt).toBe(12);
     // Живая цель нашлась — заряда нет.

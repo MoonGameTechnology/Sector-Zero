@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 
 import type { Battle, Fleet, GameState } from '../../packages/shared-core/src/index';
 import { rgba } from '../../packages/client/src/holoDraw';
-import { MIN_SCALE } from '../../packages/client/src/camera';
+import { MIN_SCALE, maxScaleForBounds } from '../../packages/client/src/camera';
 import { mapLod, type MapLod } from '../../packages/client/src/mapLod';
 import { battleBadgePoint } from '../../decisions/battleTap';
 import { isEmplacementFleet } from '../../decisions/emplacement';
@@ -321,10 +321,10 @@ describe('REFM-235 — флоты на карте', () => {
     expect(call(frame.calls, 'scale', k * 0.8, k * 0.8)).toBeUndefined();
     const [hull] = hulls(frame.calls);
     expect([hull!.fill, hull!.stroke, hull!.alpha]).toEqual([rgba(col, 0.24), rgba(col, 0.95), 1]);
-    expect(frame.named('stroke').filter((c) => c.width === 0.65)).toHaveLength(1); // внутренняя деталировка
     // Силуэт — того корпуса, что у доминанта, а не общий крейсер.
     const shape = glyphs.unitShape(dom.def, dom.unit, env.world.players.p1?.faction)!;
     expect(shape).not.toBe('cruiser');
+    expect(frame.named('stroke').filter((c) => c.width === shapes.shipStrokes(shape).detail)).toHaveLength(1);
     const ref = fakeCanvas();
     shapes.drawShipShape(ref.ctx, shape, true);
     expect(hull!.args[0]).toBe(ref.named('fill')[0]!.args[0]);
@@ -335,6 +335,27 @@ describe('REFM-235 — флоты на карте', () => {
     expect([count.fill, count.font, count.alpha]).toEqual(['#f3fcff', `700 16px ${MONO}`, 1]);
     // Портрет героя — над флотом, в экранных пикселях.
     expect(portraits(frame.calls)).toEqual([[A.x - 29, A.y - 98, 58, 58]]);
+  });
+
+  it('увеличивает корабли всех размеров со щитом и рамкой, сохраняя точку флота', async () => {
+    const { fleets, camera, geo, frame, interaction, fleet, patchFleet, hullScale, home } = await boot();
+    const max = maxScaleForBounds(camera.mapBounds());
+    interaction.pickFleets(['p1-1'], () => true);
+    for (const unit of ['scout', 'cruiser', 'hero']) {
+      patchFleet('p1-1', { units: [{ unit, count: 1 }] });
+      const f = fleet('p1-1');
+      const position = geo.fleetPos(f);
+      for (const [fraction, zoom] of [[0.5, 1], [0.75, 1.09], [1, 1.18]] as const) {
+        camera.centerOn(home.position, max * fraction);
+        frame.calls.length = 0;
+        fleets.drawFleets(0, LOD());
+        const k = hullScale(f) * zoom;
+        expect(call(frame.calls, 'scale', k, k), unit).toBeTruthy();
+        if (unit === 'hero') expect(call(frame.calls, 'arc', 0, 0, 12.5 * k + 2)).toBeTruthy();
+        expect(bracketsAt(frame.calls, geo.fleetAnchor(f)!, 15 * zoom)).toBe(true);
+        expect(geo.fleetPos(f)).toEqual(position);
+      }
+    }
   });
 
   it('круг движется вместе с орбитой, трюм видит только владелец, выбор доступен по кругу', async () => {
@@ -636,7 +657,7 @@ describe('REFM-235 — флоты на карте', () => {
     expect(call(frame.calls, 'scale', k * 0.8, k * 0.8)?.alpha).toBe(1);
     expect(call(frame.calls, 'scale', k, k)).toBeUndefined();
     expect(hulls(frame.calls).map((c) => c.fill)).toEqual([rgba(col, 0.28)]);
-    expect(frame.named('stroke').some((c) => c.width === 0.65)).toBe(false); // контур без деталировки
+    expect(frame.named('stroke').filter((c) => c.args[0] instanceof Path2D)).toHaveLength(1);
     const [badge] = badges(frame.calls);
     expect(frame.named('fillRect').some(c => c.fill === '#293e4d')).toBe(false);
     expect(call(frame.calls, 'fillText', String(ships(f)), badge![0]!, badge![1]! + .7)).toBeTruthy();
@@ -834,8 +855,8 @@ describe('REFM-235 — бои', () => {
     env.world = { ...env.world, diplomacy: { [key]: 'peace' } };
     const origin = geo.fleetOriginPx(a)!;
     for (const f of [a, b]) rememberApproach(f.id, geo.fleetAnchor(f)!.ang);
-    const space = (seen: (f: Fleet) => boolean, t: number) =>
-      spaceApproaches(env.world, [a, b], 1, seen, geo.fleetOriginPx, () => t);
+    const space = (seen: (f: Fleet) => boolean, t: number, zoom = 1) =>
+      spaceApproaches(env.world, [a, b], 1, seen, geo.fleetOriginPx, () => t, zoom);
     space(() => true, 0.499);
     expect(geo.fleetAnchor(a)).toMatchObject(origin);
     env.world = { ...env.world, diplomacy: { [key]: 'war' } };
@@ -844,6 +865,9 @@ describe('REFM-235 — бои', () => {
     space(() => true, 0.499);
     const anchor = geo.fleetAnchor(a)!;
     expect(Math.hypot(anchor.x - origin.x, anchor.y - origin.y)).toBeCloseTo(11.5 * hullScale(a));
+    space(() => true, 0.499, 1.18);
+    const close = geo.fleetAnchor(a)!;
+    expect(Math.hypot(close.x - origin.x, close.y - origin.y)).toBeCloseTo(11.5 * hullScale(a) * 1.18);
     expect(clashBadgeSide(a) * clashBadgeSide(b)).toBe(-1);
     expect(roadClash('clash')).toBeUndefined();
     expect(geo.fleetOriginPx(a)).toEqual(origin);

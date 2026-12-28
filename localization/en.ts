@@ -6025,6 +6025,8 @@ export const en: Record<string, string> = {
   'side.world.hold.set': '🚩 Mark as a hold point',
   'side.world.make-capital': '★ Make capital',
   'side.world.output': 'Base output',
+  'side.world.veil': 'The nebula hides ships from radar. They remain visible at close range.',
+  'side.world.lens': 'While stationary in an ion storm, ship radar range increases by 50%.',
   'side.world.ping': '📍 Ping',
   'side.world.owner': '👤 {name}',
   'side.world.rally': 'Rally point',

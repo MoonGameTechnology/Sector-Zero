@@ -1,5 +1,5 @@
 import type { GameData } from '../data/schemas';
-import type { GameState, UnitStack } from '../state/gameState';
+import type { Fleet, GameState, UnitStack } from '../state/gameState';
 import { takeFromStacks } from './stacks';
 
 export interface ArmySource {
@@ -116,6 +116,20 @@ export function takeArmySelection(
     count -= take;
   }
   return moved;
+}
+
+/**
+ * Сколько бойцов из каждого стека можно увести при разделении флота.
+ * Десант штурма остаётся на борту до высадки. Для старых заявок без групп
+ * временная метка воспроизводит порядок выбора, не изменяя состояние мира.
+ */
+export function splitLandingCounts(fleet: Fleet): number[] {
+  const troops = fleet.landing ?? [];
+  if (fleet.assaultLanding) return troops.map(() => 0);
+  if (!fleet.unloading?.length) return troops.map(s => s.count);
+  const grouped = troops.map((s, i) => ({ ...s, armyGroup: s.armyGroup ?? `split:${i}` }));
+  const free = armyFreeGroups(grouped, fleet.unloading);
+  return grouped.map(s => free.get(s.armyGroup) ?? 0);
 }
 
 export function groundClaims(state: GameState, planetId: string): ArmySelection[] {

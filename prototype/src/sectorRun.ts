@@ -558,6 +558,7 @@ function restorePortable(): boolean {
       chapterWorld(mission, parseRunDifficulty(save.difficulty)),
       sectorProgress,
       data,
+      save.terrainSensors === true, // Restore the original rule before the first simulation step.
     );
     if (save.sortie) {
       installSortie(world, save.sortie);

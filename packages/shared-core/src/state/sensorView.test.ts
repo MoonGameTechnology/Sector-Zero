@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseGameData } from '../data/schemas';
 import { createInitialState, type GameState } from './gameState';
 import { diffState, applyDelta } from './delta';
-import { sensorCoverage, sightCircles, viewCoverage, visibleState } from './visibility';
+import { fleetRadarReach, isVisibleTo, radarSources, sensorCoverage, sightCircles, viewCoverage, visibleState } from './visibility';
 import { sharedRadarSources, viewSightCircles } from './sensorView';
 import { deepClone, deepFreeze } from '../util/clone';
 
@@ -133,5 +133,57 @@ describe('resolved sensors in the network projection', () => {
     const view = visibleState(state, 'other', data);
     expect(view.sensorView!.viewerId).toBe('other');
     expect(viewCoverage(view, 'me', data)).toEqual(sensorCoverage(view, 'me', data));
+  });
+});
+
+describe('campaign terrain sensors', () => {
+  function campaign() {
+    const s = scene();
+    s.diplomacy = {};
+    s.sight = { world: 8, fleet: 12, radarScale: 1 };
+    s.match.terrainSensors = true;
+    s.planets.home!.kind = 'ion_storm';
+    s.planets.distant!.kind = 'nebula';
+    s.planets.distant!.position.x = 60;
+    s.fleets.scout = {
+      id: 'scout', owner: 'me', location: 'home', movement: null,
+      units: [{ unit: 'scout', count: 1 }], traits: [],
+    };
+    s.fleets.enemy = { ...s.fleets.scout, id: 'enemy', owner: 'other', location: 'distant' };
+    return s;
+  }
+
+  it.each([false, true])('uses optical range in a nebula for both orders and the map (Swarm=%s)', (npc) => {
+    const s = campaign();
+    if (npc) s.players.me!.npc = 'swarm';
+    const view = visibleState(s, 'me', data);
+    expect(view.fleets.enemy).toBeUndefined();
+    expect(view.signatures).toEqual([]);
+    expect(viewCoverage(view, 'me', data).identify.has('distant')).toBe(false);
+    expect(isVisibleTo(s, 'me', { fleetId: 'enemy' }, data)).toBe(false);
+    s.planets.distant = { ...s.planets.distant!, position: { x: 10, y: 0 } };
+    expect(visibleState(s, 'me', data).fleets.enemy).toBeDefined();
+    expect(isVisibleTo(s, 'me', { fleetId: 'enemy' }, data)).toBe(true);
+    s.planets.distant = { ...s.planets.distant!, position: { x: 60, y: 0 } };
+    delete s.planets.distant!.kind;
+    expect(visibleState(s, 'me', data).fleets.enemy).toBeDefined();
+  });
+
+  it('only boosts a stationary ship radar and keeps old campaign saves unchanged', () => {
+    const s = campaign();
+    const scout = s.fleets.scout!;
+    expect(fleetRadarReach(s, scout, data)).toBe(150);
+    expect(radarSources(s, 'me', data)).toMatchObject([{ range: 150 }]);
+    expect(sightCircles(s, 'me', data)).toContainEqual(
+      expect.objectContaining({ direct: 12, identify: 75, signature: 150 }),
+    );
+    const legacy = deepClone(s);
+    delete legacy.match.terrainSensors;
+    legacy.planets.distant!.position.x = 40;
+    expect(fleetRadarReach(legacy, legacy.fleets.scout!, data)).toBe(100);
+    expect(visibleState(legacy, 'me', data).fleets.enemy).toBeDefined();
+    scout.location = null;
+    scout.edge = { from: 'home', to: 'distant', t: 0.1 };
+    expect(fleetRadarReach(s, scout, data)).toBe(100);
   });
 });
