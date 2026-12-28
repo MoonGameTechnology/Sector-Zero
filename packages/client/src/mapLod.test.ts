@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fitTransform } from './camera';
-import { drawSchematicNode, mapLod, mapSpacing } from './mapLod';
+import { drawSchematicNode, mapLod, mapSpacing, shipZoom } from './mapLod';
+
+it.each([6, 18, 48])('grows hulls smoothly near each camera limit (%i)', (max) => {
+  expect(shipZoom(1, max)).toBe(1);
+  expect(shipZoom(max / 2, max)).toBe(1);
+  expect(shipZoom(max * 0.75, max)).toBeCloseTo(1.09);
+  expect(shipZoom(max, max)).toBeCloseTo(1.18);
+  expect(shipZoom(max * 2, max)).toBe(shipZoom(max, max));
+  expect(shipZoom(max * 0.501, max) - 1).toBeLessThan(0.00001);
+  expect(1.18 - shipZoom(max * 0.999, max)).toBeLessThan(0.00001);
+});
 
 describe('map detail follows screen density', () => {
   it('keeps three useful layers and restores all detail on approach', () => {

@@ -92,6 +92,7 @@ describe('учебный полигон: герой экспедиции', () =>
   it('выбранный герой выходит флагманом из базы и может идти в бой', () => {
     setMatchMode(trainingModeId());
     const prepared = prepareSectorZeroRun(trainingState(data), freshSectorZeroProgress(data), data);
+    expect(prepared.match.terrainSensors).toBeUndefined();
     const s = advance(prepared, 1).state;
     const hero = Object.values(s.heroes ?? {}).find((h) => h.owner === 'p1');
     expect(hero?.alive).toBe(true);

@@ -192,8 +192,65 @@ describe('ROS-2.2 — зональное ПВО: вот за что платят
     expect(repelled(events)?.downed).toBe(4);
   });
 
-  it('uses the zonal battery once and only deck guns on direct shuttle impact', () => {
-    const { events } = run(world({ defenders: [['escort', 1]] }), strike({ targetFleetId: 'E1' }));
+  it('a surviving wave takes its next hit on reload even when the host advances in one step', () => {
+    const s = world({ defenders: [['escort', 1]] });
+    const k = createKernel([shuttleModule]);
+    const started = k.applyAction(s, strike({ targetPlanetId: 'B' }), at(s));
+    if (!started.ok) throw Error(started.code);
+    const tick = (state: GameState, now: number) => {
+      const result = k.advanceTo(state, { now, data });
+      if (!result.ok) throw Error(result.code);
+      return result.state;
+    };
+    const hit = tick(started.state, HOUR / 60);
+    const ready = hit.fleets.E1!.pdCooldownUntil!;
+    expect(hit.strikes?.[0]?.units[0]?.count).toBe(4);
+    expect(tick(hit, ready - 1).strikes?.[0]?.units[0]?.count).toBe(4);
+    const exact = tick(hit, ready);
+    const later = tick(hit, ready + HOUR / 60);
+    expect(exact.strikes).toEqual([]);
+    // An idle host must not postpone the FIRST volley until the end of the segment.
+    const single = tick(started.state, ready + HOUR / 60);
+    const split = tick(tick(started.state, HOUR / 120), ready + HOUR / 60);
+    expect(single.strikes).toEqual([]);
+    expect(single.fleets.E1!.pdCooldownUntil).toBe(exact.fleets.E1!.pdCooldownUntil);
+    expect(split.fleets.E1!.pdCooldownUntil).toBe(exact.fleets.E1!.pdCooldownUntil);
+    expect(later.fleets.E1!.pdCooldownUntil).toBe(exact.fleets.E1!.pdCooldownUntil);
+  });
+
+  it('hits a crossing wave even when both ends of the step are out of range', () => {
+    const s = world({ defenders: [['escort', 1]] });
+    s.strikes = [{ id: 'flyby', owner: 'p1', squadronId: 'sq:strike',
+      base: { kind: 'planet', id: 'A' }, target: { kind: 'point' }, leg: 'out',
+      units: [{ unit: 'interceptor', count: 8 }], at: { x: -40, y: 0 }, to: { x: 240, y: 0 },
+      departedAt: 0, arrivesAt: HOUR }];
+    const flyby = createKernel([shuttleModule]).advanceTo(s, { now: HOUR, data });
+    if (!flyby.ok) throw Error(flyby.code);
+    expect(flyby.events.filter(e => e.type === 'pd.fired')).toHaveLength(2);
+    expect(flyby.state.strikes).toEqual([]);
+  });
+
+  it('uses the escort’s current province for anti-air fire on a lane', () => {
+    const s = world({ defenders: [['escort', 1]] });
+    const ship = s.fleets.E1!;
+    ship.location = null;
+    ship.movement = { from: 'B', to: 'A', departedAt: 0, arrivesAt: 4 * HOUR };
+    const aura: GameModule = {
+      id: 'province', version: '1',
+      setup(api) {
+        api.hook<number>('combat.damage', (value, args) =>
+          (args as { location: string }).location === 'B' ? value * 1.25 : value);
+      },
+    };
+    const { events } = run(s, strike({ targetPlanetId: 'B' }), [aura]);
+    expect(pdDamage(events)).toBe(50);
+  });
+
+  it('uses the zonal battery once and only deck guns on a sub-minute direct strike', () => {
+    const s = world({ defenders: [['escort', 1]] });
+    s.planets.B!.position.x = 0.5; // 18 seconds, before the next minute scan
+    const { events } = run(s, strike({ targetFleetId: 'E1' }));
+    expect(events.filter(e => e.type === 'pd.fired')).toHaveLength(1);
     expect(pdDamage(events)).toBe(40);
     expect(repelled(events)?.damage).toBeCloseTo(1 * (1 - 48 / 200), 10);
   });

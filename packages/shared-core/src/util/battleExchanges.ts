@@ -8,6 +8,7 @@ import { OVERCHARGE_HOURS, spendVolley } from './overflow';
 import { battleLineShare } from './battleLine';
 import {
   addHooked,
+  capHooked,
   applyDamageToSide,
   creditVolley,
   earnsMerit,
@@ -110,8 +111,6 @@ function fireWithOverflow(
         return { target, shot, dealt, share };
       });
       return priced.map(({ target, shot, dealt, share }) => {
-        const previous = incoming.get(target);
-        incoming.set(target, previous === undefined ? dealt : addHooked(previous, dealt));
         if (!(dealt > 0)) return 0;
         const unspent = applyDamageToSide(
           h,
@@ -125,9 +124,11 @@ function fireWithOverflow(
           undefined,
           { [source.owner ?? '\u0000neutral']: dealt },
         );
-        // Заслуга ветерана — за то, что легло: остаток засчитается там, куда он уйдёт, иначе
-        // доля погибшей цели была бы засчитана дважды.
-        const landed = dealt - Math.max(0, unspent);
+        // Отчёт и заслуга ветерана учитывают только израсходованную часть залпа.
+        // Остаток попадёт в другую цель или останется зарядом.
+        const landed = capHooked(dealt, dealt - Math.max(0, unspent));
+        const previous = incoming.get(target);
+        incoming.set(target, previous === undefined ? landed : addHooked(previous, landed));
         if (landed > 0 && battle.phase === 'orbital' && sources && !sources.has(target))
           sources.set(target, battle.sides.indexOf(source));
         // Keep witnesses, never the opposing loadout. An ordinary damaging

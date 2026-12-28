@@ -6030,6 +6030,8 @@ export const ru: Record<string, string> = {
   'side.world.hold.set': '🚩 Назначить точкой удержания',
   'side.world.make-capital': '★ Сделать столицей',
   'side.world.output': 'Базовый выход',
+  'side.world.veil': 'Туманность скрывает корабли от радара. Вблизи их видно.',
+  'side.world.lens': 'На стоянке в ионном шторме дальность корабельного радара увеличивается на 50%.',
   'side.world.ping': '📍 Пинг',
   'side.world.owner': '👤 {name}',
   'side.world.rally': 'Точка сбора',

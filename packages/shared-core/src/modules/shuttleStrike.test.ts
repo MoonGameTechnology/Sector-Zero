@@ -19,6 +19,8 @@
  *    личности, топливо на стеке запретило бы им сливаться.
  */
 import { describe, expect, it } from 'vitest';
+import type { GameModule } from '../kernel/module';
+import { setStance } from '../state/diplomacy';
 import { createKernel } from '../kernel/kernel';
 import { shuttleModule } from './shuttle';
 import { constructionModule } from './construction';
@@ -30,6 +32,9 @@ const data: GameData = parseGameData({
   version: '0.1.0',
   resources: ['metal'],
   units: {
+    carrier: { faction: 'x', domain: 'space', stats: { attack: 1, defense: 5, speed: 6, hp: 100, cargoCapacity: 6 } },
+    short: { faction: 'x', domain: 'space', traits: ['shuttle'],
+      stats: { attack: 1, defense: 1, speed: 100, hp: 10, strikeRange: 30, shuttleDamage: 6, refuelMinutes: 30 } },
     cruiser: { faction: 'x', domain: 'space', stats: { attack: 5, defense: 5, speed: 6, hp: 100 } },
     interceptor: {
       faction: 'x',
@@ -303,9 +308,90 @@ describe('перехват — свои челноки поднимаются н
     };
   };
 
+  it.each(['alliance', 'peace'] as const)('does not scramble against a flight after %s', stance => {
+    const s = apply(defended(), strike({ targetPlanetId: 'B' }));
+    setStance(s, 'p1', 'p2', stance);
+    const after = advance(s, 0.1);
+    expect(after.planets.B!.hangar![0]!.readyAt).toBeUndefined();
+    expect(after.strikes![0]!.units[0]!.count).toBe(2);
+  });
+
+  it.each(['port', 'fleet'] as const)('does not scramble from a disabled %s', kind => {
+    const s = defended();
+    if (kind === 'port') s.planets.B!.buildings[1]!.hp = 1;
+    else {
+      const f = s.fleets.E1!;
+      f.units = [{ unit: 'carrier', count: 1 }];
+      f.battleId = 'battle:1';
+      f.hangar = s.planets.B!.hangar;
+      delete s.planets.B!.hangar;
+    }
+    const after = advance(apply(s, strike({ targetPlanetId: 'B' })), 0.1);
+    expect(after.strikes?.[0]?.units[0]?.count).toBe(2);
+    const base = kind === 'port' ? after.planets.B! : after.fleets.E1!;
+    expect(base.hangar![0]!.readyAt).toBeUndefined();
+  });
+
+  it('interception from a moving carrier applies the bonus at its current province', () => {
+    const s = defended({ attackers: 4, hangar: 1 });
+    const ship = s.fleets.E1!;
+    ship.units = [{ unit: 'carrier', count: 1 }];
+    ship.hangar = s.planets.B!.hangar;
+    delete s.planets.B!.hangar;
+    ship.location = null;
+    ship.movement = { from: 'B', to: 'A', departedAt: 0, arrivesAt: 3_600_000 };
+    const aura: GameModule = {
+      id: 'regional', version: '1',
+      setup(api) {
+        api.hook<number>('combat.damage', (value, args) =>
+          (args as { location: string }).location === 'B' ? value * 2 : value);
+      },
+    };
+    const state = apply(s, strike({ targetPlanetId: 'B' }));
+    const r = createKernel([shuttleModule, aura]).advanceTo(state, { now: 60_000, data });
+    if (!r.ok) throw Error(r.code);
+    expect(r.events.find(e => e.type === 'shuttle.intercepted')?.payload)
+      .toMatchObject({ baseId: 'E1', damage: 24, downed: 2 });
+  });
+
+  it('covers an imminent hit even with a second wing over the port between scans', () => {
+    const s = defended();
+    s.planets.B!.position.x = 0.5;
+    const raid = apply(s, strike({ targetPlanetId: 'B' }));
+    // A second wing is already above the port and patrols for another hour.
+    const short = raid.strikes![0]!;
+    raid.strikes!.push({ ...short, id: 'a', squadronId: 'other', units: [{ unit: 'bomber', count: 2 }],
+      leg: 'patrol', to: { x: 0.5, y: 0 }, arrivesAt: 3_600_000, target: { kind: 'point' } });
+    const after = advance(raid, 0.01);
+    expect(after.planets.B!.buildings[0]!.hp).toBe(20);
+    expect(after.strikes?.map(st => st.id)).toEqual(['a']);
+  });
+
+  it('only squadrons in reach deal damage and go to refuel', () => {
+    const s = defended({ hangar: 1, attackers: 4 });
+    s.planets.B!.hangar!.push({ id: 'short', units: [{ unit: 'short', count: 2 }] });
+    const after = advance(apply(s, strike({ targetPlanetId: 'B' })), 0.1);
+    expect(after.strikes![0]!.units[0]!.count).toBe(3);
+    expect(after.planets.B!.hangar![0]!.readyAt).toBeGreaterThan(0);
+    expect(after.planets.B!.hangar![1]!.readyAt).toBeUndefined();
+  });
+
+  it('interception and refuelling do not depend on host update frequency', () => {
+    const s = apply(defended({ attackers: 3 }), strike({ targetPlanetId: 'B' }));
+    const end = advance(s, 0.75);
+    let steps = s;
+    for (let i = 0; i < 90; i++) steps = advance(steps, 1 / 120);
+    expect(end.strikes).toEqual(steps.strikes);
+    expect(end.planets.B!.hangar).toEqual(steps.planets.B!.hangar);
+    expect(end.strikes).toHaveLength(0);
+  });
+
   it('чужой удар по пути ТЕРЯЕТ машины — перехватчики поднялись и сбили', () => {
     // Двое перехватчиков дают 24 урона, корпус челнока 10 → сбиты ДВЕ машины из трёх.
-    const s = apply(defended({ attackers: 3 }), strike({ targetPlanetId: 'B' }));
+    const start = defended({ attackers: 3 });
+    // 18 минут полёта: защита успевает один вылет до следующей заправки.
+    start.planets.B!.position.x = 30;
+    const s = apply(start, strike({ targetPlanetId: 'B' }));
     const after = advance(s, 2);
     const mine = after.planets.B?.buildings.find((b) => b.type === 'mine');
     // Долетел ОДИН челнок, и он подбит: 4 недобитых урона из корпуса 10 — бьёт на 60%

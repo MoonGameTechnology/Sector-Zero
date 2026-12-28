@@ -41,7 +41,7 @@ import { planetClashSlot } from './planetClash';
 import { fleetOrigin } from './fleetOrigin';
 import { data } from './gameData';
 import { selFleet, selFleets } from './interaction';
-import { world } from './mapCamera';
+import { mapShipZoom, world } from './mapCamera';
 import { patrolPose } from './patrolPose';
 import { approachOffset, clashAnchor } from './roadClash';
 import { known } from './mapFog';
@@ -239,7 +239,7 @@ export function fleetAnchor(f: Fleet): { x: number; y: number; ang: number } | n
     if (!mp) return null;
     const c = world(mp);
     if (f.battleId && f.edge && !f.movement) {
-      const slot = clashAnchor(f, c, game.lod().detail);
+      const slot = clashAnchor(f, c, game.lod().detail, mapShipZoom());
       if (slot) return slot;
     }
     let ang = -Math.PI / 2;

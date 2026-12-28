@@ -33,6 +33,8 @@ import {
   integrationShare,
   isIntegrating,
   isLandmark,
+  isBlindVeil,
+  isGravityLens,
 } from '../../packages/shared-core/src/index';
 import { isMineFleet } from '../../packages/shared-core/src/state/minefields';
 import { feedsOnBiomass } from '../../packages/shared-core/src/util/infestation';
@@ -636,7 +638,9 @@ export function planetPanelHtml(p: Planet): string {
   const status = facts.filter((f) => !inDefense(f) && !(mine && f.kind === 'output'));
   const factsRow = status.map(worldFactHtml).join('') + worldActionsHtml(p, mine);
   // Пустой строки нет: без фактов и действий шапка кончается своей чертой.
-  const overview = (factsRow ? `<div class="pfacts">${factsRow}</div>` : '') + (mine ? incomeBandHtml(s, ME, p.id) : '');
+  const sensor = isBlindVeil(s, p) ? t('side.world.veil') : isGravityLens(s, p) ? t('side.world.lens') : '';
+  const overview = (sensor ? `<div class="hint">${esc(sensor)}</div>` : '') +
+    (factsRow ? `<div class="pfacts">${factsRow}</div>` : '') + (mine ? incomeBandHtml(s, ME, p.id) : '');
   // ECON-1: голодный гарнизон — владелец мира в food-arrears теряет 25% на земле.
   const { ground } = garrisonByTab(p.garrison, data);
   const starving = showsStarving(mine, ground.length, s.players[ME]?.arrears)

@@ -1,3 +1,4 @@
+import { isBlindVeil } from '../state/exploration';
 import type { GameModule, HandlerContext } from '../kernel/module';
 import type {
   Fleet,
@@ -10,7 +11,7 @@ import type {
 } from '../state/gameState';
 import { sensorEntry, sensorExit } from '../state/sensorEntry';
 import { crossingT, laneRoad, subPolyline } from '../state/roads';
-import { fleetsSeenByPosition, seenAtNode, sightCircles } from '../state/visibility';
+import { fleetsSeenByPosition, isVisibleTo, seenAtNode, sightCircles } from '../state/visibility';
 import { isForkSite } from '../state/forkSite';
 import { fleetPositionAt, legT, legTimeAt } from '../state/fleetPosition';
 import { fleetNodeAt } from '../state/fleetPosition';
@@ -48,6 +49,16 @@ function snapshot(state: GameState, planetId: PlanetId, now: number): PlanetSnap
   if (planet.kind !== undefined) snap.kind = planet.kind;
   if (planet.annihilated) snap.annihilated = true;
   return snap;
+}
+
+function rememberScan(state: GameState, viewer: PlayerId, memory: FogMemory, id: PlanetId, now: number): void {
+  if (!state.planets[id]) return;
+  const scan = snapshot(state, id, now);
+  memory[id] = scan;
+  // A later full scan also supersedes an older border sighting.
+  const political = state.provinceOwners && peek(state.provinceOwners, viewer);
+  if (political && Object.hasOwn(political, id) && political[id] !== scan.owner)
+    state.provinceOwners![viewer]![id] = scan.owner;
 }
 
 /** Refresh every active player's memory with what they currently identify. Sensors are
@@ -98,7 +109,8 @@ function refreshMemory(h: HandlerContext, since: number = h.ctx.now): void {
         }
       }
     }
-    const contacts = observedSwarm(state, playerId, identified, h.ctx.now, swarm);
+    const contacts = observedSwarm(nowState, playerId, identified, h.ctx.now, swarm,
+      (f) => isVisibleTo(nowState, playerId, { fleetId: f.id }, h.ctx.data, identified));
     if (Object.keys(contacts).length) {
       const intel = (state.swarmIntel ??= {});
       intel[playerId] = { ...intel[playerId], ...contacts };
@@ -111,15 +123,11 @@ function refreshMemory(h: HandlerContext, since: number = h.ctx.now): void {
           ((state.provinceOwners ??= {})[playerId] ??= {})[id] = owner;
       }
     }
-    // A later full scan also supersedes an older border sighting.
-    const political = state.provinceOwners && peek(state.provinceOwners, playerId);
-    for (const nodeId of identified) {
-      if (!state.planets[nodeId]) continue;
-      const snap = snapshot(state, nodeId, h.ctx.now);
-      memory[nodeId] = snap;
-      if (political && Object.hasOwn(political, nodeId) && political[nodeId] !== snap.owner)
-        state.provinceOwners![playerId]![nodeId] = snap.owner;
-    }
+    for (const id of identified) rememberScan(state, playerId, memory, id, h.ctx.now);
+    // Recon grants full planet details, but no sensor radius or adjacent exploration.
+    for (const grant of state.intel?.[playerId] ?? [])
+      if (grant.until > h.ctx.now && !identified.has(grant.target))
+        rememberScan(state, playerId, memory, grant.target, h.ctx.now);
   }
   survey(h, active, since);
   // Optional movement capability: reconcile only after real sensor discovery.
@@ -142,7 +150,7 @@ function lastSeen(
     const pos = fleetPositionAt(h.state, fleet, t);
     if (
       pos &&
-      coverageInCircles([planet], [{ ...eye, x: pos.x, y: pos.y }]).identify.has(planet.id)
+      coverageInCircles(h.state, [planet], [{ ...eye, x: pos.x, y: pos.y }]).identify.has(planet.id)
     )
       return t;
   }
@@ -158,6 +166,7 @@ function stillSeen(
   circles: ReturnType<typeof sightCircles>,
   fleetId: string,
   at: { x: number; y: number },
+  veil: boolean,
 ): boolean {
   return circles.some((c) => {
     if (c.source.id === fleetId || !(c.identify > 0)) return false;
@@ -167,7 +176,8 @@ function stillSeen(
       (c.source.kind === 'fleet' && !h.state.fleets[c.source.id]?.movement);
     const dx = c.x - at.x,
       dy = c.y - at.y;
-    return fixed && dx * dx + dy * dy < c.identify * c.identify;
+    const reach = veil ? c.direct ?? c.identify : c.identify;
+    return fixed && dx * dx + dy * dy < reach * reach;
   });
 }
 
@@ -250,7 +260,8 @@ export const visibilityModule: GameModule = {
   // виду, а `surveyed.at` — миг пересечения границы, а не конец отрезка: нарезка не меняет итог.
   // 2.8.0 — persist positively identified factions in each seat's private intelligence.
   // 2.9.0 — direct fleet sight of a province boundary records its political owner.
-  version: '2.9.1',
+  // 2.10.0 — optical-only contacts in a veil and persistent recon observations.
+  version: '2.10.0',
   setup(api) {
     // Continuous time advances refresh memory; captures and arrivals refresh it
     // immediately so a just-scouted world is remembered at once.
@@ -278,7 +289,8 @@ export const visibilityModule: GameModule = {
         for (const planet of peekValues(h.state.planets)) {
           const seen = h.state.fog?.[fleet.owner]?.[planet.id];
           if (planet.owner === fleet.owner || (seen && seen.owner === planet.owner)) continue;
-          const entry = sensorEntry(segment, planet.position, eye.identify);
+          const reach = isBlindVeil(h.state, planet) ? eye.direct ?? eye.identify : eye.identify;
+          const entry = sensorEntry(segment, planet.position, reach);
           if (entry === null) continue;
           const at = Math.max(from + 1, Math.ceil(from + entry * (until - from)));
           if (at <= until) stop = Math.min(stop, at);
@@ -306,11 +318,12 @@ export const visibilityModule: GameModule = {
           if (planet.owner === fleet.owner) continue;
           const { x, y } = planet.position;
           if (x < minX || x > maxX || y < minY || y > maxY) continue;
-          const exit = sensorExit(segment, planet.position, eye.identify);
+          const veil = isBlindVeil(h.state, planet);
+          const exit = sensorExit(segment, planet.position, veil ? eye.direct ?? eye.identify : eye.identify);
           if (exit === null) continue;
           const at = lastSeen(h, fleet, eye, planet, Math.floor(from + exit * (until - from)));
           if (at <= from || at >= until || at >= stop) continue;
-          if (stillSeen(h, circles, fleet.id, planet.position)) continue;
+          if (stillSeen(h, circles, fleet.id, planet.position, veil)) continue;
           stop = at;
         }
       }
@@ -343,6 +356,14 @@ export const visibilityModule: GameModule = {
         if (scan) scan.owner = owner;
       }
       refreshMemory(h);
+    });
+    api.on('intel.stolen', (event, h) => {
+      // A recon window can open and expire between two regular memory refreshes.
+      const { owner, planetId } = event.payload as { owner: string; planetId: string };
+      if (h.state.intel?.[owner]?.some(g => g.target === planetId && g.until > h.ctx.now)) {
+        const memory = ((h.state.fog ??= {})[owner] ??= {});
+        rememberScan(h.state, owner, memory, planetId, h.ctx.now);
+      }
     });
     api.on('fleet.arrived', (_event, h) => refreshMemory(h));
   },

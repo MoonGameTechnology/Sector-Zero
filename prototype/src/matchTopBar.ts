@@ -249,7 +249,7 @@ export function renderSwarmDossier(now = performance.now()): void {
     swarmDossierWin.classList.remove('updating');
     return;
   }
-  const contacts = swarmDossier(s, ME, vision?.identify ?? new Set());
+  const contacts = swarmDossier(s, ME, vision?.identify ?? new Set(), fleetSeen);
   // A live observation's clock advances continuously. It must not spin the scanner.
   const contactKey = JSON.stringify(
     contacts.map((c) => ({

@@ -5,12 +5,17 @@ import { clearSpyMarks, drawSpyMarks, flashSpy, spyAt, spyFlashKinds, spyHits } 
 import { spyPulse } from './spyArt';
 import type { SpySignal } from './spyDisplay';
 
-const env = vi.hoisted(() => ({ seen: true, badge: true, motion: true }));
+const env = vi.hoisted(() => ({ seen: true, badge: true, motion: true, zoom: 1 }));
 vi.mock('./fleetBadges', () => ({
   fleetBadgeBox: () => (env.badge ? { owner: 'other', cx: 300, cy: 100, ship: { x: 222, y: 145 } } : null),
 }));
 vi.mock('./mapFog', () => ({ fleetSeen: () => env.seen, known: () => true, memory: new Map() }));
-vi.mock('./mapCamera', () => ({ viewWidth: () => 320, world: (p: unknown) => p, visible: () => true }));
+vi.mock('./mapCamera', () => ({
+  viewWidth: () => 320,
+  world: (p: unknown) => p,
+  visible: () => true,
+  mapShipZoom: () => env.zoom,
+}));
 vi.mock('./graphicsPrefs', () => ({ motionOn: () => env.motion, fxBlur: () => 0 }));
 vi.mock('./planetName', () => ({ worldName: () => 'N' }));
 vi.mock('./format', () => ({ countdownHMS: () => '1:00:00' }));
@@ -20,12 +25,14 @@ const scout: Spy = { id: 1, gen: 0, location: 'N', state: 'work', op: 'recon', f
 function canvas() {
   const translate = vi.fn();
   const rotate = vi.fn();
+  const scale = vi.fn();
   const fillText = vi.fn();
   const radii: number[] = [];
   const ctx = new Proxy(
     {
       translate,
       rotate,
+      scale,
       fillText,
       measureText: (s: string) => ({ width: s.length * 7 }),
       arc: (...args: number[]) => {
@@ -38,14 +45,14 @@ function canvas() {
       get: (target, key) => Reflect.get(target, key) ?? (() => {}),
     },
   ) as unknown as CanvasRenderingContext2D;
-  return { ctx, translate, rotate, fillText, radii };
+  return { ctx, translate, rotate, scale, fillText, radii };
 }
 
 function paint(spies: Spy[], detail = 1, ms = 0, nodeRadius = 13) {
   const { ctx, ...ink } = canvas();
   const state = {
     time: 500,
-    planets: { N: { id: 'N', position: home } },
+    planets: { N: { id: 'N', position: home }, E: { id: 'E', position: { x: 100, y: 250 } } },
     fleets: { F: { owner: 'other' } },
     spies: { me: spies, other: [{ ...scout, id: 10 }] },
   } as unknown as GameState;
@@ -61,7 +68,31 @@ function paint(spies: Spy[], detail = 1, ms = 0, nodeRadius = 13) {
 
 afterEach(() => {
   clearSpyMarks();
+  vi.unstubAllGlobals();
   env.seen = env.badge = env.motion = true;
+  env.zoom = 1;
+});
+
+it('scales the spy and its hit box together without moving it along the route', () => {
+  vi.stubGlobal('Path2D', class {});
+  const flight: Spy = {
+    ...scout,
+    state: 'travel',
+    from: 'E',
+    fleetId: undefined,
+    departedAt: 0,
+    arrivesAt: 1000,
+  };
+  paint([flight]);
+  const [base] = spyHits();
+  expect(base).toMatchObject({ kind: 'flight', x: 150, y: 250, halfW: 13, halfH: 13 });
+  expect(spyAt(164, 250, false)).toBeNull();
+  env.zoom = 1.15;
+  const { scale } = paint([flight]);
+  const px = 26 * env.zoom;
+  expect(scale).toHaveBeenCalledWith(px / 24, px / 24);
+  expect(spyHits()[0]).toEqual({ ...base, halfW: px / 2, halfH: px / 2 });
+  expect(spyAt(164, 250, false)).toEqual([1]);
 });
 
 it('attaches both the tap and the pulse to a visible carrier, never its last port', () => {

@@ -268,6 +268,7 @@ export {
   // SM-4.3: маскировочное поле — опознанный мир не выдаёт флот под полем.
   seenAtNode,
 } from './state/visibility';
+export { inVeil, isBlindVeil, isGravityLens, lensFactor, pointInVeil } from './state/exploration';
 export { CLOAK_BREAK_MS, CLOAK_CAP, cloakBroken, fleetCloak, fleetCloakRating } from './state/cloak';
 // FOG-LEAK: чей мир в глазах игрока — право прохода и окно войны судят по нему.
 export { knownOwner } from './state/knownOwner';

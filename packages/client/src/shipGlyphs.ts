@@ -4,7 +4,7 @@
  */
 import type { GameData, UnitDef, UnitStack } from '../../shared-core/src/index';
 
-import { SHIP_SHAPES, SWARM_UNIT_SHAPE, UNIT_SHAPE, type ShipShapeId } from './shipShapes';
+import { SHIP_SHAPES, shipStrokes, SWARM_UNIT_SHAPE, UNIT_SHAPE, type ShipShapeId } from './shipShapes';
 
 export type ShipArchetype = 'scout' | 'combat' | 'transport' | 'flagship' | 'swarm';
 
@@ -103,6 +103,8 @@ export function unitGlyphSvg(def: UnitDef, o: GlyphOpts): string {
   const shapeId = unitShape(def, o.unitId, o.ownerFaction);
   if (!shapeId) return '';
   const shape = SHIP_SHAPES[shapeId];
+  const strokes = shipStrokes(shapeId);
+  const light = strokes.light ? ` stroke="${strokes.light}"` : '';
   const arch = unitArchetype(def);
   const size = unitSizeClass(def.stats.hp ?? 0);
   const box = o.px ?? 22;
@@ -121,8 +123,9 @@ export function unitGlyphSvg(def: UnitDef, o: GlyphOpts): string {
   return (
     `<svg class="uglyph" data-hull="${shapeId}" viewBox="0 0 24 24" width="${box}" height="${box}" aria-hidden="true">` +
     ring +
-    `<g${tf} stroke="${o.color}" stroke-linejoin="round"><path d="${shape.hull}" fill="${o.color}" fill-opacity=".24" fill-rule="evenodd" stroke-width="1.15"/>` +
-    `<path d="${shape.detail}" fill="none" stroke-width=".65"/><path d="${shape.engines}" fill="none" stroke-width="1.5"/></g>` +
+    `<g${tf} stroke="${o.color}" stroke-linejoin="round"><path d="${shape.hull}" fill="${o.color}" fill-opacity=".24" fill-rule="evenodd" stroke-width="${strokes.hull}"/>` +
+    `<path d="${shape.detail}" fill="none" stroke-width="${strokes.detail}"/>` +
+    `<path d="${shape.engines}" fill="none" stroke-width="${strokes.engines}"${light}/></g>` +
     accent +
     `</svg>`
   );

@@ -1360,10 +1360,14 @@ export function prepareSectorZeroRun(
   state: GameState,
   progress: SectorZeroProgress,
   data: GameData,
+  terrainSensors = true,
 ): GameState {
   const next: GameState = JSON.parse(JSON.stringify(state));
   seedColony(next, data);
   next.expedition={};
+  // This rule belongs to the new attempt. A resumed run keeps the sensors it started with.
+  // Training shares the loadout step, but has no campaign waves or terrain rules.
+  if (terrainSensors && next.modeId && data.modes[next.modeId]?.pve) next.match.terrainSensors = true;
   const player = next.players.p1;
   if (!player) return next;
   // Звёздность едет в забег ТЕМ ЖЕ снимком, что арсенал и совет учёных (SZE-1.1):

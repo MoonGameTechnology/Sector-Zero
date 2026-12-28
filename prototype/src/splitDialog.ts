@@ -164,7 +164,7 @@ export function splitDialogHtml(m: SplitDialogModel, hooks: SplitDialogHooks): s
   const valid = canConfirmSplit(slots, take, m.cargo);
   const c = m.cargo;
   // Трюм виден, когда в нём что-то едет: десант или шаттлы (правило 9 `splitPlan.ts`).
-  const over = c.keptMachines > 0 ? t('split.hold.full') : t('split.hold.over');
+  const over = c.keptMachines > 0 || !landing.length ? t('split.hold.full') : t('split.hold.over');
   const cargoLine = `<div class="scargo${c.fits ? '' : ' bad'}">${t('split.hold', {
     a: `<b>${c.takenUsed}/${c.takenCapacity}</b>`,
     b: `<b>${c.keptUsed}/${c.keptCapacity}</b>`,
@@ -172,7 +172,7 @@ export function splitDialogHtml(m: SplitDialogModel, hooks: SplitDialogHooks): s
   const hold = landing.length
     ? `<div class="shead2">${t('split.section.landing')}</div>${landing.map((r) => rowHtml(r, hooks)).join('')}
     ${cargoLine}`
-    : c.keptMachines > 0
+    : c.keptUsed > 0
       ? cargoLine
       : '';
   return `<div class="sbox">

@@ -54,7 +54,7 @@ const data: GameData = parseGameData({
       speed: 100,
       hp: 10,
       strikeRange: 450,
-      chaseRadius: 20,
+      chaseRadius: 20, shuttleDamage: 12, refuelMinutes: 30,
     }),
     // Носитель: трюм на две машины, 100 ед/час.
     carrier: { faction: 'x', stats: { attack: 3, defense: 9, speed: 100, hp: 40, cargoCapacity: 2 } },
@@ -233,6 +233,17 @@ describe('закрытое небо — приказы эскадре в воз�
 });
 
 describe('закрытое небо — без приказа', () => {
+  it('automatic interception cannot cross a star', () => {
+    const s = world();
+    s.planets.A!.hangar = [sq('sq:h', 'hunter', 2)];
+    s.strikes = [{ id: 'enemy', owner: 'p2', squadronId: 'sq:z',
+      base: { kind: 'planet', id: 'B' }, target: { kind: 'point' }, leg: 'patrol',
+      units: [{ unit: 'bomber', count: 1 }], to: s.planets.B!.position,
+      departedAt: 0, arrivesAt: H }];
+    expect(payloads(run(s, 0.1).events, 'shuttle.intercepted')).toHaveLength(0);
+    expect(payloads(run(unstarred(s), 0.1).events, 'shuttle.intercepted')).toHaveLength(1);
+  });
+
   it('ДОМ ПОТЕРЯН: запасная база — ближайшая, к которой путь не лежит над звездой', () => {
     // Удар по C, и пока эскадра в воздухе, A захвачен. От C до D — 340, но через звезду,
     // до F — 372 мимо неё.

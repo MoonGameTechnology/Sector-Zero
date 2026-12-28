@@ -13,7 +13,7 @@ import type { Fleet, GameState, Planet, Squadron, UnitStack } from './gameState'
 import type { GameData } from '../data/schemas';
 import { buildingLevel } from '../data/schemas';
 import { effectiveStats } from '../util/loadout';
-import { addUnits, sumUnitStat } from '../util/stacks';
+import { addUnits, splitStackAt, sumUnitStat } from '../util/stacks';
 
 /** The shuttle-trait ship stacks aboard a fleet — what a carrier launches as a
  *  strike wing (SQ-1.1: launch-as-unit). Pure. */
@@ -171,18 +171,14 @@ export function strikesReserved(
   return n;
 }
 
-/** Сколько мест трюма флот может отдать шаттлам (SHU-5.1): общий трюм Σ `cargoCapacity`
- *  живых корпусов минус наземка на борту и минус обещанная погрузка. Отдельного ангара у
- *  корабля больше нет — шаттл едет в том же трюме, что и десант, и на одном месте они не
- *  помещаются вдвоём. Подбитый флот гибнет целыми корпусами, трюм падает сам, и лишних
- *  снимает та же `trimHangar`, что у порта. */
+/** Сколько авиации переживёт потерю трюма. Заявки на погрузку ещё на планете. */
+export function fleetHangarCapacity(fleet: Fleet, data: GameData): number {
+  return Math.max(0, sumUnitStat(fleet.units, data, 'cargoCapacity') - stacksSize(fleet.landing, data));
+}
+
+/** При новых приказах места обещанного десанта уже заняты (SHU-5.1). */
 export function fleetShuttleBay(fleet: Fleet, data: GameData): number {
-  let claimed = 0;
-  for (const c of fleet.loading ?? []) claimed += c.count * machineSize(c.unit, data);
-  return Math.max(
-    0,
-    sumUnitStat(fleet.units, data, 'cargoCapacity') - stacksSize(fleet.landing, data) - claimed,
-  );
+  return Math.max(0, fleetHangarCapacity(fleet, data) - stacksSize(fleet.loading, data));
 }
 
 /** A ground lift and an aircraft boarding order both use the match clock. */
@@ -277,7 +273,8 @@ export function trimCargo(cargo: readonly UnitStack[], n: number): UnitStack[] {
     if (left <= 0) break;
     const keep = Math.min(st.count, left);
     left -= keep;
-    if (keep > 0) out.push({ ...st, count: keep });
+    const [survivors] = splitStackAt(st, keep);
+    if (survivors) out.push(survivors);
   }
   return out;
 }
@@ -420,9 +417,8 @@ export function trimHangar(hangar: readonly Squadron[], bay: number, data: GameD
       const size = machineSize(st.unit, data);
       const keep = size > 0 ? Math.min(st.count, Math.floor(left / size)) : st.count;
       left -= keep * size;
-      if (keep > 0) {
-        units.push({ ...st, count: keep, ...(st.modules ? { modules: [...st.modules] } : {}) });
-      }
+      const [survivors] = splitStackAt(st, keep);
+      if (survivors) units.push(survivors);
       // Хвост сквозной: не влезла машина — не влезает и всё, что стоит за ней, даже
       // если там борт поменьше. Иначе порядок гибели зависел бы от размеров, а не от
       // очереди постройки.

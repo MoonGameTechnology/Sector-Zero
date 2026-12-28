@@ -57,6 +57,22 @@ describe('Swarm contact intelligence', () => {
     expect(advance(fixture(), 4).swarmIntel).toBeUndefined();
   });
 
+  it('does not refresh a hidden Swarm contact from the visible centre of a nebula', () => {
+    const s = fixture();
+    s.match.terrainSensors = true;
+    s.planets.A!.kind = 'nebula';
+    s.sight = { world: 20, fleet: 20, radarScale: 1 };
+    const f = s.fleets.swarm!;
+    f.location = null;
+    f.edge = { from: 'A', to: 'B', t: 0.25 };
+    const hidden = advance(s, 1);
+    expect(hidden.swarmIntel?.p1).toBeUndefined();
+    expect(visibleState(hidden, 'p1', data).swarmIntel).toBeUndefined();
+    f.edge.t = 0.01;
+    expect(advance(s, 2).swarmIntel?.p1?.swarm?.at).toBe(2);
+    expect(visibleState(s, 'p1', data).swarmIntel?.p1?.swarm).toBeDefined();
+  });
+
   it('radar-only detection remains a signature and teaches no composition', () => {
     const state = fixture();
     state.planets.B!.position.x = 1500;

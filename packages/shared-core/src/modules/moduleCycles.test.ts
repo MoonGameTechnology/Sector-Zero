@@ -183,3 +183,29 @@ describe('fitted ship module cycles', () => {
     expect(fittedCycleSeconds([{ ...stack, modules: [] }], 'mineCharge', data)).toBe(360 * 60);
   });
 });
+
+it('a lens does not extend the active pulse', () => {
+  const s = world('radar_module', 6);
+  s.match.terrainSensors = true;
+  s.planets.A!.kind = 'ion_storm';
+  s.strikes = [flight('enemy', 150), { ...flight('enemy', 170), id: 'far' }];
+  const r = order(s, 'fleet.radarPulse', { fleetId: 'F' });
+  if (!r.ok) throw Error(r.code);
+  expect(r.state.fleets.F!.radarPulse?.contacts).toEqual([{ kind: 'shuttle', x: 150, y: 0 }]);
+});
+
+it.each(['blind_veil', 'nebula'])('active pulse cannot locate missiles or shuttles in a %s', (kind) => {
+  const s = world('radar_module', 6);
+  s.sight = { world: 5, fleet: 12, radarScale: 1 };
+  s.match.terrainSensors = true;
+  Object.assign(s.planets.B!, { position: { x: 140, y: 0 }, kind, owner: null });
+  s.fleets.M = {
+    ...s.fleets.F!, id: 'M', owner: 'enemy', location: null,
+    flight: { from: { x: 140, y: 0 }, to: { x: 0, y: 0 }, departedAt: 0, arrivesAt: 100000 },
+    units: [{ unit: 'missile', count: 1 }],
+  };
+  s.strikes = [flight('enemy', 140)];
+  const r = order(s, 'fleet.radarPulse', { fleetId: 'F' });
+  if (!r.ok) throw Error(r.code);
+  expect(r.state.fleets.F!.radarPulse?.contacts).toEqual([]);
+});

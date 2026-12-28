@@ -1,3 +1,4 @@
+import { inVeil, isBlindVeil, lensFactor, nearestOf, publicProvinces } from './exploration';
 import { markUntil, projectPursuit } from './pursuit';
 import type { OnSignal } from './radarSignals';
 import { projectMarketHistory } from './marketHistory';
@@ -8,7 +9,7 @@ import { observedSwarm } from './swarmIntel';
 import { peekValues } from '../util/draft';
 import { effectiveStat } from '../util/loadout';
 import { recordValues } from '../util/records';
-import { isForkSite, isProvinceSite } from './forkSite';
+import { isForkSite } from './forkSite';
 import { withLandmarks } from './landmarks';
 import { spyStands, trackingFleet } from './spyKnowledge';
 import { getStance, hasMapShare, offerInvolves } from './diplomacy';
@@ -245,7 +246,7 @@ export function worldRadarReach(state: GameState, planet: Planet, data: GameData
 /** То же для флота: его самый «слышащий» корабль, масштаб режима, множитель владельца. */
 export function fleetRadarReach(state: GameState, fleet: Fleet, data: GameData): number {
   const scale = sightRulesOf(state).radarScale;
-  return fleetRadarRange(fleet, data) * scale * radarMultiplier(state, fleet.owner, data);
+  return fleetRadarRange(fleet, data) * lensFactor(state, fleet) * scale * radarMultiplier(state, fleet.owner, data);
 }
 
 /** Круги игроков `owners` — их собственные глаза и радары, по списку на владельца. Множитель
@@ -281,6 +282,7 @@ function circlesByOwner(
       source,
       x: at.x,
       y: at.y,
+      ...(radar * IDENTIFY_REACH_FRACTION > base && { direct: base }),
       identify: Math.max(base, radar * IDENTIFY_REACH_FRACTION),
       signature: Math.max(base, radar),
     });
@@ -304,7 +306,7 @@ function circlesByOwner(
     }
     // Ракета (SM-3.7b) не глаз и не радар: она летит к цели, а не смотрит.
     if (isMissileFleet(fleet, data)) continue;
-    if (pos) circle(ownerId, { kind: 'fleet', id: fleet.id }, pos, rules.fleet + fleetSightBonus(fleet, data), fleetRadarRange(fleet, data) * mult);
+    if (pos) circle(ownerId, { kind: 'fleet', id: fleet.id }, pos, rules.fleet + fleetSightBonus(fleet, data), fleetRadarRange(fleet, data) * lensFactor(state, fleet) * mult);
   }
   for (const [ownerId, out] of byOwner) out.push(...patrolRadarCircles(state, ownerId, IDENTIFY_REACH_FRACTION));
   // HERO-FX3 `reveal` (scan): the owner's OWN living heroes' active time-boxed reveals
@@ -350,6 +352,17 @@ export function sightCircles(
   return bloc.flatMap((memberId) => byOwner.get(memberId)!);
 }
 
+/** Use the same rule for orders, map contacts, missiles and the AI projection. */
+function seenByEyes(
+  circles: readonly SightCircle[], at: { x: number; y: number }, veil: boolean, cloak = 0,
+): boolean {
+  return circles.some((c) => {
+    if (veil && c.direct === 0) return false;
+    const reach = eyeReach(c, cloak);
+    return inRadius(at, c, veil ? Math.min(c.direct ?? c.identify, reach) : reach);
+  });
+}
+
 /** Fleets identified at their actual position by any shared sight circle.
  * Nearest worlds only anchor radar markers; they cannot identify a ship in transit.
  * Mines and missiles retain their own visibility rules. */
@@ -366,7 +379,7 @@ export function fleetsSeenByPosition(
     if (fleet.owner === viewerId || isMineFleet(fleet, data) || isMissileFleet(fleet, data)) continue;
     const at = fleetPosition(state, fleet);
     const cloak = fleetCloak(state, fleet, data);
-    if (at && eyes.some((c) => inRadius(at, c, eyeReach(c, cloak)))) seen.add(fleet.id);
+    if (at && seenByEyes(eyes, at, inVeil(state, fleet), cloak)) seen.add(fleet.id);
   }
   return seen;
 }
@@ -404,7 +417,7 @@ export function missileVisible(
 ): boolean {
   if (fleet.owner === viewerId) return !fleet.flight?.blindLaunch;
   const at = fleetPosition(state, fleet);
-  return !!at && circles.some((c) => inRadius(at, c, c.identify));
+  return !!at && seenByEyes(circles, at, inVeil(state, fleet));
 }
 
 /** Чужие висящие патрули, которые видит зритель (SHU-6.10): круг и состав. Правила —
@@ -550,13 +563,14 @@ export function sensorCoverageOf(
     let cy = 0;
     let signature2 = 0;
     let identify2 = 0;
+    let direct2 = 0;
     const check = (i: number): void => {
       const dx = xs[i]! - cx;
       const dy = ys[i]! - cy;
       const d2 = dx * dx + dy * dy;
       if (d2 > signature2) return;
       if (seen[i] === 0) hit.push(i);
-      if (d2 <= identify2) seen[i] = 2;
+      if (d2 <= (isBlindVeil(state, planets[i]) ? direct2 : identify2)) seen[i] = 2;
       else if (seen[i] === 0) seen[i] = 1;
     };
     for (const memberId of blocs[v]!) {
@@ -565,6 +579,7 @@ export function sensorCoverageOf(
         cy = c.y;
         signature2 = c.signature * c.signature;
         identify2 = c.identify * c.identify;
+        direct2 = c.direct === 0 ? -1 : (c.direct ?? c.identify) ** 2;
         // Запас в единицу — против округления на краю квадрата; лишний мир отсеет `check`.
         const r = Math.sqrt(signature2) + 1;
         const x0 = Math.floor((c.x - r) / COVERAGE_CELL);
@@ -684,39 +699,12 @@ export function radarSources(
       if (isMissileFleet(fleet, data)) continue;
       for (const stack of fleet.units) {
         const def = data.units[stack.unit];
-        if (def && stack.count > 0) add(at, stackRadarRange(def, stack, data), def.radarLevel);
+        if (def && stack.count > 0) add(at, stackRadarRange(def, stack, data) * lensFactor(state, fleet), def.radarLevel);
       }
     }
     sources.push(...patrolRadarSources(state, owner));
   }
   return sources;
-}
-
-/** Провинции карты — миры, которые проекция не прячет ни от кого (площадку крепости `fork`
- *  видит только тот, кто её уже видел), в порядке id: равные расстояния решает порядок. */
-function publicProvinces(state: GameState): PlanetId[] {
-  return Object.keys(state.planets)
-    .sort()
-    .filter((id) => isProvinceSite(state.planets[id]!));
-}
-
-/** Ближайший к точке мир из `ids`; при равенстве — первый по порядку. */
-function nearestOf(
-  ids: readonly PlanetId[],
-  state: GameState,
-  at: { x: number; y: number },
-): PlanetId | null {
-  let best: PlanetId | null = null;
-  let bestD = Infinity;
-  for (const id of ids) {
-    const p = state.planets[id]!.position;
-    const d = (p.x - at.x) ** 2 + (p.y - at.y) ** 2;
-    if (d < bestD) {
-      bestD = d;
-      best = id;
-    }
-  }
-  return best;
 }
 
 export function radarSignatures(
@@ -739,7 +727,7 @@ export function radarSignatures(
   let eyes: SightCircle[] | undefined;
   let provinces: PlanetId[] | undefined;
   for (const fleet of Object.values(state.fleets)) {
-    if (fleet.owner === viewerId) continue;
+    if (fleet.owner === viewerId || inVeil(state, fleet)) continue;
     // Мина (SM-3.6): видимая вблизи — полностью, иначе — слабая отметка, которую ловит
     // только близкий радар. Шпионаж, опознанный узел и чужой бой её не раскрывают.
     if (isMineFleet(fleet, data)) {
@@ -792,7 +780,7 @@ export function radarSignatures(
     if (hero.owner === viewerId || hero.alive !== true) continue;
     for (const decoy of hero.activeDecoys ?? []) {
       const at = state.planets[decoy.at]?.position;
-      if (decoy.until <= state.time || identify.has(decoy.at) || !at) continue;
+      if (decoy.until <= state.time || identify.has(decoy.at) || !at || isBlindVeil(state, state.planets[decoy.at])) continue;
       emitters.push({ location: decoy.at, ...at, strength: decoy.signature,
         ...(onSignal && { source: 'd:' + JSON.stringify([hero.id, decoy.at, decoy.until]) }) });
     }
@@ -806,7 +794,8 @@ export function radarSignatures(
   for (const { emitter, cloak } of cloakEmitters)
     contacts.push(...detectSignals([emitter], sources.map((r) => ({ ...r, range: cloakedReach(r.range, cloak) })), onSignal));
   // Авиация группируется только с авиацией: эскадра над флотом не прибавляет ему размера.
-  for (const contact of detectSignals(air, sources)) contacts.push({ ...contact, air: true });
+  for (const contact of detectSignals(air.filter(e => !isBlindVeil(state, state.planets[e.location])), sources))
+    contacts.push({ ...contact, air: true });
   return contacts;
 }
 
@@ -924,7 +913,7 @@ export function isVisibleTo(
     if (cloak === 0) return (identified ?? identifiedNodes(state, viewerId, data)).has(fleet.location);
   }
   const at = fleetPositionAt(state, fleet, state.time);
-  return !!at && sightCircles(state, viewerId, data).some((c) => inRadius(at, c, eyeReach(c, cloak)));
+  return !!at && seenByEyes(sightCircles(state, viewerId, data), at, inVeil(state, fleet), cloak);
 }
 
 /**
@@ -1012,7 +1001,7 @@ export function viewCoverage(
     const sensors = state.sensorView;
     const live =
       sensors?.viewerId === viewerId
-        ? coverageInCircles(planets, sensors.circles)
+        ? coverageInCircles(state, planets, sensors.circles)
         : sensorCoverage(state, viewerId, data, planets);
     // Stars, black holes and their rings are on every map from the start (`landmarks.ts`).
     return withLandmarks(live, planets, data);
@@ -1081,7 +1070,11 @@ function project(
   else delete view.minefields;
   // Private dossier plus this instant's resolved contacts. Never retain another
   // observer's records, and never put remembered fleets back on the live map.
-  const contacts = { ...view.swarmIntel?.[viewerId], ...observedSwarm(state, viewerId, identify) };
+  const contacts = {
+    ...view.swarmIntel?.[viewerId],
+    ...observedSwarm(state, viewerId, identify, state.time, undefined,
+      (f) => isVisibleTo(state, viewerId, { fleetId: f.id }, data, identify)),
+  };
   if (Object.keys(contacts).length) view.swarmIntel = { [viewerId]: contacts };
   else delete view.swarmIntel;
 
@@ -1235,6 +1228,12 @@ function project(
   writeSeenAircraft(view, state, viewerId, data);
 
   projectPlanets(view, state, viewerId, identify, depth);
+  // A radar can locate the veil itself. Keep only its kind so a projected sensor
+  // pass cannot accidentally identify a hidden world now stripped of its terrain.
+  for (const id of coverage.radar) {
+    const p = state.planets[id];
+    if (p && view.planets[id] && isBlindVeil(state, p)) view.planets[id]!.kind = p.kind;
+  }
   delete view.fog; // memory is authoritative-internal — never shipped raw
   // The seeded RNG stream (sfc32 a/b/c/d) is the world's dice: a client holding it can
   // roll every upcoming combat round / dark event before the server does — the sharpest

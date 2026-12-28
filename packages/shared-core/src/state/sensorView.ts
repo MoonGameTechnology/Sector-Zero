@@ -1,3 +1,4 @@
+import { isBlindVeil } from './exploration';
 import type { GameState, Planet, PlanetId, PlayerId } from './gameState';
 import type { GameData } from '../data/schemas';
 import { radarSources, sightCircles } from './visibility';
@@ -37,6 +38,8 @@ export interface SightCircle {
   source: { kind: 'world' | 'fleet' | 'reveal' | 'mine' | 'patrol' | 'shared'; id: string };
   x: number;
   y: number;
+  /** Optical range before radar amplification. Zero for radar-only patrols. */
+  direct?: number;
   identify: number;
   signature: number;
 }
@@ -77,6 +80,7 @@ export function withProjectedSensors(
 
 /** Resolve only worlds present in this view; hidden fortress ids must not cross the wire. */
 export function coverageInCircles(
+  state: GameState,
   planets: readonly Planet[],
   circles: readonly SightCircle[],
 ): Coverage {
@@ -87,7 +91,9 @@ export function coverageInCircles(
       const distance = (p.position.x - c.x) ** 2 + (p.position.y - c.y) ** 2;
       if (distance > c.signature ** 2) continue;
       radar.add(p.id);
-      if (distance <= c.identify ** 2) {
+      const veil = isBlindVeil(state, p);
+      if (veil && c.direct === 0) continue;
+      if (distance <= (veil ? c.direct ?? c.identify : c.identify) ** 2) {
         identify.add(p.id);
         break;
       }

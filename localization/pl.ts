@@ -4797,6 +4797,8 @@ export const pl: Record<string, string> = {
   'side.world.hold.set': 'Ustaw punkt utrzymania',
   'side.world.make-capital': 'Przenieś stolicę tutaj',
   'side.world.output': 'Wydobycie sektora',
+  'side.world.veil': 'Mgławica ukrywa statki przed radarem. Z bliska pozostają widoczne.',
+  'side.world.lens': 'W burzy jonowej zasięg radaru nieruchomych statków wzrasta o 50%.',
   'side.world.ping': 'Wyślij sygnał sojusznikom',
   'side.world.owner': '👤 {name}',
   'side.world.rally': 'Punkt zborny',

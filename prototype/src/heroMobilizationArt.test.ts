@@ -13,7 +13,7 @@ vi.mock('./heroMobilizationArt', async (importOriginal) => ({
 vi.mock('./fleetGeometry', () => ({
   fleetAnchor: (f: { id: string }) => ({ x: f.id === 'guard' ? 20 : 67, y: 50, ang: -0.5 }),
 }));
-vi.mock('./mapCamera', () => ({ visible: () => true, world: (p: unknown) => p }));
+vi.mock('./mapCamera', () => ({ visible: () => true, world: (p: unknown) => p, mapShipZoom: () => 1.18 }));
 const payload = { owner: 'me', heroId: 'h', fleetId: 'f', at: 'p' };
 const ctx = {} as CanvasRenderingContext2D;
 let state: GameState;
@@ -68,7 +68,7 @@ it.each([
       beside ? { x: 20, y: 50, ang: -0.5 } : { x: 80, y: 30 },
       { x: 67, y: 50, ang: -0.5 },
       'flagshipCommand',
-      expect.any(Number),
+      1.18,
     );
     expect(transitReveal('guard', 1500)).toBe(1);
     expect(frame(delay + 145)).toBeCloseTo(0.5);

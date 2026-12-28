@@ -4775,6 +4775,8 @@ export const de: Record<string, string> = {
   'side.world.hold.set': '🚩 Als Haltepunkt markieren',
   'side.world.make-capital': '★ Zur Hauptstadt ernennen',
   'side.world.output': 'Grundertrag',
+  'side.world.veil': 'Der Nebel verbirgt Schiffe vor dem Radar. Aus der Nähe bleiben sie sichtbar.',
+  'side.world.lens': 'Im Ionensturm haben stillstehende Schiffe 50 % mehr Radarreichweite.',
   'side.world.ping': '📍 Ping',
   'side.world.owner': '👤 {name}',
   'side.world.rally': 'Sammelpunkt',

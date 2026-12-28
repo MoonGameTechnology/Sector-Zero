@@ -34,6 +34,7 @@ const data: GameData = parseGameData({
   resources: ['metal'],
   units: {
     fighter: { faction: 'x', stats: { attack: 10, defense: 0, speed: 10, hp: 20 }, line: 'front' },
+    transport: { faction: 'x', stats: { attack: 1, defense: 0, speed: 10, hp: 20, cargoCapacity: 1 } },
     // Без урона: бой из них кончается ничьей по предохранителю `MAX_COMBAT_ROUNDS`.
     decoy: { faction: 'x', stats: { attack: 0, defense: 0, speed: 10, hp: 20 }, line: 'front' },
     marine: { faction: 'x', domain: 'ground', stats: { attack: 10, defense: 4, speed: 1, hp: 20 } },
@@ -112,6 +113,20 @@ const payloads = (events: DomainEvent[], type: string) =>
   events.filter((e) => e.type === type).map((e) => e.payload as Record<string, unknown>);
 
 describe('посадка на борт не уводит трюм в минус (замечание Codex на #1409)', () => {
+  it('при частичном возврате союзников делит здоровье между трюмом и гарнизоном', () => {
+    const kernel = createKernel([orbitalModule, combatModule, interceptModule]);
+    const a = fleet('A', 'p1', [['fighter', 1]], stacks([['marine', 2]]));
+    const c = fleet('C', 'p3', [['transport', 1]], []);
+    const st = world([a, c], [['militia', 1]], ['p1', 'p2', 'p3']);
+    setStance(st, 'p1', 'p3', 'alliance');
+    const s = structuredClone(okApply(kernel.applyAction(st, assault('A'), ctx(0))).state);
+    s.planets.P!.garrison = [];
+    s.planets.P!.beachheads = [{ owner: 'p3', units: [{ unit: 'guard', count: 2, hp: 1200, shieldHp: 10 }] }];
+    const result = okAdvance(kernel.advanceTo(s, ctx(LANDED))).state;
+    expect(result.fleets.C!.landing).toMatchObject([{ unit: 'guard', count: 1, hp: 600, shieldHp: 5 }]);
+    expect(result.planets.P!.garrison.find(st => st.unit === 'guard')).toMatchObject({ count: 1, hp: 600, shieldHp: 5 });
+  });
+
   it('носитель союзника со свободным трюмом −1 не рождает бойцов при захвате', () => {
     const kernel = createKernel([orbitalModule, combatModule, interceptModule]);
     const a = fleet('A', 'p1', [['fighter', 1]], stacks([['marine', 2]]));

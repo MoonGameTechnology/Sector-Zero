@@ -596,7 +596,7 @@ export const rocketMinesModule: GameModule = {
   //        отметкой, пока он не дальше радиуса радара мины с запасом от точки пуска, иначе
   //        промах (`missile.missed`). Полёт и попадание общие с ракетой из ангара
   //        (`util/missileFlight.ts`); ракета по миру бьёт и его здания.
-  version: '3.7.1',
+  version: '3.7.2',
   setup(api) {
     api.on('fleet.merged', (event, h) => {
       const { from, into } = event.payload as { from: string; into: string };
@@ -823,17 +823,15 @@ export const rocketMinesModule: GameModule = {
       // Последний отрезок — от последнего шага до цели: влёт в круг патруля в последнюю минуту
       // (или весь полёт короче минуты) тоже встречает выстрел, и до попадания (Codex на #1644).
       const fl = missile.flight!;
-      h.capability<MissileFlew>('missile.flew')?.(
-        h,
-        missileId,
-        flightPointAt(fl, lastStepAt(h, fl)),
-        fl.to,
-      );
-      if (!missileFleet(h, missileId)) return; // сбита на подлёте
-      // Самонаведение: бьёт туда, где цель сейчас; цель за дальностью — промах.
       const aim = guidedAim(h.state, missileId, h.ctx.now);
+      // Патруль, ПРО и взрыв видят одну конечную точку. Начало последнего
+      // отрезка берём со старой трассы, пока её ещё не поправило наведение.
+      const from = flightPointAt(fl, lastStepAt(h, fl));
+      if (aim && aim !== 'lost') fl.to = aim;
+      h.capability<MissileFlew>('missile.flew')?.(h, missileId, from, fl.to);
+      if (!missileFleet(h, missileId)) return; // сбита на подлёте
       if (aim === 'lost') return missMissile(h, missile);
-      const to = aim ?? missile.flight!.to;
+      const to = fl.to;
       const def = missileWarhead(missile, h.ctx.data);
       const warhead = h.state.ordnance?.warheads?.[missile.id];
       const guidance = h.state.ordnance?.guidance?.[missile.id];

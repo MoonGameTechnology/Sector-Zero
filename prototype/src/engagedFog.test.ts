@@ -46,7 +46,8 @@ describe('туман спрашивает о флоте и бое только �
   });
 
   it('зрение кадра несёт флоты, опознанные по позиции, из ядра (SHU-6.7)', () => {
-    expect(fog).toContain('const seenAt = fleetsSeenByPosition(s, ME, data);');
+    expect(fog).toContain('const contactEyes = sightCircles(s, ME, data, planets);');
+    expect(fog).toContain('const seenAt = fleetsSeenByPosition(s, ME, data, contactEyes);');
   });
 
   it('мгновенный бой журнал адресует по сторонам из событий — тем же правилом, что сервер', () => {

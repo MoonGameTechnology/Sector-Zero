@@ -38,7 +38,7 @@ import { data } from './gameData';
 import { fxBlur, fxBreath } from './graphicsPrefs';
 import { selFleet, selPlanet } from './interaction';
 import { visible, world, worldDist } from './mapCamera';
-import { known, seesDetails, vision } from './mapFog';
+import { seesDetails, vision } from './mapFog';
 import { LOCK, TAU } from './mapPalette';
 import { readNum, writeRaw } from './prefs';
 import { netContacts } from './radarContacts';
@@ -261,7 +261,7 @@ export function updateRadarContacts(now: number): void {
     const s = game.world();
     // Both modes consume the same core projection: sensitivity and grouping are
     // decided before a sweep paints the anonymous contact.
-    const contacts = netContacts(vision.signatures, known);
+    const contacts = netContacts(vision.signatures);
     let hit = false; // засекла ли рука хоть кого-то в ЭТОМ кадре
     for (const c of contacts) {
       const node = s.planets[c.node];

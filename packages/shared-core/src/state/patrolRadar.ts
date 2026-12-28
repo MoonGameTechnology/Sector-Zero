@@ -36,7 +36,7 @@ export function patrolRadarCircles(state: GameState, owner: PlayerId, identifyFr
     if (r > 0) {
       out.push({
         owner, source: { kind: 'patrol', id: strike.id }, ...strike.to,
-        identify: r * identifyFraction, signature: r,
+        direct: 0, identify: r * identifyFraction, signature: r,
       });
     }
   }
@@ -44,7 +44,7 @@ export function patrolRadarCircles(state: GameState, owner: PlayerId, identifyFr
     if (p.owner !== owner || !(p.radius > 0)) return;
     out.push({
       owner, source: { kind: 'patrol', id: `seen:${p.owner}:${i}` }, x: p.at.x, y: p.at.y,
-      identify: p.radius * identifyFraction, signature: p.radius,
+      direct: 0, identify: p.radius * identifyFraction, signature: p.radius,
     });
   });
   return out;

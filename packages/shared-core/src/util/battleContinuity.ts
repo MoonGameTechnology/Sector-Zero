@@ -9,8 +9,8 @@ function enemies(h: HandlerContext, a: BattleSide, b: BattleSide): boolean {
     (a.owner === null || b.owner === null || isHostile(h, a.owner, b.owner));
 }
 
-/** Retreat removes only the leaving fleets. Surviving enemies keep their battle,
- * original roles, fire orders and clocks until a casualty starts the next link. */
+/** Keep only active opponents on their original fire orders and clocks.
+ * The caller releases everyone else and resumes any interrupted marches. */
 export function retainBattleAfterRetreat(
   h: HandlerContext,
   battle: Battle,
@@ -18,13 +18,12 @@ export function retainBattleAfterRetreat(
 ): boolean {
   const left = battle.sides.filter(side =>
     !(side.ref.kind === 'fleet' && leaving.has(side.ref.fleetId)) && sideAlive(h.state, side.ref));
-  if (!left.some((a, i) => left.some((b, j) => j > i && enemies(h, a, b)))) return false;
-  battle.sides = left;
-  for (const side of left) {
-    if (side.ref.kind !== 'fleet') continue;
-    const fleet = h.state.fleets[side.ref.fleetId];
-    if (fleet) fleet.battleId = battle.id;
-  }
+  // A passive fleet can only return fire. A side with no remaining exchange
+  // must be released, even when two other sides are still fighting.
+  const fighting = left.filter(a => left.some(b =>
+    a !== b && (attacks(a) || attacks(b)) && enemies(h, a, b)));
+  if (!fighting.length) return false;
+  battle.sides = fighting;
   scheduleTick(h, battle.id);
   return true;
 }

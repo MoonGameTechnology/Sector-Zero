@@ -442,6 +442,11 @@ describe('legendary rocket mine', () => {
     if (!r.ok) throw new Error(r.code);
     expect(r.events.filter((e) => e.type === 'pd.fired')).toEqual([]);
     expect(r.state.strikes![0]!.units[0]!.hp).toBeUndefined();
+    const ready = shot.fleets.target!.pdCooldownUntil!;
+    const after = both.advanceTo(r.state, { now: ready + HOUR / 60, data });
+    if (!after.ok) throw new Error(after.code);
+    expect(after.events.filter(e => e.type === 'pd.fired')).toHaveLength(1);
+    expect(after.state.fleets.target!.pdCooldownUntil).toBe(ready + HOUR / 3);
   });
   it('only the permissive mode spends a charge on a decoy and never damages allies', () => {
     const s = world();
@@ -1267,6 +1272,30 @@ describe('a flying missile is a fleet without orders (SM-3.7b)', () => {
       expect(r.events.map((e) => e.type)).not.toContain('rocketMine.hit');
       expect(r.events.map((e) => e.type)).not.toContain('rocketMine.detonated');
     });
+
+    it.each([{ x: 220.5, intercepted: true }, { x: 221.5, intercepted: false }])(
+      'carrier-only mine follows a moving Brood Mother into the final patrol check at $x',
+      ({ x, intercepted }) => {
+        const s = world();
+        const target = s.fleets.target!;
+        target.edge!.t = 0.54;
+        target.units = [{ unit: 'swarm_brood_mother', count: 1 }];
+        // A closer escort is also identified, but must not attract the carrier-only shot.
+        s.fleets.escort = { ...world().fleets.target!, id: 'escort', edge: { from: 'A', to: 'B', t: 0.53 } };
+        const launch = armed(s, 'carrier');
+        const missile = missiles(launch)[0]!;
+        expect(launch.ordnance!.guidance![missile.id]!.fleetId).toBe('target');
+        // The last 30 seconds take the Mother from x=216 to x≈216.83. Only one
+        // of the two patrol circles is crossed, and only on the corrected leg.
+        const eta = missile.flight!.arrivesAt;
+        const moving = act(advance(launch, eta - HOUR / 120), 'fleet.move', { fleetId: 'target', to: 'B' }, 'q');
+        if (!moving.ok) throw new Error(moving.code);
+        const resume: GameState = JSON.parse(JSON.stringify(moving.state));
+        const result = fly(patrolOver(resume, 'interceptor', { x, y: 0 }, 4), eta);
+        expect(result.events.filter(e => e.type === 'shuttle.missileDowned')).toHaveLength(intercepted ? 1 : 0);
+        expect(result.state.fleets.target!.units[0]!.hp ?? 100).toBe(intercepted ? 100 : 20);
+      },
+    );
 
     it('ракета, пущенная внутри круга, не влетает — до тика патруль молчит', () => {
       const launch = armed();

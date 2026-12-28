@@ -64,7 +64,7 @@ import {
   splitShipTake,
   normalizeSlotTake,
   shipTotals,
-  splitSlots,
+  fleetSplitSlots,
   stepTake,
   type CargoSplit,
   type SplitSlot,
@@ -555,9 +555,9 @@ export function createSplitModel(
   if (!fleet || fleet.owner !== viewerId) return { ok: false, code: 'E_NO_FLEET' };
   if (fleet.movement || fleet.battleId) return { ok: false, code: 'E_FLEET_BUSY' };
 
-  const slots = splitSlots(fleet.units, fleet.landing ?? [], u => !!data.units[u]?.traits?.includes('hero'));
+  const { slots, reserved } = fleetSplitSlots(fleet, data);
   const normalized = normalizeSlotTake(take, slots);
-  const cargo = fleetSplitCargo(slots, normalized, data, fleetMachinePlaces(state, fleet, data));
+  const cargo = fleetSplitCargo(slots, normalized, data, fleetMachinePlaces(state, fleet, data), reserved);
   const { takeTotal, total } = shipTotals(slots, normalized);
   return {
     ok: true,

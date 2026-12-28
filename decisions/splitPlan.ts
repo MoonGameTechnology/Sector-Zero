@@ -36,6 +36,9 @@
 import type { GameData } from '../packages/shared-core/src/data/schemas';
 import { effectiveStats } from '../packages/shared-core/src/util/loadout';
 import { loadoutKey, moduleValueKey } from '../packages/shared-core/src/util/stacks';
+import { splitLandingCounts } from '../packages/shared-core/src/util/armySelection';
+import type { Fleet } from '../packages/shared-core/src/state/gameState';
+import { machineSize, stacksSize } from '../packages/shared-core/src/state/shuttle';
 import type { UnitStack } from '../packages/shared-core/src/state/unitStack';
 
 /** Стопка кораблей одного типа в составе флота. */
@@ -151,6 +154,20 @@ export function splitSlots(
   return out;
 }
 
+/** Только свободных бойцов можно отделить. Идущие на погрузку и высадку
+ * остаются в расчёте мест исходного флота даже без строки в списке. */
+export function fleetSplitSlots(fleet: Fleet, data: GameData): { slots: SplitSlot[]; reserved: number } {
+  const available = splitLandingCounts(fleet);
+  const free: UnitStackLike[] = [];
+  let reserved = stacksSize(fleet.loading, data);
+  for (const [i, stack] of (fleet.landing ?? []).entries()) {
+    const count = available[i]!;
+    reserved += (stack.count - count) * machineSize(stack.unit, data);
+    if (count > 0) free.push({ unit: stack.unit, count });
+  }
+  return { slots: splitSlots(fleet.units, free, unit => !!data.units[unit]?.traits?.includes('hero')), reserved };
+}
+
 /** Пустой массив выбирает голый корпус. Без modules старые приказы выбирают любой. */
 export function splitShipTake(slot: SplitSlot, count: number) {
   return {
@@ -212,11 +229,12 @@ export function cargoSplit(
   capacity: (unit: string, modules: readonly string[] | undefined, slot: SplitSlot) => number,
   size: (unit: string) => number,
   keptMachines = 0,
+  reserved = 0,
 ): CargoSplit {
   let takenCapacity = 0;
   let keptCapacity = 0;
   let takenUsed = 0;
-  let keptUsed = keptMachines;
+  let keptUsed = keptMachines + reserved;
   for (const slot of slots) {
     const tk = clampTake(take[slot.key] ?? 0, takeable(slot));
     const stay = slot.have - tk;
@@ -245,11 +263,12 @@ export function fleetSplitCargo(
   take: Readonly<Record<string, number>>,
   data: GameData,
   keptMachines: number,
+  reserved = 0,
 ): CargoSplit {
   return cargoSplit(slots, take, (unit, _modules, slot) => {
     const def = data.units[unit];
     return def ? effectiveStats(def, slot, data).cargoCapacity ?? 0 : 0;
-  }, unit => data.units[unit]?.stats.cargoSize ?? 1, keptMachines);
+  }, unit => machineSize(unit, data), keptMachines, reserved);
 }
 
 /** Можно ли подтверждать раскол: корабли делятся честно (правила 3–4) И десант влезает

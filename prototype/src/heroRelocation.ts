@@ -8,7 +8,7 @@ import {
 import { lastHull } from './fleetLosses';
 import { fleetAnchor } from './fleetGeometry';
 import { motionOn } from './graphicsPrefs';
-import { visible, world } from './mapCamera';
+import { mapShipZoom, visible, world } from './mapCamera';
 import { smooth } from './roadClash';
 import { paintTransit } from './heroRelocationArt';
 import { data } from './gameData';
@@ -199,7 +199,7 @@ export function drawTransits(s: GameState, g: CanvasRenderingContext2D, now: num
       const { mode, shape, scale, host } = cue.deployment;
       if (!dest || !visible(dest, 140)) continue;
       const origin = host ? fleetAnchor(s.fleets[host]!) : center;
-      if (origin) paintMobilization(g, (now - cue.at) / 1000, mode, origin, dest, shape, scale);
+      if (origin) paintMobilization(g, (now - cue.at) / 1000, mode, origin, dest, shape, scale * mapShipZoom());
       continue;
     }
     const start = cue.source && world(cue.source.point);

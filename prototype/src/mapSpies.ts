@@ -20,7 +20,7 @@ import { t } from '../../localization/runtime';
 import { flashDone, flashProgress } from './flashFx';
 import { motionOn } from './graphicsPrefs';
 import { fleetSeen, known, memory } from './mapFog';
-import { visible, world, viewWidth } from './mapCamera';
+import { mapShipZoom, visible, world, viewWidth } from './mapCamera';
 import { TAU } from './mapPalette';
 import { worldName } from './planetName';
 import { artScale } from './semanticZoom';
@@ -54,7 +54,7 @@ const outbound = new Map<number, readonly SpyWayPoint[]>();
 
 const NAME_FONT = '700 12px ui-monospace,Menlo,monospace';
 const BADGE_FONT = '700 11px ui-monospace,Menlo,monospace';
-/** Корабль шпиона на экране, px, при полном зуме. */
+/** Базовый размер детального корпуса до приближения камеры, CSS px. */
 const SHIP_PX = 26;
 /** Палец ловит корабль и значок в этом полуразмере, даже если они меньше. */
 const TOUCH_HALF = 22;
@@ -286,7 +286,7 @@ function drawFlight(
   // Курс — направление дороги в точке корабля; в мире без пути — нос вверх.
   const next = screen[1];
   const heading = next ? Math.atan2(next.y - ship.y, next.x - ship.x) + Math.PI / 2 : 0;
-  const px = SHIP_PX * (0.6 + 0.4 * lod.detail);
+  const px = SHIP_PX * (0.6 + 0.4 * lod.detail) * mapShipZoom();
   cx.save();
   cx.translate(ship.x, ship.y);
   cx.rotate(heading);

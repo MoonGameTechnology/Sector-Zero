@@ -10,7 +10,8 @@ import type {
 } from '../../state/gameState';
 import type { GameData } from '../../data/schemas';
 import type { HandlerContext } from '../../kernel/module';
-import type { HookedDamage } from '../../util/combat';
+import { type HookedDamage, isHostile } from '../../util/combat';
+import { crossesClosedSky, type ClosedSky } from '../../state/closedSky';
 import { MS_PER_HOUR } from '../../util/time';
 import {
   aircraftLoadingCarrier,
@@ -100,12 +101,14 @@ export function planetBase(planet: Planet, data: GameData): BaseView {
   };
 }
 
-export function fleetBase(fleet: Fleet, state: GameState, data: GameData, now: number): BaseView {
+export function fleetBase(
+  fleet: Fleet, state: GameState, data: GameData, now: number, bay = fleetShuttleBay(fleet, data),
+): BaseView {
   return {
     ref: { kind: 'fleet', id: fleet.id },
     owner: fleet.owner,
     position: fleetPositionAt(state, fleet, now),
-    bay: fleetShuttleBay(fleet, data),
+    bay,
     disabled: false,
     hangar: fleet.hangar ?? [],
     setHangar: (next) => {
@@ -165,45 +168,27 @@ export function absorbIntoStrike(strike: ShuttleStrike, damage: HookedDamage, da
   return downed;
 }
 
-/** Насколько далеко база поднимает перехватчики — самый дальнобойный охотник в
- *  ангаре. Тот же `strikeRange`, которым он летит бить: машина не может встречать
- *  дальше, чем достаёт сама. */
-export function interceptReach(hangar: readonly UnitStack[], data: GameData): number {
-  let reach = 0;
-  for (const st of hangar) {
-    if (st.count <= 0) continue;
-    const stats = data.units[st.unit]?.stats;
-    if (!stats || (stats.shuttleDamage ?? 0) <= 0) continue;
-    reach = Math.max(reach, stats.strikeRange ?? 0);
-  }
-  return reach;
-}
-
-/** Ближайший ЧУЖОЙ вылет в радиусе базы, детерминированно: ближе — раньше, при равной
- *  дистанции побеждает меньший id. Одна цель за час на базу: дежурное звено взлетает
- *  один раз и садится, а не размазывает залп по всем небесам сразу. */
+// Учитываем отношения в момент перехвата. Недоступный ближний вылет
+// не должен прикрывать дальнюю цель, до которой есть свободный путь.
 export function nearestHostileStrike(
+  h: HandlerContext, base: BaseView, reach: number, at: number, sky: () => ClosedSky,
   strikes: readonly ShuttleStrike[],
-  base: BaseView,
-  reach: number,
-  h: HandlerContext,
-): ShuttleStrike | null {
-  const from = base.position;
-  if (!from) return null;
+): { target: ShuttleStrike; range: number } | null {
+  const from = basePosition(base.ref, h.state, at);
+  if (!from || !base.owner || reach <= 0) return null;
   let best: ShuttleStrike | null = null;
-  let bestDist = Infinity;
+  let bestDist = reach;
   for (const st of strikes) {
-    if (st.owner === base.owner || st.units.length === 0) continue;
-    const p = strikePosition(st, h.state, h.ctx.now);
+    if (!st.units.length || !isHostile(h, base.owner, st.owner)) continue;
+    const p = strikePosition(st, h.state, at);
     if (!p) continue;
     const d = distance(from, p);
-    if (d > reach) continue;
-    if (d < bestDist || (d === bestDist && best !== null && st.id < best.id)) {
-      best = st;
-      bestDist = d;
-    }
+    if (d > bestDist || (d === bestDist && best && st.id >= best.id)) continue;
+    if (crossesClosedSky(sky(), from, p)) continue;
+    best = st;
+    bestDist = d;
   }
-  return best;
+  return best && { target: best, range: bestDist };
 }
 
 /**

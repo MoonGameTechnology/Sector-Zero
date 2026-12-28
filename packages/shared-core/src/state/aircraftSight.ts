@@ -4,6 +4,7 @@
  * видно, в зоне радара только сигнал»). Правила здесь, а точку входа держит `visibility.ts`:
  * он даёт глаза и блок зрения ({@link AircraftView}) и собирает из ответов проекцию.
  */
+import { pointInVeil } from './exploration';
 import type { GameData } from '../data/schemas';
 import type {
   GameState,
@@ -85,7 +86,7 @@ export function hangingPatrolsSeen(
     const radius = st.patrol!.radius;
     return (
       ended ||
-      eyes.some((c) => inRadius(st.to, c, c.identify)) || // правило 2
+      identified(state, eyes, st.to) || // правило 2
       guarded.some((at) => inRadius(at, st.to, radius)) // правило 3
     );
   });
@@ -98,8 +99,14 @@ function inFlightAt(state: GameState, st: ShuttleStrike): { x: number; y: number
 }
 
 /** Точка внутри опознания хоть одного круга. */
-function identified(eyes: readonly SightCircle[], at: { x: number; y: number }): boolean {
-  return eyes.some((c) => inRadius(at, c, c.identify));
+function identified(state: GameState, eyes: readonly SightCircle[], at: { x: number; y: number }): boolean {
+  let radar = false;
+  for (const c of eyes) {
+    if (!inRadius(at, c, c.identify)) continue;
+    if (c.direct !== 0 && (c.direct === undefined || inRadius(at, c, c.direct))) return true;
+    radar = true;
+  }
+  return radar && !pointInVeil(state, at);
 }
 
 /**
@@ -122,7 +129,7 @@ export function sortiesInSight(
   for (const st of state.strikes ?? []) {
     if (st.owner === viewerId || st.leg === 'patrol') continue;
     const at = inFlightAt(state, st);
-    if (!at || !(ended || view.bloc.has(st.owner) || identified(view.eyes(), at))) continue;
+    if (!at || !(ended || view.bloc.has(st.owner) || identified(state, view.eyes(), at))) continue;
     out.push({
       owner: st.owner,
       at: { x: at.x, y: at.y },
@@ -169,7 +176,7 @@ export function airEmitters(
   for (const st of foreign) {
     if (seenPatrols.has(st)) continue;
     const at = st.leg === 'patrol' ? st.to : inFlightAt(state, st);
-    if (!at || (st.leg !== 'patrol' && identified(view.eyes(), at))) continue;
+    if (!at || (st.leg !== 'patrol' && identified(state, view.eyes(), at))) continue;
     const location = anchor(at);
     if (location !== null)
       out.push({

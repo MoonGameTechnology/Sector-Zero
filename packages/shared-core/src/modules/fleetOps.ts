@@ -39,7 +39,8 @@ import { legendary } from '../util/moduleOrders';
 import { fleetForOrder, garrisonUnderAssault, nextFleetSeq } from '../util/fleet';
 import { sumUnitStat, takeFromStacks, loadoutKey, moduleValueKey } from '../util/stacks';
 import { emplacedFleet, fuseFleets, inheritFleetClocks } from '../util/fleetMerge';
-import { hangarSize, strikesReserved, aircraftLoadingPlaces } from '../state/shuttle';
+import { splitLandingCounts } from '../util/armySelection';
+import { hangarSize, strikesReserved, aircraftLoadingPlaces, stacksSize } from '../state/shuttle';
 import { isMineFleet, isMissileFleet } from '../state/minefields';
 import { isVisibleTo } from '../state/visibility';
 import type { BattlePullIn } from './combat';
@@ -82,7 +83,7 @@ export const fleetOpsModule: GameModule = {
   // 1.14.1: merged fleets retain bombardment, its reload clock and auto-assault.
   // 1.15.1: раскол и слияние сохраняют часы кораблей (задержку щитов, перезарядку ПРО,
   //         срыв поля); из двух сроков залпа обстрела остаётся поздний.
-  version: '1.16.1',
+  version: '1.16.2',
   setup(api) {
     // Scramble a planet's garrison into a mobile fleet: ships → fleet.units,
     // liftable ground troops → fleet.landing (bounded by the ships' summed
@@ -402,19 +403,27 @@ export const fleetOpsModule: GameModule = {
         }
         wantLanding.set(t.unit, (wantLanding.get(t.unit) ?? 0) + Math.floor(t.count));
       }
+      if (wantLanding.size && fleet.assaultLanding) return h.reject('E_FLEET_BUSY');
+      const available = splitLandingCounts(fleet);
       const landing = (fleet.landing ?? []).map(st => ({ ...st }));
       const takenLanding: UnitStack[] = [];
       for (const [unit, n] of wantLanding) {
-        const troops = takeFromStacks(landing, unit, n);
-        if (troops.reduce((sum, st) => sum + st.count, 0) < n) return h.reject('E_NO_ARMY');
-        takenLanding.push(...troops);
+        let remaining = n;
+        for (const [i, stack] of landing.entries()) {
+          if (remaining === 0) break;
+          if (stack.unit !== unit) continue;
+          const count = Math.min(available[i]!, remaining);
+          if (count > 0) takenLanding.push(...takeFromStacks([stack], unit, count));
+          remaining -= count;
+        }
+        if (remaining > 0) return h.reject('E_NO_ARMY');
       }
       const cargoOf = (stacks: readonly UnitStack[]) => sumUnitStat(stacks, h.ctx.data, 'cargoSize');
       const capacityOf = (stacks: readonly UnitStack[]) =>
         sumUnitStat(stacks, h.ctx.data, 'cargoCapacity');
-      const keptShuttles =
-        hangarSize(fleet, h.ctx.data) + strikesReserved(h.state, fleet.id, h.ctx.data) + aircraftLoadingPlaces(fleet);
-      if (cargoOf(takenLanding) > capacityOf(taken) || cargoOf(landing) + keptShuttles > capacityOf(kept)) {
+      const reserved = stacksSize(fleet.loading, h.ctx.data) + hangarSize(fleet, h.ctx.data)
+        + strikesReserved(h.state, fleet.id, h.ctx.data) + aircraftLoadingPlaces(fleet);
+      if (cargoOf(takenLanding) > capacityOf(taken) || cargoOf(landing) + reserved > capacityOf(kept)) {
         return h.reject('E_NO_CAPACITY');
       }
       fleet.units = kept.filter(st => st.count > 0);
