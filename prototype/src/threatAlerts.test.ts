@@ -70,7 +70,7 @@ describe('правила 3–4 — один звонок на эпизод, ко
     const mem = new Set<string>();
     threatAlerts([sight()], 0, mem);
     expect(threatAlerts([sight(), sight({ fleetId: 'f2' })], 0, mem)).toEqual([
-      { key: 'threat.incoming', node: 'n1', left: 10 * HOUR },
+      { key: 'threat.incoming', node: 'n1', left: 10 * HOUR, fleetId: 'f2' },
     ]);
   });
   it('тот же флот у другого мира — свой эпизод', () => {

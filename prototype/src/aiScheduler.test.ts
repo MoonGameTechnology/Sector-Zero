@@ -72,6 +72,23 @@ describe('распределённые ходы ИИ', () => {
 
 
 describe('AI background deadlines', () => {
+  it('resumes the original seat phases without replaying a turn on the save boundary', () => {
+    const ai = new StaggeredAi<string>(100);
+    ai.reset(1_249, 1_000);
+    expect(ai.nextDelay(1_249, seats, decision)).toBe(1);
+    expect(ai.step(1_250, seats, decision, plan).worked).toBe(true);
+    expect(ai.step(1_250, seats, decision, plan).action).toBe('b:1');
+    ai.reset(1_250, 1_000);
+    expect(ai.nextDelay(1_250, seats, decision)).toBe(25);
+    expect(ai.step(1_275, seats, decision, plan).worked).toBe(true);
+    expect(ai.step(1_275, seats, decision, plan).action).toBe('c:1');
+    // Leaving the campaign for a fresh match also clears its phase and pending plan.
+    ai.reset(0);
+    expect(ai.nextDelay(0, seats, decision)).toBe(25);
+    expect(ai.step(25, seats, decision, plan).worked).toBe(true);
+    expect(ai.step(25, seats, decision, plan).action).toBe('a:1');
+  });
+
   it('wakes only for eligible bots on a 50-seat map, preserving their phases', () => {
     const ai = new StaggeredAi<string>(1000);
     const roster = Array.from({ length: 50 }, (_, i) => `p${i}`);

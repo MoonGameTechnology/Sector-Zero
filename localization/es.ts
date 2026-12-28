@@ -3011,6 +3011,7 @@ export const es: Record<string, string> = {
   'tgt.wait': '⏳{n}h',
   'threat.contact': '◈ nuevo contacto de radar ({size}) · {at}',
   'threat.here': '⚠ ¡{node}: enemigo aquí!',
+  'threat.approach': 'Enemigo en camino',
   'threat.incoming': '⚠ {node}: enemigo aproximándose, llegada en {dur}',
   'yard.again': 'Igual que la última vez',
   'yard.arsenal.note': '⚡ Arsenal activo: lo adquirido en la partida aparece aquí de inmediato.',

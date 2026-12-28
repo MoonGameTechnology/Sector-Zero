@@ -27,6 +27,8 @@ export interface MapLoadingHost {
   jobs(): PreparationJob[];
   /** Подготовка упала: карта забывает выпечку и рисуется обычным путём. */
   failed(): void;
+  /** Stop holding transient HUD messages when loading ends or is cancelled. */
+  revealed?(): void;
   /** Уйти в меню тем же путём, что кнопка HUD. */
   leave(): void;
 }
@@ -85,6 +87,7 @@ export function hideMapLoading(): void {
   mapPreparation.cancel();
   screen.style.display = 'none';
   canvas.removeAttribute('aria-busy');
+  game.revealed?.();
   if (document.activeElement === cancel) canvas.focus({ preventScroll: true });
 }
 

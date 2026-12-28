@@ -40,3 +40,5 @@ pnpm dev
 [Cloudflare: D1, подтверждение почты, облачный прогресс и Android APK](docs/cloudflare.md).
 
 [Автономный APK для RuStore, покупки и реклама с наградой](docs/rustore.md).
+
+[Проверка поздних глав, часов Роя и боевых предупреждений](docs/campaign-clock.md).

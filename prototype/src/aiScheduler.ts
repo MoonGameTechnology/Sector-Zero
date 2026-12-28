@@ -3,6 +3,7 @@
  * Only one seat's plan is retained; missed periods are coalesced, never replayed. */
 export class StaggeredAi<Action> {
   private epoch = 0;
+  private resumeAt = 0;
   private roster: string[] = [];
   private due: number[] = [];
   private pending: {
@@ -17,8 +18,11 @@ export class StaggeredAi<Action> {
     if (!Number.isFinite(period) || period <= 0) throw new Error('AI period must be positive');
   }
 
-  reset(now: number): void {
-    this.epoch = now;
+  /** A restored campaign keeps the phases of the original match, but must
+   * never replay a turn already covered by the saved game clock. */
+  reset(now: number, startedAt = now): void {
+    this.epoch = Math.min(now, startedAt);
+    this.resumeAt = now;
     this.roster = [];
     this.due = [];
     this.pending = null;
@@ -42,6 +46,10 @@ export class StaggeredAi<Action> {
     return delay === Infinity ? null : delay;
   }
 
+  private after(due: number, now: number): number {
+    return due > now ? due : due + (Math.floor((now - due) / this.period) + 1) * this.period;
+  }
+
   private sync(now: number, seats: readonly string[]): void {
     if (now < this.epoch) this.reset(now);
     if (seats.length !== this.roster.length || seats.some((seat, i) => seat !== this.roster[i])) {
@@ -49,7 +57,10 @@ export class StaggeredAi<Action> {
       // change the roster, only policyFor, so it never shifts everybody else's turn.
       if (this.roster.length) this.epoch = now;
       this.roster = [...seats];
-      this.due = seats.map((_, i) => this.epoch + ((i + 1) * this.period) / seats.length);
+      this.due = seats.map((_, i) => {
+        const first = this.epoch + ((i + 1) * this.period) / seats.length;
+        return this.after(first, this.resumeAt);
+      });
       this.pending = null;
     }
   }
@@ -78,14 +89,14 @@ export class StaggeredAi<Action> {
       if (policyFor(this.roster[i]!) === null) {
         // Ineligible seats consume no planning/apply slices. Keep their phase so
         // a human stand-in becoming eligible still uses the original roster clock.
-        this.due[i] = due + (Math.floor((now - due) / this.period) + 1) * this.period;
+        this.due[i] = this.after(due, now);
         continue;
       }
       if (next < 0 || due < this.due[next]!) next = i;
     }
     if (next < 0) return { worked: false };
     const due = this.due[next]!;
-    this.due[next] = due + (Math.floor((now - due) / this.period) + 1) * this.period;
+    this.due[next] = this.after(due, now);
     const seat = this.roster[next]!;
     const policy = policyFor(seat);
     if (policy !== null) {

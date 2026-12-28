@@ -14,7 +14,7 @@ import { pveState, pveModeId } from '../packages/client/src/gameData';
 import { freshSectorZeroProgress, prepareSectorZeroRun } from '../decisions/sectorZeroProgress';
 import { RUN_TRAVEL_SPEED, RUN_SPINE_HOURS, RUN_TAIL_HOURS } from '../decisions/runTempo';
 import { buildBuilding, buildUnit, mergeFleet, moveFleet } from '../decisions/actions';
-import { initSoloDrivers } from './src/soloDrivers';
+import { initSoloDrivers, localAiSeats } from './src/soloDrivers';
 import { runAiSeats } from '../decisions/runAiSeats';
 import type { RunDifficulty } from '../decisions/runDifficulty';
 import type { Action } from '../packages/shared-core/src/index';
@@ -30,6 +30,7 @@ export function measureRunEconomy(
   liveAI = true,
   sortie?: { fleetId: string; target: string; hour: number },
   stepsPerHour: 1 | 6 = 1,
+  clock: 'historical' | 'campaign' = 'historical',
 ) {
   setMatchMode(pveModeId(mission));
   setMatchTravelSpeed(RUN_TRAVEL_SPEED);
@@ -103,10 +104,13 @@ export function measureRunEconomy(
       state = out.state;
       return true;
     };
+    // Hold player policy and map setup constant when comparing clock granularity.
+    const campaignClock = liveAI && clock === 'campaign';
+    const seats = localAiSeats(state, runAiSeats(state, 'p1', difficulty));
     const drivers = initSoloDrivers({
       state: () => state,
       me: () => 'p1',
-      aiSeats: () => runAiSeats(state, 'p1', difficulty),
+      aiSeats: () => campaignClock ? seats : runAiSeats(state, 'p1', difficulty),
       applyLocal: apply,
       playerOrder: apply,
       autoAssault: () => false,
@@ -116,6 +120,10 @@ export function measureRunEconomy(
         pairs.set(right, pending);
       },
     });
+    if (campaignClock) {
+      state = advance(state, 1).state;
+      drivers.reset();
+    }
     const drive = () => {
       // Preserve the historic hourly benchmark. Actual driver order and finer
       // scheduling have a separate control in campaignSimulation.test.ts.
@@ -145,34 +153,40 @@ export function measureRunEconomy(
       .filter(id => !home.buildings.some(b => b.type === id));
     let nextBuilding = 0;
     const horizon = RUN_SPINE_HOURS + RUN_TAIL_HOURS;
+    const advanceTo = (at: number) => {
+      const step = advance(state, at);
+      state = step.state;
+      for (const event of step.events) {
+        if (event.type === 'pve.wave') ai.waves++;
+        if (event.type === 'pve.wave.spawned') {
+          ai.broods++;
+          const wave = event.payload as { wave: number; fleetId: string };
+          if (wave.wave === state.pve?.totalWaves) {
+            ai.finalGroups = state.fleets[wave.fleetId]?.units
+              .filter(u => u.modules?.includes('swarm_brood_chamber'))
+              .reduce((n,u) => n + u.count, 0) ?? 0;
+          }
+        }
+        if (event.type === 'unit.built') {
+          const p = event.payload as { owner?: string; unit?: string; count?: number };
+          if (p.owner === 'p1' && p.unit) built[p.unit] = (built[p.unit] ?? 0) + (p.count ?? 1);
+        }
+      }
+      if (step.error) throw new Error(step.error);
+      return true;
+    };
     for (let tick = 0; tick <= horizon * stepsPerHour; tick++) {
       const hour = tick / stepsPerHour;
       if (hour > 0) {
-        const step = advance(state, hour * ECONOMY_HOUR);
-        state = step.state;
-        for (const event of step.events) {
-          if (event.type === 'pve.wave') ai.waves++;
-          if (event.type === 'pve.wave.spawned') {
-            ai.broods++;
-            const wave = event.payload as { wave: number; fleetId: string };
-            if (wave.wave === state.pve?.totalWaves) {
-              ai.finalGroups = state.fleets[wave.fleetId]?.units
-                .filter(u => u.modules?.includes('swarm_brood_chamber'))
-                .reduce((n,u) => n + u.count, 0) ?? 0;
-            }
-          }
-          if (event.type === 'unit.built') {
-            const p = event.payload as { owner?: string; unit?: string; count?: number };
-            if (p.owner === 'p1' && p.unit) built[p.unit] = (built[p.unit] ?? 0) + (p.count ?? 1);
-          }
-        }
+        if (campaignClock) drivers.step(hour * ECONOMY_HOUR, advanceTo);
+        else advanceTo(hour * ECONOMY_HOUR);
         for (const res of state.players.p1!.arrears ?? [])
           debtHours[res] = (debtHours[res] ?? 0) + 1 / stepsPerHour;
         if ([6, 12, 24, 36, 60, 72].includes(hour) || state.match.status === 'ended') sample(hour);
         if (state.match.status === 'ended') break;
       }
       if (tick % stepsPerHour !== 0) {
-        if (liveAI) drive();
+        if (liveAI && !campaignClock) drive();
         continue;
       }
       if ((policy === 'industry' || policy === 'fleet') && nextBuilding < infrastructure.length) {
@@ -200,7 +214,7 @@ export function measureRunEconomy(
           sortieAccepted = apply(moveFleet('p1', sortie.fleetId, sortie.target));
         if (sortieAccepted && state.planets[sortie.target]?.owner === 'p1') targetHeld = true;
       }
-      if (liveAI) drive();
+      if (liveAI && !campaignClock) drive();
     }
     return {
       ai,
@@ -208,6 +222,7 @@ export function measureRunEconomy(
       difficulty,
       policy,
       liveAI,
+      ...(campaignClock ? { clock } : {}),
       ...(sortie ? { sortieAccepted, targetHeld } : {}),
       built,
       spent,

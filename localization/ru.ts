@@ -3736,6 +3736,7 @@ export const ru: Record<string, string> = {
   'threat.contact': '◆ новый радарный контакт ({size}) · {at}',
   'threat.contact-air': '▲ авиация на радаре ({size}) · {at}',
   'threat.here': '⚠ {node}: враг здесь!',
+  'threat.approach': 'Враг на подходе',
   'threat.incoming': '⚠ {node}: враг на подходе, прибытие через {dur}',
 
   // --- yard — «Верфь»: корпус и модули, конструктор дивизий, стоимость и заказ.

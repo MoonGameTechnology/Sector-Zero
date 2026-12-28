@@ -3568,6 +3568,7 @@ export const zh: Record<string, string> = {
   'threat.contact': '◆ 新的雷达接触（{size}）· {at}',
   'threat.contact-air': '▲ 雷达上发现机群（{size}）· {at}',
   'threat.here': '⚠ {node}：敌人就在这里！',
+  'threat.approach': '敌人接近中',
   'threat.incoming': '⚠ {node}：敌人正在接近，将于 {dur} 后抵达',
 
   // --- yard — «Верфь»: корпус и модули, конструктор дивизий, стоимость и заказ.

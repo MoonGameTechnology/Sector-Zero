@@ -71,14 +71,14 @@ export function threatAlerts(
   sightings: readonly ThreatSighting[],
   now: number,
   memory: Set<string>,
-): ThreatAlert[] {
+): (ThreatAlert & { fleetId: string })[] {
   const live = new Set<string>();
-  const out: ThreatAlert[] = [];
+  const out: (ThreatAlert & { fleetId: string })[] = [];
   for (const s of sightings) {
     const key = episodeKey(s.node, s.fleetId);
     live.add(key);
     if (freshEpisodes(memory, [key]).length === 0) continue; // эпизод уже объявлен
-    out.push(threatWording(s, now));
+    out.push({ ...threatWording(s, now), fleetId: s.fleetId });
   }
   forgetEnded(memory, live);
   return out;
