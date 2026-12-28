@@ -394,7 +394,7 @@ export function startTraining(): void {
   game.hideTrainingResume();
   game.armTrainingTour();
   installMatch(
-    prepareSectorZeroRun(trainingState(data), sectorProgress, data, false),
+    prepareSectorZeroRun(trainingState(data), sectorProgress, data),
     new Map(),
     trainingModeId(),
   );
